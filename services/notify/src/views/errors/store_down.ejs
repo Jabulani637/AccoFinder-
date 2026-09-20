@@ -1,0 +1,19 @@
+<%- include('../partials/plain-head') %>
+<div class="cf-card">
+  <h1>Notification store unavailable</h1>
+  <p class="muted">Notifications, their per-channel delivery rows and the billable usage trail live in
+    this service's own PostgreSQL database (<code>acco_notify</code>, schema <code>notify</code>).
+    It is not answering, so the inbox cannot be read and nothing can be written.</p>
+  <div class="cf-warning">
+    <%= fmt.label(error && error.message, 'The notification store is not answering.') %>
+  </div>
+  <div class="cf-form-actions">
+    <a class="cf-btn cf-btn-primary" href="/">Try again</a>
+    <a class="cf-btn" href="/api/ready">Readiness report</a>
+  </div>
+  <p class="cf-hint">Developers: <code>scripts/db-init.mjs</code> creates <code>acco_notify</code> and
+    applies the <code>notify</code> schema; <code>GET /api/health</code> still answers 200 while the
+    database is down, by design (docs/ARCHITECTURE.md §9.3) — only
+    <code>GET /api/ready</code> goes 503, so a caller can tell the two apart.</p>
+</div>
+<%- include('../partials/plain-foot') %>

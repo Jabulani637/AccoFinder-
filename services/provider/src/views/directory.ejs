@@ -1,0 +1,113 @@
+<%- include('partials/head') %>
+
+<%
+  const catName = (id) => {
+    const hit = (options.categories || []).find((c) => Number(c.id) === Number(id));
+    return hit ? hit.name : `#${id}`;
+  };
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Provider directory</h1>
+    <p class="muted small">The same ranked list landlords browse when they pick someone for a job.
+      Verified providers come first, then ratings from confirmed jobs.</p>
+  </div>
+  <div class="row">
+    <span class="cf-chip"><%= fmt.count(totals.providers) %> providers</span>
+    <span class="cf-chip selected"><%= fmt.count(totals.verified) %> verified</span>
+    <span class="cf-chip"><%= fmt.count(totals.available_now) %> available now</span>
+  </div>
+</div>
+
+<% if (me) { %>
+  <div class="cf-card">
+    <div class="pf-callout">
+      <div class="pf-rank">#<%= fmt.count(me.position) %></div>
+      <div class="grow">
+        <div class="row wrap">
+          <strong><%= fmt.label(me.business_name, 'Unnamed business') %></strong>
+          <%- include('partials/verification-pill', { verification: me.verification }) %>
+        </div>
+        <div class="small muted">
+          Your place among <%= fmt.count(rows.length) %> provider<%= rows.length === 1 ? '' : 's' %> matching this filter &middot;
+          <%= me.rated_jobs > 0 ? fmt.stars(me.avg_rating) : 'not rated yet' %> &middot;
+          <%= fmt.count(me.confirmed_jobs) %> confirmed jobs
+        </div>
+      </div>
+      <a class="cf-btn cf-btn-sm" href="/profile">Improve profile</a>
+    </div>
+  </div>
+<% } else { %>
+  <div class="cf-card"><div class="pf-callout"><div class="cf-warning grow">
+    You are not in this list — a provider needs a business name, at least one trade and one service area
+    before landlords can find them.
+  </div><a class="cf-btn cf-btn-sm cf-btn-primary" href="/profile">Complete profile</a></div></div>
+<% } %>
+
+<form class="cf-card" method="get" action="/directory">
+  <div class="cf-card-head"><h2>Search the platform</h2></div>
+  <div class="cf-search">
+    <select class="cf-select" name="trade">
+      <option value="">All trades</option>
+      <% for (const c of options.categories) { %>
+        <option value="<%= c.id %>" <%= Number(filters.trade) === Number(c.id) ? 'selected' : '' %>><%= c.name %></option>
+      <% } %>
+    </select>
+    <input class="cf-input" name="area" value="<%= fmt.label(filters.area, '') %>" list="pf-areas"
+           placeholder="Area, e.g. Wynberg">
+    <datalist id="pf-areas">
+      <% for (const a of options.areas) { %><option value="<%= a %>"></option><% } %>
+    </datalist>
+    <button class="cf-btn cf-btn-primary" type="submit">Search</button>
+    <a class="cf-btn" href="/directory">Reset</a>
+  </div>
+</form>
+
+<div class="cf-card">
+  <div class="cf-card-head spread">
+    <h2><%= fmt.count(rows.length) %> provider<%= rows.length === 1 ? '' : 's' %></h2>
+    <span class="small muted">ratings are display-only, computed by SQL from confirmed jobs</span>
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th class="cf-num">#</th><th>Provider</th><th>Business</th><th>Trades</th><th>Areas</th>
+          <th>Verified</th><th class="cf-num">Rating</th><th class="cf-num">Confirmed</th><th class="cf-num">Busy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!rows.length) { %>
+          <tr><td colspan="9" class="cf-empty">No provider matches that trade and area yet.</td></tr>
+        <% } %>
+        <% for (const row of rows) { %>
+          <tr class="<%= row.is_me ? 'pf-is-me' : '' %>">
+            <td class="cf-num muted"><%= fmt.count(row.position) %></td>
+            <td class="cf-row-title">
+              <%= row.display_name %><%= row.is_me ? ' (you)' : '' %>
+              <div class="small muted"><%= row.available ? 'available' : 'not taking jobs' %></div>
+            </td>
+            <td><%= fmt.label(row.business_name, '—') %></td>
+            <td class="small"><%= fmt.joinList(row.trades.map(catName), 'none picked') %></td>
+            <td class="small"><%= fmt.joinList(row.service_areas, '—') %></td>
+            <td><%- include('partials/verification-pill', { verification: row.verification }) %></td>
+            <td class="cf-num">
+              <% if (Number(row.rated_jobs) > 0) { %>
+                <div class="stars"><%= fmt.decimal(row.avg_rating, 1) %></div>
+                <div class="small muted"><%= fmt.count(row.rated_jobs) %> rated</div>
+              <% } else { %><span class="muted">—</span><% } %>
+            </td>
+            <td class="cf-num"><%= fmt.count(row.confirmed_jobs) %></td>
+            <td class="cf-num"><%= fmt.count(row.active_jobs) %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<p class="cf-hint">Provider shortlists (“my providers”) and assigning jobs are landlord actions on
+  <%= config.portalUrl %> — this portal only shows the directory.</p>
+
+<%- include('partials/foot') %>

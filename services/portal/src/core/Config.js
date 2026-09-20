@@ -1,0 +1,130 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+/**
+ * Typed configuration for the portal service.
+ * Reads services/portal/.env once (real process env wins), exposes absolute paths.
+ */
+class Config {
+  static #instance = null;
+
+  /** @param {string} serviceRoot absolute path of services/portal */
+  static load(serviceRoot) {
+    if (!Config.#instance) Config.#instance = new Config(serviceRoot);
+    return Config.#instance;
+  }
+
+  static get current() {
+    if (!Config.#instance) throw new Error('Config.load() must run before Config.current');
+    return Config.#instance;
+  }
+
+  /** Minimal .env parser (no dotenv dependency): KEY=value, # comments, optional quotes. */
+  static parseEnvFile(file) {
+    const out = {};
+    let raw = '';
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return out; }
+    for (const lineRaw of raw.split(/\r?\n/)) {
+      const line = lineRaw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  constructor(serviceRoot) {
+    const envFile = Config.parseEnvFile(path.join(serviceRoot, '.env'));
+    const pick = (key, fallback) => {
+      const v = process.env[key] ?? envFile[key] ?? fallback;
+      return v === '' || v === undefined ? fallback : String(v);
+    };
+    const bool = (key, fallback) => String(pick(key, fallback)).toLowerCase() === 'true';
+
+    this.serviceRoot = path.resolve(serviceRoot);
+    this.repoRoot = path.resolve(this.serviceRoot, '..', '..');
+
+    this.service = pick('CF_SERVICE', 'portal');
+    this.env = pick('CF_ENV', 'development');
+    this.isProd = this.env === 'production';
+    this.port = Number(pick('CF_PORT', 3100));
+
+    this.db = {
+      host: pick('CF_DB_HOST', '127.0.0.1'),
+      port: Number(pick('CF_DB_PORT', 5433)),
+      database: pick('CF_DB_NAME', 'accofinder'),
+      user: pick('CF_DB_USER', 'acco_service'),
+      password: pick('CF_DB_PASSWORD', 'acco_service_dev'),
+      max: Number(pick('CF_DB_POOL_MAX', 6)),
+      ssl: bool('CF_DB_SSL', false) ? { require: true, rejectUnauthorized: false } : false,
+    };
+
+    this.cookie = {
+      name: pick('CF_COOKIE_NAME', 'cf_session'),
+      domain: pick('CF_COOKIE_DOMAIN', '.accofinder.localhost'),
+      flashName: 'cf_flash',
+      secure: bool('CF_COOKIE_SECURE', false),
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    };
+
+    this.urls = {
+      self: pick('CF_SELF_URL', `http://portal.${this.cookie.domain.replace(/^\./, '')}`),
+      account: pick('CF_ACCOUNT_WEB_URL', 'http://account.accofinder.localhost'),
+      /** Identity API base (CONTRACTS §1) — the only route to `account.*` for this service. */
+      identityApi: pick('CF_ACCOUNT_API', 'http://127.0.0.1:8000').replace(/\/+$/, ''),
+      chatApi: pick('CF_CHAT_URL', 'http://127.0.0.1:4000'),
+      chatWeb: pick('CF_CHAT_WEB_URL', 'http://chat.accofinder.localhost'),
+      /** Maintenance API (CONTRACTS §8.2) — the only route to `maintenance.*` for this service. */
+      providerApi: pick('CF_PROVIDER_API', 'http://127.0.0.1:3300').replace(/\/+$/, ''),
+      /** Provider site — the link in a "you have been assigned" notice. */
+      providerWeb: pick('CF_PROVIDER_WEB_URL', 'http://provider.accofinder.localhost').replace(/\/+$/, ''),
+      /** Notification engine (CONTRACTS §6) — the only route to a user's bell for this service. */
+      notifyApi: pick('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, ''),
+      /** Same engine as a member sees it — where a bell row with no link of its own goes. */
+      notifyWeb: pick('CF_NOTIFY_WEB_URL', 'http://notify.accofinder.localhost').replace(/\/+$/, ''),
+      /** Seeker site: links in notifications sent to a tenant point here, not at the portal. */
+      web: pick('CF_WEB', 'http://accofinder.localhost').replace(/\/+$/, ''),
+    };
+
+    /** Shared dev secret for every internal account call (CONTRACTS §1/§8). */
+    this.internalSecret = pick('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+
+    /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
+    this.notifyBellTimeoutMs = Number(pick('CF_NOTIFY_BELL_TIMEOUT_MS', 4000));
+
+    this.paths = {
+      views: path.join(this.serviceRoot, 'src', 'views'),
+      public: path.join(this.serviceRoot, 'public'),
+      storage: path.join(this.serviceRoot, 'storage'),
+      photos: path.join(this.serviceRoot, 'storage', 'photos'),
+      sharedUi: path.join(this.repoRoot, 'shared', 'ui'),
+    };
+
+    this.uploads = {
+      maxPerListing: Number(pick('CF_MAX_PHOTOS', 8)),
+      maxBytes: Number(pick('CF_MAX_PHOTO_BYTES', 5 * 1024 * 1024)),
+      field: 'photos',
+      /** DB stores relative paths ("photos/<uuid>.jpg"); the storage dir is served at /media/photos. */
+      dbPrefix: 'photos',
+      publicPrefix: '/media/photos',
+    };
+
+    this.auth = {
+      cacheMs: Number(pick('CF_SESSION_CACHE_MS', 60000)),
+      cacheMax: Number(pick('CF_SESSION_CACHE_MAX', 500)),
+      timeoutMs: Number(pick('CF_IDENTITY_TIMEOUT_MS', 4000)),
+      role: 'landlord',
+    };
+  }
+}
+
+module.exports = { Config };

@@ -1,0 +1,7 @@
+{
+  "name": "accofinder-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/Gateway.js",
+  "scripts": { "start": "node src/Gateway.js" }
+}

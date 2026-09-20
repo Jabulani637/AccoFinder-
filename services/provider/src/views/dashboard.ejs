@@ -1,0 +1,117 @@
+<%- include('partials/head') %>
+
+<%
+  const stats = summary.stats;
+  const avg = stats.avg_rating === null || stats.avg_rating === undefined ? null : Number(stats.avg_rating);
+  const profile = summary.profile || {};
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1><%= fmt.label(heading, 'Job desk') %></h1>
+    <p class="muted small">Signed in as <strong><%= user.full_name %></strong> (&lt;%= user.role %&gt; provider).
+      <%= summary.tradeNames.length ? summary.tradeNames.join(' · ') : 'No trades picked yet' %></p>
+  </div>
+  <div class="row wrap">
+    <%- include('partials/verification-pill', { verification: summary.verification }) %>
+    <label class="pf-switch" title="Shown in the landlord-facing directory">
+      <input type="checkbox" data-bool data-switch="/api/mine/availability" <%= profile.available ? 'checked' : '' %>>
+      <span class="pf-track"></span>
+      <span class="small" data-switch-label><%= profile.available ? 'Available for work' : 'Not taking jobs right now' %></span>
+    </label>
+  </div>
+</div>
+
+<% if (summary.needsSetup) { %>
+  <div class="cf-card">
+    <div class="pf-callout">
+      <div class="grow">
+        <h2>Complete your profile</h2>
+        <p class="muted small">Landlords find and hire you from the directory: add a business name
+          (3+ characters) and at least one trade, plus the areas you serve.</p>
+      </div>
+      <a class="cf-btn cf-btn-primary" href="/profile">Add business details</a>
+    </div>
+  </div>
+<% } else if (!summary.discoverable) { %>
+  <div class="cf-card"><div class="pf-callout"><div class="grow cf-warning">
+    Add at least one service area on your profile so landlords searching by area can find you.
+  </div><a class="cf-btn cf-btn-sm" href="/profile">Fix profile</a></div></div>
+<% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">New assignments</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.open_jobs) %></div>
+    <div class="cf-stat-note">
+      <a href="/jobs?state=open">accept or hand back</a>
+    </div>
+  </div>
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-label">Active jobs</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.active_jobs) %></div>
+    <div class="cf-stat-note"><a href="/jobs?state=active">in progress</a></div>
+  </div>
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-label">Awaiting confirmation</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.awaiting_confirm) %></div>
+    <div class="cf-stat-note"><a href="/jobs?state=done">done — landlord rates</a></div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Average rating</div>
+    <div class="cf-stat-value"><%= avg ? fmt.decimal(avg, 1) : '—' %></div>
+    <div class="cf-stat-note">
+      <% if (avg) { %><span class="stars"><%= fmt.stars(avg) %></span><% } else { %>no rated jobs yet<% } %>
+      &middot; <%= fmt.count(stats.rated_jobs) %> rated / <%= fmt.count(stats.confirmed_jobs) %> confirmed
+    </div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Profile status</div>
+    <div class="cf-stat-value" style-less><span class="pf-pill pf-pill-<%= summary.verification %>"><%= summary.verification %></span></div>
+    <div class="cf-stat-note">
+      <% if (summary.verification === 'verified') { %>staff-verified — you rank first in the directory<% }
+         else if (summary.verification === 'pending') { %>paperwork with the staff team<% }
+         else { %>apply for verification through your account manager<% } %>
+    </div>
+  </div>
+</section>
+
+<div class="cf-card">
+  <div class="cf-card-head spread">
+    <h2>Next scheduled visit</h2>
+    <span class="small muted">earliest scheduled_on on an open or active job</span>
+  </div>
+  <% if (workspace.upcoming) { %>
+    <% const u = workspace.upcoming; %>
+    <div class="pf-job">
+      <div class="pf-job-head">
+        <div class="grow">
+          <a class="pf-job-title" href="/jobs/<%= u.id %>"><%= fmt.truncate(u.title, 90) %></a>
+          <div class="small muted">Job #<%= u.id %> &middot; <span class="<%= fmt.statusClass(u.status) %>"><%= u.status.replace('_',' ') %></span>
+            <% if (u.urgency === 'emergency') { %><span class="pf-urgency pf-urgency-emergency">emergency</span><% } %></div>
+        </div>
+        <div class="cf-num">
+          <div class="cf-price"><%= fmt.date(u.scheduled_for) %></div>
+          <small class="muted"><%= fmt.inDays(u.scheduled_for) %></small>
+        </div>
+      </div>
+    </div>
+  <% } else { %>
+    <div class="cf-empty">Nothing scheduled yet — a visit date appears when you accept a job with one.</div>
+  <% } %>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head spread">
+    <h2>Needs your action</h2>
+    <a class="cf-btn cf-btn-sm" href="/jobs">All jobs</a>
+  </div>
+  <% if (!workspace.jobs.length) { %>
+    <div class="cf-empty">No assignments right now. New jobs from landlords land here.</div>
+  <% } %>
+  <% for (const job of workspace.jobs) { %>
+    <%- include('partials/job-card', { job }) %>
+  <% } %>
+</div>
+
+<%- include('partials/foot') %>

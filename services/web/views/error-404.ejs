@@ -1,0 +1,18 @@
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-error-card">
+    <div class="cf-card-body">
+      <p class="cf-error-code">404</p>
+      <h1>Nothing here</h1>
+      <p class="muted"><%= error && error.message ? error.message : 'That page or listing does not exist.' %></p>
+      <p class="small muted">
+        A listing that a landlord deactivated or that staff has not approved yet is hidden from the marketplace —
+        that is also a 404 here, on purpose.
+      </p>
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Home feed</a>
+        <a class="cf-btn" href="/search">Search all listings</a>
+        <a class="cf-btn" href="/search/latest">Newest listings</a>
+      </div>
+    </div>
+  </div>
+</main>

@@ -1,0 +1,104 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Listings</h1>
+          <div class="small muted"><%= listings.length %> listing(s) <%= status === 'all' ? '' : `with status “${status}”` %>.</div>
+        </div>
+        <a class="cf-btn cf-btn-primary" href="/listings/new">Create listing</a>
+      </div>
+      <div class="cf-card-body row wrap">
+        <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="/listings">all</a>
+        <% statuses.forEach(function (key) { %>
+          <a class="cf-chip <%= status === key ? 'selected' : '' %>" href="/listings?status=<%= key %>"><%= key %></a>
+        <% }); %>
+      </div>
+    </div>
+
+    <% if (!listings.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>Nothing here yet</h2>
+        <p class="muted">Create a listing draft, add at least one photo, then post it — it appears on www.accofinder.com straight away.</p>
+        <a class="cf-btn cf-btn-primary" href="/listings/new">Create listing</a>
+      </div></div>
+    <% } %>
+
+    <% listings.forEach(function (listing) { %>
+      <div class="cf-card" data-listing-id="<%= listing.id %>">
+        <div class="cf-card-head row spread">
+          <div class="row grow">
+            <div class="grow">
+              <h2><%= listing.title %></h2>
+              <div class="small muted">
+                <%= listing.city || 'no city yet' %> · <%= listing.rooms %> room(s) · <%= listing.bathrooms %> bath · sleeps <%= listing.capacity %>
+                <% if (listing.type_name) { %> · <%= listing.category_name %> / <%= listing.type_name %><% } %>
+              </div>
+            </div>
+            <div class="cf-price"><%= fmt.money(listing.rent_zar) %><small>/ <%= listing.period %></small></div>
+          </div>
+        </div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <%- include('partials/status', { status: listing.status }) %>
+            <span class="cf-chip"><%= fmt.date(listing.available_from) %> → <%= listing.available_to ? fmt.date(listing.available_to) : '—' %></span>
+            <span class="cf-chip">deposit <%= fmt.money(listing.deposit_zar) %></span>
+            <span class="cf-chip">min lease <%= listing.min_lease_months %> mo</span>
+            <span class="cf-chip"><%= listing.photo_count %> photo(s)</span>
+            <span class="cf-chip"><%= listing.pending_application_count %> pending applicant(s)</span>
+          </div>
+          <% if (listing.status === 'rejected' && listing.reject_reason) { %>
+            <div class="cf-form-error">Staff rejected this listing: <%= listing.reject_reason %></div>
+          <% } %>
+          <% if (listing.status === 'deactivated' && listing.taken_down_by) { %>
+            <div class="cf-form-error">
+              Taken down by staff<%= listing.reject_reason ? `: ${listing.reject_reason}` : '' %>.
+              Only staff can put it back on the marketplace — reply to them from your messages.
+            </div>
+          <% } %>
+          <% if (listing.amenity_names) { %>
+            <div class="small muted">Amenities: <%= listing.amenity_names %></div>
+          <% } %>
+        </div>
+        <div class="cf-card-foot row wrap">
+          <% if (listing.status === 'draft' || listing.status === 'rejected') { %>
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit</a>
+            <% if (Number(listing.photo_count) > 0) { %>
+              <form method="post" action="/listings/<%= listing.id %>/submit" data-portal="confirm"
+                    data-confirm="Post this listing? Seekers on www.accofinder.com will see it straight away.">
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Save &amp; Post</button>
+              </form>
+            <% } else { %>
+              <a class="cf-btn cf-btn-sm cf-btn-primary" href="/listings/<%= listing.id %>/photos">Add a photo to post</a>
+            <% } %>
+          <% } %>
+          <% if (listing.status === 'live') { %>
+            <a class="cf-btn cf-btn-sm" href="<%= webUrl %>/listing/<%= listing.id %>" target="_blank" rel="noopener">View on www ↗</a>
+            <form method="post" action="/listings/<%= listing.id %>/deactivate" data-portal="confirm" data-confirm="Deactivate? Seekers will stop seeing it.">
+              <button type="submit" class="cf-btn cf-btn-sm">Deactivate</button>
+            </form>
+          <% } %>
+          <% if (listing.status === 'deactivated' && !listing.taken_down_by) { %>
+            <form method="post" action="/listings/<%= listing.id %>/reactivate">
+              <button type="submit" class="cf-btn cf-btn-sm cf-btn-success">Reactivate</button>
+            </form>
+          <% } %>
+          <% if (listing.status === 'submitted') { %>
+            <span class="cf-status cf-status-submitted">awaiting staff review</span>
+          <% } %>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/photos">Photos (<%= listing.photo_count %>)</a>
+          <a class="cf-btn cf-btn-sm" href="/applications?listing=<%= listing.id %>">Applications (<%= listing.application_count %>)</a>
+          <% if (listing.status !== 'draft' && listing.status !== 'rejected') { %>
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit</a>
+          <% } %>
+        </div>
+      </div>
+    <% }); %>
+  </main>
+</div>
+<%- include('partials/foot') %>

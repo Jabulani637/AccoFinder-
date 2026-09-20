@@ -1,0 +1,78 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'accommodations' }) %>
+
+<% const notice = locals.notice || ''; %>
+
+<div class="cf-page-head">
+  <div>
+    <h1><%= listing.title %></h1>
+    <p class="muted small">Listing #<%= listing.id %> · member #<%= listing.landlord_id %> ·
+      <span class="<%= fmt.statusClass(listing.status) %>"><%= listing.status %></span><br>
+      Photos live in the listing service's own storage (CONTRACTS §7), so this form uploads
+      <em>through</em> portal — staff keeps no copy.</p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/review/<%= listing.id %>">Open in review</a>
+    <a class="cf-btn cf-btn-sm" href="/accommodations/new">Add another</a>
+  </div>
+</div>
+
+<% if (notice) { %><div class="cf-form-error" style="margin-bottom:12px"><%= notice %></div><% } %>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>What was entered</h2></div>
+  <dl class="cf-kv">
+    <div><dt>Type</dt><dd><%= listing.category_name || '—' %> · <%= listing.type_name || '—' %></dd></div>
+    <div><dt>Address</dt><dd><%= listing.address || '—' %>, <%= listing.city || '—' %></dd></div>
+    <div><dt>Rent</dt><dd><%= fmt.money(listing.rent_zar) %> / <%= listing.period %></dd></div>
+    <div><dt>Deposit</dt><dd><%= fmt.money(listing.deposit_zar) %></dd></div>
+    <div><dt>Size</dt><dd><%= listing.rooms %> rooms · <%= listing.bathrooms %> bath · sleeps <%= listing.capacity %></dd></div>
+    <div><dt>Available from</dt><dd><%= fmt.date(listing.available_from) %></dd></div>
+    <div><dt>Amenities</dt><dd><%= (listing.amenities || []).map((a) => a.name).join(', ') || '—' %></dd></div>
+    <div><dt>Photos</dt><dd><%= fmt.count(listing.photos.length) %></dd></div>
+  </dl>
+  <% if (listing.description) { %><p class="cf-block-text"><%= listing.description %></p><% } %>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Photos</h2></div>
+  <% if (listing.photos.length) { %>
+    <div class="cf-photo-grid">
+      <% for (const photo of listing.photos) { %>
+        <img src="<%= photo.path %>" alt="Listing photo <%= photo.position + 1 %>" loading="lazy">
+      <% } %>
+    </div>
+  <% } else { %>
+    <p class="cf-empty">No photos yet — an accommodation cannot go for review without at least one.</p>
+  <% } %>
+
+  <form method="post" action="/accommodations/<%= listing.id %>/photos" enctype="multipart/form-data">
+    <div class="cf-card-body">
+      <label class="cf-label" for="photos">Add images</label>
+      <input class="cf-input" id="photos" name="photos" type="file" accept="image/*" multiple required>
+    </div>
+    <div class="cf-form-actions"><button class="cf-btn cf-btn-primary" type="submit">Upload</button></div>
+  </form>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Send for review</h2></div>
+  <div class="cf-card-body">
+    <p class="cf-hint">This runs the landlord's own completeness rule (§5): title, description, address, city, type,
+      rooms, bathrooms, sleeps, rent, available-from date and at least one photo. Portal answers with whatever is
+      still missing, and the row stays a draft until then.</p>
+    <% if (listing.status === 'draft') { %>
+      <form method="post" action="/accommodations/<%= listing.id %>/submit">
+        <button class="cf-btn cf-btn-primary" type="submit">Submit for review</button>
+      </form>
+    <% } else { %>
+      <p><strong>Current status: <%= listing.status %>.</strong> <% if (listing.status === 'submitted') { %>
+        It is in the review queue — approve or reject it there.
+      <% } else { %>
+        Only a draft can be sent from here.
+      <% } %></p>
+    <% } %>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

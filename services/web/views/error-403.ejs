@@ -1,0 +1,22 @@
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-error-card">
+    <div class="cf-card-body">
+      <p class="cf-error-code">403</p>
+      <h1>You cannot see this page</h1>
+      <p class="muted"><%= error && error.message ? error.message : 'Your account role does not allow this action.' %></p>
+      <ul class="cf-error-hints small muted">
+        <li>Applying and messaging need a <strong>verified seeker</strong> account.</li>
+        <li>Landlord tools live on <a href="<%= urls.portalUrl %>" rel="nofollow">portal.accofinder.localhost</a>.</li>
+        <li>You can still browse every live listing from the home feed.</li>
+      </ul>
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Browse listings</a>
+        <% if (!user) { %>
+          <a class="cf-btn" href="<%= loginUrl %>">Log in</a>
+        <% } else { %>
+          <a class="cf-btn" href="/applications">My applications</a>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</main>

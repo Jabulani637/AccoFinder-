@@ -1,0 +1,119 @@
+<?php
+
+/**
+ * GET / — the account service home. Shows a "who am I" card when the
+ * cf_session cookie validates against account.sessions, otherwise a login prompt.
+ * Vars: $user (?array), $platformUrl, $accountUrl, $nextParam.
+ */
+?>
+<main class="cf-container">
+    <?php if (!empty($user)): ?>
+        <div class="cf-auth-wrap">
+            <div class="cf-auth-card">
+                <div class="cf-card">
+                    <div class="cf-card-head">
+                        <span class="cf-avatar"><?= e(\AccoFinder\Core\View::initials($user['full_name'])) ?></span>
+                        <div>
+                            <div class="row"><strong><?= e($user['full_name']) ?></strong></div>
+                            <div class="small muted"><?= e($user['email']) ?></div>
+                        </div>
+                    </div>
+                    <div class="cf-card-body">
+                        <h2>You are signed in</h2>
+                        <p class="row wrap">
+                            <span class="cf-chip">role: <?= e($user['role']) ?></span>
+                            <span class="cf-chip<?= !empty($user['is_verified']) ? ' selected' : '' ?>">
+                                <?= !empty($user['is_verified']) ? 'verified' : 'not verified' ?>
+                            </span>
+                            <span class="cf-chip">user id: <?= e($user['id']) ?></span>
+                        </p>
+                        <p class="small muted">
+                            This page is served by services/account (PHP). The <code>cf_session</code> cookie it
+                            sets is shared with every accofinder subdomain, which is how one login covers the whole platform.
+                        </p>
+                        <hr class="cf-divider">
+                        <p class="small"><strong>Where to go next</strong></p>
+                        <p class="row wrap">
+                            <a class="cf-btn cf-btn-sm" href="<?= e($urls['web'] ?? $platformUrl) ?>">Marketplace (web)</a>
+                            <a class="cf-btn cf-btn-sm" href="<?= e($urls['portal'] ?? $platformUrl) ?>">Landlord portal</a>
+                            <a class="cf-btn cf-btn-sm" href="<?= e($urls['staff'] ?? $platformUrl) ?>">Staff portal</a>
+                            <a class="cf-btn cf-btn-sm" href="<?= e($urls['chat'] ?? $platformUrl) ?>">Chat</a>
+                        </p>
+                        <p class="row wrap">
+                            <button class="cf-btn" type="button" id="whoami">Re-check /api/me</button>
+                            <button class="cf-btn" type="button" id="otp-request">Send me a code (dev OTP)</button>
+                            <button class="cf-btn cf-btn-danger" type="button" id="logout">Log out</button>
+                        </p>
+                        <div class="cf-form-error" id="home-error" role="alert"></div>
+                        <div class="small muted" id="home-out"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php else: ?>
+        <div class="cf-auth-wrap">
+            <div class="cf-auth-card">
+                <div class="cf-auth-brand">accofinder</div>
+                <p class="cf-auth-tag">Find a room. Rent a room. One account for everything.</p>
+                <div class="cf-card">
+                    <div class="cf-card-body">
+                        <h2>AccoFinder accounts</h2>
+                        <p class="small muted">You are not signed in — <code>GET /api/me</code> answers
+                            401 <code>unauthenticated</code>.</p>
+                        <div class="row">
+                            <a class="cf-btn cf-btn-primary" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
+                            <a class="cf-btn" href="/register<?= e($nextParam ?? '') ?>">Create new account</a>
+                        </div>
+                        <hr class="cf-divider">
+                        <p class="small muted">This service is the only place passwords are hashed and sessions are
+                            created; web, portal, staff and chat just read the cookie it sets.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+</main>
+
+<script>
+    (function () {
+        const out = document.getElementById('home-out');
+        const err = document.getElementById('home-error');
+        const show = function (text) { if (out) { out.textContent = text; } };
+        const fail = function (text) { if (err) { err.textContent = text; } };
+
+        const whoami = document.getElementById('whoami');
+        if (whoami) {
+            whoami.addEventListener('click', async function () {
+                const res = await fetch('/api/me', { credentials: 'include' });
+                const data = await res.json().catch(function () { return {}; });
+                show(res.ok ? JSON.stringify(data.user) : JSON.stringify(data.error));
+            });
+        }
+
+        const otp = document.getElementById('otp-request');
+        if (otp) {
+            otp.addEventListener('click', async function () {
+                fail('');
+                try {
+                    const data = await cfAuth('/api/phone/otp-request', {});
+                    show(data.dev_code
+                        ? ('Code sent by ' + data.channel + ' (dev reveal): ' + data.dev_code + ' — valid ' + data.expires_in + 's')
+                        : ('Code sent by ' + data.channel + ', expires in ' + data.expires_in + 's'));
+                } catch (e) {
+                    fail(e.message);
+                }
+            });
+        }
+
+        const logout = document.getElementById('logout');
+        if (logout) {
+            logout.addEventListener('click', async function () {
+                try {
+                    await cfAuth('/api/logout', {});
+                } finally {
+                    location.href = '/login';
+                }
+            });
+        }
+    })();
+</script>

@@ -1,0 +1,56 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Service providers</h1>
+          <div class="small muted"><%= providers.length %> provider(s) listed by AccoFinder's maintenance service,
+            best-matched first. Assign them from a request on your <a href="/maintenance">maintenance desk</a>.</div>
+        </div>
+        <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance desk</a>
+      </div>
+      <div class="cf-card-body">
+        <p class="small muted">Names, trades and ratings come from provider.accofinder.localhost over its internal API
+          (CONTRACTS §8.2). This portal stores none of it.</p>
+      </div>
+    </div>
+
+    <% if (!providers.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No providers to show</h2>
+        <p class="muted">Either the maintenance service is not reachable right now, or no provider has registered for this trade yet.</p>
+      </div></div>
+    <% } %>
+
+    <% providers.forEach(function (provider) { %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <div class="row grow">
+            <div class="cf-avatar"><%= String(provider.display_name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
+            <div class="grow">
+              <h2><%= provider.display_name %></h2>
+              <div class="small muted">
+                <%= provider.trade_names.length ? provider.trade_names.join(', ') : 'no trade recorded' %>
+                <% if (provider.service_areas && provider.service_areas.length) { %> · <%= provider.service_areas.join(', ') %><% } %>
+              </div>
+            </div>
+          </div>
+          <span class="cf-chip"><%= provider.verification || 'unverified' %></span>
+        </div>
+        <div class="cf-card-body row wrap">
+          <span class="cf-chip"><%= provider.avg_rating ? provider.avg_rating : '0' %>/5 from <%= provider.rated_jobs || 0 %> rating(s)</span>
+          <span class="cf-chip"><%= provider.confirmed_jobs || 0 %> job(s) finished</span>
+          <span class="cf-chip"><%= provider.active_jobs || 0 %> job(s) in hand</span>
+          <% if (provider.available === false) { %><span class="cf-chip">not taking work</span><% } %>
+        </div>
+        <% if (provider.bio) { %><div class="cf-card-body"><p class="small muted"><%= provider.bio %></p></div><% } %>
+      </div>
+    <% }); %>
+  </main>
+</div>
+<%- include('partials/foot') %>

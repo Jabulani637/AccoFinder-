@@ -1,0 +1,291 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const has = (name) => values && values[name] !== undefined && values[name] !== null && values[name] !== '';
+  const val = (name, fallback) => (has(name) ? values[name] : (fallback === undefined ? '' : fallback));
+  const selectedAmenities = (values && Array.isArray(values.amenities)) ? values.amenities.map(String) : [];
+  const chosenChannels = (values && Array.isArray(values.approval_channels)) ? values.approval_channels.map(String) : ['inapp'];
+  const selectedType = val('type_id');
+  const chosenCategory = (tree.categories.find((c) => c.types.some((t) => String(t.id) === String(selectedType))) || {}).slug || val('category_id');
+  const listingId = listing ? listing.id : null;
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1><%= heading %></h1>
+          <div class="small muted">
+            Step 1: category &amp; type · Step 2: the details · Step 3: photos · Step 4: submit for review.
+            <hr class="cf-divider">
+          <h2>Acceptance letter</h2>
+          <p class="small muted">
+            The letter a seeker receives when you accept their application for this listing — by in-app
+            notification, email or SMS, as a copy on their AccoFinder application page. Write it in your
+            own words, or leave it empty and AccoFinder sends its standard wording.
+          </p>
+          <div class="cf-field">
+            <label class="cf-label" for="approval_letter">Your letter</label>
+            <textarea class="cf-textarea" id="approval_letter" name="approval_letter" maxlength="1600" rows="9"
+                      placeholder="Good news, {applicant_name} — your room in {listing_title} is yours from {move_in_date}.&#10;&#10;Please message me here to arrange the paperwork and the deposit.&#10;&#10;{landlord_name}"><%= val('approval_letter') %></textarea>
+            <div class="small muted">
+              Fill in these where you want this listing's or this applicant's details:
+              <code>{applicant_name}</code> <code>{listing_title}</code> <code>{city}</code>
+              <code>{rent}</code> <code>{move_in_date}</code> <code>{occupants}</code>
+              <code>{landlord_name}</code> <code>{decided_on}</code> <code>{next_steps}</code>
+              (your note when you click Accept). Anything else you type is sent as it is.
+              Put the news in the first line — the notification bell shows that one line, while email,
+              SMS and the application page carry the whole letter.
+            </div>
+            <div class="cf-form-error"><%= errors.approval_letter || '' %></div>
+          </div>
+          <div class="cf-field">
+            <span class="cf-label">Deliver it by</span>
+            <div class="row wrap">
+              <input type="hidden" name="approval_channels" value="">
+              <label class="cf-chip selected">
+                <input type="checkbox" name="approval_channels" value="inapp" checked disabled>
+                In-app notification
+              </label>
+              <% [['email', 'Email'], ['sms', 'SMS']].forEach(function (option) { %>
+                <label class="cf-chip <%= chosenChannels.includes(option[0]) ? 'selected' : '' %>">
+                  <input type="checkbox" name="approval_channels" value="<%= option[0] %>"
+                         <%= chosenChannels.includes(option[0]) ? 'checked' : '' %>>
+                  <%= option[1] %>
+                </label>
+              <% }); %>
+            </div>
+            <div class="small muted">
+              In-app is always on — it is where a member re-reads the letter later. Email and SMS go out
+              when your plan covers them and the member has not muted that kind, and each send counts
+              against your monthly allowance.
+            </div>
+            <div class="cf-form-error"><%= errors.approval_channels || '' %></div>
+          </div>
+
+          <% if (listing) { %>Listing #<%= listingId %> · <%- include('partials/status', { status: listing.status }) %><% } %>
+          </div>
+        </div>
+        <a class="cf-btn cf-btn-sm" href="/listings">Back to listings</a>
+      </div>
+      <div class="cf-card-body"
+           data-portal="listing-form"
+           data-taxonomy-url="/api/taxonomy"
+           data-selected-type="<%= selectedType %>">
+        <form method="post" action="<%= formAction %>" accept-charset="utf-8" novalidate>
+          <% if (typeof flashError !== 'undefined' && flashError) { %>
+            <div class="cf-form-error"><%= flashError %></div>
+          <% } %>
+
+          <h2>What kind of place is it?</h2>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="category_id">1 · Category</label>
+              <select class="cf-select" id="category_id" name="category_id" data-portal="categories">
+                <option value="">Choose a category…</option>
+                <% tree.categories.forEach(function (category) { %>
+                  <option value="<%= category.slug %>" <%= chosenCategory === category.slug ? 'selected' : '' %>><%= category.name %></option>
+                <% }); %>
+              </select>
+              <div class="cf-form-error"></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="type_id">2 · Type</label>
+              <select class="cf-select" id="type_id" name="type_id" data-portal="types">
+                <option value="">Choose a type…</option>
+                <% tree.categories.forEach(function (category) { %>
+                  <optgroup label="<%= category.name %>">
+                    <% category.types.forEach(function (type) { %>
+                      <option value="<%= type.id %>" data-description="<%= type.description %>" data-category="<%= category.slug %>"
+                              <%= String(type.id) === String(selectedType) ? 'selected' : '' %>><%= type.name %></option>
+                    <% }); %>
+                  </optgroup>
+                <% }); %>
+              </select>
+              <div class="small muted" data-portal="type-help">Pick a category to narrow the types.</div>
+              <div class="cf-form-error"><%= errors.type_id || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>The listing</h2>
+          <div class="cf-field">
+            <label class="cf-label" for="title">Title</label>
+            <input class="cf-input" id="title" name="title" maxlength="120" value="<%= val('title') %>" placeholder="Sunset Gardens — secure 2 bed, 5 min from Wits">
+            <div class="cf-form-error"><%= errors.title || '' %></div>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="description">Description</label>
+            <textarea class="cf-textarea" id="description" name="description" maxlength="5000" placeholder="Layout, security, utilities, transport, house rules…"><%= val('description') %></textarea>
+            <div class="cf-form-error"><%= errors.description || '' %></div>
+          </div>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="address">Street address</label>
+              <input class="cf-input" id="address" name="address" maxlength="300" value="<%= val('address') %>">
+              <div class="cf-form-error"><%= errors.address || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="city">City / suburb</label>
+              <input class="cf-input" id="city" name="city" maxlength="80" value="<%= val('city') %>">
+              <div class="cf-form-error"><%= errors.city || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>Size &amp; capacity</h2>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="rooms">Rooms</label>
+              <input class="cf-input" id="rooms" name="rooms" type="number" min="0" max="30" step="1" value="<%= val('rooms') %>">
+              <div class="cf-form-error"><%= errors.rooms || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="bathrooms">Bathrooms</label>
+              <input class="cf-input" id="bathrooms" name="bathrooms" type="number" min="0" max="20" step="1" value="<%= val('bathrooms') %>">
+              <div class="cf-form-error"><%= errors.bathrooms || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="capacity">Sleeps / occupants</label>
+              <input class="cf-input" id="capacity" name="capacity" type="number" min="1" max="20" step="1" value="<%= val('capacity') %>">
+              <div class="cf-form-error"><%= errors.capacity || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="area_sqm">Floor area (m²)</label>
+              <input class="cf-input" id="area_sqm" name="area_sqm" type="number" min="1" max="20000" step="0.5" value="<%= val('area_sqm') %>">
+              <div class="cf-form-error"><%= errors.area_sqm || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>Money &amp; dates</h2>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="rent_zar">Rent (ZAR)</label>
+              <input class="cf-input" id="rent_zar" name="rent_zar" type="number" min="0" step="1" value="<%= val('rent_zar') %>">
+              <div class="cf-form-error"><%= errors.rent_zar || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="period">Per</label>
+              <select class="cf-select" id="period" name="period">
+                <% ['week','month','year'].forEach(function (period) { %>
+                  <option value="<%= period %>" <%= String(val('period','month')) === period ? 'selected' : '' %>><%= period %></option>
+                <% }); %>
+              </select>
+              <div class="cf-form-error"><%= errors.period || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="deposit_zar">Deposit (ZAR)</label>
+              <input class="cf-input" id="deposit_zar" name="deposit_zar" type="number" min="0" step="1" value="<%= val('deposit_zar') %>">
+              <div class="cf-form-error"><%= errors.deposit_zar || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="min_lease_months">Minimum lease (months)</label>
+              <input class="cf-input" id="min_lease_months" name="min_lease_months" type="number" min="1" max="120" step="1" value="<%= val('min_lease_months') %>">
+              <div class="cf-form-error"><%= errors.min_lease_months || '' %></div>
+            </div>
+          </div>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="available_from">Available from</label>
+              <input class="cf-input" id="available_from" name="available_from" type="date" value="<%= val('available_from') %>">
+              <div class="cf-form-error"><%= errors.available_from || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="available_to">Available until (optional)</label>
+              <input class="cf-input" id="available_to" name="available_to" type="date" value="<%= val('available_to') %>">
+              <div class="cf-form-error"><%= errors.available_to || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>Amenities</h2>
+          <div class="row wrap" data-portal="amenities">
+            <input type="hidden" name="amenities" value="">
+            <% tree.amenities.forEach(function (amenity) { %>
+              <label class="cf-chip <%= selectedAmenities.includes(String(amenity.slug)) ? 'selected' : '' %>">
+                <input type="checkbox" name="amenities" value="<%= amenity.slug %>" <%= selectedAmenities.includes(String(amenity.slug)) ? 'checked' : '' %>>
+                <%= amenity.name %>
+              </label>
+            <% }); %>
+          </div>
+          <div class="cf-form-error"><%= errors.amenities || '' %></div>
+
+          <hr class="cf-divider">
+          <h2>Acceptance letter</h2>
+          <p class="small muted">
+            The letter a seeker receives when you accept their application for this listing — as an
+            in-app notification, an email or an SMS, and as a copy on their AccoFinder application page.
+            Write it in your own words, or leave it empty and AccoFinder sends its standard wording.
+          </p>
+          <div class="cf-field">
+            <label class="cf-label" for="approval_letter">Your letter</label>
+            <textarea class="cf-textarea" id="approval_letter" name="approval_letter" maxlength="1600" rows="9"
+                      placeholder="Good news, {applicant_name} — your room in {listing_title} is yours from {move_in_date}.&#10;&#10;Message me here to arrange the paperwork and the deposit.&#10;&#10;{landlord_name}"><%= val('approval_letter') %></textarea>
+            <div class="small muted">
+              Use these where you want this listing's or this applicant's details filled in:
+              <code>{applicant_name}</code> <code>{listing_title}</code> <code>{city}</code>
+              <code>{rent}</code> <code>{move_in_date}</code> <code>{occupants}</code>
+              <code>{landlord_name}</code> <code>{decided_on}</code> <code>{next_steps}</code>
+              (the note you type when you click Accept). Anything else you wrote is sent as it is.
+              Put the news in the first line: the notification bell shows that line only, while email,
+              SMS and the application page carry the whole letter.
+            </div>
+            <div class="cf-form-error"><%= errors.approval_letter || '' %></div>
+          </div>
+          <div class="cf-field">
+            <span class="cf-label">Deliver it by</span>
+            <div class="row wrap">
+              <input type="hidden" name="approval_channels" value="">
+              <label class="cf-chip selected">
+                <input type="checkbox" name="approval_channels" value="inapp" checked disabled>
+                In-app notification
+              </label>
+              <% [['email', 'Email'], ['sms', 'SMS']].forEach(function (option) { %>
+                <label class="cf-chip <%= chosenChannels.includes(option[0]) ? 'selected' : '' %>">
+                  <input type="checkbox" name="approval_channels" value="<%= option[0] %>"
+                         <%= chosenChannels.includes(option[0]) ? 'checked' : '' %>>
+                  <%= option[1] %>
+                </label>
+              <% }); %>
+            </div>
+            <div class="small muted">
+              In-app is always on — it is where a member re-reads the letter later. Email and SMS go out
+              when your plan covers them and the member has not muted that kind, and each one counts
+              against your monthly allowance.
+            </div>
+            <div class="cf-form-error"><%= errors.approval_channels || '' %></div>
+          </div>
+
+          <% if (listing) { %>
+            <hr class="cf-divider">
+            <div class="row wrap">
+              <span class="cf-chip"><%= listing.photo_count %> photo(s) stored</span>
+              <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/photos">Manage photos</a>
+              <span class="small muted">At least one photo is needed before a listing can be posted.</span>
+            </div>
+          <% } %>
+
+          <hr class="cf-divider">
+          <div class="row wrap">
+            <button class="cf-btn" type="submit" name="action" value="draft">Save draft</button>
+            <button class="cf-btn" type="submit" name="action" value="continue">Save &amp; Continue</button>
+            <button class="cf-btn cf-btn-primary" type="submit" name="action" value="post">Save &amp; Post</button>
+            <a class="cf-btn" href="/listings">Cancel</a>
+          </div>
+          <div class="small muted">
+            Saving a draft accepts partial data. Save &amp; Continue runs the full checks
+            (title, description, address, city, rent, capacity, dates) and takes you to the photo step.
+            Save &amp; Post runs the same checks and, if a photo is already stored, puts the listing live on
+            <a href="<%= webUrl %>" target="_blank" rel="noopener">www.accofinder.com</a> straight away —
+            your accommodation, your call; staff only step in to take a listing down.
+          </div>
+        </form>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

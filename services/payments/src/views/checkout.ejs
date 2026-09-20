@@ -1,0 +1,88 @@
+<%/*
+  GET /pay/checkout/:id — the LOCAL stand-in for Paystack's hosted page (StubGateway only).
+  Deliberately NOT the billing page: same centred card a payer sees on a gateway host, no
+  sidebar, no portal chrome, and the buttons are named like the gateway's own outcomes.
+
+  Pressing one does not touch a status column. It POSTs {outcome} to
+  /pay/checkout/:id/simulate, which builds the gateway's own {event,data} envelope
+  server-side and feeds it to WebhookService — the same ingest() the real
+  /api/webhooks/paystack route calls. With a live gateway this view is never rendered:
+  CheckoutController redirects to the hosted authorization_url instead.
+*/%>
+<%- include('partials/plain-head') %>
+
+<div class="pm-checkout">
+  <div class="cf-card">
+    <div class="pm-gateway-head">
+      <div class="pm-gateway-mark"><%= fmt.initials(view.merchant.name) %></div>
+      <div class="grow">
+        <div class="pm-merchant"><%= view.merchant.name %></div>
+        <div class="small muted">Secure checkout via <%= view.merchant.gateway %><%= view.merchant.live ? '' : ' (test mode)' %></div>
+      </div>
+      <span class="<%= fmt.statusClass(charge.status) %>" data-status-pill><%= fmt.statusLabel(charge.status) %></span>
+    </div>
+
+    <div class="pm-summary">
+      <div class="pm-summary-row"><span><%= charge.kind_label %></span><span class="pm-amount"><%= fmt.money(charge.amount_zar) %></span></div>
+      <div class="pm-summary-row"><span>Account</span><span><%= fmt.label(view.payer_name) %></span></div>
+      <% if (fee) { %>
+        <div class="pm-summary-row"><span class="muted">Platform commission (<%= fmt.percent(fee.pct) %>)</span><span class="muted"><%= fmt.money(fee.platform_fee_zar) %></span></div>
+        <div class="pm-summary-row"><span class="muted"><%= charge.kind === 'invoice' ? 'Provider receives' : 'AccoFinder receives' %></span><span class="muted"><%= fmt.money(fee.net_zar) %></span></div>
+      <% } %>
+      <div class="pm-summary-row" style="border-top:1px solid #E4E6EB;padding-top:8px"><span><strong>Total to pay</strong></span><span class="pm-amount pm-amount-lg"><%= fmt.money(charge.amount_zar) %></span></div>
+      <div class="pm-summary-row small muted"><span>Reference</span><span class="pm-ref"><%= fmt.ref(view.reference) %></span></div>
+      <div class="pm-summary-row small muted"><span>Charge</span><span class="pm-ref">#<%= charge.id %> · <%= fmt.date(charge.created_at) %></span></div>
+    </div>
+
+    <% if (!stub) { %>
+      <div class="pm-pad"><div class="cf-warning">The live gateway is active — this page is a read-only mirror and cannot simulate an outcome.</div></div>
+    <% } else if (charge.can_pay) { %>
+      <div class="pm-sim-note">StubGateway: pick what the gateway should report. Your choice becomes a <code>charge.success</code> / <code>charge.failed</code> event, and only that event writes the new status.</div>
+      <div class="pm-outcomes">
+        <% if (outcomes.includes('success')) { %>
+          <button type="button" class="cf-btn cf-btn-primary" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="success">Pay <%= fmt.money(charge.amount_zar) %></button>
+        <% } %>
+        <% if (outcomes.includes('failed')) { %>
+          <button type="button" class="cf-btn" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="failed">Decline the card</button>
+        <% } %>
+        <% if (outcomes.includes('refund')) { %>
+          <button type="button" class="cf-btn cf-btn-danger" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="refund" data-confirm="Ask the stub gateway to report refund.processed for this charge?">Report refund</button>
+        <% } %>
+        <% if (!outcomes.length) { %>
+          <div class="cf-hint">This charge cannot be paid again.</div>
+        <% } %>
+      </div>
+    <% } else { %>
+      <div class="pm-sim-note">
+        <% if (charge.status === 'paid') { %>
+          Already confirmed. <a href="/invoices/<%= charge.id %>">See the receipt</a>.
+        <% } else if (charge.status === 'refunded') { %>
+          Refunded by the gateway. <a href="/invoices/<%= charge.id %>">See the receipt</a>.
+        <% } else { %>
+          This charge is <strong><%= fmt.statusLabel(charge.status) %></strong>, so there is nothing left to do here.
+        <% } %>
+      </div>
+      <div class="pm-outcomes">
+        <a class="cf-btn cf-btn-sm" href="/invoices/<%= charge.id %>">Receipt</a>
+        <a class="cf-btn cf-btn-sm" href="/">Billing</a>
+      </div>
+    <% } %>
+
+    <% if (gateway_error) { %>
+      <div class="pm-pad"><div class="cf-warning">Gateway error: <%= fmt.truncate(gateway_error, 240) %></div></div>
+    <% } %>
+    <div class="cf-error-text" data-form-status style="padding:0 16px 12px"></div>
+  </div>
+
+  <div class="cf-card">
+    <div class="cf-card-head"><strong>Why a click cannot move money</strong></div>
+    <div class="cf-doctrine">
+      <div>This page posts only <code>{outcome}</code> — never an amount, a status or another user's id.</div>
+      <div>The event goes through the same signature question, the same <code>gateway_event</code> dedupe and the same CONTRACTS §5 walk as a real delivery.</div>
+      <div>Pressing Pay twice is answered by the dedupe key: one ledger entry, one status.</div>
+      <div><a href="/invoices/<%= charge.id %>">Receipt with the full money trail</a></div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/plain-foot') %>

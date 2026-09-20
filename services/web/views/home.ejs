@@ -1,0 +1,115 @@
+<%- include('partials/fixtures-note') %>
+
+<main class="cf-container">
+  <div class="cf-columns">
+
+    <!-- ============ left rail: search, categories, budget ============ -->
+    <aside class="cf-side cf-side-left">
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <form class="cf-searchbox" method="get" action="/search" role="search">
+            <label class="cf-label" for="q">Search AccoFinder</label>
+            <input id="q" class="cf-input" type="search" name="q" placeholder="Flat in Observatory, security studio…"
+                   maxlength="120" value="<%= typeof search !== 'undefined' && search && search.term ? search.term : '' %>">
+            <label class="cf-label" for="city">City</label>
+            <input id="city" class="cf-input" list="cf-cities" name="city" placeholder="Any city" maxlength="80"
+                   value="<%= typeof search !== 'undefined' && search && search.city ? search.city : '' %>">
+            <datalist id="cf-cities">
+              <% (typeof cities !== 'undefined' && cities ? cities : []).forEach(function (c) { %>
+                <option value="<%= c.city %>"></option>
+              <% }); %>
+            </datalist>
+            <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Search rentals</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="cf-card">
+        <div class="cf-card-head"><strong>Browse by category</strong></div>
+        <div class="cf-card-body">
+          <% if (featuredCategories && featuredCategories.length) { %>
+            <ul class="cf-cat-list">
+              <% featuredCategories.forEach(function (cat) { %>
+                <li>
+                  <a href="<%= urls.search({ cat: cat.slug }) %>">
+                    <span class="cf-cat-name"><%= cat.name %></span>
+                    <span class="small muted"><%= cat.types.length %> types</span>
+                  </a>
+                </li>
+              <% }); %>
+            </ul>
+            <a class="small" href="/search">All listings &amp; filters ›</a>
+          <% } else { %>
+            <p class="muted small">The category list loads once the taxonomy seed is applied (scripts\\db-init.ps1).</p>
+          <% } %>
+        </div>
+      </div>
+
+      <div class="cf-card">
+        <div class="cf-card-head"><strong>Rent per month</strong></div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <% budgets.forEach(function (b) { %>
+              <a class="cf-chip" href="<%= urls.search({ min: b.min, max: b.max }) %>"><%= b.label %></a>
+            <% }); %>
+          </div>
+          <a class="small" href="<%= urls.search({}) %>">Clear budget ›</a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ============ centre: the feed ============ -->
+    <section class="cf-feed" aria-label="Latest listings">
+      <%- include('partials/issue-composer') %>
+
+      <% if (user && user.isSeeker && !user.isVerified) { %>
+        <div class="cf-card">
+          <div class="cf-card-body">
+            <h2>Verify your account</h2>
+            <p class="muted">You can browse and chat once your seeker account is verified. Finish verification in your account.</p>
+            <a class="cf-btn cf-btn-primary" href="<%= urls.loginUrl(currentUrl) %>">Go to account</a>
+          </div>
+        </div>
+      <% } %>
+
+      <h1 class="cf-feed-title">Live rentals<% if (user && user.isSeeker) { %> for you<% } %></h1>
+
+      <% if (!listings.length) { %>
+        <div class="cf-card cf-empty">
+          <h2>No live listings yet</h2>
+          <p>Landlords publish through the portal and our staff team approves each listing before it appears here.</p>
+          <a class="cf-btn cf-btn-primary" href="<%= urls.portalUrl %>" rel="nofollow">List a property</a>
+        </div>
+      <% } else { %>
+        <div class="cf-grid cf-feed-grid">
+          <% listings.forEach(function (item) { %>
+            <%- include('partials/listing-card', { listing: item }) %>
+          <% }); %>
+        </div>
+        <%- include('partials/pagination') %>
+      <% } %>
+    </section>
+
+    <!-- ============ right rail: CTA + stubs ============ -->
+    <aside class="cf-side cf-side-right">
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <h2 class="cf-side-title">Find flatmates</h2>
+          <p class="muted small">Match with someone who shares your budget, city and lifestyle before you both apply for a share.</p>
+          <span class="cf-soon">Coming soon</span>
+        </div>
+      </div>
+
+      <div class="cf-card">
+        <div class="cf-card-head"><strong>Recent searches</strong></div>
+        <div class="cf-card-body">
+          <div id="cf-recent-searches" class="cf-recent" hidden>
+            <p class="cf-recent-hint small muted">Your last searches will show up here.</p>
+          </div>
+          <p class="cf-recent-empty small muted">No searches yet — use the search box to build a list.</p>
+          <noscript><p class="small muted">Recent searches are stored in your browser.</p></noscript>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>

@@ -1,0 +1,393 @@
+'use strict';
+
+const HttpClient = require('./HttpClient');
+const TokenHash = require('./TokenHash');
+const User = require('../models/User');
+
+/**
+ * IdentityClient — identity OVER HTTP, never over the database (CONTRACTS §1).
+ *
+ * Primary call, exactly as the contract spells it:
+ *   GET <CF_ACCOUNT_INTERNAL>/api/session/validate
+ *       X-Internal-Token: <CF_INTERNAL_SECRET>
+ *       X-Session-Token:  <cf_session cookie value>
+ *   200 → { user: { id, email, full_name, role, is_verified, is_suspended } }
+ *   401 → { error: { code: 'unauthenticated' } }
+ *
+ * Public profile cards come from `GET /api/users/:id` (same internal header), so
+ * nothing in services/web reads an `account.*` table any more — which is what the
+ * integration step needs when it revokes that read grant (CONTRACTS §8.4).
+ *
+ * Resilience (ARCHITECTURE §9): every answer is cached in-process for 60 s keyed
+ * by sha256(token) so a page with ten fetch() calls costs one hop. If *both*
+ * account origins fail to answer, the breaker opens for a few seconds and
+ * `validate()` falls back to the last known-good identity within a 5-minute
+ * grace window, then to "anonymous". An identity outage is therefore never a
+ * 500: browsing keeps rendering, and `available === false` lets the pages show a
+ * friendly "sign-in unavailable" state.
+ */
+class IdentityClient {
+  static VALIDATE_PATH = '/api/session/validate';
+  static ME_PATH = '/api/me';
+  static BREAKER_THRESHOLD = 3;
+  static BREAKER_OPEN_MS = 15000;
+  /** Backoff after a *single* failure — short, so a one-second blip is not a five-minute logout. */
+  static OUTAGE_RETRY_MS = 2000;
+
+  /**
+   * @param {{config, logger?, clients?: HttpClient[], cache?: Map, maxEntries?: number}} deps
+   *   `clients` is the injection point for tests: each HttpClient's `name` is used as the host label.
+   */
+  constructor({ config, logger, clients, cache, maxEntries = 5000 } = {}) {
+    if (!config) throw new Error('IdentityClient needs config');
+    this.config = config;
+    this.logger = logger ? logger.child('identity') : null;
+    this.maxEntries = maxEntries;
+    const list = clients && clients.length ? clients : IdentityClient.defaultClients(config, logger);
+    /** @type {Array<{label:string, client:HttpClient}>} */
+    this.hosts = list.map((client) => ({ label: client.name, client }));
+    this.ttlMs = config.sessionCacheMs;
+    this.graceMs = config.identityGraceMs;
+    this.cookieName = config.cookie.name;
+    this.internalHeaders = { 'x-internal-token': config.internalSecret };
+    /** @type {Map<string, {user: User|null, expiresAt: number}>} */
+    this.cache = cache || new Map();
+    this.consecutiveFailures = 0;
+    this.breakerOpenUntil = 0;
+    this.outageUntil = 0;
+    this.unavailableSince = 0;
+    this.lastProblem = '';
+    this.counters = { hits: 0, misses: 0, stale: 0, down: 0, fallbacks: 0 };
+  }
+
+  /** Internal origin first, browser-facing account origin as a second attempt. */
+  static defaultClients(config, logger) {
+    const httpLogger = logger ? logger.child('http') : null;
+    const out = [];
+    const seen = new Set();
+    for (const base of [config.accountInternalUrl, config.accountUrl]) {
+      const url = String(base || '').replace(/\/+$/, '');
+      if (!/^https?:\/\//.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      out.push(new HttpClient({
+        baseUrl: url,
+        name: url === String(config.accountInternalUrl).replace(/\/+$/, '') ? 'account' : 'account-public',
+        timeoutMs: config.httpTimeoutMs,
+        logger: httpLogger,
+      }));
+    }
+    if (!out.length) {
+      throw new Error('IdentityClient: no usable CF_ACCOUNT_INTERNAL / CF_ACCOUNT origin configured');
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------- public API
+
+  /** @returns {boolean} false while account is failing to answer (breaker or outage window). */
+  get available() {
+    const now = Date.now();
+    return now >= this.breakerOpenUntil && now >= this.outageUntil;
+  }
+
+  /**
+   * Resolve a raw `cf_session` value to a User.
+   * @param {string} token
+   * @param {string} [cookieHeader] caller's full Cookie header (used by the /api/me fallback)
+   * @returns {Promise<User|null>} `null` = not signed in (or identity unreachable and no cache)
+   */
+  async validate(token, cookieHeader) {
+    if (!TokenHash.looksValid(token)) return null;
+    const hash = TokenHash.of(token);
+
+    const fresh = this.cacheGet(hash);
+    if (fresh !== undefined) {
+      this.counters.hits += 1;
+      return fresh;
+    }
+    this.counters.misses += 1;
+
+    if (!this.available) {
+      this.counters.down += 1;
+      return this.graceOrAnonymous(hash, 'identity breaker open');
+    }
+
+    const cookie = cookieHeader || `${this.cookieName}=${token}`;
+    const viaValidate = await this.#validateViaValidateEndpoint(token, hash);
+    if (viaValidate === IdentityClient.UNAVAILABLE) return this.#unavailable(hash);
+    if (viaValidate !== IdentityClient.SKIP) return viaValidate;
+
+    // Only now: account answered but has no /api/session/validate yet, so fall
+    // back to its cookie-authenticated twin (CONTRACTS §1 keeps the same shape).
+    this.counters.fallbacks += 1;
+    const viaMe = await this.#validateViaMeEndpoint(cookie, hash);
+    if (viaMe === IdentityClient.UNAVAILABLE) return this.#unavailable(hash);
+    if (viaMe !== IdentityClient.SKIP) return viaMe;
+
+    return this.#unavailable(hash);
+  }
+
+  /**
+   * Public profile card for a landlord name on a listing page (CONTRACTS §1).
+   * Never throws: identity being down degrades to `null` and the view falls back.
+   * @returns {Promise<User|null>}
+   */
+  async user(id) {
+    const num = Number(id);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const key = `card:${num}`;
+    const cached = this.cacheGet(key);
+    if (cached !== undefined) return cached;
+
+    for (const host of this.hosts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await host.client.get(`/api/users/${num}`, { headers: this.internalHeaders });
+        if (!res.ok || !res.body || !res.body.user) continue;
+        const user = User.fromRow(res.body.user);
+        this.cacheSet(key, user);
+        this.recordSuccess();
+        return user;
+      } catch (err) {
+        this.lastProblem = `${host.label}: ${err.message}`;
+      }
+    }
+    if (this.logger) this.logger.warn(`user card unavailable for id=${num} (identity down?)`);
+    return null;
+  }
+
+  /** @param {Array<number|string>} ids @returns {Promise<Map<number, User|null>>} */
+  async users(ids) {
+    const unique = [...new Set((ids || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))].slice(0, 60);
+    const out = new Map();
+    for (const id of unique) {
+      // eslint-disable-next-line no-await-in-loop
+      out.set(id, await this.user(id));
+    }
+    return out;
+  }
+
+  /**
+   * Logout is forwarded to the account service (CONTRACTS §4: "no service writes
+   * account.* directly, ever"); our cache is dropped either way.
+   * @returns {Promise<boolean>} true when account confirmed the revocation
+   */
+  async logout(token, cookieHeader) {
+    const cookie = cookieHeader || `${this.cookieName}=${token}`;
+    let revoked = false;
+    if (token) {
+      for (const host of this.hosts) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const res = await host.client.post('/api/logout', {}, {
+            cookie,
+            headers: { 'x-requested-with': 'fetch' },
+          });
+          if (res.ok) { revoked = true; break; }
+          if (res.status === 404 || res.status === 405) continue;
+          this.lastProblem = `${host.label}: HTTP ${res.status}`;
+        } catch (err) {
+          this.lastProblem = `${host.label}: ${err.message}`;
+        }
+      }
+      this.forget(token);
+    }
+    if (!revoked && this.logger) this.logger.warn(`logout not confirmed by account (${this.lastProblem || 'no host answered'})`);
+    return revoked;
+  }
+
+  /** Drop one cached identity (logout / token rotated). */
+  forget(tokenOrHash) {
+    const value = String(tokenOrHash || '');
+    if (!value) return;
+    this.cache.delete(value.length === 64 ? value : TokenHash.of(value));
+  }
+
+  state() {
+    return {
+      available: this.available,
+      last_problem: this.lastProblem || null,
+      unavailable_since: this.unavailableSince ? new Date(this.unavailableSince).toISOString() : null,
+      cache_entries: this.cache.size,
+      ...this.counters,
+    };
+  }
+
+  // -------------------------------------------------------------- endpoints
+
+  /** @returns {Promise<User|null|IdentityClient.SKIP>} SKIP = try the next strategy */
+  async #validateViaValidateEndpoint(token, hash) {
+    let sawMissingEndpoint = false;
+    for (const host of this.hosts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await host.client.get(IdentityClient.VALIDATE_PATH, {
+          headers: { ...this.internalHeaders, 'x-session-token': String(token) },
+        });
+        if (res.status === 404 || res.status === 405) { sawMissingEndpoint = true; continue; }
+        if (res.status === 401) {
+          // Definitive "no such session": cache the negative so a bad cookie
+          // cannot make the site re-probe account per asset.
+          this.recordSuccess();
+          this.cacheSet(hash, null);
+          return null;
+        }
+        if (res.status === 403) {
+          // account answers 403 `bad_internal_token` when the shared secret is
+          // wrong. That is a misconfiguration, not a logged-out visitor, so do
+          // NOT cache a negative — surface it in the log and degrade instead.
+          this.lastProblem = `${host.label}: rejected the internal token (${IdentityClient.readCode(res)})`;
+          if (this.logger) this.logger.error('identity call rejected: check CF_INTERNAL_SECRET', { detail: this.lastProblem });
+          continue;
+        }
+        if (!res.ok || !res.body || !res.body.user) {
+          this.lastProblem = `${host.label}: HTTP ${res.status}`;
+          continue;
+        }
+        this.recordSuccess();
+        return this.#finish(hash, User.fromRow(res.body.user));
+      } catch (err) {
+        this.lastProblem = `${host.label}: ${err.message}`;
+      }
+    }
+    if (sawMissingEndpoint) return IdentityClient.SKIP;
+    return IdentityClient.UNAVAILABLE;
+  }
+
+  /** @returns {Promise<User|null|IdentityClient.SKIP>} */
+  async #validateViaMeEndpoint(cookieHeader, hash) {
+    for (const host of this.hosts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await host.client.get(IdentityClient.ME_PATH, { cookie: cookieHeader });
+        if (res.status === 404 || res.status === 405) continue;
+        if (res.status === 401) {
+          this.recordSuccess();
+          this.cacheSet(hash, null);
+          return null;
+        }
+        if (!res.ok || !res.body || !res.body.user) {
+          this.lastProblem = `${host.label}: HTTP ${res.status}`;
+          continue;
+        }
+        this.recordSuccess();
+        return this.#finish(hash, User.fromRow(res.body.user));
+      } catch (err) {
+        this.lastProblem = `${host.label}: ${err.message}`;
+      }
+    }
+    return IdentityClient.UNAVAILABLE;
+  }
+
+  /** Every host refused or failed to answer: trip the breaker, then degrade. */
+  #unavailable(hash) {
+    this.recordFailure(this.lastProblem || 'no response');
+    return this.graceOrAnonymous(hash, this.lastProblem);
+  }
+
+  /** Suspension check + cache write for a positive answer. */
+  #finish(hash, user) {
+    if (!user) {
+      this.lastProblem = 'malformed identity response';
+      return IdentityClient.SKIP;
+    }
+    if (user.suspended) {
+      if (this.logger) this.logger.warn(`rejecting suspended user ${user.id}`);
+      this.cacheSet(hash, null);
+      return null;
+    }
+    this.cacheSet(hash, user);
+    return user;
+  }
+
+  static readCode(res) {
+    return (res && res.body && res.body.error && res.body.error.code) || 'unknown';
+  }
+
+  // ------------------------------------------------------------------ cache
+
+  cacheGet(key) {
+    const hit = this.cache.get(key);
+    if (!hit) return undefined;
+    // Deliberately NOT deleted here: `graceGet` still needs the entry to serve
+    // the last known-good identity while account is down. It is overwritten by
+    // the next successful lookup and reaped by purgeExpired() at the size cap.
+    if (hit.expiresAt < Date.now()) return undefined;
+    return hit.user;
+  }
+
+  /** Last known-good value, still usable inside the grace window. */
+  graceGet(key) {
+    const hit = this.cache.get(key);
+    if (!hit) return undefined;
+    if (hit.graceUntil < Date.now()) return undefined;
+    return hit.user;
+  }
+
+  /**
+   * @param {string} key
+   * @param {User|null} user
+   * @param {number} [graceUntil] absolute deadline for the stale fallback;
+   *   defaults to "fresh for the TTL, then usable for graceMs more".
+   */
+  cacheSet(key, user, graceUntil) {
+    if (this.cache.size >= this.maxEntries) this.purgeExpired();
+    if (this.cache.size >= this.maxEntries) this.cache.clear();
+    const now = Date.now();
+    const expiresAt = now + this.ttlMs;
+    this.cache.set(key, { user, expiresAt, graceUntil: graceUntil || (expiresAt + this.graceMs) });
+  }
+
+  purgeExpired() {
+    const now = Date.now();
+    for (const [k, v] of this.cache) if (v.graceUntil < now) this.cache.delete(k);
+  }
+
+  clearCache() { this.cache.clear(); }
+
+  get cacheSize() { return this.cache.size; }
+
+  // ------------------------------------------------------------- resilience
+
+  /** During an outage: serve the stale identity, else browse as a guest. */
+  graceOrAnonymous(hash, problem) {
+    const stale = this.graceGet(hash);
+    if (stale !== undefined) {
+      this.counters.stale += 1;
+      // Re-arm the short window so a page of N assets costs one probe, not N —
+      // but keep the original deadline, so this cannot extend an outage forever.
+      const previous = this.cache.get(hash);
+      this.cacheSet(hash, stale, previous && previous.graceUntil);
+      return stale;
+    }
+    return null;
+  }
+
+  recordSuccess() {
+    this.consecutiveFailures = 0;
+    this.unavailableSince = 0;
+    this.lastProblem = '';
+    this.breakerOpenUntil = 0;
+    this.outageUntil = 0;
+  }
+
+  recordFailure(problem) {
+    this.consecutiveFailures += 1;
+    this.lastProblem = problem || 'identity unreachable';
+    // Not graceMs: how long a *cached* identity stays usable is a different
+    // question from how long we refuse to ask account again.
+    this.outageUntil = Date.now() + IdentityClient.OUTAGE_RETRY_MS;
+    this.unavailableSince = this.unavailableSince || Date.now();
+    if (this.consecutiveFailures >= IdentityClient.BREAKER_THRESHOLD) {
+      this.breakerOpenUntil = Date.now() + IdentityClient.BREAKER_OPEN_MS;
+      if (this.logger) this.logger.error(`identity unavailable for ${IdentityClient.BREAKER_OPEN_MS}ms (${this.lastProblem})`);
+    }
+  }
+}
+
+/** Sentinel: "this strategy told us nothing, try the next one". */
+IdentityClient.SKIP = Symbol('identity-skip');
+/** Sentinel: "no host answered" — trip the breaker and degrade. */
+IdentityClient.UNAVAILABLE = Symbol('identity-unavailable');
+
+module.exports = IdentityClient;

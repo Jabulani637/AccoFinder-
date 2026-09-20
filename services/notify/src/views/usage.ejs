@@ -1,0 +1,69 @@
+<%- include('partials/head') %>
+<%
+  const spend = (typeof usage !== 'undefined' && usage) ? usage : null;
+  const price = (typeof costs !== 'undefined' && costs) ? costs : { email: 10, sms: 30 };
+  const rows = spend && spend.recent ? spend.recent : [];
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Notification usage</h1>
+    <p class="muted">What this account's premium channels have cost. The engine meters; it never charges —
+      <code>services/payments</code> pulls these rows with
+      <code>GET /internal/usage</code> and marks them billed afterwards.</p>
+  </div>
+  <div class="row">
+    <a class="cf-btn" href="/settings">Channels</a>
+    <a class="cf-btn cf-btn-primary" href="/">Notifications</a>
+  </div>
+</div>
+
+<div class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">Premium sends</div>
+    <div class="cf-stat-value"><%= fmt.count(spend ? spend.sends : 0) %></div>
+    <div class="cf-stat-note"><%= fmt.count(spend ? spend.emails : 0) %> email · <%= fmt.count(spend ? spend.sms : 0) %> SMS</div>
+  </div>
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-label">Not yet billed</div>
+    <div class="cf-stat-value"><%= fmt.cents(spend ? spend.unbilled_cost_minor : 0) %></div>
+    <div class="cf-stat-note"><%= fmt.count(spend ? spend.unbilled_sends : 0) %> rows with <code>billed = false</code></div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Unit prices</div>
+    <div class="cf-stat-value"><%= fmt.cents(price.email) %> / <%= fmt.cents(price.sms) %></div>
+    <div class="cf-stat-note">from <code>CF_EMAIL_COST_MINOR</code> / <code>CF_SMS_COST_MINOR</code></div>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-title">Latest metered sends</div>
+  <div class="cf-card-sub">Newest first, up to ten rows</div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>#</th><th>Channel</th><th>Notification</th><th class="cf-num">Cost</th><th>Billed</th><th>When</th></tr>
+      </thead>
+      <tbody>
+        <% if (!rows.length) { %>
+          <tr><td colspan="6" class="muted">Nothing metered yet — enable email or SMS and trigger a notification.</td></tr>
+        <% } %>
+        <% for (const row of rows) { %>
+          <tr>
+            <td><%= row.id %></td>
+            <td class="cf-row-title"><%= fmt.channelLabel(row.channel) %></td>
+            <td><a href="/#n<%= row.notification_id %>">#<%= row.notification_id %></a></td>
+            <td class="cf-num"><%= fmt.cents(row.cost_minor) %></td>
+            <td><span class="<%= row.billed ? 'cf-status cf-status-live' : 'cf-status cf-status-pending' %>"><%= row.billed ? 'billed' : 'unbilled' %></span></td>
+            <td class="muted"><%= fmt.ago(row.created_at) %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<p class="cf-hint">Owner id <%= fmt.label(spend && spend.owner_user_id, '—') %> — usage is attributed to the
+  property owner whose entitlement allowed the send, which is not always the person being notified.</p>
+
+<%- include('partials/foot') %>

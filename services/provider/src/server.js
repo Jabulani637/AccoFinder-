@@ -1,0 +1,157 @@
+'use strict';
+const { Config } = require('./core/Config');
+const { Logger } = require('./core/Logger');
+const { Db } = require('./core/Db');
+const { IdentityClient } = require('./core/IdentityClient');
+const { MarketClient } = require('./core/MarketClient');
+const { NotifyClient } = require('./core/NotifyClient');
+const { ProviderAuth } = require('./core/ProviderAuth');
+const { InternalAuth } = require('./core/InternalAuth');
+const { App } = require('./core/App');
+const { Router } = require('./core/Router');
+
+const { ProviderRepo } = require('./repositories/ProviderRepo');
+const { JobRepo } = require('./repositories/JobRepo');
+const { DirectoryRepo } = require('./repositories/DirectoryRepo');
+const { MaintenanceRepo } = require('./repositories/MaintenanceRepo');
+const { EventRepo } = require('./repositories/EventRepo');
+
+const { ProfileService } = require('./services/ProfileService');
+const { JobService } = require('./services/JobService');
+const { MaintenanceService } = require('./services/MaintenanceService');
+
+const { SessionController } = require('./controllers/SessionController');
+const { DashboardController } = require('./controllers/DashboardController');
+const { JobController } = require('./controllers/JobController');
+const { ProfileController } = require('./controllers/ProfileController');
+const { DirectoryController } = require('./controllers/DirectoryController');
+const { RatingsController } = require('./controllers/RatingsController');
+const { NotificationController } = require('./controllers/NotificationController');
+const { InternalController } = require('./controllers/InternalController');
+
+/**
+ * ProviderPortal — composition root for services/provider
+ * (http://provider.accofinder.localhost, port 3300).
+ *
+ * Layering, top to bottom: Router → Controllers → Services → Repositories → Db, with
+ * identity resolved over HTTP (IdentityClient) instead of the `account` schema.
+ * This file wires objects together; it holds no business rules and no SQL.
+ */
+class ProviderPortal {
+  constructor(overrides = {}) {
+    this.config = overrides.config || new Config();
+    this.logger = overrides.logger || new Logger(this.config.serviceName);
+
+    this.db = new Db(this.config, this.logger);
+    this.identity = new IdentityClient({ config: this.config, logger: this.logger });
+    // Listing context arrives over HTTP (CONTRACTS §8.1): this service runs no SQL
+    // against `listings`/`applications`, whatever database they live in.
+    this.market = new MarketClient({ config: this.config, logger: this.logger });
+    /** §6: every notice this portal owes a landlord or a tenant goes through the engine. */
+    this.notify = overrides.notify || new NotifyClient({ config: this.config, logger: this.logger });
+
+    this.repos = {
+      profiles: new ProviderRepo(this.db),
+      jobs: new JobRepo(this.db),
+      directory: new DirectoryRepo(this.db),
+      maintenance: new MaintenanceRepo(this.db),
+      events: new EventRepo(this.db),
+    };
+
+    this.auth = new ProviderAuth({
+      config: this.config,
+      identity: this.identity,
+      profiles: this.repos.profiles,
+      logger: this.logger,
+    });
+
+    // The §8.2 machine surface: shared-secret callers only, no cookie involved.
+    this.internalAuth = new InternalAuth({ config: this.config, logger: this.logger });
+
+    this.services = {
+      profile: new ProfileService({
+        profiles: this.repos.profiles,
+        directory: this.repos.directory,
+        identity: this.identity,
+        logger: this.logger,
+      }),
+      jobs: new JobService({
+        db: this.db,
+        jobs: this.repos.jobs,
+        profiles: this.repos.profiles,
+        identity: this.identity,
+        market: this.market,
+        notify: this.notify,
+        config: this.config,
+        logger: this.logger,
+      }),
+      maintenance: new MaintenanceService({
+        db: this.db,
+        requests: this.repos.maintenance,
+        profiles: this.repos.profiles,
+        directory: this.repos.directory,
+        events: this.repos.events,
+        identity: this.identity,
+        market: this.market,
+        logger: this.logger,
+      }),
+    };
+
+    this.controllers = {
+      session: new SessionController({
+        config: this.config, identity: this.identity, market: this.market, auth: this.auth, logger: this.logger,
+      }),
+      dashboard: new DashboardController({ profile: this.services.profile, jobs: this.services.jobs }),
+      jobs: new JobController({ jobs: this.services.jobs }),
+      profile: new ProfileController({ profile: this.services.profile, jobs: this.services.jobs }),
+      directory: new DirectoryController({ profile: this.services.profile }),
+      ratings: new RatingsController({ jobs: this.services.jobs }),
+      notifications: new NotificationController({ notify: this.notify, config: this.config }),
+      internal: new InternalController({ maintenance: this.services.maintenance, logger: this.logger }),
+    };
+
+    this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });
+    this.router = new Router({
+      app: this.app, auth: this.auth, internal: this.internalAuth, config: this.config, controllers: this.controllers,
+    });
+  }
+
+  async start() {
+    process.on('unhandledRejection', (reason) => {
+      this.logger.error(`unhandled rejection: ${reason && reason.stack ? reason.stack : reason}`);
+    });
+    process.on('uncaughtException', (err) => {
+      this.logger.error(`uncaught exception: ${err && err.stack ? err.stack : err.message}`);
+    });
+    await this.db.ping();
+    this.router.register();
+    this.server = await this.app.listen();
+    this.onSignal();
+    return this.server;
+  }
+
+  onSignal() {
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      process.once(signal, async () => {
+        this.logger.info(`${signal} — shutting down`);
+        await this.stop();
+        process.exit(0);
+      });
+    }
+  }
+
+  async stop() {
+    if (this.server) await this.app.close();
+    await this.db.close();
+  }
+}
+
+if (require.main === module) {
+  const portal = new ProviderPortal();
+  portal.start().catch((err) => {
+    process.stderr.write(`[provider] FATAL ${err.stack || err.message}\n`);
+    process.exit(1);
+  });
+}
+
+module.exports = { ProviderPortal };

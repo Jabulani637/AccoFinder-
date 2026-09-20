@@ -1,0 +1,117 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Photos</h1>
+          <div class="small muted"><%= listing.title %> · <%- include('partials/status', { status: listing.status }) %></div>
+        </div>
+        <div class="row">
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit details</a>
+          <a class="cf-btn cf-btn-sm" href="/listings">All listings</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <div class="row wrap">
+          <span class="cf-chip"><%= photos.length %> of <%= maxPhotos %> used</span>
+          <span class="cf-chip">max 5 MB each</span>
+          <span class="cf-chip">jpg · png · webp</span>
+          <span class="cf-chip">posting needs at least 1 photo</span>
+        </div>
+
+        <form method="post" action="/listings/<%= listing.id %>/photos" enctype="multipart/form-data"
+              data-portal="uploader"
+              data-endpoint="/api/listings/<%= listing.id %>/photos"
+              data-remaining="<%= remaining %>"
+              data-max="<%= maxPhotos %>">
+          <label class="cf-label" for="photos">Choose images (you can pick several)</label>
+          <input class="cf-input" id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple <%= remaining === 0 ? 'disabled' : '' %>>
+          <div class="cf-form-error" data-portal="upload-error"></div>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-primary" type="submit" <%= remaining === 0 ? 'disabled' : '' %>>Upload</button>
+            <span class="small muted" data-portal="upload-status"><%= remaining === 0 ? 'Photo limit reached — delete one to add another.' : `${remaining} slot(s) left.` %></span>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Gallery</h2>
+        <span class="small muted">first photo is the cover on the marketplace</span>
+      </div>
+      <div class="cf-card-body">
+        <% if (!photos.length) { %>
+          <div class="cf-empty">No photos yet — upload at least one before you post.</div>
+        <% } else { %>
+          <div class="cf-grid">
+            <% photos.forEach(function (photo, index) { %>
+              <div class="cf-card cf-listing-card" data-photo-id="<%= photo.id %>">
+                <img class="cf-photo" src="<%= photo.url %>" alt="Photo <%= index + 1 %> for <%= listing.title %>">
+                <div class="cf-listing-info row spread">
+                  <div>
+                    <div class="small muted">#<%= photo.position + 1 %> · <%= fmt.datetime(photo.created_at) %></div>
+                    <div class="small"><%= photo.filename %></div>
+                  </div>
+                  <form method="post" action="/photos/<%= photo.id %>/delete" data-portal="confirm" data-confirm="Delete this photo?">
+                    <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Delete</button>
+                  </form>
+                </div>
+              </div>
+            <% }); %>
+          </div>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Post it</h2></div>
+      <div class="cf-card-body">
+        <% if (listing.status === 'draft' || listing.status === 'rejected') { %>
+          <% if (missing.length) { %>
+            <p class="cf-form-error">Still needed before you can post: <%= missing.join(', ') %>.</p>
+          <% } else { %>
+            <p class="small muted">
+              Posting puts this accommodation on <a href="<%= webUrl %>" target="_blank" rel="noopener">www.accofinder.com</a>
+              right away, where tenants can find it and apply. You can take it back down at any time.
+            </p>
+            <form method="post" action="/listings/<%= listing.id %>/submit" data-portal="confirm"
+                  data-confirm="Post this listing? Seekers will see it straight away.">
+              <button type="submit" class="cf-btn cf-btn-primary">Save &amp; Post</button>
+            </form>
+          <% } %>
+        <% } else if (listing.status === 'deactivated' && listing.taken_down_by) { %>
+          <p class="cf-form-error">Staff took this listing down. Only staff can put it back.</p>
+        <% } else { %>
+          <p class="small muted">This listing is <%= listing.status %>. Nothing further to post.</p>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Status history</h2></div>
+      <div class="cf-card-body">
+        <% if (!history.length) { %>
+          <div class="cf-empty small">No status changes yet — this listing is still a draft.</div>
+        <% } else { %>
+          <% history.forEach(function (row) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= row.from_status %> → <%= row.to_status %></strong></div>
+                <div class="small muted"><%= fmt.datetime(row.at) %> · by <%= row.by_user_name || 'system' %></div>
+                <% if (row.reason) { %><div class="small">Reason: <%= row.reason %></div><% } %>
+              </div>
+              <%- include('partials/status', { status: row.to_status }) %>
+            </div>
+          <% }); %>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

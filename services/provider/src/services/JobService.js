@@ -1,0 +1,313 @@
+'use strict';
+const { Validators } = require('../core/Validators');
+const { HttpError } = require('../core/HttpError');
+
+/**
+ * JobService — the provider's half of the maintenance state machine
+ * (docs/CONTRACTS.md §5):
+ *
+ *   pending ─landlord→ approved ─landlord(assign)→ assigned
+ *     ─provider(accept)→ in_progress ─provider(complete)→ completed
+ *     ─landlord(confirm+rating)→ confirmed
+ *   and the provider's way out: assigned ─decline-assignment→ approved (back to the pool)
+ *
+ * Everything else is deliberately NOT here: approving/assigning is the landlord portal,
+ * confirming+rating is the landlord portal, verification is staff.
+ *
+ * Where a row's context comes from — all of it over HTTP, none of it SQL:
+ *   property (title/address/city)  → MarketClient  → portal §8.1 (acco_market)
+ *   landlord / tenant / actor names → IdentityClient → account §1
+ *
+ * Each transition is one transaction: guarded UPDATE (provider_id + from-status in the
+ * WHERE clause) → request_status_history row → outbox row. A guard that matches no row
+ * becomes 404 (not my job) or 409 (wrong state), never a silent write. HTTP decoration
+ * always happens AFTER the tx closes, so no network hop ever holds a row lock.
+ */
+class JobService {
+  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null }) {
+    this.db = db;
+    this.jobs = jobs;
+    this.profiles = profiles;
+    this.identity = identity;
+    this.market = market || null;
+    this.notify = notify;
+    this.config = config;
+    this.logger = logger;
+  }
+
+  /** ?state= buckets on GET /jobs (docs/CONTRACTS.md §4 services/provider). */
+  static get STATES() {
+    return {
+      open: ['assigned'],
+      active: ['in_progress'],
+      done: ['completed', 'confirmed'],
+    };
+  }
+
+  static toId(user) {
+    const id = Number.parseInt(String(user && user.id), 10);
+    if (!Number.isFinite(id)) throw HttpError.unauthenticated('Sign in again to continue');
+    return id;
+  }
+
+  static jobId(raw) {
+    const id = Validators.positiveId(raw);
+    if (!id) throw HttpError.notFound('No such job');
+    return id;
+  }
+
+  /**
+   * Property context for a page of jobs, over HTTP (CONTRACTS §8.1) — the replacement for
+   * the old `LEFT JOIN listings.listing`. MarketClient already never throws; this guard
+   * is for the case where it is not wired at all (unit tests) so a desk page can never
+   * fail because a neighbouring service is down: the rows come back with listing_context
+   * 'unavailable' and the templates show "Listing #id".
+   */
+  async #withListingContext(rows) {
+    const list = Array.isArray(rows) ? rows : [rows].filter(Boolean);
+    if (!this.market || !list.length) {
+      for (const row of list) if (row) row.listing_context = row.listing_context || 'unavailable';
+      return rows;
+    }
+    try {
+      return await this.market.decorate(list);
+    } catch (err) {
+      if (this.logger) this.logger.warn(`listing context decoration failed: ${err.message}`);
+      for (const row of list) row.listing_context = 'unavailable';
+      return rows;
+    }
+  }
+
+  /**
+   * Landlord / tenant (and history actor) display names for a page of jobs —
+   * resolved over HTTP through IdentityClient, which caches for 60 s (CONTRACTS §1).
+   */
+  async nameLookup(rows, extraIds = []) {
+    const ids = [];
+    for (const row of rows || []) {
+      if (row.landlord_id) ids.push(row.landlord_id);
+      if (row.tenant_id) ids.push(row.tenant_id);
+    }
+    for (const id of extraIds) if (id) ids.push(id);
+    const cards = await this.identity.users(ids);
+    return (id) => (id ? this.identity.displayName(cards.get(String(id)), id) : '—');
+  }
+
+  /** Adds the derived flags the cards/detail page branch on. */
+  static shape(row, nameOf) {
+    return {
+      ...row,
+      landlord_name: nameOf(row.landlord_id),
+      tenant_name: nameOf(row.tenant_id),
+      is_emergency: row.urgency === 'emergency',
+      listing_label: row.listing_title || `Listing #${row.listing_id}`,
+      can_accept: row.status === 'assigned',
+      can_complete: row.status === 'in_progress',
+      can_decline: row.status === 'assigned',
+      awaiting_confirmation: row.status === 'completed',
+    };
+  }
+
+  // -------------------------------------------------------------------- reads
+
+  async counts(user) {
+    return this.profiles.stateCounts(JobService.toId(user));
+  }
+
+  async list(user, state) {
+    const bucket = Validators.jobState(state);
+    const providerId = JobService.toId(user);
+    const [rawRows, counts] = await Promise.all([
+      this.jobs.list({ providerId, statuses: JobService.STATES[bucket] }),
+      this.counts(user),
+    ]);
+    const rows = await this.#withListingContext(rawRows);
+    const nameOf = await this.nameLookup(rows);
+    return { state: bucket, jobs: rows.map((r) => JobService.shape(r, nameOf)), counts };
+  }
+
+  async detail(user, rawId) {
+    const jobId = JobService.jobId(rawId);
+    const providerId = JobService.toId(user);
+    const raw = await this.jobs.findOwned({ providerId, jobId });
+    if (!raw) throw HttpError.notFound('That job is not on your list');
+    const [jobRow] = await this.#withListingContext([raw]);
+    const history = await this.jobs.history({ providerId, jobId });
+    const nameOf = await this.nameLookup([jobRow], history.map((h) => h.by_user_id));
+    return {
+      job: JobService.shape(jobRow, nameOf),
+      history: history.map((h) => ({ ...h, actor_name: nameOf(h.by_user_id) })),
+      chatUrl: `${this.config.chatUrl}/?job=${jobId}&listing=${jobRow.listing_id}`,
+    };
+  }
+
+  /** Dashboard: next appointment + the strip of jobs needing my action. */
+  async workspace(user) {
+    const providerId = JobService.toId(user);
+    const [upcoming, rawPending, counts] = await Promise.all([
+      this.profiles.nextScheduled(providerId),
+      this.jobs.awaitingAction({ providerId, limit: 4 }),
+      this.counts(user),
+    ]);
+    const pendingRows = await this.#withListingContext(rawPending);
+    const nameOf = await this.nameLookup(pendingRows);
+    return { upcoming, jobs: pendingRows.map((r) => JobService.shape(r, nameOf)), counts };
+  }
+
+  /** GET /ratings: confirmed close-outs with the landlord's stars + my action history. */
+  async ratings(user) {
+    const providerId = JobService.toId(user);
+    const [rawRows, history, stats] = await Promise.all([
+      this.jobs.ratedJobs({ providerId }),
+      this.jobs.completionHistory({ providerId }),
+      this.profiles.stats(providerId),
+    ]);
+    const rows = await this.#withListingContext(rawRows);
+    const nameOf = await this.nameLookup(rows);
+    return { jobs: rows.map((r) => JobService.shape(r, nameOf)), history, stats };
+  }
+
+  // ----------------------------------------------------------------- writes
+
+  /** §6: a provider move is news to the parties on the row, never to the provider. */
+  async #tell(recipients, { kind, row, status, link }) {
+    if (!this.notify) return;
+    for (const recipient of recipients) {
+      if (!recipient) continue;
+      await this.notify.send({
+        recipient,
+        kind,
+        vars: { request_title: row.title || '', status: status || row.status },
+        link,
+      });
+    }
+  }
+
+  /**
+   * One guarded transition inside a transaction.
+   * @param {object} p
+   * @param {object} p.user           provider identity (from ProviderAuth)
+   * @param {number} p.jobId
+   * @param {string} p.from           expected current status (the SQL guard)
+   * @param {string} p.to
+   * @param {string} p.note           request_status_history.note
+   * @param {Function} p.apply        (tx, ctx) => updated row or null
+   * @param {boolean} [p.relinquish]  true when the row stops being mine (decline)
+   */
+  async #transition({ user, jobId, from, to, note, apply, relinquish = false }) {
+    const providerId = JobService.toId(user);
+    const result = await this.db.withTransaction(async (tx) => {
+      const updated = await apply(tx, { providerId, jobId });
+      if (!updated) return { ok: false };
+      await this.jobs.insertHistory(tx, {
+        requestId: jobId, fromStatus: from, toStatus: to, note, byUserId: providerId,
+      });
+      await this.jobs.insertEvent(tx, {
+        requestId: jobId, fromStatus: from, toStatus: to, actorUserId: providerId,
+      });
+      const row = relinquish
+        ? { ...updated, released: true }
+        : await this.jobs.findOwned({ providerId, jobId, target: tx });
+      return { ok: true, row };
+    });
+
+    if (!result.ok) {
+      // The guard matched nothing: say precisely why (404 not mine, 409 wrong state).
+      const current = await this.jobs.findOwned({ providerId, jobId });
+      if (!current) throw HttpError.notFound('That job is not on your list');
+      throw HttpError.conflict(
+        `Job #${jobId} is "${current.status}", so it cannot move to "${to}" — nothing was changed`
+      );
+    }
+    this.logger.info(`job #${jobId} ${from}→${to} provider=${providerId}`);
+    // The tx is closed: this is where the HTTP hop to the listings service belongs.
+    const [row] = result.row ? await this.#withListingContext([result.row]) : [];
+    return row || result.row;
+  }
+
+  /**
+   * POST /api/jobs/:id/accept — assigned → in_progress, started_at = now().
+   * quote_zar / scheduled_for are provider-writable here (only the provider quotes).
+   */
+  async accept(user, rawId, input) {
+    const jobId = JobService.jobId(rawId);
+    const { values, errors } = Validators.accept(input || {});
+    if (Object.keys(errors).length > 0) throw HttpError.validation('Check the highlighted fields', errors);
+    const note = values.note
+      || `Accepted. Quote ${values.quote_zar === null ? 'not given' : `R ${values.quote_zar}`}, `
+        + `visit ${values.scheduled_for || 'date to be agreed'}.`;
+    const row = await this.#transition({
+      user,
+      jobId,
+      from: 'assigned',
+      to: 'in_progress',
+      note,
+      apply: (tx, ctx) => this.jobs.markAccepted(tx, {
+        jobId: ctx.jobId,
+        providerId: ctx.providerId,
+        quoteZar: values.quote_zar,
+        scheduledFor: values.scheduled_for,
+      }),
+    });
+    await this.#tell([row.landlord_id], {
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+    });
+    return row;
+  }
+
+  /** POST /api/jobs/:id/complete — in_progress → completed (+ completed_at, notes). */
+  async complete(user, rawId, input) {
+    const jobId = JobService.jobId(rawId);
+    const { values, errors } = Validators.complete(input || {});
+    if (Object.keys(errors).length > 0) {
+      throw HttpError.validation('Completion notes need at least 10 characters', errors);
+    }
+    const row = await this.#transition({
+      user,
+      jobId,
+      from: 'in_progress',
+      to: 'completed',
+      note: values.completion_notes,
+      apply: (tx, ctx) => this.jobs.markCompleted(tx, {
+        jobId: ctx.jobId,
+        providerId: ctx.providerId,
+        completionNotes: values.completion_notes,
+      }),
+    });
+    await this.#tell([row.landlord_id], {
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+    });
+    await this.#tell([row.tenant_id], {
+      kind: 'job.status', row, link: `${this.config.webUrl}/issues`,
+    });
+    return row;
+  }
+
+  /**
+   * POST /api/jobs/:id/decline-assignment — assigned → approved: the job returns to the
+   * landlord's pool, so the assignment columns (provider, quote, visit date) are cleared.
+   */
+  async declineAssignment(user, rawId, input) {
+    const jobId = JobService.jobId(rawId);
+    const { values, errors } = Validators.decline(input || {});
+    if (Object.keys(errors).length > 0) throw HttpError.validation('A reason is required', errors);
+    const row = await this.#transition({
+      user,
+      jobId,
+      from: 'assigned',
+      to: 'approved',
+      note: `Declined assignment: ${values.reason}`,
+      relinquish: true,
+      apply: (tx, ctx) => this.jobs.releaseToLandlord(tx, {
+        jobId: ctx.jobId,
+        providerId: ctx.providerId,
+      }),
+    });
+    await this.#tell([row.landlord_id], {
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+    });
+    return row;
+  }
+}
+
+module.exports = { JobService };

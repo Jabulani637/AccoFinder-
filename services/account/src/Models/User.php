@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AccoFinder\Models;
+
+/**
+ * Plain data class for account.users (CONVENTIONS.md: src/Models = data classes
+ * with validation). Repositories hydrate these; services enforce business rules.
+ */
+final class User
+{
+    public const ROLES = ['seeker', 'landlord', 'provider', 'staff', 'admin'];
+
+    public function __construct(
+        public readonly int $id,
+        public readonly string $email,
+        public readonly string $fullName,
+        public readonly string $role,
+        public readonly bool $isVerified,
+        public readonly ?string $phone = null,
+        public readonly string $passwordHash = '',
+        public readonly string $avatarSeed = '',
+        public readonly ?string $createdAt = null,
+        public readonly ?string $lastLoginAt = null,
+        public readonly bool $isSuspended = false,
+    ) {
+    }
+
+    /** @param array<string, mixed> $row */
+    public static function fromRow(array $row): self
+    {
+        return new self(
+            (int) ($row['id'] ?? 0),
+            (string) ($row['email'] ?? ''),
+            (string) ($row['full_name'] ?? ''),
+            (string) ($row['role'] ?? 'seeker'),
+            (bool) ($row['is_verified'] ?? false),
+            $row['phone'] ?? null,
+            (string) ($row['password_hash'] ?? ''),
+            (string) ($row['avatar_seed'] ?? ''),
+            self::stringify($row['created_at'] ?? null),
+            self::stringify($row['last_login_at'] ?? null),
+            (bool) ($row['is_suspended'] ?? false),
+        );
+    }
+
+    private static function stringify(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('c');
+        }
+
+        return (string) $value;
+    }
+
+    public function hasRole(string ...$roles): bool
+    {
+        return in_array($this->role, $roles, true);
+    }
+
+    /** Shape used by /api/me + /api/login (CONTRACTS §1 column list). @return array<string, mixed> */
+    public function toSessionArray(): array
+    {
+        return [
+            'id' => $this->id,
+            'full_name' => $this->fullName,
+            'email' => $this->email,
+            'role' => $this->role,
+            'is_verified' => $this->isVerified,
+            'is_suspended' => $this->isSuspended,
+        ];
+    }
+
+    /** Shape of GET /api/users/:id — the public card, no PII beyond name/role. @return array<string, mixed> */
+    public function toPublicCard(): array
+    {
+        return [
+            'id' => $this->id,
+            'full_name' => $this->fullName,
+            'role' => $this->role,
+            'created_at' => $this->createdAt,
+            'avatar_seed' => $this->avatarSeed,
+        ];
+    }
+
+    /**
+     * Shape of GET /api/internal/users[/:id] (CONTRACTS §4 staff management): the
+     * back-office needs email, phone and the account state to do its job, and those
+     * are exactly what the public card hides. Served only behind X-Internal-Token.
+     *
+     * @return array<string, mixed>
+     */
+    public function toStaffRecord(): array
+    {
+        return array_merge($this->toSessionArray(), [
+            'phone' => $this->phone,
+            'avatar_seed' => $this->avatarSeed,
+            'created_at' => $this->createdAt,
+            'last_login_at' => $this->lastLoginAt,
+        ]);
+    }
+
+    /**
+     * Registration rules (task spec): email format, password >= 8 chars,
+     * role in seeker|landlord|staff|admin.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, string> field => first error message (empty = valid)
+     */
+    public static function validateRegistration(array $input): array
+    {
+        $errors = [];
+
+        $fullName = trim((string) ($input['full_name'] ?? ''));
+        if ($fullName === '') {
+            $errors['full_name'] = 'Please enter your full name.';
+        } elseif (strlen($fullName) < 2) {
+            $errors['full_name'] = 'Full name is too short.';
+        } elseif (strlen($fullName) > 120) {
+            $errors['full_name'] = 'Full name must be 120 characters or fewer.';
+        }
+
+        $email = strtolower(trim((string) ($input['email'] ?? '')));
+        if ($email === '') {
+            $errors['email'] = 'Please enter an email address.';
+        } elseif (filter_var($email, FILTER_VALIDATE_EMAIL) === false || strlen($email) > 254) {
+            $errors['email'] = 'That email address does not look valid.';
+        }
+
+        $password = (string) ($input['password'] ?? '');
+        if (strlen($password) < 8) {
+            $errors['password'] = 'Your password must be at least 8 characters.';
+        } elseif (strlen($password) > 200) {
+            $errors['password'] = 'Your password must be 200 characters or fewer.';
+        }
+
+        $role = strtolower(trim((string) ($input['role'] ?? '')));
+        if (!in_array($role, self::ROLES, true)) {
+            $errors['role'] = 'Choose one of: ' . implode(', ', self::ROLES) . '.';
+        }
+
+        $phone = trim((self::inputString($input, 'phone')));
+        if ($phone !== '' && preg_match('/^\+?[0-9][0-9\s\-()]{5,19}$/', $phone) !== 1) {
+            $errors['phone'] = 'Enter a valid phone number.';
+        }
+
+        return $errors;
+    }
+
+    /** @param array<string, mixed> $input */
+    public static function inputString(array $input, string $key): string
+    {
+        $value = $input[$key] ?? '';
+
+        return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    /** Login form rules (shape only — credential checking happens in AuthService). */
+    public static function validateLogin(array $input): array
+    {
+        $errors = [];
+        $email = strtolower(trim(self::inputString($input, 'email')));
+        if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $errors['email'] = 'Enter the email you signed up with.';
+        }
+        if (trim(self::inputString($input, 'password')) === '') {
+            $errors['password'] = 'Enter your password.';
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Rules for a NEW password (reset form). Deliberately the same length limits
+     * registration uses, so the two paths can never drift apart.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, string>
+     */
+    public static function validateNewPassword(array $input): array
+    {
+        $errors = [];
+        $password = (string) ($input['password'] ?? '');
+        if (strlen($password) < 8) {
+            $errors['password'] = 'Your password must be at least 8 characters.';
+        } elseif (strlen($password) > 200) {
+            $errors['password'] = 'Your password must be 200 characters or fewer.';
+        }
+
+        $confirm = (string) ($input['password_confirm'] ?? '');
+        if ($confirm !== '' && $confirm !== $password) {
+            $errors['password_confirm'] = 'The two passwords do not match.';
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Rules for the fields a member may edit on their own profile.
+     *
+     * The full-name limits are the registration ones verbatim so the two paths
+     * cannot drift. Email and phone are absent on purpose: neither is editable
+     * here because changing an address or a number needs an ownership-proof flow
+     * (a code sent to the NEW value) that the platform does not have yet — a
+     * free-text edit would otherwise let anyone claim any phone number.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, string>
+     */
+    public static function validateProfile(array $input): array
+    {
+        $errors = [];
+
+        $fullName = self::inputString($input, 'full_name');
+        if ($fullName === '') {
+            $errors['full_name'] = 'Please enter your full name.';
+        } elseif (strlen($fullName) < 2) {
+            $errors['full_name'] = 'Full name is too short.';
+        } elseif (strlen($fullName) > 120) {
+            $errors['full_name'] = 'Full name must be 120 characters or fewer.';
+        }
+
+        if (strlen(self::inputString($input, 'city')) > 80) {
+            $errors['city'] = 'City must be 80 characters or fewer.';
+        }
+
+        if (strlen(self::inputString($input, 'about')) > 1000) {
+            $errors['about'] = 'Tell landlords about yourself in 1000 characters or fewer.';
+        }
+
+        return $errors;
+    }
+}

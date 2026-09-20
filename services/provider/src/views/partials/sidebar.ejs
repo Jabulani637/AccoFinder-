@@ -1,0 +1,42 @@
+<%# Left sidebar — business-manager style. Optional locals: counts, verification, summary. %>
+<%
+  const navCounts = (typeof counts !== 'undefined' && counts) ? counts : null;
+  const pill = (typeof verification !== 'undefined' && verification) ? verification
+    : (typeof summary !== 'undefined' && summary ? summary.verification : null);
+  const isActive = (href) => (href === '/' ? path === '/' : path.indexOf(href) === 0);
+%>
+<div class="cf-card">
+  <nav class="pf-nav">
+    <a href="/" class="<%= isActive('/') ? 'active' : '' %>">&#128202; Job desk</a>
+    <a href="/jobs" class="<%= isActive('/jobs') ? 'active' : '' %>">&#128295; My jobs
+      <% if (navCounts) { %><span class="pf-count"><%= fmt.count(Number(navCounts.open) + Number(navCounts.active)) %></span><% } %>
+    </a>
+    <a href="/profile" class="<%= isActive('/profile') ? 'active' : '' %>">&#127970; Business profile</a>
+    <a href="/directory" class="<%= isActive('/directory') ? 'active' : '' %>">&#128269; Provider directory</a>
+    <a href="/ratings" class="<%= isActive('/ratings') ? 'active' : '' %>">&#11088; Ratings</a>
+  </nav>
+</div>
+
+<div class="cf-card">
+  <div class="pf-side-title">Account</div>
+  <div class="pf-pad">
+    <div class="row">
+      <span class="cf-avatar"><%= fmt.initials(user && user.full_name) %></span>
+      <div class="grow">
+        <div class="pf-job-title"><%= fmt.label(user && user.full_name, 'Provider') %></div>
+        <div class="small muted"><%= fmt.label(user && user.email) %></div>
+      </div>
+    </div>
+    <% if (pill) { %><div><%- include('verification-pill', { verification: pill }) %></div><% } %>
+    <div class="small muted">AccoFinder ID <%= fmt.label(user && user.id, '—') %></div>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="pf-side-title">Landlord chat</div>
+  <div class="pf-pad">
+    <div class="small muted">Job conversations live in AccoFinder Messages — open a job and use
+      “Message landlord about this job”. This portal creates nothing in chat.</div>
+    <div><a class="cf-btn cf-btn-sm" href="<%= config.chatUrl %>" rel="noopener">Open Messages</a></div>
+  </div>
+</div>

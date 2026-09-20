@@ -1,0 +1,74 @@
+'use strict';
+
+const Controller = require('./Controller');
+
+/**
+ * StaticPageController — the two pages that are pure information:
+ *  - GET /location: the Phase-1 location-relay placeholder. The browser piece
+ *    (navigator.geolocation → POST /api/location) works, the relay itself is the
+ *    next milestone and belongs to services/chat's WebSocket envelope
+ *    `location.update` (CONTRACTS §3.3), so nothing is broadcast yet.
+ *  - GET /healthz: dependency probe for supervisors/gateway.
+ */
+class StaticPageController extends Controller {
+  /** @param {{db, listingService, config}} deps */
+  constructor(deps) {
+    super(deps);
+    this.db = deps.db;
+    this.listings = deps.listingService;
+    this.startedAt = Date.now();
+  }
+
+  async location(req, res) {
+    return this.render(req, res, 'location', {
+      title: 'Share my location — AccoFinder',
+      description: 'Try the browser geolocation prompt; the relay to chat is the next milestone.',
+      activeNav: 'find',
+      wsUrl: `${this.config.chatPublicUrl.replace(/^http/, 'ws')}/ws`,
+      chatUrl: this.config.chatPublicUrl,
+      scripts: ['bell.js', 'location.js'],
+    });
+  }
+
+  /**
+   * GET /api/health — CONTRACTS §4: liveness only, never auth, never the DB.
+   * The Azure probe and scripts/smoke-test.mjs poll this, so it must answer even
+   * while PostgreSQL or the account service are down.
+   */
+  async health(req, res) {
+    return this.json(res, {
+      status: 'ok', service: 'web', uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+    });
+  }
+
+  /** GET /healthz → {ok, db, listings_live, fixtures, identity} (dependency detail). */
+  async readiness(req, res) {
+    const out = {
+      ok: true, service: 'web', uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+      env: this.config.env, fixtures_enabled: this.config.fixturesEnabled,
+      db: false, listings_live: 0, identity: null, error: null,
+    };
+    let status = 200;
+    try {
+      await this.db.ping();
+      out.db = true;
+      out.listings_live = await this.listings.countLive().catch(() => 0);
+    } catch (err) {
+      out.ok = false;
+      out.error = err.message;
+      status = 503;
+    }
+    // CONTRACTS §1: an unreachable identity service is a degraded state, not a 500.
+    out.identity = this.sessionAuth && this.sessionAuth.identityState
+      ? this.sessionAuth.identityState()
+      : { available: true };
+    if (out.identity && out.identity.available === false) {
+      out.ok = false;
+      out.identity_unavailable = true;
+      status = status === 200 ? 503 : status;
+    }
+    return this.json(res, out, status);
+  }
+}
+
+module.exports = StaticPageController;

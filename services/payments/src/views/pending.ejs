@@ -1,0 +1,65 @@
+<%/*
+  GET /pay/return?reference=… — the landing page after a HOSTED (real Paystack) checkout.
+  The payer is back before the gateway's webhook necessarily is, so this page says
+  "waiting", shows what we can prove from our own ledger, and refreshes itself. It never
+  claims the money moved: only charge.success on /api/webhooks/paystack does that, and
+  CheckoutController redirects a paid charge to its receipt instead of rendering this.
+*/%>
+<%- include('partials/plain-head') %>
+
+<div class="pm-checkout">
+  <div class="cf-card">
+    <div class="pm-gateway-head">
+      <div class="pm-gateway-mark"><%= fmt.initials('AccoFinder') %></div>
+      <div class="grow">
+        <div class="pm-merchant">Almost done</div>
+        <div class="small muted">We have your payment on screen, not yet in the ledger</div>
+      </div>
+      <span class="<%= fmt.statusClass(charge.status) %>" data-status-pill><%= fmt.statusLabel(charge.status) %></span>
+    </div>
+
+    <div class="pm-summary">
+      <div class="pm-summary-row"><span><%= charge.kind_label %></span><span class="pm-amount"><%= fmt.money(charge.amount_zar) %></span></div>
+      <div class="pm-summary-row small muted"><span>Gateway reference</span><span class="pm-ref"><%= fmt.ref(reference) %></span></div>
+      <div class="pm-summary-row small muted"><span>Charge</span><span class="pm-ref">#<%= charge.id %></span></div>
+      <div class="pm-summary-row small muted"><span>Our record says</span><span><%= fmt.statusLabel(charge.status) %></span></div>
+    </div>
+
+    <div class="pm-sim-note">
+      Bank payments and some card flows take a few seconds longer than the redirect.
+      This page reloads every few seconds; the moment the gateway's event arrives the
+      charge becomes <strong>Paid</strong> and you land on the receipt.
+    </div>
+
+    <div class="pm-outcomes">
+      <a class="cf-btn cf-btn-primary cf-btn-sm" href="/invoices/<%= charge.id %>">Open receipt anyway</a>
+      <a class="cf-btn cf-btn-sm" href="/">Back to billing</a>
+      <% if (charge.can_pay) { %>
+        <form data-api="/api/mine/checkout" method="post">
+          <input type="hidden" name="charge_id" value="<%= charge.id %>">
+          <div class="cf-error-text" data-for="charge_id"></div>
+          <div class="cf-hint" data-form-status></div>
+          <button type="submit" class="cf-btn cf-btn-sm">Retry the payment page</button>
+        </form>
+      <% } %>
+    </div>
+
+    <% if (charge.gateway_error) { %>
+      <div class="pm-pad"><div class="cf-warning">Gateway: <%= fmt.truncate(charge.gateway_error, 240) %></div></div>
+    <% } %>
+  </div>
+
+  <div class="cf-card">
+    <div class="cf-doctrine">
+      <div><code>GET /pay/return</code> only reads status — it is a redirect target, not a state change.</div>
+      <div>Refreshing this page is safe: a redelivered gateway event is deduped by <code>payments.gateway_event</code>, so no charge is booked twice.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* Self-refresh while the webhook is in flight. Reads nothing but the URL, writes nothing. */
+  setTimeout(function () { window.location.reload(); }, 5000);
+</script>
+
+<%- include('partials/plain-foot') %>

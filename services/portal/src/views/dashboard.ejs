@@ -1,0 +1,99 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Dashboard</h1>
+          <div class="small muted">Your rentals, review queue and applicant decisions in one place.</div>
+        </div>
+        <a class="cf-btn cf-btn-primary" href="/listings/new">Create listing</a>
+      </div>
+    </div>
+
+    <div class="cf-grid">
+      <% summary.cards.forEach(function (card) { %>
+        <div class="cf-card">
+          <div class="cf-card-body">
+            <div class="small muted"><%= card.label %></div>
+            <div class="cf-price"><%= card.value %></div>
+            <div class="small muted"><%= card.hint %></div>
+            <hr class="cf-divider">
+            <a class="cf-btn cf-btn-sm" href="<%= card.href %>">Open</a>
+          </div>
+        </div>
+      <% }); %>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Listing statuses</h2>
+        <a class="cf-btn cf-btn-sm" href="/listings">All listings</a>
+      </div>
+      <div class="cf-card-body row wrap">
+        <% ['draft','submitted','live','rejected','deactivated'].forEach(function (key) { %>
+          <a class="cf-chip" href="/listings?status=<%= key %>"><%= key %> · <%= summary.statuses[key] %></a>
+        <% }); %>
+        <span class="cf-chip">total · <%= summary.statuses.total %></span>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Recent applications</h2>
+        <a class="cf-btn cf-btn-sm" href="/applications?status=pending">Decide pending (<%= summary.applications.pending %>)</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!summary.recentApplications.length) { %>
+          <div class="cf-empty">
+            <p>No applications yet.</p>
+            <p class="small">Submit a listing for review and it appears on the marketplace for seekers to apply.</p>
+          </div>
+        <% } else { %>
+          <% summary.recentApplications.forEach(function (app) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= app.applicant_name %></strong> <small class="muted">applied to</small> <%= app.listing_title %></div>
+                <div class="small muted">
+                  <%= fmt.ago(app.created_at) %> · move-in <%= fmt.date(app.move_in_date) %> · <%= app.occupants %> occupant(s)
+                </div>
+                <div class="small"><%= fmt.truncate(app.message, 140) %></div>
+              </div>
+              <div class="row">
+                <%- include('partials/status', { status: app.status }) %>
+                <a class="cf-btn cf-btn-sm" href="/applications?listing=<%= app.listing_id %>">Review</a>
+              </div>
+            </div>
+          <% }); %>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Activity feed (platform.events)</h2></div>
+      <div class="cf-card-body">
+        <% if (!summary.activity.length) { %>
+          <div class="cf-empty small">No listing or application events recorded yet.</div>
+        <% } else { %>
+          <% summary.activity.forEach(function (event) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= event.type %></strong></div>
+                <div class="small muted">
+                  <%= fmt.datetime(event.at) %> ·
+                  <% if (event.payload && event.payload.title) { %><%= event.payload.title %><% } else if (event.payload && event.payload.listing_title) { %><%= event.payload.listing_title %><% } else { %>listing <%= event.payload && event.payload.listing_id %><% } %>
+                </div>
+              </div>
+              <span class="cf-status cf-status-submitted"><%= (event.payload && (event.payload.to || event.payload.status)) || '' %></span>
+            </div>
+          <% }); %>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

@@ -1,0 +1,25 @@
+<%/*
+  errors/not_found.ejs — 404 for a page URL (an /api or /internal path gets JSON instead,
+  App.wantsJson). Most 404s here are a stale link into someone's billing page, so the
+  page offers the routes that do exist rather than a shrug.
+*/%>
+<%- include('../partials/plain-head') %>
+
+<div class="cf-card" style="padding:24px">
+  <div class="cf-stat-label">404</div>
+  <h1 style="margin:4px 0 8px">Nothing lives at that address</h1>
+  <p class="muted" style="margin:0 0 16px"><%= error.message %></p>
+  <div class="row wrap">
+    <a class="cf-btn cf-btn-primary" href="/">Billing</a>
+    <a class="cf-btn" href="/api/health">Payments service health</a>
+    <a class="cf-btn" href="<%= config.portalUrl %>">Landlord portal</a>
+    <a class="cf-btn" href="<%= config.providerUrl %>">Provider portal</a>
+  </div>
+  <hr class="cf-divider">
+  <div class="cf-doctrine">
+    <div>Receipts are <code>/invoices/&lt;id&gt;</code>, the simulated gateway page is <code>/pay/checkout/&lt;id&gt;</code> — both only ever show you your own rows.</div>
+    <div>If you followed a link from another portal and got here, that link needs updating on the portal side; nothing about your money changed.</div>
+  </div>
+</div>
+
+<%- include('../partials/plain-foot') %>

@@ -1,0 +1,15 @@
+<nav class="cf-tabs cf-staff-tabs">
+  <% const tabs = [
+    ['dashboard', '/', 'Dashboard'],
+    ['review', '/review', 'Review queue'],
+    ['listings', '/listings', 'All listings'],
+    ['accommodations', '/accommodations/new', 'Add accommodation'],
+    ['users', '/users', 'Users'],
+    ['providers', '/providers', 'Providers'],
+    ['maintenance', '/maintenance', 'Maintenance'],
+    ['audit', '/audit', 'Audit log'],
+  ]; %>
+  <% for (const [key, href, label] of tabs) { %>
+    <a class="<%= active === key ? 'active' : '' %>" href="<%= href %>"><%= label %></a>
+  <% } %>
+</nav>

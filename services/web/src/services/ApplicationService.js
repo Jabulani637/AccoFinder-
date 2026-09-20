@@ -1,0 +1,368 @@
+'use strict';
+
+const Application = require('../models/Application');
+const HttpError = require('../core/HttpError');
+const EventRepository = require('../repositories/EventRepository');
+
+/**
+ * ApplicationService — the seeker side of the marketplace flow
+ * (browse → apply → landlord decides), and the only writer to
+ * `applications.application` plus its outbox events.
+ *
+ * Rules enforced here:
+ *  - you may only apply to a listing you are allowed to see (live),
+ *  - your stored profile must hold everything a landlord needs before an application
+ *    is filed (ProfileService.gate, whose REQUIRED list is account's),
+ *  - applying freezes the seeker's identity for that landlord through account
+ *    (ProfileService.share) *before* the row exists, and stores only the token,
+ *  - the UNIQUE (listing_id, applicant_id) constraint decides duplicates → 409,
+ *  - a bulk run asks the gate once, files what it can, and reports every listing's outcome —
+ *    it never half-applies because account went quiet (that error is rethrown),
+ *  - only your own `pending` application can be withdrawn,
+ *  - every accepted transition appends `platform.events` (CONTRACTS §5).
+ *
+ * Fixture listings (CF_FIXTURES=1) have no `listings.listing` row, so an
+ * application against one is kept in an in-process store with the same
+ * duplicate/withdraw semantics — it cannot write to the DB without faking rows, and
+ * it shares no identity because there is no landlord row to share it with.
+ */
+class ApplicationService {
+  /** Listings one bulk run may name — a ceiling, not a feature flag. */
+  static get MAX_BULK() { return 20; }
+
+  /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config}} deps */
+  constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config }) {
+    this.applications = applicationRepo;
+    this.listings = listingService;
+    this.events = eventRepo;
+    this.profiles = profileService || null;
+    this.notify = notify || null;
+    this.config = config;
+    this.logger = logger ? logger.child('applications') : null;
+    /** @type {Map<string, Application>} key `${listingId}:${applicantId}` */
+    this.fixtureStore = new Map();
+    this.fixtureSeq = -1;
+  }
+
+  static key(listingId, applicantId) { return `${Number(listingId)}:${Number(applicantId)}`; }
+
+  /**
+   * The gate is asked once for the whole run, so a seeker applying to five places
+   * makes one call to account rather than five.
+   *
+   * @param {{listingIds: Array<number|string>, user: object, body: object, cookie?: string}} input
+   * @returns {Promise<{results: Array<object>, applied: number, already_applied: number}>}
+   */
+  async applyMany({ listingIds, user, body, cookie = '' }) {
+    const ids = [...new Set((Array.isArray(listingIds) ? listingIds : [])
+      .map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0))];
+    if (!ids.length) throw HttpError.badRequest('Choose at least one place to apply for.');
+    if (ids.length > ApplicationService.MAX_BULK) {
+      throw HttpError.badRequest(`Apply to ${ApplicationService.MAX_BULK} places at a time — you chose ${ids.length}.`);
+    }
+
+    const check = Application.validate(body || {});
+    if (!check.ok) throw ApplicationService.invalidForm(check);
+
+    const gate = await this.gateFor(user, cookie);
+    if (gate && !gate.ready) throw ApplicationService.profileIncomplete(gate);
+
+    const results = [];
+    for (const id of ids) {
+      try {
+        const { application } = await this.apply({ listingId: id, user, body, cookie, gate });
+        results.push({
+          listing_id: id, outcome: 'applied', application_id: application.id,
+          status: application.status, status_url: `/applications/${application.id}`,
+        });
+      } catch (err) {
+        // A listing that is gone or already applied to is that row's news, not the run's.
+        // Anything else — account down, portal refusing the grant — stops the run, because
+        // an application the landlord cannot assess is worse than one that was never sent.
+        if (err instanceof HttpError && err.code === 'already_applied') {
+          results.push({
+            listing_id: id, outcome: 'already_applied',
+            application_id: err.application ? err.application.id : null,
+          });
+          continue;
+        }
+        if (err instanceof HttpError && err.status === 404) {
+          results.push({ listing_id: id, outcome: 'not_available', reason: err.message });
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    return {
+      results,
+      applied: results.filter((r) => r.outcome === 'applied').length,
+      already_applied: results.filter((r) => r.outcome === 'already_applied').length,
+    };
+  }
+
+  /** @returns {HttpError} the same 400 the single apply answers for a bad body */
+  static invalidForm(check) {
+    const err = HttpError.badRequest(
+      check.errors.message || check.errors.move_in_date || check.errors.occupants
+      || check.errors.monthly_income || 'Please fix the highlighted fields.',
+    );
+    err.code = 'validation_failed';
+    err.details = check.errors;
+    return err;
+  }
+
+  /** @returns {HttpError} the same 409 the single apply answers for an empty profile */
+  static profileIncomplete(gate) {
+    return new HttpError(409, 'profile_incomplete',
+      'Fill in your details before you apply — a landlord cannot assess what is missing.',
+      {
+        missing: gate.missing, missing_labels: gate.missingLabels,
+        percent: gate.percent, profile_url: '/profile',
+      });
+  }
+
+  /**
+   * @param {{listingId: number, user: object, body: object, cookie?: string, gate?: object|null}} input
+   * @returns {Promise<{application: Application, duplicate: boolean, fixtures: boolean}>}
+   */
+  async apply({ listingId, user, body, cookie = '', gate }) {
+    const { listing } = await this.listings.findViewable(listingId);
+    const check = Application.validate(body || {});
+    if (!check.ok) throw ApplicationService.invalidForm(check);
+
+    const existing = await this.forListing(listing.id, user.id);
+    if (existing) {
+      const conflict = new HttpError(409, 'already_applied', 'You have already applied for this listing.');
+      conflict.application = existing;
+      throw conflict;
+    }
+
+    // The stored profile *is* the application form, so an empty one is not an
+    // application: refused here, on the server, because POST /api/listings/:id/apply
+    // is a public API and a hidden button is not a gate.
+    const verdict = gate === undefined ? await this.gateFor(user, cookie) : gate;
+    if (verdict && !verdict.ready) throw ApplicationService.profileIncomplete(verdict);
+
+    // Applying is the consent act, so the freeze happens before the row: if account
+    // cannot answer, nothing is filed rather than an application no one can assess.
+    const disclosureToken = listing.isFixture ? '' : await this.disclose(listing, user, cookie);
+
+    if (listing.isFixture) return this.applyFixture({ listing, user, values: check.values });
+    return this.applyDatabase({ listing, user, values: check.values, disclosureToken });
+  }
+
+  /**
+   * `null` when there is nothing to ask or nothing to ask it to: without a profile
+   * service wired up, or while account is down, we have no verdict to enforce and
+   * disclose() answers the outage in its own words a line later.
+   *
+   * @returns {Promise<{ready: boolean}|null>}
+   */
+  async gateFor(user, cookie) {
+    if (!this.profiles || !user) return null;
+    const gate = await this.profiles.gate(user, cookie);
+    return gate.available ? gate : null;
+  }
+
+  /** @returns {Promise<string>} the token for `applications.application.disclosure_token` */
+  async disclose(listing, user, cookie) {
+    if (!this.profiles) {
+      throw new HttpError(502, 'identity_unavailable', 'Applying needs the identity service, which is not wired up here.');
+    }
+    if (!listing.landlordId) {
+      throw new HttpError(502, 'listing_has_no_landlord', 'This listing has no landlord to send your details to.');
+    }
+    return this.profiles.share({ user, listingId: listing.id, landlordUserId: listing.landlordId, cookie });
+  }
+
+  async applyDatabase({ listing, user, values, disclosureToken = '' }) {
+    const row = await this.applications.insertIfAbsent({
+      listingId: listing.id,
+      applicantId: user.id,
+      message: values.message,
+      moveInDate: values.moveInDate,
+      occupants: values.occupants,
+      monthlyIncome: values.monthlyIncome,
+      employment: values.employment,
+      disclosureToken,
+    });
+
+    if (!row) {
+      const found = await this.forListing(listing.id, user.id);
+      const conflict = new HttpError(409, 'already_applied', 'You have already applied for this listing.');
+      conflict.application = found;
+      throw conflict;
+    }
+
+    const application = Application.fromRow(row, { listing });
+    await this.publishCreated({ application, listing, user });
+    return { application, duplicate: false, fixtures: false };
+  }
+
+  /** CF_FIXTURES=1 path: identical semantics, in-memory, no DB writes. */
+  applyFixture({ listing, user, values }) {
+    const key = ApplicationService.key(listing.id, user.id);
+    if (this.fixtureStore.has(key)) {
+      const conflict = new HttpError(409, 'already_applied', 'You have already applied for this listing.');
+      conflict.application = this.fixtureStore.get(key);
+      throw conflict;
+    }
+    const application = new Application({
+      id: this.fixtureSeq--,
+      listingId: listing.id,
+      applicantId: user.id,
+      status: 'pending',
+      message: values.message,
+      moveInDate: values.moveInDate,
+      occupants: values.occupants,
+      monthlyIncome: values.monthlyIncome,
+      employment: values.employment,
+      createdAt: new Date().toISOString(),
+      listing,
+      isFixture: true,
+    });
+    this.fixtureStore.set(key, application);
+    this.publishCreated({ application, listing, user });
+    if (this.logger) this.logger.info('fixture application recorded (CF_FIXTURES=1, not written to DB)', {
+      listingId: listing.id, applicantId: user.id,
+    });
+    return { application, duplicate: false, fixtures: true };
+  }
+
+  /** CONTRACTS §3.4 outbox + §6 notice: tell the portal, and tell the landlord. */
+  async publishCreated({ application, listing, user }) {
+    const event = await this.events.record(EventRepository.TYPES.APPLICATION_CREATED, String(user.id), {
+      application_id: application.id,
+      listing_id: listing.id,
+      listing_title: listing.title,
+      applicant_user_id: user.id,
+      applicant_name: user.fullName || '',
+      landlord_user_id: listing.landlordId || null,
+      status: application.status,
+      occupants: application.occupants,
+      desired_move_in: application.moveInDate,
+    });
+    if (this.notify && listing.landlordId) {
+      await this.notify.send({
+        recipient: listing.landlordId,
+        kind: 'application.new',
+        vars: {
+          applicant_name: user.fullName || '',
+          listing_title: listing.title,
+        },
+        link: `${this.config.portalUrl}/applications`,
+      });
+    }
+    return event;
+  }
+
+  /** @returns {Promise<Application|null>} */
+  async forListing(listingId, applicantId) {
+    if (!applicantId) return null;
+    const fixture = this.fixtureStore.get(ApplicationService.key(listingId, applicantId));
+    if (fixture) return fixture;
+    const row = await this.applications.findForListingAndApplicant(Number(listingId), Number(applicantId));
+    return row ? Application.fromRow(row) : null;
+  }
+
+  /**
+   * Badges the feed/grid: which of these listings has my application, and where
+   * it stands. Adds `applicationStatus` to each Listing in place.
+   */
+  async attachStatuses(items = [], user) {
+    if (!user || !items.length) return items;
+    const rows = await this.applications.statusByApplicant(items.map((i) => i.id), user.id).catch(() => []);
+    const byId = new Map(rows.map((r) => [Number(r.listing_id), r.status]));
+    for (const item of items) {
+      const fixture = this.fixtureStore.get(ApplicationService.key(item.id, user.id));
+      item.applicationStatus = byId.get(Number(item.id)) || (fixture ? fixture.status : null);
+    }
+    return items;
+  }
+
+  /** My applications, newest first, each carrying its Listing. */
+  async listForUser(userId) {
+    const rows = await this.applications.listForUser(userId);
+    const out = rows.map((row) => Application.fromRow(row, {
+      listing: {
+        id: row.listing_id ?? row.listingId,
+        title: row.listing_title,
+        city: row.listing_city,
+        rent_zar: row.listing_rent,
+        period: row.listing_period,
+        status: row.listing_status,
+        capacity: row.listing_capacity,
+        rooms: row.listing_rooms,
+        bathrooms: row.listing_bathrooms,
+        landlord_id: row.listing_landlord_id,
+        photos: row.listing_photo ? [{ path: row.listing_photo, position: 0 }] : [],
+      },
+    }));
+    const fixtures = [...this.fixtureStore.values()].filter((a) => Number(a.applicantId) === Number(userId));
+    return [...fixtures, ...out].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  }
+
+  /** Ownership gate for /applications/:id/* — 404 unknown, 403 someone else's. */
+  async getOwned(id, user) {
+    const num = Number(id);
+    if (!Number.isFinite(num) || num <= 0) throw HttpError.notFound('That application does not exist.');
+    const fixture = [...this.fixtureStore.values()].find((a) => Number(a.id) === num);
+    if (fixture) {
+      if (Number(fixture.applicantId) !== Number(user.id)) throw HttpError.forbidden('Not your application.', 'not_yours');
+      return fixture;
+    }
+    const row = await this.applications.findById(num);
+    if (!row) throw HttpError.notFound('That application does not exist.');
+    if (Number(row.applicant_id) !== Number(user.id)) {
+      throw HttpError.forbidden('Not your application.', 'not_yours');
+    }
+    return Application.fromRow(row, {
+      listing: {
+        id: row.listing_id,
+        title: row.listing_title,
+        city: row.listing_city,
+        rent_zar: row.listing_rent,
+        period: row.listing_period,
+        status: row.listing_status,
+        landlord_id: row.listing_landlord_id,
+        photos: row.listing_photo ? [{ path: row.listing_photo, position: 0 }] : [],
+      },
+    });
+  }
+
+  /**
+   * pending → withdrawn, own row only (CONTRACTS §5), plus the outbox event so
+   * the portal can drop the applicant from its list.
+   */
+  async withdraw(id, user) {
+    const application = await this.getOwned(id, user);
+    if (!application.canWithdraw) {
+      throw new HttpError(409, 'not_withdrawable', `An application that is already ${application.status} cannot be withdrawn.`);
+    }
+
+    if (application.isFixture) {
+      application.status = 'withdrawn';
+      this.fixtureStore.set(ApplicationService.key(application.listingId, application.applicantId), application);
+    } else {
+      const row = await this.applications.withdraw(application.id, user.id);
+      if (!row) {
+        throw new HttpError(409, 'not_withdrawable', 'This application was decided before you acted — refresh to see its status.');
+      }
+      application.status = 'withdrawn';
+    }
+
+    await this.events.record('application.status.changed', String(user.id), {
+      application_id: application.id,
+      listing_id: application.listingId,
+      applicant_user_id: user.id,
+      landlord_user_id: application.listing ? application.listing.landlordId : null,
+      from_status: 'pending',
+      to_status: 'withdrawn',
+      reason: 'seeker withdrew',
+    });
+    return application;
+  }
+}
+
+module.exports = ApplicationService;

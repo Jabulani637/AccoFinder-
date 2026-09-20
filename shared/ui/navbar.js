@@ -1,0 +1,241 @@
+/* AccoFinder shared navbar. Every page includes:
+   <div id="cf-nav" data-app="web|portal|staff|…" data-role="seeker|landlord|…"
+        data-portal-url="http://portal.accofinder.localhost" …></div>
+   <script src="/static/navbar.js"></script>
+   Renders FB-style bar + wires account SSO (/api/me on same-origin proxied via each service's
+   /api/me route which proxies account.accofinder.localhost).
+
+   The bar a member sees is (app, role), not app alone: a property owner on www has no
+   business clicking through an applications list they never filed. `data-role` is printed
+   server-side so the first paint is already the right shell (no flash of a stranger's nav),
+   and /api/me re-paints if the cookie disagrees with it. Links that leave the host are
+   absolute from the `data-*-url` attributes — the bar never guesses a subdomain. */
+(function () {
+  const mount = document.getElementById('cf-nav');
+  if (!mount) return;
+  const app = mount.dataset.app || 'web';
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /**
+   * Cross-service links are absolute and the bar must not guess a subdomain, so a host
+   * prints the origins it wants linked to on its own mount (`data-portal-url="…"`).
+   * An attribute rather than a `window.CF_NAV` script: the Node services serve
+   * `script-src 'self'`, which would block an inline bootstrap.
+   */
+  const origins = {};
+  for (const [key, value] of Object.entries(mount.dataset)) {
+    if (key !== 'app' && key !== 'role' && key.endsWith('Url') && value) {
+      origins[key.slice(0, -3).toLowerCase()] = value;
+    }
+  }
+
+  /**
+   * A link is `[href, label]`; an `{owner}/path` prefix means "that service's origin",
+   * and a link whose origin was never supplied is dropped rather than pointed at a
+   * same-origin path that does not exist.
+   */
+  const LINKS = {
+    web: {
+      seeker: [['/', 'Home'], ['/search', 'Search'], ['/messages', 'Messages'], ['/applications', 'Applications'], ['/profile', 'Profile']],
+      landlord: [['/', 'Home'], ['/search', 'Search'], ['{notify}/', 'Notifications'], ['{portal}/', 'Portal']],
+      provider: [['/', 'Home'], ['/search', 'Search'], ['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications'], ['{provider}/', 'Portal']],
+      staff: [['/', 'Home'], ['/search', 'Search'], ['{staff}/', 'Portal']],
+      // Anonymous browsing: the marketplace is open, the member surfaces are behind sign-in.
+      '*': [['/', 'Find'], ['/search', 'Search'], ['/applications', 'Applications'], ['/messages', 'Messages'], ['/profile', 'Profile']],
+    },
+    portal: { '*': [['/', 'Dashboard'], ['/listings', 'Listings'], ['/applications', 'Applications'], ['/maintenance', 'Maintenance'], ['/providers', 'Providers']] },
+    staff: { '*': [['/', 'Dashboard'], ['/review', 'Review queue'], ['/listings', 'All listings'], ['/maintenance', 'Maintenance'], ['/users', 'Users']] },
+    provider: { '*': [['/', 'Jobs'], ['/jobs', 'My jobs'], ['/profile', 'My profile'], ['/directory', 'Find work']] },
+    chat: { '*': [['/', 'Messages']] },
+    payments: { '*': [['/', 'Billing']] },
+    notify: {
+      seeker: [['/', 'Inbox']],
+      '*': [['/', 'Inbox'], ['/settings', 'Settings'], ['/usage', 'Usage']],
+    },
+  };
+  /** Apps with a page at /profile — the avatar menu offers it only where it exists. */
+  const PROFILE_PATH = { web: '/profile' };
+  /** Only www has a messages route of its own; elsewhere the icon would 404. */
+  const MESSAGES_PATH = { web: '/messages' };
+  /** The same words the sign-up form asks with (CONTRACTS §2); the slug stays internal. */
+  const ROLE_WORD = {
+    seeker: 'A tenant', landlord: 'A property owner', provider: 'A service provider',
+    staff: 'Staff', admin: 'Staff',
+  };
+
+  function resolve(href) {
+    const m = /^\{(\w+)\}(.*)$/.exec(href);
+    if (!m) return href;
+    const origin = origins[m[1]];
+    if (!origin) return null;
+    return String(origin).replace(/\/+$/, '') + (m[2] || '/');
+  }
+
+  function linksFor(role) {
+    const table = LINKS[app] || { '*': [['/', 'Home']] };
+    const rows = table[role] || table['*'] || [];
+    return rows.map(([href, label]) => {
+      const url = resolve(href);
+      return url ? { url, label } : null;
+    }).filter(Boolean);
+  }
+
+  /** `/messages` on www is a 302 to chat, so highlight it on both hosts. */
+  function isActive(url) {
+    if (url.indexOf('/') !== 0) {
+      try { return new URL(url).origin === location.origin && new URL(url).pathname === location.pathname; } catch (e) { return false; }
+    }
+    return location.pathname === url;
+  }
+
+  let currentRole = mount.dataset.role || '';
+
+  /** §9 one bell: a host opts in, and the engine behind it owns what is unread. */
+  const bellOn = Boolean(mount.dataset.bell);
+  const BELL_FEED = mount.dataset.notificationsUrl || '/api/notifications';
+  const BELL_READ = mount.dataset.notificationsReadUrl || '/api/notifications/read';
+  const BELL_MS = 20000;
+  const bellMarkup = `
+        <div class="cf-bell">
+          <button type="button" class="cf-bell-btn" id="cf-bell-btn" aria-label="Notifications" aria-haspopup="true">&#128276;</button>
+          <div class="cf-bell-menu" id="cf-bell-menu" role="menu"></div>
+        </div>`;
+
+  function render(role) {
+    currentRole = role || '';
+    const links = linksFor(currentRole);
+    mount.className = 'cf-nav';
+    mount.innerHTML = `
+      <a class="cf-logo" href="/">
+        <span class="cf-logo-mark">a</span><span>accofinder</span>
+      </a>
+      <nav class="cf-nav-links">${links
+        .map(({ url, label }) => `<a href="${esc(url)}" class="${isActive(url) ? 'active' : ''}">${esc(label)}</a>`).join('')}</nav>
+      <div class="cf-nav-actions">
+        ${bellOn ? bellMarkup : ''}
+        ${MESSAGES_PATH[app] ? `<a class="cf-icon-btn" href="${MESSAGES_PATH[app]}" title="Messages">&#9993;</a>` : ''}
+        <div id="cf-user-slot" class="row">
+          <a class="cf-btn cf-btn-primary cf-btn-sm" href="http://account.accofinder.localhost/login?next=${encodeURIComponent(location.href)}">Log in</a>
+        </div>
+      </div>
+      <div id="cf-user-menu" class="cf-menu">
+        <div class="row" style="padding:8px"><div class="cf-avatar" id="cf-menu-avatar"></div>
+          <div><div style="font-weight:700" id="cf-menu-name"></div><div class="small muted" id="cf-menu-role"></div></div></div>
+        <hr>
+        ${PROFILE_PATH[app] ? `<a href="${PROFILE_PATH[app]}">My profile</a>` : ''}
+        <button id="cf-logout">Log out</button>
+      </div>`;
+  }
+
+  render(currentRole);
+
+  function initials(n) { return String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase(); }
+
+  /**
+   * The bell's own half. Deliberately re-reads its nodes on every tick: render() runs
+   * again whenever /api/me repaints the bar, and a component that cached a detached
+   * button would silently stop updating. A failed read paints nothing at all rather
+   * than an error — a missing badge is not worth breaking the page under it.
+   */
+  let bellStarted = false;
+  function startBell() {
+    if (!bellOn || bellStarted) return;
+    bellStarted = true;
+
+    const paint = (data) => {
+      const menu = document.getElementById('cf-bell-menu');
+      const button = document.getElementById('cf-bell-btn');
+      if (!menu || !button) return;
+      const items = (data && data.items) || [];
+      menu.innerHTML = items.length
+        ? '<div class="cf-bell-head"><span>Notifications</span><button type="button" class="small muted" data-bell-read="1">Mark all read</button></div>'
+          + items.map((n) => `<a class="cf-bell-item${n.unread ? ' unread' : ''}" data-id="${esc(n.id)}" href="${esc(n.href)}">`
+            + `<span aria-hidden="true">${esc(n.icon || '•')}</span>`
+            + `<span class="cf-bell-body"><span class="cf-bell-title">${esc(n.title)}</span>`
+            + `<span class="cf-bell-snip">${esc(n.body)}</span>`
+            + `<span class="small muted">${esc(n.ago || '')}</span></span></a>`).join('')
+        : '<div class="cf-bell-empty">Nothing yet. Apply for a listing or chat with a landlord to get something here.</div>';
+      let badge = button.querySelector('.cf-bell-count');
+      const unread = Number((data && data.unread) || 0);
+      if (!unread) { if (badge) badge.remove(); return; }
+      if (!badge) { badge = document.createElement('span'); badge.className = 'cf-bell-count'; button.appendChild(badge); }
+      badge.textContent = unread > 9 ? '9+' : String(unread);
+    };
+
+    let offSurface = false;
+    const tick = () => {
+      if (offSurface) return;
+      fetch(`${BELL_FEED}?limit=12`, { credentials: 'include' })
+        .then((r) => {
+          // Not a member of this surface at all: say nothing rather than "nothing yet".
+          if (r.status === 401 || r.status === 403) { offSurface = true; hideBell(); return null; }
+          return r.ok ? r.json() : null;
+        }).then(paint).catch(() => {});
+    };
+
+    document.addEventListener('click', (e) => {
+      const menu = document.getElementById('cf-bell-menu');
+      const button = document.getElementById('cf-bell-btn');
+      if (!menu || !button) return;
+      if (e.target.closest('#cf-bell-btn')) {
+        e.stopPropagation();
+        menu.classList.toggle('open');
+        return;
+      }
+      const markAll = e.target.closest('[data-bell-read]');
+      if (markAll) {
+        e.preventDefault();
+        const ids = Array.from(menu.querySelectorAll('.cf-bell-item')).map((a) => a.dataset.id).filter(Boolean);
+        if (!ids.length) return;
+        fetch(BELL_READ, {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+          body: JSON.stringify({ ids }),
+        }).then(tick).catch(() => {});
+        return;
+      }
+      if (!menu.contains(e.target)) menu.classList.remove('open');
+    });
+
+    tick();
+    window.setInterval(tick, BELL_MS);
+  }
+
+  /** No session, no bell: an empty 🔔 nobody can open is worse than no 🔔 at all. */
+  function hideBell() {
+    const bell = document.querySelector('.cf-bell');
+    if (bell) bell.remove();
+  }
+
+  fetch('/api/me', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).then((u) => {
+    if (!u || !u.user) { hideBell(); return; }
+    if (u.user.role && u.user.role !== currentRole) render(u.user.role);
+    const slot = document.getElementById('cf-user-slot');
+    slot.innerHTML = `<button class="cf-avatar" id="cf-avatar-btn" title="${esc(u.user.full_name)}">${esc(initials(u.user.full_name))}</button>`;
+    document.getElementById('cf-menu-name').textContent = u.user.full_name;
+    document.getElementById('cf-menu-role').textContent = ROLE_WORD[u.user.role] || u.user.role;
+    document.getElementById('cf-menu-avatar').textContent = initials(u.user.full_name);
+    const menu = document.getElementById('cf-user-menu');
+    document.getElementById('cf-avatar-btn').onclick = () => menu.classList.toggle('open');
+    document.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target.id !== 'cf-avatar-btn') menu.classList.remove('open'); });
+    document.getElementById('cf-logout').onclick = async () => {
+      await fetch('/api/logout', { method: 'POST', credentials: 'include' });
+      location.href = 'http://account.accofinder.localhost/login';
+    };
+    startBell();
+  }).catch(hideBell);
+
+  window.cfToast = function (msg) {
+    let t = document.querySelector('.cf-toast');
+    if (!t) { t = document.createElement('div'); t.className = 'cf-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
+  };
+  window.cfApi = async function (path, opts = {}) {
+    const r = await fetch(path, { credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(d?.error?.message || 'Request failed'), { status: r.status, code: d?.error?.code });
+    return d;
+  };
+})();

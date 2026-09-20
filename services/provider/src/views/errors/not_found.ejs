@@ -1,0 +1,12 @@
+<%- include('../partials/plain-head') %>
+<div class="cf-card">
+  <h1>Nothing here</h1>
+  <p class="muted"><%= fmt.label(error && error.message, 'That page or job is not on your account.') %></p>
+  <p class="cf-hint">A job that belongs to another provider is deliberately invisible — the list, the
+    detail page and every transition all filter on <code>provider_id = your account id</code>.</p>
+  <div class="cf-form-actions">
+    <a class="cf-btn cf-btn-primary" href="/">Job desk</a>
+    <a class="cf-btn" href="/jobs">My jobs</a>
+  </div>
+</div>
+<%- include('../partials/plain-foot') %>

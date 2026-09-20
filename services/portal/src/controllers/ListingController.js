@@ -1,0 +1,224 @@
+'use strict';
+const { Controller } = require('./Controller');
+const { Http } = require('../core/Http');
+const { HttpError } = require('../core/HttpError');
+const { Validators } = require('../core/Validators');
+const { Logger } = require('../core/Logger');
+
+/**
+ * Listing CRUD + lifecycle endpoints. Each handler is mounted twice: once as an HTML form
+ * action (302 + flash, or the form re-rendered with .cf-form-error) and once as the JSON API
+ * flavour of CONTRACTS §4 (X-Requested-With guarded).
+ */
+class ListingController extends Controller {
+  /** GET /api/taxonomy — category -> type tree + amenity catalogue for the form. */
+  async taxonomy(req, res) {
+    const tree = await this.taxonomyService.tree({ live: req.query.live === '1' });
+    Http.ok(res, {
+      categories: tree.categories,
+      amenities: tree.amenities,
+      periods: ['week', 'month', 'year'],
+    });
+  }
+
+  /** GET /api/listings/mine */
+  async mine(req, res) {
+    const rows = await this.listingService.list(this.user(req).id, { status: req.query.status });
+    Http.ok(res, { listings: rows.map((r) => this.listingService.toApi(r)), count: rows.length });
+  }
+
+  /** GET /api/listings/:id */
+  async show(req, res) {
+    const listingId = Controller.requireId(req.params.id);
+    const listing = await this.listingService.get(this.user(req).id, listingId);
+    const photos = await this.photoService.listForListing(this.user(req).id, listingId);
+    const amenities = await this.taxonomyService.slugsForListing(listingId);
+    Http.ok(res, {
+      listing: { ...this.listingService.toApi(listing, photos), amenity_slugs: amenities },
+      history: await this.listingService.history(this.user(req).id, listingId),
+    });
+  }
+
+  /** POST /listings + POST /api/listings — create a draft (action=draft) or validate fully (continue/post). */
+  async create(req, res) {
+    const me = this.user(req);
+    const { mode, action } = ListingController.#intent(req);
+    try {
+      const { listing, errors } = await this.listingService.save(me.id, req.body, { mode });
+      if (listing) return this.#saved(req, res, listing, { action, mode, created: true });
+      return this.#invalid(req, res, errors, req.body, null, 'Draft could not be saved');
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: '/listings/new' });
+    }
+  }
+
+  /** POST /listings/:id/save + PUT /api/listings/:id — update an existing own listing. */
+  async update(req, res) {
+    const me = this.user(req);
+    const listingId = Controller.requireId(req.params.id ?? req.body.id);
+    const existing = await this.listingService.get(me.id, listingId);
+    const { mode, action } = ListingController.#intent(req, this.wantsJson(req) ? 'full' : 'draft');
+    try {
+      const submitted = { ...(req.body.listing || {}), ...req.body, id: undefined };
+      const payload = { ...ListingController.formToPayload(existing), ...submitted };
+      const { listing, errors } = await this.listingService.save(me.id, payload, { mode, listingId });
+      if (listing) return this.#saved(req, res, listing, { action, mode, created: false });
+      return this.#invalid(req, res, errors, payload, existing, 'Changes could not be saved');
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: `/listings/${listingId}/edit` });
+    }
+  }
+
+  /** POST /listings/:id/submit + POST /api/listings/:id/submit — draft|rejected -> live (landlord). */
+  async submit(req, res) {
+    return this.#lifecycle(req, res, 'submit', (result) => (
+      result.to === 'live'
+        ? 'Posted — your accommodation is live on www.accofinder.com and seekers can apply now.'
+        : 'Submitted for review — staff will decide shortly.'
+    ));
+  }
+
+  /** POST /listings/:id/deactivate + POST /api/listings/:id/deactivate — live -> deactivated. */
+  async deactivate(req, res) {
+    return this.#lifecycle(req, res, 'deactivate', 'Listing deactivated. Seekers can no longer see it.');
+  }
+
+  /** POST /listings/:id/reactivate + POST /api/listings/:id/reactivate — deactivated -> live. */
+  async reactivate(req, res) {
+    return this.#lifecycle(req, res, 'reactivate', 'Listing reactivated and visible again.');
+  }
+
+  async #lifecycle(req, res, action, message) {
+    const me = this.user(req);
+    const listingId = Controller.requireId(req.params.id);
+    try {
+      const result = await this.listingService[action](me.id, listingId, me);
+      Logger.info(`${action} listing=${listingId} -> ${result.to} by=${me.id}`);
+      return this.done(req, res, {
+        message: typeof message === 'function' ? message(result) : message,
+        redirect: '/listings',
+        json: {
+          listing: this.listingService.toApi(result.listing),
+          from: result.from,
+          to: result.to,
+          event_id: result.event_id ? String(result.event_id) : null,
+        },
+      });
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: '/listings' });
+    }
+  }
+
+  #saved(req, res, listing, { action, mode, created }) {
+    const api = this.listingService.toApi(listing);
+    if (action === 'post') return this.#posted(req, res, listing, api, created);
+    if (this.wantsJson(req)) {
+      return Http.ok(res, {
+        listing: api,
+        mode,
+        next: action === 'continue' ? `/listings/${listing.id}/photos` : `/listings/${listing.id}/edit`,
+      }, created ? 201 : 200);
+    }
+    if (action === 'continue') {
+      return this.done(req, res, {
+        message: 'Nearly there — add at least one photo, then post it live.',
+        redirect: `/listings/${listing.id}/photos`,
+      });
+    }
+    return this.done(req, res, { message: created ? 'Draft created' : 'Draft saved', redirect: '/listings' });
+  }
+
+  /**
+   * Save & Post in one click. The save already happened, so a row that still lacks a photo is
+   * kept as the draft it is and sent to the photo step — the listing is never thrown away.
+   */
+  async #posted(req, res, listing, api, created) {
+    const me = this.user(req);
+    try {
+      const result = await this.listingService.submit(me.id, listing.id, me);
+      Logger.info(`post listing=${listing.id} -> ${result.to} by=${me.id}`);
+      return this.done(req, res, {
+        message: result.to === 'live'
+          ? 'Posted — your accommodation is live on www.accofinder.com and seekers can apply now.'
+          : 'Submitted for review — staff will decide shortly.',
+        redirect: `/listings/${listing.id}/photos`,
+        status: created ? 201 : 200,
+        json: {
+          listing: this.listingService.toApi(result.listing),
+          created,
+          from: result.from,
+          to: result.to,
+          event_id: result.event_id ? String(result.event_id) : null,
+        },
+      });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 422) {
+        const missing = (err.details && err.details.missing) || [];
+        if (this.wantsJson(req)) {
+          return Http.ok(res, { listing: api, created, posted: false, status: listing.status, missing }, 201);
+        }
+        return this.done(req, res, {
+          type: 'error',
+          message: `Saved — but still needed before it can go live: ${missing.join(', ')}.`,
+          redirect: `/listings/${listing.id}/photos`,
+        });
+      }
+      return this.fail(req, res, err, { redirect: `/listings/${listing.id}/edit` });
+    }
+  }
+
+  /** Re-render the form with per-field .cf-form-error text (HTML) or 422 details (JSON). */
+  async #invalid(req, res, errors, values, listing, message) {
+    if (this.wantsJson(req)) throw HttpError.validation(errors, message);
+    const tree = await this.taxonomyService.tree();
+    return res.status(422).render('listing-form', {
+      title: listing ? 'Edit listing' : 'New listing',
+      heading: listing ? 'Edit listing' : 'Create a listing',
+      listing,
+      values,
+      errors,
+      tree,
+      maxPhotos: this.config.uploads.maxPerListing,
+      formAction: listing ? `/listings/${listing.id}/save` : '/listings',
+      flashError: message,
+      active: listing ? 'listings' : 'new',
+    });
+  }
+
+  /** 'continue' / 'post' / mode=full run strict validation; anything else saves a lenient draft. */
+  static #intent(req, defaultMode = 'draft') {
+    const body = req.body || {};
+    const action = String(body.action || body.submit_as || '').toLowerCase();
+    const strict = action === 'continue' || action === 'post';
+    const mode = body.mode ? String(body.mode).toLowerCase() : (strict ? 'full' : defaultMode);
+    return { mode: mode === 'full' ? 'full' : 'draft', action: action || (mode === 'full' ? 'continue' : 'draft') };
+  }
+
+  /** Stored row -> form payload shape, so PUT/POST partial bodies keep the rest of the data. */
+  static formToPayload(listing) {
+    return {
+      type_id: listing.type_id ?? '',
+      title: listing.title,
+      description: listing.description,
+      address: listing.address,
+      city: listing.city,
+      rooms: listing.rooms,
+      bathrooms: listing.bathrooms,
+      capacity: listing.capacity,
+      area_sqm: listing.area_sqm ?? '',
+      rent_zar: listing.rent_zar,
+      deposit_zar: listing.deposit_zar,
+      period: listing.period,
+      min_lease_months: listing.min_lease_months,
+      available_from: Validators.dateOnly(listing.available_from),
+      available_to: Validators.dateOnly(listing.available_to),
+      lat: listing.lat ?? '',
+      lng: listing.lng ?? '',
+      approval_letter: listing.approval_letter || '',
+      approval_channels: Array.isArray(listing.approval_channels) && listing.approval_channels.length
+        ? listing.approval_channels : ['inapp'],
+    };
+  }
+}
+
+module.exports = { ListingController };

@@ -1,0 +1,154 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const { HttpError } = require('./HttpError');
+const { ViewHelpers } = require('./ViewHelpers');
+
+/**
+ * App — framework layer: the Express instance, shared middlewares (cookies, body
+ * parsers, /static design system served from shared/ui, view locals), the CSRF
+ * header rule and the platform error pipeline (JSON `{"error":{…}}` for /api,
+ * HTML pages elsewhere). Route registration lives in Router; no business rules here.
+ */
+class App {
+  constructor({ config, logger, auth }) {
+    this.config = config;
+    this.logger = logger;
+    this.auth = auth;
+    this.fmt = new ViewHelpers(config);
+
+    this.http = express();
+    this.http.disable('x-powered-by');
+    this.http.set('etag', false);
+    this.http.set('view engine', 'ejs');
+    this.http.set('views', config.viewsDir);
+    this.http.locals.cache = false; // templates read fresh — dev-friendly
+
+    this.http.use(cookieParser());
+    this.http.use(express.json({ limit: '64kb' }));
+    this.http.use(express.urlencoded({ extended: false, limit: '64kb' }));
+
+    // Design system (the gateway also serves /static/*; mounting here keeps
+    // http://127.0.0.1:3300 usable without the gateway) + this portal's own CSS/JS.
+    this.http.use('/static', express.static(config.sharedUiDir, { maxAge: '5m', index: false }));
+    this.http.use('/assets', express.static(config.publicDir, { maxAge: '5m', index: false }));
+
+    this.http.use(this.auth.readToken());
+    this.http.use(this.viewLocals());
+    this.http.use(this.accessLog());
+  }
+
+  get expressApp() { return this.http; }
+
+  /** Locals every view may rely on (never trust query values straight from the URL). */
+  viewLocals() {
+    return (req, res, next) => {
+      res.locals.fmt = this.fmt;
+      res.locals.config = this.config;
+      res.locals.app = 'provider';
+      res.locals.path = req.path;
+      res.locals.user = req.user || null;
+      res.locals.state = 'open';
+      next();
+    };
+  }
+
+  accessLog() {
+    return (req, res, next) => {
+      const started = Date.now();
+      res.on('finish', () => {
+        if (req.path.startsWith('/static') || req.path.startsWith('/assets')) return;
+        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+      });
+      next();
+    };
+  }
+
+  /**
+   * CSRF per docs/CONVENTIONS.md: state-changing API calls must carry
+   * `X-Requested-With: fetch` (a cross-site <form> post cannot set it).
+   */
+  xhrOnly() {
+    const SAFE = ['GET', 'HEAD', 'OPTIONS'];
+    return (req, res, next) => {
+      if (SAFE.includes(String(req.method).toUpperCase())) return next();
+      const header = String(req.get('x-requested-with') || '').toLowerCase();
+      if (header !== 'fetch') {
+        return next(new HttpError(403, 'invalid_request', 'State-changing API calls must send the X-Requested-With: fetch header'));
+      }
+      next();
+    };
+  }
+
+  /**
+   * JSON in / JSON out paths. `/internal/` is a machine caller (CONTRACTS §8), so it
+   * gets `{"error":{"code","message"}}` too — never an HTML page it cannot parse.
+   */
+  wantsJson(req) {
+    const path = req.path || '';
+    return path.startsWith('/api/') || path.startsWith('/internal/')
+      || String(req.get('accept') || '').includes('application/json');
+  }
+
+  /** Registered last: unmatched route → the same 404 pipeline (page or JSON). */
+  notFound() {
+    return (req, res, next) => {
+      next(new HttpError(404, 'not_found', `No provider route for ${req.method} ${req.path}`));
+    };
+  }
+
+  /** Terminal error middleware: JSON for APIs, HTML pages elsewhere. */
+  errorHandler() {
+    // eslint-disable-next-line no-unused-vars
+    return (err, req, res, next) => {
+      const error = err instanceof HttpError
+        ? err
+        : new HttpError(
+          err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500,
+          err && err.status === 400 && err.type === 'entity.parse.failed' ? 'bad_json' : 'internal_error',
+          (err && err.message) || 'Unexpected server error',
+          err && err.details
+        );
+      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (res.headersSent) return;
+
+      const identityDown = error.status === 503 && error.code === 'identity_unavailable';
+      // 5xx detail stays in the log, except the identity outage we must explain.
+      const publicError = (error.status >= 500 && !identityDown)
+        ? new HttpError(500, 'internal_error', 'Something went wrong on our side. Try again.')
+        : error;
+
+      if (this.wantsJson(req)) {
+        return res.status(publicError.status).json(publicError.toJSON());
+      }
+      try {
+        const view = identityDown ? 'errors/identity_down' : (publicError.status === 404 ? 'errors/not_found' : 'errors/error');
+        res.status(publicError.status).render(view, {
+          title: identityDown ? 'Identity service unavailable' : `${publicError.status} ${publicError.code}`,
+          error: publicError,
+          user: req.user,
+          accountUrl: this.config.accountUrl,
+        });
+      } catch (renderErr) {
+        this.logger.error(`error page render failed: ${renderErr.message}`);
+        if (!res.headersSent) res.status(publicError.status).type('text/plain').send(`${publicError.status} ${publicError.message}`);
+      }
+    };
+  }
+
+  listen() {
+    return new Promise((resolve) => {
+      this.server = this.http.listen(this.config.port, '0.0.0.0', () => {
+        this.logger.info(`provider portal up ${this.config.summary()}`);
+        resolve(this.server);
+      });
+    });
+  }
+
+  async close() {
+    if (this.server) await new Promise((resolve) => this.server.close(resolve));
+  }
+}
+
+module.exports = { App };

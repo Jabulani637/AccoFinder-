@@ -1,0 +1,69 @@
+<%# Left sidebar. Optional locals: unread, total, entitlement, usage. %>
+<%
+  const badge = (typeof unread !== 'undefined' && unread !== null) ? Number(unread) : null;
+  const ent = (typeof entitlement !== 'undefined' && entitlement) ? entitlement : null;
+  const ownerView = (typeof isOwner !== 'undefined' && isOwner !== null)
+    ? !!isOwner
+    : !!(user && (user.role === 'landlord' || user.role === 'admin'));
+  const isActive = (href) => (href === '/' ? path === '/' : path.indexOf(href) === 0);
+%>
+<div class="cf-card">
+  <nav class="nf-nav">
+    <a href="/" class="<%= isActive('/') ? 'active' : '' %>">&#128276; Notifications
+      <% if (badge !== null) { %><span class="nf-count" id="nf-side-unread"><%= fmt.count(badge) %></span><% } %>
+    </a>
+    <% if (ownerView) { %>
+      <a href="/settings" class="<%= isActive('/settings') ? 'active' : '' %>">&#11088; Premium channels</a>
+      <a href="/usage" class="<%= isActive('/usage') ? 'active' : '' %>">&#128202; Usage &amp; cost</a>
+    <% } %>
+  </nav>
+</div>
+
+<div class="cf-card">
+  <div class="nf-side-title">Account</div>
+  <div class="nf-pad">
+    <div class="row">
+      <span class="cf-avatar"><%= fmt.initials(user && user.full_name) %></span>
+      <div class="grow">
+        <div class="nf-item-title"><%= fmt.label(user && user.full_name, 'Signed in') %></div>
+        <div class="small muted"><%= fmt.label(user && user.email) %> · <%= fmt.label(user && user.role) %></div>
+      </div>
+    </div>
+    <div class="small muted">AccoFinder ID <%= fmt.label(user && user.id, '—') %></div>
+  </div>
+</div>
+
+<% if (ent) { %>
+<div class="cf-card">
+  <div class="nf-side-title">Delivery channels</div>
+  <div class="nf-pad">
+    <div class="nf-toggle-row"><span>&#128276; In-app</span><span class="cf-status cf-status-live">always on</span></div>
+    <div class="nf-toggle-row"><span>&#9993; Email</span>
+      <span class="<%= ent.email_enabled ? 'cf-status cf-status-live' : 'cf-status cf-status-pending' %>"><%= ent.email_enabled ? 'premium on' : 'off' %></span>
+    </div>
+    <div class="nf-toggle-row"><span>&#128241; SMS</span>
+      <span class="<%= ent.sms_enabled ? 'cf-status cf-status-live' : 'cf-status cf-status-pending' %>"><%= ent.sms_enabled ? 'premium on' : 'off' %></span>
+    </div>
+    <div class="small muted">Premium access: <code><%= fmt.label(ent.premium_reason) %></code></div>
+    <div><a class="cf-btn cf-btn-sm" href="/settings">Manage channels</a></div>
+  </div>
+</div>
+<% } else { %>
+<div class="cf-card">
+  <div class="nf-side-title">In-app only</div>
+  <div class="nf-pad">
+    <div class="small muted">Email and SMS are premium channels a property owner switches on for
+      their account. Sign in as a landlord and visit
+      <a href="/settings">Premium channels</a> to see the toggle.</div>
+  </div>
+</div>
+<% } %>
+
+<div class="cf-card">
+  <div class="nf-side-title">Where this comes from</div>
+  <div class="nf-pad">
+    <div class="small muted">Every AccoFinder service hands its notifications to this one engine —
+      nothing else sends mail or SMS. The bell on
+      <a href="<%= config.webUrl %>">accofinder.localhost</a> reads the same feed.</div>
+  </div>
+</div>

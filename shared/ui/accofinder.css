@@ -1,0 +1,219 @@
+/* AccoFinder design system — Facebook-style. Used by web/portal/staff/account/chat UIs. */
+:root {
+  --cf-primary: #1877F2;
+  --cf-primary-hover: #166FE5;
+  --cf-canvas: #F0F2F5;
+  --cf-surface: #FFFFFF;
+  --cf-text: #1C1E21;
+  --cf-text-2: #65676B;
+  --cf-line: #CED0D4;
+  --cf-green: #31A24C;
+  --cf-red: #E41E3F;
+  --cf-amber: #B45309;
+  --cf-radius: 8px;
+  --cf-radius-lg: 12px;
+  --cf-shadow: 0 1px 2px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.06);
+  --cf-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; }
+body { font-family: var(--cf-font); background: var(--cf-canvas); color: var(--cf-text); font-size: 15px; }
+a { color: var(--cf-primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3 { margin: 0 0 8px; font-weight: 700; }
+
+/* ---------- top navbar (facebook.com style: white bar, logo left, search center, icons right) */
+.cf-nav {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; gap: 8px;
+  height: 56px; padding: 0 16px;
+  background: var(--cf-surface);
+  box-shadow: 0 1px 4px rgba(0,0,0,.15);
+}
+.cf-nav .cf-logo { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 20px; color: var(--cf-primary); white-space: nowrap; }
+.cf-nav .cf-logo-mark {
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--cf-primary); color: #fff;
+  display: grid; place-items: center; font-size: 20px; font-weight: 800;
+}
+.cf-nav-search { flex: 1; max-width: 420px; }
+.cf-nav-search input {
+  width: 100%; height: 40px; border: 0; border-radius: 20px;
+  background: var(--cf-canvas); padding: 0 16px; font-size: 15px; outline: none;
+}
+.cf-nav-links { display: flex; gap: 4px; margin: 0 auto; }
+.cf-nav-links a {
+  display: grid; place-items: center; height: 48px; min-width: 88px; padding: 0 18px;
+  border-radius: var(--cf-radius); color: var(--cf-text-2); font-weight: 600;
+}
+.cf-nav-links a.active, .cf-nav-links a:hover { background: #E7F3FF; color: var(--cf-primary); text-decoration: none; }
+.cf-nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.cf-icon-btn {
+  width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative;
+}
+.cf-badge-dot {
+  position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; background: var(--cf-red); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--cf-surface);
+}
+.cf-avatar {
+  width: 40px; height: 40px; border-radius: 50%; object-fit: cover; cursor: pointer;
+  background: var(--cf-primary); color: #fff; display: grid; place-items: center; font-weight: 700;
+}
+.cf-menu {
+  position: absolute; right: 12px; top: 54px; min-width: 240px;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
+  padding: 8px; display: none; z-index: 60;
+}
+.cf-menu.open { display: block; }
+.cf-menu a, .cf-menu button {
+  display: flex; width: 100%; gap: 10px; align-items: center; padding: 10px; border: 0;
+  background: none; border-radius: var(--cf-radius); color: var(--cf-text); font-size: 15px; cursor: pointer; text-align: left;
+}
+.cf-menu a:hover, .cf-menu button:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-menu hr { border: 0; border-top: 1px solid #E4E6EB; margin: 6px 0; }
+
+/* ---------- layout containers */
+.cf-container { max-width: 1120px; margin: 0 auto; padding: 16px; }
+.cf-columns { display: grid; grid-template-columns: 280px 1fr 320px; gap: 16px; align-items: start; }
+.cf-columns-2 { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .cf-columns { grid-template-columns: 1fr; } .cf-columns .cf-side { display: none; } .cf-columns-2 { grid-template-columns: 1fr; } }
+
+/* ---------- cards (feed posts / listing cards) */
+.cf-card { background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); overflow: hidden; }
+.cf-card + .cf-card { margin-top: 16px; }
+.cf-card-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.cf-card-body { padding: 0 16px 12px; }
+.cf-card-foot { border-top: 1px solid #E4E6EB; padding: 6px 16px; display: flex; gap: 8px; }
+.cf-tile { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 12px; margin-bottom: 12px; }
+.cf-side .cf-card { padding: 12px 16px; }
+
+/* listing grid */
+.cf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.cf-listing-card .cf-photo { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; background: #DDE1E7; }
+.cf-listing-card .cf-photo-ph { width: 100%; aspect-ratio: 4/3; display: grid; place-items: center; background: linear-gradient(135deg,#DAE9FF,#F0F2F5); color: var(--cf-primary); font-size: 34px; }
+.cf-listing-info { padding: 10px 12px 12px; }
+.cf-price { font-weight: 800; color: var(--cf-text); }
+.cf-price small { color: var(--cf-text-2); font-weight: 400; }
+
+/* ---------- controls */
+.cf-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding: 0 18px; border: 0; border-radius: var(--cf-radius);
+  background: var(--cf-canvas); color: var(--cf-text); font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.cf-btn:hover { filter: brightness(.96); }
+.cf-btn-primary { background: var(--cf-primary); color: #fff; }
+.cf-btn-primary:hover { background: var(--cf-primary-hover); filter: none; }
+.cf-btn-success { background: var(--cf-green); color: #fff; }
+.cf-btn-danger { background: var(--cf-red); color: #fff; }
+.cf-btn-block { width: 100%; }
+.cf-btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.cf-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cf-input, .cf-select, .cf-textarea {
+  width: 100%; border: 1px solid var(--cf-line); border-radius: var(--cf-radius);
+  padding: 10px 12px; font: inherit; background: var(--cf-surface); color: var(--cf-text);
+}
+.cf-input:focus, .cf-select:focus, .cf-textarea:focus { outline: 2px solid #BBD8FE; border-color: var(--cf-primary); }
+.cf-label { display: block; font-size: 13px; color: var(--cf-text-2); margin: 12px 0 4px; font-weight: 600; }
+.cf-field { margin-bottom: 4px; }
+.cf-textarea { min-height: 88px; resize: vertical; }
+.cf-form-error { color: var(--cf-red); font-size: 13px; margin-top: 6px; min-height: 18px; }
+
+/* ---------- read-only definition lists (profile cards, applicant details) */
+.cf-spec { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 8px 0 0; }
+.cf-spec > div { border-bottom: 1px solid #E4E6EB; padding: 6px 0; }
+.cf-spec dt { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
+.cf-spec dd { margin: 2px 0 0; font-weight: 600; }
+
+/* ---------- applicant rental details (landlord portal) */
+.cf-identity { border: 1px solid var(--cf-line); border-radius: var(--cf-radius); background: var(--cf-surface); padding: 12px 14px; margin-top: 10px; }
+.cf-identity-head { align-items: baseline; gap: 8px; }
+.cf-identity-group { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); margin: 16px 0 2px; }
+.cf-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .03em; }
+
+/* ---------- chips / badges / status */
+.cf-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 2px;
+  border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; cursor: pointer;
+  border: 1px solid transparent;
+}
+.cf-chip.selected { background: #E7F3FF; color: var(--cf-primary); border-color: #BBD8FE; }
+.cf-status { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; text-transform: capitalize; }
+.cf-status-draft { background: #E4E6EB; color: #444950; }
+.cf-status-submitted { background: #FFF3CD; color: var(--cf-amber); }
+.cf-status-live { background: #D7F2DF; color: var(--cf-green); }
+.cf-status-rejected { background: #FDE2E7; color: var(--cf-red); }
+.cf-status-deactivated { background: #E4E6EB; color: var(--cf-text-2); }
+.cf-status-pending { background: #FFF3CD; color: var(--cf-amber); }
+.cf-status-accepted { background: #D7F2DF; color: var(--cf-green); }
+.cf-status-declined { background: #FDE2E7; color: var(--cf-red); }
+.cf-status-withdrawn { background: #E4E6EB; color: var(--cf-text-2); }
+
+/* ---------- misc */
+.cf-empty { text-align: center; color: var(--cf-text-2); padding: 48px 16px; }
+.cf-spinner { width: 28px; height: 28px; border: 3px solid #DDE1E7; border-top-color: var(--cf-primary); border-radius: 50%; margin: 24px auto; animation: cf-spin .8s linear infinite; }
+@keyframes cf-spin { to { transform: rotate(360deg); } }
+.cf-toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  background: var(--cf-text); color: #fff; padding: 10px 18px; border-radius: 20px; font-weight: 600;
+  box-shadow: var(--cf-shadow); z-index: 100; opacity: 0; transition: opacity .2s;
+}
+.cf-toast.show { opacity: 1; }
+.cf-divider { border: 0; border-top: 1px solid #E4E6EB; margin: 12px 0; }
+.muted { color: var(--cf-text-2); }
+.small { font-size: 13px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.spread { justify-content: space-between; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; }
+
+/* auth pages (account service): centered card like facebook.com/login */
+.cf-auth-wrap { min-height: calc(100vh - 56px); display: grid; place-items: center; padding: 24px; }
+.cf-auth-card { width: 100%; max-width: 420px; text-align: center; }
+.cf-auth-card .cf-card { padding: 20px; text-align: left; }
+.cf-auth-brand { font-size: 28px; font-weight: 800; color: var(--cf-primary); margin-bottom: 4px; }
+.cf-auth-tag { color: var(--cf-text-2); margin-bottom: 16px; }
+.cf-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+/* ---------- navbar bell: one component, every surface (CONTRACTS §9) ------ */
+.cf-bell { position: relative; }
+.cf-bell-btn {
+  width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative;
+}
+.cf-bell-count {
+  position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; background: var(--cf-red); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--cf-surface);
+}
+.cf-bell-menu {
+  position: absolute; right: 0; top: 48px; width: 320px; max-height: 60vh; overflow: auto;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
+  padding: 8px; display: none; z-index: 70;
+}
+.cf-bell-menu.open { display: block; }
+.cf-bell-item { display: flex; gap: 10px; padding: 10px; border-radius: var(--cf-radius); color: var(--cf-text); }
+.cf-bell-item:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-bell-item.unread { background: #F2F6FF; }
+.cf-bell-body { min-width: 0; }
+.cf-bell-title { font-weight: 700; font-size: 14px; }
+.cf-bell-snip { font-size: 13px; color: var(--cf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-bell-empty, .cf-bell-head { padding: 8px 10px; color: var(--cf-text-2); font-size: 13px; }
+.cf-bell-head { display: flex; justify-content: space-between; align-items: center; }
+
+/* Acceptance letter (§10) — the landlord's own wording, shown to both sides.
+   web.css and portal views both load this file, so the card looks identical there. */
+.cf-letter {
+  margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--cf-green);
+  background: #F4FBF7; border-radius: 0 var(--cf-radius) var(--cf-radius) 0;
+}
+.cf-letter-head {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 6px;
+  font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--cf-green);
+}
+.cf-letter-head .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.cf-letter-body { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }

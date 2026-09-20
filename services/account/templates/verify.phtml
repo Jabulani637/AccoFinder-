@@ -1,0 +1,92 @@
+<?php
+
+/**
+ * GET /verify — the step a new account lands on when CF_AUTO_VERIFY_ON_REGISTER is
+ * off: the code went to the email (and phone) given at sign-up, entering it here
+ * marks the account verified and mints the cf_session cookie.
+ * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">Last step: confirm it is really you.</p>
+
+        <div class="cf-card">
+            <div class="cf-card-body">
+                <form id="verify-form" autocomplete="on">
+                    <label class="cf-label" for="email">Email</label>
+                    <input class="cf-input" id="email" name="email" type="email" autocomplete="username"
+                           value="<?= e($prefillEmail ?? '') ?>" required autofocus>
+
+                    <label class="cf-label" for="code">6-digit code</label>
+                    <input class="cf-input" id="code" name="code" type="text" inputmode="numeric"
+                           pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" required>
+
+                    <div class="cf-form-error" id="form-error" role="alert"></div>
+                    <div class="cf-form-note small muted" id="dev-hint" hidden></div>
+
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Confirm and continue</button>
+
+                    <hr class="cf-divider">
+                    <div class="row spread wrap">
+                        <button class="cf-btn cf-btn-sm" type="button" id="resend">Send a new code</button>
+                        <a class="small" href="/login<?= e($nextParam ?? '') ?>">Back to log in</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <p class="small muted">In dev the transports print the code to logs/account.log, and
+            CF_DEV_REVEAL_OTP echoes it back here so the flow can be walked without a mailbox.</p>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
+        const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
+        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
+        const form = document.getElementById('verify-form');
+        const errorBox = document.getElementById('form-error');
+        const devHint = document.getElementById('dev-hint');
+
+        function showCode(data) {
+            const codes = (data && data.dev_codes) || null;
+            if (!codes) { return; }
+            devHint.hidden = false;
+            devHint.textContent = 'Dev: your code is ' + (codes.email || codes.sms || Object.values(codes)[0]);
+        }
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            errorBox.textContent = '';
+            button.disabled = true;
+            try {
+                const data = await cfAuth('/api/verify', {
+                    email: form.email.value.trim(),
+                    code: form.code.value.trim(),
+                });
+                location.href = (NEXT_EXPLICIT ? NEXT : null)
+                    || ROLE_LANDING[data && data.user && data.user.role]
+                    || NEXT;
+            } catch (err) {
+                errorBox.textContent = err.message;
+                button.disabled = false;
+            }
+        });
+
+        document.getElementById('resend').addEventListener('click', async function () {
+            errorBox.textContent = '';
+            try {
+                showCode(await cfAuth('/api/verify/resend', { email: form.email.value.trim() }));
+            } catch (err) {
+                errorBox.textContent = err.message;
+            }
+        });
+
+        // A user arriving straight from /register with a code already sent: show the dev code.
+        showCode(<?= ej($dev_codes ?? null) ?>);
+    })();
+</script>

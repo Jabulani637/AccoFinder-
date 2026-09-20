@@ -1,0 +1,23 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>Staff access only</h1>
+      <p class="muted">You are signed in as <strong><%= user ? user.full_name : '—' %></strong>
+        with the role <strong><%= user ? user.role : '—' %></strong>.
+        This portal is limited to <strong>staff</strong> and <strong>admin</strong> accounts
+        (docs/CONTRACTS.md §2).</p>
+      <p class="small muted">Landlord listings are managed in the portal, and seeker browsing lives on
+        accofinder.localhost.</p>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn" href="http://portal.accofinder.localhost/">Landlord portal</a>
+        <a class="cf-btn" href="http://accofinder.localhost/">Marketplace</a>
+        <a class="cf-btn cf-btn-primary" href="<%= config.accountUrl %>/login">Switch account</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

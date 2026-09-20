@@ -1,0 +1,45 @@
+<%- include('partials/head') %>
+
+<%
+  const tabs = [
+    ['open', 'Awaiting accept', counts && counts.open],
+    ['active', 'On the job', counts && counts.active],
+    ['done', 'Completed', counts && counts.done],
+  ];
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>My jobs</h1>
+    <p class="muted small">Maintenance work a landlord assigned to you.
+      Accept it, do it, mark it complete — the landlord confirms and rates at the end.</p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/ratings">Ratings</a>
+    <a class="cf-btn cf-btn-sm" href="/directory">Directory</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <nav class="cf-tabs">
+    <% for (const [key, label, n] of tabs) { %>
+      <a href="/jobs?state=<%= key %>" class="<%= state === key ? 'active' : '' %>">
+        <%= label %> <span>(<%= fmt.count(n) %>)</span>
+      </a>
+    <% } %>
+  </nav>
+
+  <% if (!jobs.length) { %>
+    <div class="cf-empty">
+      <% if (state === 'open') { %>Nothing waiting for you — new assignments appear here first.<% }
+         else if (state === 'active') { %>No job is in progress. Accept one from the “Awaiting accept” tab.<% }
+         else { %>Nothing completed yet. Jobs you mark complete move here until the landlord confirms.<% } %>
+    </div>
+  <% } %>
+
+  <% for (const job of jobs) { %>
+    <%- include('partials/job-card', { job }) %>
+  <% } %>
+</div>
+
+<%- include('partials/foot') %>

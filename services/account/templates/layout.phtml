@@ -1,0 +1,75 @@
+<?php
+
+/**
+ * Account service page skeleton (Facebook-style navbar + canvas).
+ * Vars: $title (string), $content (already-rendered HTML — never escaped here),
+ *       $platformUrl, $accountUrl, $nextParam, $user (?array).
+ * Everything user-controlled goes through e().
+ */
+?>
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= e($title ?? 'AccoFinder account') ?></title>
+    <link rel="stylesheet" href="/static/accofinder.css">
+</head>
+<body>
+<header class="cf-nav">
+    <a class="cf-logo" href="<?= e($platformUrl ?? 'http://accofinder.localhost') ?>">
+        <span class="cf-logo-mark">a</span><span>accofinder</span>
+    </a>
+    <nav class="cf-nav-links">
+        <a href="/login<?= e($nextParam ?? '') ?>" class="<?= ($selfPath ?? '') === '/login' ? 'active' : '' ?>">Log in</a>
+        <a href="/register<?= e($nextParam ?? '') ?>" class="<?= ($selfPath ?? '') === '/register' ? 'active' : '' ?>">Create account</a>
+    </nav>
+    <div class="cf-nav-actions">
+        <span class="cf-chip">accounts</span>
+        <?php if (!empty($user)): ?>
+            <span class="cf-avatar" title="<?= e($user['full_name'] ?? '') ?>"><?= e(\AccoFinder\Core\View::initials($user['full_name'] ?? '?')) ?></span>
+        <?php endif; ?>
+    </div>
+</header>
+
+<?= $content ?? '' ?>
+
+<footer class="cf-container small muted">
+    <hr class="cf-divider">
+    <div class="row spread wrap">
+        <span>AccoFinder accounts — one login for www, portal, staff and chat.</span>
+        <span>services/account (PHP <?= e(PHP_VERSION) ?>) · <a href="/api/me">/api/me</a></span>
+    </div>
+</footer>
+
+<script>
+    // Shared helpers for the pages below. cfAuth is the only way these pages talk
+    // to the API: JSON + credentials + the X-Requested-With header the service
+    // requires on every state-changing call (CONVENTIONS.md CSRF rule).
+    window.cfAuth = async function (path, body) {
+        const res = await fetch(path, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+            body: JSON.stringify(body || {}),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+            const err = (data && data.error) || {};
+            const fields = err.fields || {};
+            let message = err.message || ('Request failed (' + res.status + ')');
+            const first = Object.keys(fields)[0];
+            if (first) { message = fields[first]; }
+            const e = new Error(message);
+            e.fields = fields;
+            throw e;
+        }
+        return data;
+    };
+
+    window.cfInitials = function (name) {
+        return String(name || '?').trim().split(/\s+/).map(function (w) { return w.charAt(0); }).slice(0, 2).join('').toUpperCase();
+    };
+</script>
+</body>
+</html>

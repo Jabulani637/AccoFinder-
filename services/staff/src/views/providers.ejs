@@ -1,0 +1,98 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'providers' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Provider approvals</h1>
+    <p class="muted small">The trade profiles live in the maintenance service; this page only asks it to change a
+      verification state. Nothing here is copied or cached in staff's own database.
+      <span class="cf-chip">rows from <%= result.source %></span></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance jobs</a>
+    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+  </div>
+</div>
+
+<div class="cf-stat-grid">
+  <div class="cf-stat-card"><div class="cf-stat-value"><%= fmt.count(result.totals.providers) %></div><div class="cf-stat-label">profiles</div></div>
+  <div class="cf-stat-card cf-stat-ok"><div class="cf-stat-value"><%= fmt.count(result.totals.verified) %></div><div class="cf-stat-label">verified</div></div>
+  <div class="cf-stat-card"><div class="cf-stat-value"><%= fmt.count(result.totals.available_now) %></div><div class="cf-stat-label">available now</div></div>
+</div>
+
+<div class="cf-card">
+  <nav class="cf-tabs">
+    <% for (const s of states) { %>
+      <a class="<%= result.verification === s ? 'active' : '' %>"
+         href="/providers<%= fmt.qs({ verification: s === 'all' ? '' : s, q: result.q }) %>">
+        <%= s.charAt(0).toUpperCase() + s.slice(1) %>
+      </a>
+    <% } %>
+  </nav>
+
+  <form class="cf-search" method="get" action="/providers">
+    <% if (result.verification !== 'all') { %><input type="hidden" name="verification" value="<%= result.verification %>"><% } %>
+    <input class="cf-input" type="search" name="q" value="<%= result.q %>" placeholder="Search business name or trade">
+    <input class="cf-input" type="text" name="area" value="<%= result.area %>" placeholder="Service area, e.g. Bellville">
+    <button class="cf-btn cf-btn-primary" type="submit">Search</button>
+    <% if (result.q || result.area || result.verification !== 'all') { %><a class="cf-btn" href="/providers">Clear</a><% } %>
+  </form>
+
+  <div class="cf-card-sub"><%= fmt.count(result.rows.length) %> profile(s) matching, oldest first</div>
+
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>Provider</th><th>Trades</th><th>Areas</th><th>Work</th><th>Account</th><th>Since</th><th>Verification</th><th></th></tr>
+      </thead>
+      <tbody>
+        <% if (!result.rows.length) { %>
+          <tr><td colspan="8" class="cf-empty">No provider profiles match this filter.</td></tr>
+        <% } %>
+        <% for (const row of result.rows) { %>
+          <tr>
+            <td>
+              <div class="cf-row-title"><%= row.display_name %></div>
+              <div class="small muted">user #<%= row.user_id %><% if (row.user_email) { %> · <%= row.user_email %><% } %></div>
+            </td>
+            <td class="small"><%= row.trade_labels.length ? row.trade_labels.join(', ') : '—' %></td>
+            <td class="small"><%= row.service_areas.length ? row.service_areas.join(', ') : '—' %></td>
+            <td class="cf-num small"><%= fmt.count(row.confirmed_jobs) %> done<br><%= fmt.count(row.active_jobs) %> in hand</td>
+            <td class="small">
+              <% if (row.account_suspended) { %><span class="cf-chip">suspended</span>
+              <% } else if (row.account_verified === false) { %><span class="cf-chip">unverified</span>
+              <% } else { %>ok<% } %>
+            </td>
+            <td class="muted small" title="<%= fmt.dateTime(row.created_at) %>"><%= fmt.ago(row.created_at) %></td>
+            <td><span class="cf-chip"><%= row.verification %></span></td>
+            <td>
+              <% if (row.verification !== 'verified') { %>
+                <form data-post action="/api/providers/<%= row.user_id %>/verify" data-confirm="Verify <%= row.display_name %> so landlords can assign them work?">
+                  <input type="hidden" name="decision" value="approve">
+                  <div class="cf-form-actions"><button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Verify</button></div>
+                  <div class="cf-error-text"></div>
+                </form>
+              <% } %>
+              <% if (row.verification !== 'suspended') { %>
+                <form data-post action="/api/providers/<%= row.user_id %>/verify" data-confirm="Suspend <%= row.display_name %>? They stop receiving assignments.">
+                  <input type="hidden" name="decision" value="suspend">
+                  <input class="cf-input" type="text" name="note" placeholder="Note" required>
+                  <div class="cf-form-actions"><button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Suspend</button></div>
+                  <div class="cf-error-text"></div>
+                </form>
+              <% } else { %>
+                <form data-post action="/api/providers/<%= row.user_id %>/verify" data-confirm="Restore <%= row.display_name %> to unverified?">
+                  <input type="hidden" name="decision" value="reset">
+                  <div class="cf-form-actions"><button class="cf-btn cf-btn-sm" type="submit">Reset</button></div>
+                  <div class="cf-error-text"></div>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

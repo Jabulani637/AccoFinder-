@@ -1,0 +1,130 @@
+<?php
+
+/**
+ * GET /register — accounts-style sign-up card with the role picker
+ * ("A tenant" / "A property owner" / "A service provider" / "Staff"). One field set
+ * for every role; the chosen value is what lands in account.users.role, and
+ * $roleLanding sends the new member to the portal that role owns.
+ * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">Find a room or rent out a room — signup takes a minute.</p>
+
+        <div class="cf-card">
+            <div class="cf-card-body">
+                <?php if (!empty($user)): ?>
+                    <h2>Already signed in as <?= e($user['full_name']) ?></h2>
+                    <p class="muted small"><?= e($user['email']) ?> · role <?= e($user['role']) ?></p>
+                    <div class="row">
+                        <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
+                        <a class="cf-btn" href="/login<?= e($nextParam ?? '') ?>">Log in as someone else</a>
+                    </div>
+                <?php else: ?>
+                    <form id="register-form" autocomplete="on">
+                        <span class="cf-label">Choose what you are here for</span>
+                        <div class="cf-role-pick" id="role-pick">
+                            <?php foreach ($roles as $index => $role): ?>
+                                <label class="cf-chip<?= $index === 0 ? ' selected' : '' ?>" for="role-<?= e($role['value']) ?>">
+                                    <input type="radio" name="role" id="role-<?= e($role['value']) ?>"
+                                           value="<?= e($role['value']) ?>"<?= $index === 0 ? ' checked' : '' ?> hidden>
+                                    <span><?= e($role['label']) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+
+                        <label class="cf-label" for="full_name">Full name</label>
+                        <input class="cf-input" id="full_name" name="full_name" type="text" autocomplete="name" required>
+
+                        <label class="cf-label" for="email">Email</label>
+                        <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required>
+
+                        <label class="cf-label" for="phone">Phone <span class="muted">(optional, for verification codes)</span></label>
+                        <input class="cf-input" id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+27…">
+
+                        <label class="cf-label" for="password">New password</label>
+                        <input class="cf-input" id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+
+                        <div class="cf-form-error" id="form-error" role="alert"></div>
+                        <div class="small muted" id="form-hint">Passwords need at least 8 characters.</div>
+
+                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Create account</button>
+
+                        <hr class="cf-divider">
+                        <div class="row spread">
+                            <span class="small muted">Have an account already?</span>
+                            <a class="cf-btn cf-btn-sm" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
+                        </div>
+                    </form>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <p class="small muted">While CF_AUTO_VERIFY_ON_REGISTER is true a new account is active straight
+            away; turn it off and sign-up ends at /verify until you enter the emailed or texted code
+            (the dev transports print it to logs/account.log).</p>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
+        const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
+        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
+        const form = document.getElementById('register-form');
+        if (!form) {
+            return;
+        }
+
+        const pick = document.getElementById('role-pick');
+        pick.addEventListener('change', function () {
+            pick.querySelectorAll('.cf-chip').forEach(function (chip) {
+                chip.classList.toggle('selected', chip.querySelector('input').checked);
+            });
+        });
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const errorBox = document.getElementById('form-error');
+            const hint = document.getElementById('form-hint');
+            const button = form.querySelector('button[type="submit"]');
+            const password = form.password.value;
+            const payload = {
+                full_name: form.full_name.value.trim(),
+                email: form.email.value.trim(),
+                phone: form.phone.value.trim(),
+                password: password,
+                role: (form.querySelector('input[name="role"]:checked') || {}).value || 'seeker',
+            };
+
+            errorBox.textContent = '';
+            button.disabled = true;
+            try {
+                const created = await cfAuth('/api/register', payload) || {};
+                const verification = created.verification || null;
+                if (verification && verification.required) {
+                    // No session yet: the code goes to the email/phone just given.
+                    hint.textContent = 'Account created — enter the code we sent you…';
+                    const target = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
+                    location.href = '/verify?email=' + encodeURIComponent(payload.email)
+                        + '&next=' + encodeURIComponent(target);
+                    return;
+                }
+                // register() per CONTRACTS §4 only answers {user_id}; the browser
+                // then logs in so the redirect lands on a signed-in platform.
+                try {
+                    await cfAuth('/api/login', { email: payload.email, password: password });
+                } catch (ignored) {
+                    /* the user can still log in manually */
+                }
+                hint.textContent = 'Account created — taking you to AccoFinder…';
+                location.href = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
+            } catch (err) {
+                errorBox.textContent = err.message;
+                button.disabled = false;
+            }
+        });
+    })();
+</script>

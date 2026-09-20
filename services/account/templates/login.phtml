@@ -1,0 +1,97 @@
+<?php
+
+/**
+ * GET /login — Facebook-login style card. Posts to POST /api/login and then
+ * honours the server-validated ?next= target (whitelist: *.accofinder.localhost).
+ * Vars: $next, $fallbackUrl, $nextParam, $user, $platformUrl.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">One account for finding a place, listing a place and reviewing places.</p>
+
+        <?php if (!empty($user)): ?>
+            <div class="cf-card">
+                <div class="cf-card-body">
+                    <h2>You are signed in</h2>
+                    <p class="muted small"><?= e($user['full_name']) ?> (<?= e($user['email']) ?>) · role <?= e($user['role']) ?></p>
+                    <div class="row">
+                        <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
+                        <button class="cf-btn" type="button" id="logout-here">Log out</button>
+                    </div>
+                </div>
+            </div>
+        <?php else: ?>
+            <div class="cf-card">
+                <div class="cf-card-body">
+                    <form id="login-form" autocomplete="on">
+                        <label class="cf-label" for="email">Email</label>
+                        <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required autofocus>
+
+                        <label class="cf-label" for="password">Password</label>
+                        <input class="cf-input" id="password" name="password" type="password" autocomplete="current-password" required>
+
+                        <div class="cf-form-error" id="form-error" role="alert"></div>
+
+                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
+
+                        <hr class="cf-divider">
+                        <div class="row spread">
+                            <span class="small muted">New here?</span>
+                            <a class="cf-btn cf-btn-sm" href="/register<?= e($nextParam ?? '') ?>">Create new account</a>
+                        </div>
+                        <div class="row spread">
+                            <span class="small muted">Locked out?</span>
+                            <a class="small" href="/forgot-password">Forgot password?</a>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <p class="small muted">Dev fixtures: seeker@accofinder.local / Seeker1234!,
+                landlord@accofinder.local / Landlord1234!, staff@accofinder.local / Staff1234!,
+                admin@accofinder.local / Admin1234!</p>
+        <?php endif; ?>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
+        const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
+        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
+        const form = document.getElementById('login-form');
+
+        if (form) {
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                const errorBox = document.getElementById('form-error');
+                const button = form.querySelector('button[type="submit"]');
+                errorBox.textContent = '';
+                button.disabled = true;
+                try {
+                    const res = await cfAuth('/api/login', {
+                        email: form.email.value.trim(),
+                        password: form.password.value,
+                    });
+                    // CONTRACTS §2: without an explicit ?next= every role goes to its own portal
+                    location.href = (NEXT_EXPLICIT ? NEXT : null)
+                        || ROLE_LANDING[res && res.user && res.user.role]
+                        || NEXT;
+                } catch (err) {
+                    errorBox.textContent = err.message;
+                    button.disabled = false;
+                }
+            });
+        }
+
+        const logout = document.getElementById('logout-here');
+        if (logout) {
+            logout.addEventListener('click', async function () {
+                await cfAuth('/api/logout', {});
+                location.reload();
+            });
+        }
+    })();
+</script>

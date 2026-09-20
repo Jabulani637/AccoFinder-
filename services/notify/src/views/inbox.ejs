@@ -1,0 +1,85 @@
+<%- include('partials/head') %>
+<%
+  const rows = (typeof items !== 'undefined' && items) ? items : [];
+  const unreadCount = Number((typeof unread !== 'undefined' ? unread : 0) || 0);
+  const showUnreadOnly = (typeof query !== 'undefined' && query && query.unread) ? 'active' : '';
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Notifications</h1>
+    <p class="muted">Everything AccoFinder has told you, in one place — the same feed the bell on
+      <a href="<%= config.webUrl %>">accofinder.localhost</a> reads.
+      <% if (unreadCount > 0) { %><strong><%= fmt.count(unreadCount) %> unread</strong>.<% } else { %>You are all caught up.<% } %></p>
+  </div>
+  <div class="row">
+    <button class="cf-btn" id="nf-mark-all" <%= unreadCount ? '' : 'disabled' %>>Mark all read</button>
+    <a class="cf-btn cf-btn-primary" href="/">Open my inbox</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-tabs">
+    <a href="/" class="<%= showUnreadOnly ? '' : 'active' %>">All (<%= fmt.count(total) %>)</a>
+    <a href="/?unread=1" class="<%= showUnreadOnly %>">Unread (<%= fmt.count(unreadCount) %>)</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head">
+    <div>
+      <div class="cf-card-title">Bell panel</div>
+      <div class="cf-card-sub">Newest first · read state exists for in-app messages only</div>
+    </div>
+    <span class="small muted" id="nf-live-unread"><%= fmt.count(unreadCount) %> unread</span>
+  </div>
+
+  <% if (!rows.length) { %>
+    <div class="cf-empty">
+      <p><strong>Nothing here yet.</strong></p>
+      <p class="muted">When a landlord answers your application, a job gets assigned or a payment lands,
+        the notification shows up here within seconds.</p>
+      <p class="cf-hint">Other services trigger this engine with
+        <code>POST /api/notify</code> — try the curl example in
+        <code>services/notify/README.md</code>.</p>
+    </div>
+  <% } else { %>
+    <ul class="nf-feed" id="nf-feed">
+      <% for (const row of rows) { %>
+        <li class="nf-item <%= row.unread ? 'is-unread' : '' %>" data-id="<%= row.id %>" id="n<%= row.id %>">
+          <span class="nf-item-icon" aria-hidden="true"><%- row.icon %></span>
+          <div class="grow">
+            <div class="row spread">
+              <div class="nf-item-title"><%= fmt.label(row.title) %></div>
+              <span class="small muted nf-ago"><%= fmt.ago(row.created_at) %></span>
+            </div>
+            <div class="nf-item-body"><%= fmt.label(row.body) %></div>
+            <div class="row nf-item-foot">
+              <% if (fmt.safeLink(row.link)) { %>
+                <a class="cf-btn cf-btn-sm" href="<%= fmt.safeLink(row.link) %>">Open</a>
+              <% } %>
+              <% if (row.unread) { %>
+                <button class="cf-btn cf-btn-sm nf-read" data-id="<%= row.id %>">Mark read</button>
+              <% } else { %>
+                <span class="small muted">Read</span>
+              <% } %>
+              <span class="grow"></span>
+              <% for (const d of (row.deliveries || [])) { %>
+                <span class="<%= fmt.statusClass(d.status) %>" title="<%= d.skip_reason ? fmt.label(d.skip_reason) : '' %>">
+                  <%= fmt.channelLabel(d.channel) %><%= d.skip_reason ? ' · skipped' : '' %>
+                </span>
+              <% } %>
+            </div>
+          </div>
+          <span class="nf-dot" aria-hidden="true"></span>
+        </li>
+      <% } %>
+    </ul>
+  <% } %>
+</div>
+
+<p class="cf-hint">IDs are internal to this service: <code>notification</code> and
+  <code>delivery</code> rows live in <code>acco_notify</code>, and the user behind them is resolved
+  over HTTP through the account service — never by reading its database.</p>
+
+<%- include('partials/foot') %>

@@ -1,0 +1,76 @@
+'use strict';
+
+/**
+ * Money — every ZAR amount on this platform is NUMERIC(12,2) (db/schema.sql) and every
+ * arithmetic step here is done in INTEGER CENTS before it touches a number, because
+ * `0.1 + 0.2 !== 0.3` is not an acceptable bug in a ledger.
+ *
+ * `Money.sql(cents)` hands pg a decimal STRING, which NUMERIC parses exactly — so no
+ * float ever travels to or from the database as a number.
+ */
+const MAX_ZAR = 9999999999.99; // NUMERIC(12,2)
+
+class Money {
+  static get MAX_ZAR() { return MAX_ZAR; }
+
+  /** 'R 1 234.50' | 1234.5 | '1234.50' | 123456 cents-ish → integer cents (or null). */
+  static cents(value) {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return null;
+      return Money.round(value * 100);
+    }
+    const cleaned = String(value).replace(/[^0-9.\-]/g, '');
+    if (!cleaned || cleaned === '-' || cleaned === '.') return null;
+    const n = Number.parseFloat(cleaned);
+    if (!Number.isFinite(n)) return null;
+    return Money.round(n * 100);
+  }
+
+  /** Half-up rounding to whole cents (never banker's rounding: ZAR rounds away from 0). */
+  static round(cents) {
+    return Math.sign(cents) * Math.round(Math.abs(cents));
+  }
+
+  /** integer cents → exact decimal string for a NUMERIC parameter. */
+  static sql(cents) {
+    const c = Money.round(Number(cents) || 0);
+    const sign = c < 0 ? '-' : '';
+    const abs = Math.abs(c);
+    return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+  }
+
+  /** integer cents → Number, for JSON APIs and comparisons. */
+  static decimal(cents) {
+    return Money.round(Number(cents) || 0) / 100;
+  }
+
+  /** pg gives NUMERIC back as a string; normalise both directions to cents. */
+  static centsOf(numeric) {
+    if (numeric === null || numeric === undefined) return 0;
+    if (typeof numeric === 'number') return Money.round(numeric * 100);
+    return Money.cents(String(numeric)) ?? 0;
+  }
+
+  /**
+   * Platform commission on a gross amount (CONTRACTS §8.4: 10 % on provider payouts).
+   * @returns {{gross_cents:number, fee_cents:number, net_cents:number, fee_pct:number}}
+   */
+  static split(grossCents, feePct) {
+    const gross = Money.round(Number(grossCents) || 0);
+    const pct = Number.isFinite(feePct) ? feePct : 0;
+    const fee = Money.round((gross * pct) / 100);
+    return { gross_cents: gross, fee_cents: fee, net_cents: gross - fee, fee_pct: pct };
+  }
+
+  static withinRange(centsValue) {
+    return Math.abs(Number(centsValue) || 0) <= Money.cents(MAX_ZAR);
+  }
+
+  /** 'R 1 234.50' — the display form used by receipts (views also have fmt.money). */
+  static format(centsValue) {
+    return `R ${Money.decimal(centsValue).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+}
+
+module.exports = { Money };

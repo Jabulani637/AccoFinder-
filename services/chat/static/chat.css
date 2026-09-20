@@ -1,0 +1,118 @@
+/* AccoFinder chat — messenger layout on top of shared/ui/accofinder.css (Facebook-style).
+   Palette, radius, shadow and typography all come from the design system's CSS variables. */
+
+.cf-chat-body { height: 100vh; overflow: hidden; }
+
+.cf-messenger {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 0;
+  height: calc(100vh - 56px);
+  background: var(--cf-surface);
+  border-top: 1px solid #E4E6EB;
+}
+
+/* ---------- connection banner ---------- */
+.cf-conn {
+  position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px;
+  background: var(--cf-text); color: #fff; font-size: 13px; font-weight: 600;
+  padding: 6px 14px; border-radius: 16px; z-index: 70; box-shadow: var(--cf-shadow);
+}
+.cf-conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cf-amber); }
+.cf-conn[data-state="online"] .cf-conn-dot { background: var(--cf-green); }
+.cf-conn[data-state="offline"] .cf-conn-dot { background: var(--cf-red); }
+
+/* ---------- left pane: conversation list ---------- */
+.cf-threads {
+  border-right: 1px solid #E4E6EB;
+  display: flex; flex-direction: column; min-height: 0; background: var(--cf-surface);
+}
+.cf-threads-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; }
+.cf-threads-head h1 { font-size: 22px; margin: 0; flex: 1; }
+.cf-search { padding: 6px 12px 10px; }
+.cf-search .cf-input { height: 36px; border: 0; border-radius: 18px; background: var(--cf-canvas); }
+.cf-threadlist { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; flex: 1; }
+.cf-threadrow {
+  display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer;
+}
+.cf-threadrow:hover { background: var(--cf-canvas); }
+.cf-threadrow[aria-selected="true"] { background: #E7F3FF; }
+.cf-threadrow .cf-avatar { position: relative; flex: 0 0 auto; width: 48px; height: 48px; font-size: 17px; }
+.cf-thread-main { flex: 1; min-width: 0; }
+.cf-thread-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-thread-preview { color: var(--cf-text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-thread-preview.unread { color: var(--cf-text); font-weight: 700; }
+.cf-thread-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+.cf-thread-time { font-size: 11px; color: var(--cf-text-2); }
+.cf-unread {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--cf-primary);
+  color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center;
+}
+
+/* online dot on an avatar */
+.cf-dot {
+  position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%;
+  background: #A0A3A8; border: 2px solid var(--cf-surface);
+}
+.cf-threadrow[aria-selected="true"] .cf-dot { border-color: #E7F3FF; }
+.cf-dot.online { background: var(--cf-green); }
+
+/* ---------- right pane: the thread ---------- */
+.cf-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--cf-surface); }
+.cf-pane-head {
+  display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+  border-bottom: 1px solid #E4E6EB; min-height: 61px;
+}
+.cf-peer-name { font-weight: 700; }
+.cf-back { display: none; }
+
+.cf-thread-body {
+  flex: 1; overflow-y: auto; padding: 16px 16px 8px;
+  display: flex; flex-direction: column; gap: 2px; background: var(--cf-surface);
+}
+.cf-daysep { align-self: center; color: var(--cf-text-2); font-size: 12px; font-weight: 600; margin: 10px 0 6px; }
+
+.cf-row { display: flex; align-items: flex-end; gap: 8px; margin-top: 4px; }
+.cf-row.mine { justify-content: flex-end; }
+.cf-row .cf-avatar { width: 28px; height: 28px; font-size: 12px; flex: 0 0 auto; }
+.cf-bubble {
+  max-width: min(560px, 72%); padding: 8px 12px; border-radius: 18px; font-size: 15px;
+  line-height: 1.35; background: var(--cf-canvas); color: var(--cf-text); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.cf-row.mine .cf-bubble { background: var(--cf-primary); color: #fff; }
+.cf-bubble.pending { opacity: .6; }
+.cf-bubble.failed { background: #FDE2E7; color: var(--cf-red); }
+.cf-ticks { font-size: 11px; color: var(--cf-text-2); white-space: nowrap; letter-spacing: -1px; }
+.cf-ticks.read { color: var(--cf-primary); font-weight: 700; }
+.cf-stamp { font-size: 11px; color: var(--cf-text-2); }
+
+/* ---------- compose ---------- */
+.cf-compose {
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid #E4E6EB;
+  background: var(--cf-surface);
+}
+.cf-compose-input { border-radius: 20px; background: var(--cf-canvas); border: 0; height: 42px; }
+.cf-compose-input:focus { outline: 2px solid #BBD8FE; background: var(--cf-surface); }
+.cf-send { border-radius: 20px; min-width: 88px; }
+.cf-send-label { font-size: 14px; }
+
+/* ---------- avatar colour variants (hash of account.users.avatar_seed) ---------- */
+.cf-av-0 { background: #1877F2; }
+.cf-av-1 { background: #31A24C; }
+.cf-av-2 { background: #E41E3F; }
+.cf-av-3 { background: #B45309; }
+.cf-av-4 { background: #7C3AED; }
+.cf-av-5 { background: #0E7490; }
+.cf-av-6 { background: #BE185D; }
+.cf-av-7 { background: #4B5563; }
+
+/* ---------- listing chip + narrow screens ---------- */
+.cf-chip.cf-listing-chip { cursor: pointer; text-decoration: none; }
+@media (max-width: 860px) {
+  .cf-messenger { grid-template-columns: 1fr; }
+  .cf-messenger[data-pane="thread"] .cf-threads { display: none; }
+  .cf-messenger:not([data-pane="thread"]) .cf-pane { display: none; }
+  .cf-back { display: grid; place-items: center; }
+  .cf-bubble { max-width: 82%; }
+}

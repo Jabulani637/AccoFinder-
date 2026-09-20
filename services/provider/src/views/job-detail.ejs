@@ -1,0 +1,151 @@
+<%- include('partials/head') %>
+
+<div class="cf-page-head">
+  <div>
+    <div class="row wrap">
+      <h1>Job #<%= job.id %> — <%= fmt.truncate(job.title, 80) %></h1>
+      <span class="<%= fmt.statusClass(job.status) %>"><%= job.status.replace('_',' ') %></span>
+      <span class="pf-urgency pf-urgency-<%= job.urgency %>"><%= job.urgency %></span>
+    </div>
+    <p class="muted small">
+      <%= fmt.label(job.category_name, 'Uncategorised') %> &middot;
+      raised <%= fmt.ago(job.created_at) %> &middot;
+      assigned <%= job.assigned_at ? fmt.dateTime(job.assigned_at) : '—' %>
+    </p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/jobs?state=<%= job.status === 'assigned' ? 'open' : (job.status === 'in_progress' ? 'active' : 'done') %>">&larr; Job list</a>
+    <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= chatUrl %>" rel="noopener">Message landlord about this job</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>What needs doing</h2></div>
+  <div class="cf-block-text"><%= fmt.label(job.description, 'The tenant gave no description — use Messages to ask.') %></div>
+  <% if (job.landlord_note) { %>
+    <div class="pf-callout"><div class="cf-warning grow">Landlord note: <%= job.landlord_note %></div></div>
+  <% } %>
+  <dl class="cf-kv">
+    <div><dt>Property</dt><dd><%= fmt.label(job.listing_title, `Listing #${job.listing_id} (no title)`) %></dd></div>
+    <div><dt>Address</dt><dd><%= fmt.label(job.listing_address, 'not recorded') %></dd></div>
+    <div><dt>Area</dt><dd><%= fmt.label(job.listing_city, '—') %></dd></div>
+    <div><dt>Landlord</dt><dd><%= job.landlord_name %></dd></div>
+    <div><dt>Tenant (occupant)</dt><dd><%= job.tenant_name %></dd></div>
+    <div><dt>Your quote</dt><dd><%= job.quote_zar ? fmt.money(job.quote_zar) : 'not set' %></dd></div>
+    <div><dt>Scheduled for</dt><dd><%= job.scheduled_for ? `${fmt.date(job.scheduled_for)} (${fmt.inDays(job.scheduled_for)})` : 'to be agreed' %></dd></div>
+    <div><dt>Started</dt><dd><%= job.started_at ? fmt.dateTime(job.started_at) : '—' %></dd></div>
+    <div><dt>Completed</dt><dd><%= job.completed_at ? fmt.dateTime(job.completed_at) : '—' %></dd></div>
+    <div><dt>Landlord rating</dt><dd><%= job.rating ? fmt.stars(job.rating) : (job.status === 'confirmed' ? 'not rated' : 'after confirmation') %></dd></div>
+  </dl>
+  <% const listingNote = fmt.listingCaveat(job); if (listingNote) { %>
+    <div class="pf-callout"><div class="cf-warning grow"><%= listingNote %></div></div>
+  <% } %>
+  <% if (job.completion_notes) { %>
+    <div class="cf-card-title">Your completion notes</div>
+    <div class="cf-block-text"><%= job.completion_notes %></div>
+  <% } %>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Actions</h2></div>
+  <div class="pf-actions">
+
+    <% if (job.can_accept) { %>
+      <div class="pf-action-box">
+        <h3>Accept &amp; start this job</h3>
+        <p class="cf-hint">assigned &rarr; in_progress. Sets started_at to now. Only you write the quote.</p>
+        <form data-api="/api/jobs/<%= job.id %>/accept" data-method="POST" data-redirect="/jobs/<%= job.id %>" class="pf-grid-2">
+          <div>
+            <label class="cf-label" for="quote_zar">Quote (Rand, optional)</label>
+            <input class="cf-input" id="quote_zar" name="quote_zar" type="number" min="0" step="0.01"
+                   placeholder="<%= job.quote_zar ? Number(job.quote_zar).toFixed(2) : 'e.g. 850' %>">
+            <div class="cf-error-text" data-for="quote_zar"></div>
+          </div>
+          <div>
+            <label class="cf-label" for="scheduled_for">Visit date (optional)</label>
+            <input class="cf-input" id="scheduled_for" name="scheduled_for" type="date">
+            <div class="cf-error-text" data-for="scheduled_for"></div>
+          </div>
+          <div class="pf-grid-full">
+            <label class="cf-label" for="accept_note">Note for the landlord (optional)</label>
+            <input class="cf-input" id="accept_note" name="note" maxlength="500" placeholder="Tool van first thing Tuesday.">
+            <div class="cf-error-text" data-for="note"></div>
+          </div>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-success" type="submit">Accept job</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="pf-action-box">
+        <h3>Hand it back to the landlord</h3>
+        <p class="cf-hint">assigned &rarr; approved: the job returns to the landlord's pool for re-assignment.</p>
+        <form data-api="/api/jobs/<%= job.id %>/decline-assignment" data-method="POST" data-redirect="/jobs?state=open">
+          <label class="cf-label" for="decline_reason">Reason (shared with the landlord)</label>
+          <input class="cf-input" id="decline_reason" name="reason" maxlength="500"
+                 placeholder="Fully booked that week / outside my area / no correct trade">
+          <div class="cf-error-text" data-for="reason"></div>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-danger" type="submit"
+                    data-confirm="Hand job #<%= job.id %> back to the landlord? It leaves your list.">Decline assignment</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </div>
+    <% } %>
+
+    <% if (job.can_complete) { %>
+      <div class="pf-action-box" id="complete">
+        <h3>Mark the job complete</h3>
+        <p class="cf-hint">in_progress &rarr; completed. Sets completed_at. 10+ characters of notes —
+          what you did, parts used, anything left for the landlord to check.</p>
+        <form data-api="/api/jobs/<%= job.id %>/complete" data-method="POST" data-redirect="/jobs/<%= job.id %>">
+          <label class="cf-label" for="completion_notes">Completion notes</label>
+          <textarea class="cf-textarea" id="completion_notes" name="completion_notes" maxlength="2000"
+            placeholder="Replaced the kitchen mixer tap and the two isolation valves, pressure tested, cleaned up."></textarea>
+          <div class="cf-error-text" data-for="completion_notes"></div>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit">Mark complete</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </div>
+    <% } %>
+
+    <% if (job.awaiting_confirmation) { %>
+      <div class="pf-action-box">
+        <h3>Waiting on the landlord</h3>
+        <p class="cf-hint">completed &rarr; confirmed is the landlord's move (portal.accofinder.localhost):
+          they confirm the work and leave a 1–5 rating, which is what builds your directory rank.</p>
+      </div>
+    <% } %>
+
+    <% if (job.status === 'confirmed') { %>
+      <div class="pf-action-box">
+        <h3>Job closed</h3>
+        <p class="cf-hint">Confirmed by <%= job.landlord_name %>
+          <%= job.confirmed_at ? `on ${fmt.dateTime(job.confirmed_at)}` : '' %><%= job.rating ? ` with a rating of ${fmt.decimal(job.rating, 0)}/5` : '' %>.</p>
+      </div>
+    <% } %>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Status history</h2></div>
+  <% if (!history.length) { %>
+    <div class="cf-empty">No recorded transitions yet on this job.</div>
+  <% } else { %>
+    <ul class="cf-timeline">
+      <% for (const h of history) { %>
+        <li class="<%= h.to_status === 'confirmed' || h.to_status === 'completed' ? 'is-done' : (h.to_status === 'declined' || h.to_status === 'cancelled' ? 'is-bad' : '') %>">
+          <div class="cf-tl-head"><%= h.from_status.replace('_',' ') %> &rarr; <%= h.to_status.replace('_',' ') %></div>
+          <div class="cf-tl-meta"><%= fmt.dateTime(h.at) %> &middot; by <%= h.actor_name %> (#<%= fmt.label(h.by_user_id, '—') %>)</div>
+          <% if (h.note) { %><div class="cf-tl-note"><%= h.note %></div><% } %>
+        </li>
+      <% } %>
+    </ul>
+  <% } %>
+</div>
+
+<%- include('partials/foot') %>

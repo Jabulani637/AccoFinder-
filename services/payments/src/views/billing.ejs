@@ -1,0 +1,263 @@
+<%/*
+  GET / — the one billing page every role gets (CONTRACTS §4 "each role sees only its own
+  money"). `lens` from BillingService.roleLens() changes the framing, never the components:
+  a seeker sees deposits, a landlord sees plans + job invoices, a provider sees payouts.
+  Every form below posts ids and checkboxes only — no amount is ever typed in a browser.
+*/%>
+<%- include('partials/head') %>
+
+<% const isStaff = !!(typeof user !== 'undefined' && user && ['staff', 'admin'].includes(String(user.role))); %>
+
+<header class="cf-page-head">
+  <div>
+    <h1 style="margin:0"><%= lens.title %></h1>
+    <p class="muted" style="margin:4px 0 0"><%= lens.blurb %></p>
+  </div>
+  <div class="row wrap">
+    <span class="pm-pill <%= gateway.stub ? 'pm-pill-stub' : 'pm-pill-live' %>"><%= gateway.name %><%= gateway.live ? ' · live' : ' · test' %></span>
+    <span class="cf-chip"><%= fmt.label(account.role, 'user') %></span>
+  </div>
+</header>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-label">Paid</div>
+    <div class="cf-stat-value"><%= fmt.moneyCents(totals.paid_cents) %></div>
+    <div class="cf-stat-note"><%= totals.paid_count %> confirmed charge<%= totals.paid_count === 1 ? '' : 's' %></div>
+  </div>
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-label">Open</div>
+    <div class="cf-stat-value"><%= fmt.moneyCents(totals.open_cents) %></div>
+    <div class="cf-stat-note"><%= totals.open_count %> waiting to be paid · <%= totals.failed_count %> failed</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Refunded</div>
+    <div class="cf-stat-value"><%= fmt.moneyCents(totals.refunded_cents) %></div>
+    <div class="cf-stat-note">Reversed by the gateway, never by a click</div>
+  </div>
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">Platform commission</div>
+    <div class="cf-stat-value"><%= fmt.moneyCents(totals.commission_paid_cents) %></div>
+    <div class="cf-stat-note"><%= fmt.percent(platform_fee_pct) %> of paid job invoices</div>
+  </div>
+  <% if (lens.show_payouts) { %>
+    <div class="cf-stat-card cf-stat-ok">
+      <div class="cf-stat-label">Paid out</div>
+      <div class="cf-stat-value"><%= fmt.moneyCents(totals.payout_cents) %></div>
+      <div class="cf-stat-note"><%= totals.payout_count %> payout<%= totals.payout_count === 1 ? '' : 's' %> · <%= fmt.moneyCents(totals.payout_open_cents) %> in flight</div>
+    </div>
+  <% } %>
+</section>
+
+<% if (lens.show_plans) { %>
+<section class="cf-card" id="plan">
+  <div class="cf-card-head spread row">
+    <div>
+      <strong>Your plan</strong>
+      <div class="small muted">A paid <code>plan</code> charge is what creates a subscription — a request alone never can.</div>
+    </div>
+    <% if (subscription) { %><span class="<%= fmt.statusClass(subscription.status) %>" data-status-pill><%= fmt.statusLabel(subscription.status) %></span><% } %>
+  </div>
+  <% if (subscription && subscription.live) { %>
+    <div class="cf-kv">
+      <div><dt>Plan</dt><dd><%= subscription.plan_name %> (<%= subscription.plan_code %>)</dd></div>
+      <div><dt>Price</dt><dd><%= fmt.money(subscription.amount_zar) %> / <%= subscription.period %></dd></div>
+      <div><dt>Renews</dt><dd><%= fmt.date(subscription.renews_at) %> <span class="muted">(<%= fmt.label(fmt.inDays(subscription.renews_at)) %>)</span></dd></div>
+      <div><dt>Listings allowed</dt><dd><%= subscription.max_listings === -1 || subscription.max_listings === null ? 'unlimited' : subscription.max_listings %></dd></div>
+      <div><dt>Premium email/SMS</dt><dd><%= subscription.email_sms_entitled ? 'entitled' : 'not included' %></dd></div>
+    </div>
+  <% } else { %>
+    <div class="pm-pad"><div class="cf-hint"><%= subscription ? `${subscription.plan_name} is ${subscription.status} — pick a plan below to restart billing.` : 'You are on the free plan: up to 3 listings, no premium email/SMS.' %></div></div>
+  <% } %>
+
+  <div class="pm-plans">
+    <% plans.forEach(function (plan) { %>
+      <% const current = subscription && subscription.plan_code === plan.code && subscription.live; %>
+      <div class="pm-plan<%= current ? ' is-current' : '' %>">
+        <div class="spread row"><span class="pm-plan-name"><%= plan.name %></span><% if (current) { %><span class="cf-chip">current</span><% } %></div>
+        <div class="pm-plan-price"><%= plan.amount_cents ? fmt.moneyCents(plan.amount_cents) : 'Free' %><% if (plan.amount_cents) { %> <small>/<%= plan.period %></small><% } %></div>
+        <ul class="pm-perks">
+          <li><%= plan.perks && plan.perks.max_listings === -1 ? 'Unlimited listings' : `${plan.perks && plan.perks.max_listings ? plan.perks.max_listings : 0} listings` %></li>
+          <li><%= plan.perks && plan.perks.email_sms ? 'Premium email + SMS' : 'In-app notifications only' %></li>
+        </ul>
+        <% if (!current) { %>
+          <form data-api="/api/mine/subscription" method="post">
+            <input type="hidden" name="plan_code" value="<%= plan.code %>">
+            <div class="cf-error-text" data-for="plan_code"></div>
+            <div class="cf-hint" data-form-status></div>
+            <div class="cf-form-actions">
+              <button type="submit" class="cf-btn cf-btn-primary cf-btn-sm"><%= plan.amount_cents ? `Switch to ${plan.name}` : 'Switch to free plan' %></button>
+            </div>
+          </form>
+        <% } %>
+      </div>
+    <% }); %>
+  </div>
+
+  <% if (subscription && subscription.live) { %>
+    <div class="pm-actions">
+      <form data-api="/api/mine/subscription" method="post">
+        <input type="hidden" name="cancel" value="true">
+        <div class="cf-error-text" data-for="cancel"></div>
+        <div class="cf-hint" data-form-status></div>
+        <button type="submit" class="cf-btn cf-btn-danger cf-btn-sm"
+                data-confirm="Cancel <%= subscription.plan_name %> from <%= fmt.date(subscription.renews_at) %>? Listings already paid for stay live until then.">Cancel plan</button>
+      </form>
+    </div>
+  <% } %>
+  <div class="cf-card-sub">Switching to a paid plan raises the charge now; the plan changes when the gateway confirms payment.</div>
+</section>
+<% } %>
+
+<section class="cf-card" id="charges">
+  <div class="cf-card-head spread row">
+    <div><strong>Charges</strong><div class="small muted">Money in, raised by the platform for <%= fmt.label(account.name) %>.</div></div>
+    <div class="row"><a class="cf-btn cf-btn-sm" href="/?status=pending&kind=<%= kind_filter %>">Open only</a><a class="cf-btn cf-btn-sm" href="/?status=paid&kind=<%= kind_filter %>">Paid only</a><a class="cf-btn cf-btn-sm" href="/">All</a></div>
+  </div>
+  <div class="cf-tabs">
+    <% ['pending', 'auth', 'paid', 'failed', 'refunded'].forEach(function (s) { %>
+      <a href="/?status=<%= s %><%= fmt.qs({ kind: kind_filter }).replace('?', '&') %>" class="<%= filter === s ? 'active' : '' %>"><%= fmt.statusLabel(s) %></a>
+    <% }); %>
+    <% ['plan', 'invoice', 'usage', 'deposit', 'application_fee'].forEach(function (k) { %>
+      <a href="/?status=<%= filter %>&kind=<%= k %>" class="<%= kind_filter === k ? 'active' : '' %>"><%= k.replace(/_/g, ' ') %></a>
+    <% }); %>
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>What</th><th>Raised</th><th class="cf-num">Amount</th><th class="cf-num">To AccoFinder</th><th>Status</th><th class="cf-num"></th></tr></thead>
+      <tbody>
+        <% charges.forEach(function (c) { %>
+          <tr class="is-clickable" data-click-row="/invoices/<%= c.id %>">
+            <td>
+              <div class="cf-row-title"><%= c.kind_label %> #<%= c.id %></div>
+              <div class="pm-ref"><%= fmt.ref(c.gateway_ref || (c.checkout_url ? 'awaiting gateway' : 'not initiated')) %></div>
+            </td>
+            <td><%= fmt.date(c.created_at) %><div class="small muted"><%= fmt.ago(c.created_at) %></div></td>
+            <td class="cf-num"><span class="pm-amount"><%= fmt.money(c.amount_zar) %></span></td>
+            <td class="cf-num"><%= c.fee ? fmt.money(c.fee.platform_fee_zar) : '—' %><div class="small muted"><%= c.fee ? `net ${fmt.money(c.fee.net_zar)}` : '' %></div></td>
+            <td><span class="<%= fmt.statusClass(c.status) %>"><%= fmt.statusLabel(c.status) %></span></td>
+            <td class="cf-num">
+              <% if (c.can_pay) { %>
+                <form data-api="/api/mine/checkout" method="post" class="row" style="justify-content:flex-end">
+                  <input type="hidden" name="charge_id" value="<%= c.id %>">
+                  <div class="cf-error-text" data-for="charge_id"></div>
+                  <div class="cf-hint" data-form-status></div>
+                  <button type="submit" class="cf-btn cf-btn-primary cf-btn-sm">Pay</button>
+                </form>
+              <% } else { %>
+                <a class="cf-btn cf-btn-sm" href="/invoices/<%= c.id %>">Receipt</a>
+              <% } %>
+              <% if (isStaff && c.paid) { %>
+                <details class="pm-refund">
+                  <summary class="cf-btn cf-btn-sm">Refund</summary>
+                  <form data-api="/api/charges/<%= c.id %>/refund" method="post" style="margin-top:6px">
+                    <input class="cf-input" name="reason" maxlength="300" placeholder="Reason (required)" aria-label="Refund reason for charge <%= c.id %>">
+                    <div class="cf-error-text" data-for="reason"></div>
+                    <div class="cf-hint" data-form-status></div>
+                    <button type="submit" class="cf-btn cf-btn-danger cf-btn-sm" data-confirm="Ask the gateway to refund charge #<%= c.id %> in full?">Request refund</button>
+                  </form>
+                </details>
+              <% } %>
+            </td>
+          </tr>
+        <% }); %>
+      </tbody>
+    </table>
+    <% if (!charges.length) { %>
+      <div class="cf-empty">No charges here yet.<br><span class="small">A fee, deposit, job invoice or plan appears the moment another service raises one for you.</span></div>
+    <% } %>
+  </div>
+  <div class="cf-card-sub"><%= fmt.label(filter, 'any') %> status<%= kind_filter ? ` · ${kind_filter}` : '' %> · newest <%= charges.length %> of your own money.</div>
+</section>
+
+<% if (lens.show_payouts) { %>
+<section class="cf-card" id="payouts">
+  <div class="cf-card-head"><strong>Payouts</strong><div class="small muted">Money out to your bank account, after the <%= fmt.percent(platform_fee_pct) %> commission.</div></div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>Payout</th><th class="cf-num">Gross</th><th class="cf-num">Commission</th><th class="cf-num">Paid to you</th><th>Status</th><th>Ref</th></tr></thead>
+      <tbody>
+        <% payouts.forEach(function (p) { %>
+          <tr>
+            <td>#<%= p.id %><div class="small muted"><%= fmt.ago(p.created_at) %></div></td>
+            <td class="cf-num"><%= p.fee ? fmt.money(p.fee.gross_zar) : fmt.money(p.amount_zar) %></td>
+            <td class="cf-num"><%= p.fee ? fmt.money(p.fee.platform_fee_zar) : '—' %></td>
+            <td class="cf-num"><span class="pm-amount pm-amount-in"><%= p.fee ? fmt.money(p.fee.net_zar) : fmt.money(p.amount_zar) %></span></td>
+            <td><span class="<%= fmt.statusClass(p.status) %>"><%= fmt.statusLabel(p.status) %></span></td>
+            <td class="pm-ref"><%= fmt.ref(p.bank_ref || p.gateway_ref) %></td>
+          </tr>
+        <% }); %>
+      </tbody>
+    </table>
+    <% if (!payouts.length) { %><div class="cf-empty">Nothing paid out yet.</div><% } %>
+  </div>
+  <div class="pm-fee-note">A payout moves <code>pending → in_transit → paid</code> only on a gateway transfer event.</div>
+</section>
+<% } %>
+
+<section class="cf-card" id="card">
+  <div class="cf-card-head"><strong>Card on file</strong><div class="small muted">The authorization comes from a charge you already paid — this page never touches card numbers.</div></div>
+  <div class="pm-pad">
+    <% if (card && card.set) { %>
+      <div class="row wrap"><span class="cf-chip"><%= fmt.cardLabel(null, card.last4, card.brand) %></span><span class="small muted">ending •••• <%= fmt.label(card.auth_code_tail, '') %></span></div>
+    <% } else { %>
+      <div class="cf-hint">No saved card. Pay once with a card, then choose that payment here to enable one-click renewal.</div>
+      <% const paidOnes = charges.filter((c) => c.paid); %>
+      <% if (paidOnes.length) { %>
+        <form data-api="/api/mine/default-card" data-method="PUT" data-redirect="." method="post">
+          <label class="cf-label" for="dc">Save the card from</label>
+          <select class="cf-input" id="dc" name="charge_id">
+            <% paidOnes.slice(0, 8).forEach(function (c) { %>
+              <option value="<%= c.id %>">#<%= c.id %> · <%= c.kind_label %> · <%= fmt.money(c.amount_zar) %></option>
+            <% }); %>
+          </select>
+          <div class="cf-error-text" data-for="charge_id"></div>
+          <div class="cf-hint" data-form-status></div>
+          <div class="cf-form-actions"><button type="submit" class="cf-btn cf-btn-primary cf-btn-sm">Save card</button></div>
+        </form>
+      <% } %>
+    <% } %>
+    <% if (card && card.set) { %>
+      <form data-api="/api/mine/default-card" data-method="PUT" data-redirect="." method="post" style="margin-top:8px">
+        <input type="hidden" name="clear" value="true">
+        <div class="cf-error-text" data-for="clear"></div>
+        <div class="cf-hint" data-form-status></div>
+        <button type="submit" class="cf-btn cf-btn-sm" data-confirm="Remove the card on file? One-click renewal stops working.">Remove card</button>
+      </form>
+    <% } %>
+  </div>
+</section>
+
+<% if (isStaff) { %>
+<section class="cf-card" id="staff">
+  <div class="cf-card-head"><strong>Staff: plan pricing</strong><div class="small muted"><code>POST /api/plans/:code</code> — the only place a price is written; every <code>plan</code> charge reads it back.</div></div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>Plan</th><th class="cf-num">Now</th><th>Set a new price</th><th>Status</th></tr></thead>
+      <tbody>
+        <% plans.forEach(function (plan) { %>
+          <tr>
+            <td><div class="cf-row-title"><%= plan.name %></div><div class="pm-ref"><%= plan.code %></div></td>
+            <td class="cf-num"><%= fmt.moneyCents(plan.amount_cents) %><div class="small muted">/ <%= plan.period %></div></td>
+            <td>
+              <form data-api="/api/plans/<%= plan.code %>" data-redirect="." method="post" class="row wrap">
+                <input class="cf-input" name="amount_zar" inputmode="decimal" style="width:110px" placeholder="<%= fmt.exact(plan.amount_cents) %>" aria-label="New monthly price">
+                <select class="cf-input" name="period" style="width:110px" aria-label="Billing period">
+                  <option value="">period…</option><option value="month">month</option><option value="year">year</option>
+                </select>
+                <div class="cf-error-text" data-for="amount_zar"></div>
+                <div class="cf-hint" data-form-status></div>
+                <button type="submit" class="cf-btn cf-btn-sm" data-confirm="Reprice <%= plan.name %>? Charges already raised keep their old amount.">Save</button>
+              </form>
+            </td>
+            <td class="small muted"><%= plan.perks && plan.perks.email_sms ? 'premium channels' : 'in-app only' %></td>
+          </tr>
+        <% }); %>
+      </tbody>
+    </table>
+  </div>
+  <div class="pm-fee-note">Refunds live on the charge rows above. Nothing here can move a charge or payout status — that is the gateway's webhook alone.</div>
+</section>
+<% } %>
+
+<%- include('partials/foot') %>

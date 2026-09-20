@@ -1,0 +1,82 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'users' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>User management</h1>
+    <p class="muted small">Accounts belong to the identity service; this page only asks account to change them.
+      Every action is written to the audit log with its outcome.
+      <span class="cf-chip">rows from <%= result.source %></span></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <nav class="cf-tabs">
+    <% for (const r of roles) { %>
+      <a class="<%= result.role === r ? 'active' : '' %>"
+         href="/users<%= fmt.qs({ role: r === 'all' ? '' : r, q: result.q }) %>">
+        <%= r.charAt(0).toUpperCase() + r.slice(1) %>
+      </a>
+    <% } %>
+  </nav>
+
+  <form class="cf-search" method="get" action="/users">
+    <% if (result.role !== 'all') { %><input type="hidden" name="role" value="<%= result.role %>"><% } %>
+    <input class="cf-input" type="search" name="q" value="<%= result.q %>" placeholder="Search name, email or phone">
+    <select class="cf-input" name="suspended">
+      <option value="">any state</option>
+      <option value="1" <%= result.suspended === 'true' ? 'selected' : '' %>>suspended only</option>
+      <option value="0" <%= result.suspended === 'false' ? 'selected' : '' %>>active only</option>
+    </select>
+    <button class="cf-btn cf-btn-primary" type="submit">Search</button>
+    <% if (result.q || result.role !== 'all') { %><a class="cf-btn" href="/users">Clear</a><% } %>
+  </form>
+
+  <div class="cf-card-sub"><%= fmt.count(result.total) %> account(s) · page <%= result.page %> of <%= result.pages %></div>
+
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>#</th><th>Member</th><th>Contact</th><th>Role</th><th>State</th><th>Joined</th><th></th></tr>
+      </thead>
+      <tbody>
+        <% if (!result.rows.length) { %>
+          <tr><td colspan="7" class="cf-empty">No accounts match this filter.</td></tr>
+        <% } %>
+        <% for (const row of result.rows) { %>
+          <tr class="is-clickable" data-href="/users/<%= row.id %>">
+            <td class="muted"><%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= row.full_name %></div>
+              <% if (row.city) { %><div class="small muted"><%= row.city %></div><% } %>
+            </td>
+            <td class="small"><%= row.email %><% if (row.phone) { %><div class="muted"><%= row.phone %></div><% } %></td>
+            <td><%= row.role %></td>
+            <td>
+              <span class="cf-chip"><%= row.state_label %></span>
+              <% if (row.is_verified === false && row.state_label !== 'suspended') { %><span class="small muted">not verified</span><% } %>
+            </td>
+            <td class="muted small" title="<%= fmt.dateTime(row.created_at) %>"><%= fmt.ago(row.created_at) %></td>
+            <td><a class="cf-btn cf-btn-sm" href="/users/<%= row.id %>">Open</a></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (result.pages > 1) { %>
+    <div class="cf-card-foot">
+      <% if (result.page > 1) { %>
+        <a class="cf-btn cf-btn-sm" href="/users<%= fmt.qs({ role: result.role === 'all' ? '' : result.role, q: result.q, page: result.page - 1 }) %>">Previous</a>
+      <% } %>
+      <% if (result.page < result.pages) { %>
+        <a class="cf-btn cf-btn-sm" href="/users<%= fmt.qs({ role: result.role === 'all' ? '' : result.role, q: result.q, page: result.page + 1 }) %>">Next</a>
+      <% } %>
+    </div>
+  <% } %>
+</div>
+
+<%- include('partials/footer') %>

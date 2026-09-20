@@ -1,0 +1,13 @@
+<%- include('../partials/plain-head') %>
+<div class="cf-card">
+  <h1><%= fmt.label(error && error.code, 'Problem') %></h1>
+  <p class="muted"><%= fmt.label(error && error.message, 'Something went wrong.') %></p>
+  <p class="cf-hint">Status <%= fmt.label(error && error.status) %> ·
+    the details went to the service log (<code>[notify] ERROR …</code> in
+    <code>logs/notify.log</code>).</p>
+  <div class="cf-form-actions">
+    <a class="cf-btn cf-btn-primary" href="/">My notifications</a>
+    <a class="cf-btn" href="/settings">Channel settings</a>
+  </div>
+</div>
+<%- include('../partials/plain-foot') %>

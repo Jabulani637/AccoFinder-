@@ -1,0 +1,31 @@
+<%
+  const pager = (typeof pagination !== 'undefined' && pagination) ? pagination : null;
+  if (pager && pager.pageCount > 1) {
+    const base = (typeof query !== 'undefined' && query) ? query : {};
+    const onHome = (typeof searchPath !== 'undefined' ? searchPath : '/search') === '/';
+    const link = function (p) {
+      const params = Object.assign({}, base, { page: p });
+      return onHome ? urls.home(params) : urls.search(params);
+    };
+%>
+<nav class="cf-pager" aria-label="Search pages">
+  <span class="small muted">
+    Showing <%= pager.from %>–<%= pager.to %> of <%= pager.total %>
+  </span>
+  <span class="cf-pager-links">
+    <% if (pager.hasPrev) { %>
+      <a class="cf-btn cf-btn-sm" href="<%= link(pager.prevPage) %>" rel="prev">‹ Prev</a>
+    <% } %>
+    <% pager.window.forEach(function (p) { %>
+      <% if (p === pager.page) { %>
+        <span class="cf-btn cf-btn-sm cf-btn-current" aria-current="page"><%= p %></span>
+      <% } else { %>
+        <a class="cf-btn cf-btn-sm" href="<%= link(p) %>"><%= p %></a>
+      <% } %>
+    <% }); %>
+    <% if (pager.hasNext) { %>
+      <a class="cf-btn cf-btn-sm" href="<%= link(pager.nextPage) %>" rel="next">Next ›</a>
+    <% } %>
+  </span>
+</nav>
+<% } %>

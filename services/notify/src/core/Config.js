@@ -1,0 +1,202 @@
+'use strict';
+const path = require('path');
+const fs = require('fs');
+
+/**
+ * Config — reads services/notify/.env (no dotenv dependency) and overlays real
+ * process.env values (process wins over the file). Every key is CF_* per
+ * docs/CONVENTIONS.md "Configuration".
+ *
+ * This engine owns its database (`acco_notify`, schema `notify`) per
+ * docs/ARCHITECTURE.md §3, and it owns NOTHING else: identity comes over HTTP
+ * (CONTRACTS §1), premium entitlement may be confirmed by the payments service
+ * (CONTRACTS §8.6), and the notification transports have their own SMTP/SMS
+ * credentials, deliberately separate from the account service's auth-flow Twilio
+ * keys (CONTRACTS §2, Phase 5 brief §4/§11).
+ */
+class Config {
+  constructor(opts = {}) {
+    this.rootDir = opts.rootDir || path.resolve(__dirname, '..', '..');
+    this.repoRoot = path.join(this.rootDir, '..', '..');
+    this.fileValues = Config.parseEnvFile(path.join(this.rootDir, '.env'));
+    this.env = { ...this.fileValues, ...process.env };
+
+    this.serviceName = this.str('CF_SERVICE', 'notify');
+    this.port = this.int('CF_PORT', 3400);
+    this.viewsDir = path.join(this.rootDir, 'src', 'views');
+    this.publicDir = path.join(this.rootDir, 'public');
+    this.sharedUiDir = Config.existingDir([path.join(this.repoRoot, 'shared', 'ui')]);
+
+    // Console transports are the dev mail/SMS gateway, so the engine writes its
+    // own log file (Phase 5 brief: "logs/notify.log"). Relative paths resolve
+    // against THIS service, never the shell's cwd.
+    this.logFile = Config.resolveFile(this.str('CF_LOG_FILE', path.join(this.repoRoot, 'logs', 'notify.log')), this.rootDir);
+    this.logLevel = this.str('CF_LOG_LEVEL', 'info');
+
+    // PostgreSQL — OUR database only. Nothing in `account` is reachable from here.
+    this.db = {
+      host: this.str('CF_DB_HOST', '127.0.0.1'),
+      port: this.int('CF_DB_PORT', 5433),
+      database: this.str('CF_DB_NAME', 'acco_notify'),
+      user: this.str('CF_DB_USER', 'postgres'),
+      password: this.str('CF_DB_PASSWORD', ''),
+      max: this.int('CF_DB_POOL_MAX', 8),
+      connectionTimeoutMillis: this.int('CF_DB_CONNECT_TIMEOUT_MS', 5000),
+      application_name: 'accofinder-notify',
+    };
+    this.readinessTimeoutMs = this.int('CF_READY_TIMEOUT_MS', 1200);
+
+    // SSO cookie (set only by services/account; we read it, we never mint it)
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
+    this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
+
+    // Identity over HTTP (CONTRACTS §1). ARCHITECTURE §9.2: request-path calls
+    // get a ≤2 s timeout plus a circuit breaker per downstream peer.
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+    this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
+
+    // Payments (CONTRACTS §8.6): the only service that can confirm a landlord_pro
+    // subscription. Unbuilt in this dev checkout, so it is opt-in per flag.
+    this.payUrl = this.str('CF_PAY_PUBLIC', Config.publicOrigin('pay', this.cookieDomain));
+    this.payInternalUrl = this.str('CF_PAY_INTERNAL', 'http://127.0.0.1:3500').replace(/\/+$/, '');
+    this.payTimeoutMs = this.int('CF_PAY_TIMEOUT_MS', 2000);
+    this.subscriptionPath = this.str('CF_PAY_SUBSCRIPTION_PATH', '/internal/subscriptions/active');
+    this.requireSubscription = this.bool('CF_REQUIRE_SUBSCRIPTION', false);
+
+    // Phase 5 brief §4: email/SMS are premium. Dev may auto-grant the flags so the
+    // loop stays testable before payments exists; production ships both at 0.
+    this.autoGrantPremium = this.bool('CF_AUTO_GRANT_PREMIUM', false);
+
+    // Entitlements are read on EVERY trigger, so they are cached in-process for a
+    // short window and dropped immediately when the owner saves the toggle.
+    this.entitlementCacheMs = this.int('CF_ENTITLEMENT_CACHE_MS', 30000);
+
+    // A wedged SMTP/SMS gateway must never outlive the caller's request (§9.2).
+    this.transportTimeoutMs = this.int('CF_TRANSPORT_TIMEOUT_MS', 6000);
+
+    // Price snapshot written into usage_log.cost_minor (ZAR cents, Phase 5 §5/§6).
+    this.costs = {
+      email: this.int('CF_EMAIL_COST_MINOR', 10),
+      sms: this.int('CF_SMS_COST_MINOR', 30),
+    };
+
+    // Monthly premium-send cap, checked BEFORE dispatch so an entitled owner is never
+    // billed past their plan (Phase 5 §5 metering; models/Quota.js resolves the order:
+    // these env values override the plan tier, 0 = fall through, nothing = unlimited).
+    this.quota = {
+      email: this.int('CF_EMAIL_MONTHLY_ALLOWANCE', 0),
+      sms: this.int('CF_SMS_MONTHLY_ALLOWANCE', 0),
+      period: ['month', 'day', 'year'].includes(this.str('CF_QUOTA_PERIOD', 'month').toLowerCase())
+        ? this.str('CF_QUOTA_PERIOD', 'month').toLowerCase() : 'month',
+    };
+
+    // Notification transports — SEPARATE credentials from the account service's
+    // auth-flow Twilio/SMTP (Phase 5 brief §4 "Email delivery … separate config").
+    this.mail = {
+      transport: this.str('CF_MAIL_TRANSPORT', 'console'), // console | smtp
+      host: this.str('CF_SMTP_HOST', ''),
+      port: this.int('CF_SMTP_PORT', 587),
+      secure: this.bool('CF_SMTP_SECURE', false),          // true = implicit TLS (465)
+      user: this.str('CF_SMTP_USER', ''),
+      password: this.str('CF_SMTP_PASSWORD', ''),
+      from: this.str('CF_SMTP_FROM', 'notifications@accofinder.localhost'),
+      timeoutMs: this.int('CF_SMTP_TIMEOUT_MS', 5000),
+    };
+    this.sms = {
+      transport: this.str('CF_SMS_TRANSPORT', 'console'),  // console | twilio
+      accountSid: this.str('CF_TWILIO_ACCOUNT_SID', ''),
+      authToken: this.str('CF_TWILIO_AUTH_TOKEN', ''),
+      from: this.str('CF_TWILIO_FROM', ''),
+      url: this.str('CF_TWILIO_URL', 'https://api.twilio.com'),
+      timeoutMs: this.int('CF_SMS_TIMEOUT_MS', 5000),
+    };
+
+    // Resilience knobs (ARCHITECTURE §9.2)
+    this.breaker = {
+      threshold: this.int('CF_CIRCUIT_THRESHOLD', 3),
+      openMs: this.int('CF_CIRCUIT_OPEN_MS', 15000),
+    };
+
+    // Sibling origins — links only, never SQL.
+    this.publicUrl = this.str('CF_SELF_URL', Config.publicOrigin('notify', this.cookieDomain));
+    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain));
+    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain));
+    this.providerUrl = this.str('CF_PROVIDER', Config.publicOrigin('provider', this.cookieDomain));
+    this.staffUrl = this.str('CF_STAFF', Config.publicOrigin('staff', this.cookieDomain));
+    this.chatUrl = this.str('CF_CHAT_PUBLIC', Config.publicOrigin('chat', this.cookieDomain));
+
+    // Access rule for the owner-facing entitlement toggle (CONTRACTS §4 services/notify)
+    this.ownerRoles = ['landlord', 'admin'];
+    this.registerUrl = `${this.accountUrl}/register?role=landlord`;
+  }
+
+  /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
+  static parseEnvFile(file) {
+    const out = {};
+    if (!fs.existsSync(file)) return out;
+    for (const rawLine of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (value.length >= 2 && ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))) {
+        value = value.slice(1, -1);
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  static existingDir(candidates) {
+    return candidates.find((c) => fs.existsSync(c)) || candidates[0];
+  }
+
+  /** Absolute paths pass through; relative ones are anchored to the service dir. */
+  static resolveFile(value, baseDir) {
+    const raw = String(value || '').trim();
+    if (!raw || ['none', 'off', 'false'].includes(raw.toLowerCase())) return null;
+    return path.isAbsolute(raw) ? raw : path.resolve(baseDir, raw);
+  }
+
+  /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
+  static publicOrigin(sub, domain) {
+    const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
+    return `http://${sub ? `${sub}.` : ''}${bare}`;
+  }
+
+  str(key, fallback = '') {
+    const v = this.env[key];
+    return v === undefined || v === '' ? fallback : String(v);
+  }
+
+  int(key, fallback = 0) {
+    const v = parseInt(this.str(key, String(fallback)), 10);
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  bool(key, fallback = false) {
+    const v = this.str(key, '').toLowerCase();
+    if (v === '') return fallback;
+    return ['1', 'true', 'yes', 'on'].includes(v);
+  }
+
+  /** Absolute login URL for a protected page with no session (CONTRACTS §1 SSO). */
+  loginUrl(nextUrl) {
+    return `${this.accountUrl}/login?next=${encodeURIComponent(nextUrl)}`;
+  }
+
+  summary() {
+    return `:${this.port} db=${this.db.user}@${this.db.host}:${this.db.port}/${this.db.database} `
+      + `schema=notify cookie=${this.cookieName}@${this.cookieDomain} `
+      + `identity=${this.accountInternalUrl} mail=${this.mail.transport} sms=${this.sms.transport} `
+      + `premium=${this.autoGrantPremium ? 'auto-grant' : (this.requireSubscription ? 'subscription' : 'entitlement-table')} `
+      + `quota=${this.quota.email || 'uncapped'}/${this.quota.sms || 'uncapped'} per ${this.quota.period}`;
+  }
+}
+
+module.exports = { Config };

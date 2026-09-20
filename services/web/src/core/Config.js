@@ -1,0 +1,203 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+/**
+ * Config — the single place services/web reads environment.
+ *
+ * Resolution order (lowest → highest): built-in defaults, `services/web/.env`,
+ * real `process.env`. That keeps `scripts/dev-up.ps1` (which can export CF_*) in
+ * charge while still letting a developer edit `.env` without touching a shell.
+ * Implemented by hand instead of pulling in `dotenv` so the dependency list
+ * stays exactly: express, ejs, pg, cookie-parser.
+ */
+class Config {
+  static DEFAULTS = {
+    CF_PORT: '3020',
+    CF_HOST: '0.0.0.0',
+    CF_DB_HOST: '127.0.0.1',
+    CF_DB_PORT: '5433',
+    CF_DB_NAME: 'accofinder',
+    CF_DB_USER: 'acco_service',
+    CF_DB_PASSWORD: 'acco_service_dev',
+    CF_DB_POOL_MAX: '8',
+    CF_COOKIE_NAME: 'cf_session',
+    CF_COOKIE_DOMAIN: '.accofinder.localhost',
+    CF_ACCOUNT: 'http://account.accofinder.localhost',
+    // CONTRACTS §1: identity is validated over HTTP. CF_ACCOUNT is the *browser*
+    // origin (gateway subdomain, used for login/register links); CF_ACCOUNT_INTERNAL
+    // is the server-side origin we call for /api/session/validate.
+    CF_ACCOUNT_INTERNAL: 'http://127.0.0.1:8000',
+    CF_INTERNAL_SECRET: 'acco-dev-secret-2026',
+    CF_CHAT: 'http://127.0.0.1:4000',
+    CF_CHAT_PUBLIC: 'http://chat.accofinder.localhost',
+    CF_PORTAL: 'http://portal.accofinder.localhost',
+    CF_STAFF: 'http://staff.accofinder.localhost',
+    // Maintenance issues are written by services/provider, never by us: CF_PROVIDER is
+    // the browser origin, CF_PROVIDER_INTERNAL the server-side origin of its §8.2
+    // /internal API.
+    CF_PROVIDER: 'http://provider.accofinder.localhost',
+    CF_PROVIDER_INTERNAL: 'http://127.0.0.1:3300',
+    // Notification engine (CONTRACTS §6): the only way this service can tell a user
+    // anything — it holds no notification table of its own. CF_NOTIFY is the loopback
+    // origin we POST to; CF_NOTIFY_PUBLIC is the gateway host a member's browser opens.
+    CF_NOTIFY: 'http://127.0.0.1:3400',
+    CF_NOTIFY_PUBLIC: 'http://notify.accofinder.localhost',
+    CF_PUBLIC_URL: 'http://accofinder.localhost',
+    CF_SESSION_CACHE_MS: '60000',
+    CF_IDENTITY_GRACE_MS: '300000',
+    CF_HTTP_TIMEOUT_MS: '4000',
+    CF_FIXTURES: '0',
+    CF_SHARED_UI: '',
+    CF_ENV: 'development',
+  };
+
+  /** @param {Record<string,string>} [env] @param {string} [rootDir] */
+  constructor(env = process.env, rootDir = path.join(__dirname, '..', '..')) {
+    this.rootDir = rootDir;
+    this.values = {
+      ...Config.DEFAULTS,
+      ...Config.parseFile(path.join(rootDir, '.env')),
+      ...Config.prune(env),
+    };
+  }
+
+  /** Parses a `KEY=value` file; silently tolerates a missing file. */
+  static parseFile(file) {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, 'utf8');
+    } catch {
+      return {};
+    }
+    const out = {};
+    for (const chunk of raw.split(/\r?\n/)) {
+      const line = chunk.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq < 0) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      if (key) out[key] = value;
+    }
+    return out;
+  }
+
+  /** Drops undefined/empty env vars so they do not shadow the .defaults. */
+  static prune(env) {
+    const out = {};
+    for (const [k, v] of Object.entries(env || {})) if (v !== undefined && v !== '') out[k] = String(v);
+    return out;
+  }
+
+  get(key, fallback = '') {
+    const v = this.values[key];
+    return v === undefined || v === '' ? fallback : v;
+  }
+
+  getInt(key, fallback) {
+    const n = Number.parseInt(this.get(key, ''), 10);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  getBool(key, fallback = false) {
+    const v = this.get(key, '').toLowerCase();
+    if (v === '') return fallback;
+    return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+  }
+
+  /** Trailing-slash-free URL, always safe to concatenate a path onto. */
+  url(key) {
+    return this.get(key).replace(/\/+$/, '');
+  }
+
+  get env() { return this.get('CF_ENV'); }
+  get isProduction() { return this.env === 'production'; }
+  get port() { return this.getInt('CF_PORT', 3020); }
+  get host() { return this.get('CF_HOST', '0.0.0.0'); }
+  get publicUrl() { return this.url('CF_PUBLIC_URL'); }
+  get accountUrl() { return this.url('CF_ACCOUNT'); }
+  /** Server-side origin of the identity service (CONTRACTS §1). */
+  get accountInternalUrl() { return this.url('CF_ACCOUNT_INTERNAL') || this.url('CF_ACCOUNT'); }
+  get internalSecret() { return this.get('CF_INTERNAL_SECRET'); }
+  get portalUrl() { return this.url('CF_PORTAL'); }
+  get staffUrl() { return this.url('CF_STAFF'); }
+  get providerUrl() { return this.url('CF_PROVIDER'); }
+  /** Server-side origin of services/provider's §8.2 internal API (CONTRACTS §8). */
+  get providerInternalUrl() { return this.url('CF_PROVIDER_INTERNAL') || this.url('CF_PROVIDER'); }
+  get chatApiUrl() { return this.url('CF_CHAT'); }
+  /** Server-side origin of the notification engine (CONTRACTS §6, §8). */
+  get notifyUrl() { return this.url('CF_NOTIFY'); }
+  /** The host a member's browser opens the notification centre on. */
+  get notifyPublicUrl() { return this.url('CF_NOTIFY_PUBLIC'); }
+  /** §9: a bell poll gets a longer budget than a trigger sent inside a user's request. */
+  get notifyBellTimeoutMs() { return this.getInt('CF_NOTIFY_BELL_TIMEOUT_MS', 4000); }
+  get chatPublicUrl() { return this.url('CF_CHAT_PUBLIC'); }
+  get fixturesEnabled() { return this.getBool('CF_FIXTURES', false); }
+
+  /** pg Pool constructor options. */
+  get db() {
+    return {
+      host: this.get('CF_DB_HOST'),
+      port: this.getInt('CF_DB_PORT', 5433),
+      database: this.get('CF_DB_NAME'),
+      user: this.get('CF_DB_USER'),
+      password: this.get('CF_DB_PASSWORD'),
+      max: this.getInt('CF_DB_POOL_MAX', 8),
+      idleTimeoutMillis: 10000,
+      application_name: 'accofinder-web',
+    };
+  }
+
+  /** cookie-parser options for the shared SSO cookie (CONTRACTS §1). */
+  get cookie() {
+    return {
+      name: this.get('CF_COOKIE_NAME', 'cf_session'),
+      domain: this.get('CF_COOKIE_DOMAIN') || undefined,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: false, // http in dev, per CONTRACTS §1
+      path: '/',
+    };
+  }
+
+  get sessionCacheMs() { return this.getInt('CF_SESSION_CACHE_MS', 60000); }
+  /** How long a *stale* identity may still be served when account is unreachable. */
+  get identityGraceMs() { return this.getInt('CF_IDENTITY_GRACE_MS', 300000); }
+  get httpTimeoutMs() { return this.getInt('CF_HTTP_TIMEOUT_MS', 4000); }
+
+  /** Absolute path of the shared design-system folder served at /static. */
+  get sharedUiDir() {
+    const explicit = this.get('CF_SHARED_UI');
+    if (explicit) return path.resolve(this.rootDir, explicit);
+    return path.resolve(this.rootDir, '..', '..', 'shared', 'ui');
+  }
+
+  get viewsDir() { return path.join(this.rootDir, 'views'); }
+  get publicDir() { return path.join(this.rootDir, 'public'); }
+  get fixturesDir() { return path.join(this.rootDir, 'fixtures'); }
+
+  /** account-service login page with the `next` hop-back target. */
+  loginUrl(next) {
+    const q = next ? `?next=${encodeURIComponent(next)}` : '';
+    return `${this.accountUrl}/login${q}`;
+  }
+
+  registerUrl(next) {
+    const q = next ? `?next=${encodeURIComponent(next)}` : '';
+    return `${this.accountUrl}/register${q}`;
+  }
+
+  /** Never dump secrets — used by the boot log. */
+  redacted() {
+    const copy = { ...this.values };
+    if (copy.CF_DB_PASSWORD) copy.CF_DB_PASSWORD = '****';
+    return copy;
+  }
+}
+
+module.exports = Config;

@@ -1,0 +1,31 @@
+<?php
+
+/**
+ * HTML error page for browser routes (404 / 405 / 422 / 500).
+ * Vars: $status (int), $title (error code), $message, $platformUrl, $accountUrl.
+ */
+$home = $platformUrl ?? 'http://accofinder.localhost';
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">accounts</p>
+        <div class="cf-card">
+            <div class="cf-card-body">
+                <h2>Something went wrong</h2>
+                <p class="row wrap">
+                    <span class="cf-chip">HTTP <?= e($status ?? 500) ?></span>
+                    <span class="cf-chip"><?= e($title ?? 'error') ?></span>
+                </p>
+                <p class="muted"><?= e($message ?? 'Unexpected error.') ?></p>
+                <hr class="cf-divider">
+                <p class="row wrap">
+                    <a class="cf-btn cf-btn-primary" href="<?= e($home) ?>">Back to AccoFinder</a>
+                    <a class="cf-btn" href="/login">Log in</a>
+                    <a class="cf-btn" href="/register">Create an account</a>
+                </p>
+                <p class="small muted">If you expected JSON, call the same path under <code>/api/</code>.</p>
+            </div>
+        </div>
+    </div>
+</main>

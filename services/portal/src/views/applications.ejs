@@ -1,0 +1,161 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const byListing = new Map(groups.map((group) => [String(group.listing_id), group]));
+  const initial = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+  const qs = (overrides = {}) => {
+    const merged = { status: status === 'all' ? '' : status, listing: listingFilter === 'all' ? '' : listingFilter, ...overrides };
+    const params = new URLSearchParams();
+    Object.entries(merged).forEach(([key, value]) => { if (value) params.set(key, String(value)); });
+    const query = params.toString();
+    return `/applications${query ? `?${query}` : ''}`;
+  };
+  const shown = (app) => !!identity && String(identity.application_id) === String(app.id);
+  const channelWords = (row) => (Array.isArray(row) && row.length ? row : ['inapp'])
+    .map((c) => ({ inapp: 'in-app', email: 'email', sms: 'SMS' }[c] || c)).join(' + ');
+  const IDENTITY_REASONS = {
+    unavailable: 'AccoFinder could not reach the identity service just now, so the details are not on screen. Nothing was lost — try again in a moment.',
+    expired: 'This applicant has withdrawn their rental details. They can share them again from their own profile.',
+    not_shared: 'No rental details were sent with this application.',
+  };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Applications</h1>
+          <div class="small muted"><%= total %> applicant record(s) shown across <%= listings.length %> listing(s). Only pending ones can be decided.</div>
+        </div>
+        <a class="cf-btn cf-btn-sm" href="/listings">Manage listings</a>
+      </div>
+      <div class="cf-card-body">
+        <div class="row wrap">
+          <span class="cf-chip">status</span>
+          <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="/applications?listing=<%= listingFilter === 'all' ? '' : listingFilter %>">all</a>
+          <% applicationStatuses.forEach(function (key) { %>
+            <a class="cf-chip <%= status === key ? 'selected' : '' %>" href="/applications?status=<%= key %>&amp;listing=<%= listingFilter === 'all' ? '' : listingFilter %>"><%= key %></a>
+          <% }); %>
+        </div>
+        <hr class="cf-divider">
+        <div class="row wrap">
+          <span class="cf-chip">listing</span>
+          <a class="cf-chip <%= listingFilter === 'all' ? 'selected' : '' %>" href="/applications?status=<%= status === 'all' ? '' : status %>">all</a>
+          <% listings.forEach(function (option) { %>
+            <a class="cf-chip <%= listingFilter === String(option.id) ? 'selected' : '' %>"
+               href="/applications?listing=<%= option.id %>&amp;status=<%= status === 'all' ? '' : status %>"><%= fmt.truncate(option.title, 34) %></a>
+          <% }); %>
+        </div>
+      </div>
+    </div>
+
+    <% listings.forEach(function (listing) { %>
+      <% const group = byListing.get(String(listing.id)); const rows = group ? group.applications : []; %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= listing.title %></h2>
+            <div class="small muted"><%= listing.city %> · <%= fmt.money(listing.rent_zar) %>/<%= listing.period %> · <%= fmt.date(listing.available_from) %></div>
+          </div>
+          <div class="row">
+            <%- include('partials/status', { status: listing.status }) %>
+            <span class="cf-chip"><%= rows.length %> applicant(s)</span>
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/photos">Photos</a>
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit</a>
+          </div>
+        </div>
+        <div class="cf-card-body">
+          <div class="small muted" style="margin-bottom:10px">
+            Accepting <%= listing.title %> sends
+            <strong><%= listing.approval_letter ? 'your own acceptance letter' : "AccoFinder's standard letter" %></strong>
+            by <%= channelWords(listing.approval_channels) %>.
+            <a href="/listings/<%= listing.id %>/edit">Set the letter</a>
+          </div>
+          <% if (!rows.length) { %>
+            <div class="cf-empty small">No applications for this listing yet.</div>
+          <% } %>
+          <% rows.forEach(function (app) { %>
+            <div class="cf-tile" data-application-id="<%= app.id %>">
+              <div class="row spread wrap">
+                <div class="row grow">
+                  <div class="cf-avatar"><%= initial(app.applicant_name) %></div>
+                  <div class="grow">
+                    <div><strong><%= app.applicant_name %></strong>
+                      <% if (app.applicant_city) { %><span class="small muted">· <%= app.applicant_city %></span><% } %>
+                    </div>
+                    <div class="small muted">
+                      applied <%= fmt.ago(app.created_at) %> · move-in <%= fmt.date(app.move_in_date) %> ·
+                      <%= app.occupants %> occupant(s) · income <%= app.monthly_income === null ? 'n/a' : fmt.money(app.monthly_income) %>/mo ·
+                      <%= app.employment || 'employment not stated' %>
+                    </div>
+                  </div>
+                </div>
+                <div class="row">
+                  <%- include('partials/status', { status: app.status }) %>
+                  <% if (app.disclosure_token && !shown(app)) { %>
+                    <a class="cf-btn cf-btn-sm" href="<%= qs({ identity: app.id }) %>">Rental details</a>
+                  <% } %>
+                  <% if (app.status === 'accepted') { %>
+                    <form method="post" action="/applications/<%= app.id %>/chat">
+                      <button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Chat with applicant</button>
+                    </form>
+                  <% } %>
+                </div>
+              </div>
+              <div class="small"><%= app.message || 'The applicant left no message.' %></div>
+              <% if (shown(app)) { %>
+                <% if (identity.available) { %>
+                  <%- include('partials/applicant-identity', { identity, hideUrl: qs({}) }) %>
+                <% } else { %>
+                  <div class="cf-identity small">
+                    <%= IDENTITY_REASONS[identity.reason] || IDENTITY_REASONS.not_shared %>
+                    <a href="<%= qs({}) %>">Dismiss</a>
+                  </div>
+                <% } %>
+              <% } %>
+              <% if (app.decision_letter) { %>
+                <div class="cf-letter">
+                  <div class="cf-letter-head">Letter sent to <%= app.applicant_name %></div>
+                  <div class="cf-letter-body"><%= app.decision_letter %></div>
+                </div>
+              <% } %>
+              <% if (app.decision_note) { %>
+                <div class="small muted">Your note: <%= app.decision_note %></div>
+              <% } %>
+              <% if (app.decided_at) { %>
+                <div class="small muted">Decided <%= fmt.datetime(app.decided_at) %></div>
+              <% } %>
+              <% if (app.status === 'pending') { %>
+                <form method="post" action="/applications/<%= app.id %>/decision" data-portal="decision" class="row wrap">
+                  <label class="cf-label" for="note-<%= app.id %>">Note to the applicant (optional, kept on the record)</label>
+                  <div class="grow">
+                    <textarea class="cf-textarea" id="note-<%= app.id %>" name="note" maxlength="1000"
+                             placeholder="e.g. Lease starts 1 October, viewing Saturday 10:00."></textarea>
+                  </div>
+                  <div class="row wrap">
+                    <button class="cf-btn cf-btn-success" type="submit" name="decision" value="accept">Accept</button>
+                    <button class="cf-btn cf-btn-danger" type="submit" name="decision" value="decline">Decline</button>
+                  </div>
+                </form>
+              <% } else if (app.status === 'withdrawn') { %>
+                <div class="small muted">The applicant withdrew.</div>
+              <% } %>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (!listings.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No listings yet</h2>
+        <p class="muted">Applications appear here once one of your listings is live on the marketplace.</p>
+        <a class="cf-btn cf-btn-primary" href="/listings/new">Create listing</a>
+      </div></div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

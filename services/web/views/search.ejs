@@ -1,0 +1,184 @@
+<%- include('partials/fixtures-note') %>
+
+<%
+  const s = search;
+  const commonTypes = [
+    ['apartment', 'Apartment'], ['flat', 'Flat'], ['studio', 'Studio'],
+    ['townhouse', 'Townhouse'], ['rooming-house', 'Room'], ['co-living-space', 'Share'],
+  ];
+%>
+<main class="cf-container">
+  <div class="cf-columns-2">
+
+    <!-- ============ filter sidebar ============ -->
+    <aside class="cf-side cf-side-left">
+      <div class="cf-card">
+        <div class="cf-card-head"><strong>Filter listings</strong></div>
+        <div class="cf-card-body">
+          <form method="get" action="/search" class="cf-filters">
+            <label class="cf-label" for="f-q">Keyword</label>
+            <input id="f-q" class="cf-input" type="search" name="q" maxlength="120"
+                   placeholder="title, description or address" value="<%= s.term %>">
+
+            <label class="cf-label" for="f-city">City</label>
+            <input id="f-city" class="cf-input" list="cf-cities" name="city" maxlength="80"
+                   placeholder="e.g. Cape Town" value="<%= s.city %>">
+            <datalist id="cf-cities">
+              <% (cities || []).forEach(function (c) { %>
+                <option value="<%= c.city %>"><%= c.listings %></option>
+              <% }); %>
+            </datalist>
+
+            <label class="cf-label" for="f-cat">Category</label>
+            <select id="f-cat" class="cf-select" name="cat">
+              <option value="">Any category</option>
+              <% (s.categories || []).forEach(function (cat) { %>
+                <option value="<%= cat.slug %>" <%= s.cat === cat.slug ? 'selected' : '' %>><%= cat.name %></option>
+              <% }); %>
+            </select>
+
+            <label class="cf-label" for="f-min">Rent from (R)</label>
+            <div class="row">
+              <input id="f-min" class="cf-input" type="number" name="min" min="0" step="100"
+                     placeholder="0" value="<%= s.min === null ? '' : s.min %>">
+              <span class="muted">–</span>
+              <label class="cf-label" for="f-max" hidden>Rent up to (R)</label>
+              <input id="f-max" class="cf-input" type="number" name="max" min="0" step="100"
+                     placeholder="Any" value="<%= s.max === null ? '' : s.max %>">
+            </div>
+
+            <label class="cf-label" for="f-lease">Longest lease you will sign</label>
+            <select id="f-lease" class="cf-select" name="lease">
+              <option value="">Any lease</option>
+              <% [3, 6, 12, 24].forEach(function (m) { %>
+                <option value="<%= m %>" <%= String(s.lease) === String(m) ? 'selected' : '' %>>up to <%= m %> months</option>
+              <% }); %>
+            </select>
+
+            <label class="cf-label" for="f-sort">Sort by</label>
+            <select id="f-sort" class="cf-select" name="sort">
+              <option value="recent" <%= s.sort === 'recent' ? 'selected' : '' %>>Newest first</option>
+              <option value="price_asc" <%= s.sort === 'price_asc' ? 'selected' : '' %>>Rent: low to high</option>
+              <option value="price_desc" <%= s.sort === 'price_desc' ? 'selected' : '' %>>Rent: high to low</option>
+            </select>
+
+            <input type="hidden" name="type" value="<%= s.type %>">
+            <div class="row cf-filter-actions">
+              <button class="cf-btn cf-btn-primary" type="submit">Apply filters</button>
+              <a class="cf-btn" href="/search">Reset</a>
+            </div>
+          </form>
+
+          <hr class="cf-divider">
+          <div class="small muted">Property type</div>
+          <div class="row wrap">
+            <% commonTypes.forEach(function (t) { %>
+              <a class="cf-chip <%= s.type === t[0] ? 'selected' : '' %>"
+                 href="<%= urls.search(s.asParams({ type: s.type === t[0] ? '' : t[0], page: 1 })) %>"><%= t[1] %></a>
+            <% }); %>
+          </div>
+
+          <div class="small muted cf-mt">Budget</div>
+          <div class="row wrap">
+            <% budgets.forEach(function (b) { %>
+              <a class="cf-chip <%= budgetSlug === b.slug ? 'selected' : '' %>"
+                 href="<%= urls.search(s.asParams({ min: b.min, max: b.max === null ? '' : b.max, page: 1 })) %>"><%= b.label %></a>
+            <% }); %>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ============ results ============ -->
+    <section class="cf-results" aria-label="Search results">
+      <div class="cf-results-head">
+        <h1><%= s.describe() %></h1>
+        <p class="muted">
+          <% if (s.categoryName) { %><%= s.categoryName %> · <% } %>
+          <%= pagination.total %> <%= pagination.total === 1 ? 'live listing' : 'live listings' %>
+          <% if (pagination.total > 1) { %> · page <%= pagination.page %> of <%= pagination.pageCount %><% } %>
+        </p>
+        <% if (applyGate && !applyGate.ready) { %>
+          <p class="small"><a href="/profile">Finish your profile</a> to apply straight from these results —
+            <% if (applyGate.missingLabels.length) { %>still needed: <%= applyGate.missingLabels.join(', ') %>.<% } %></p>
+        <% } %>
+      </div>
+
+      <% if (!listings.length) { %>
+        <div class="cf-card cf-empty">
+          <h2>Nothing matched</h2>
+          <p>Try widening the rent range, dropping the city, or searching the whole marketplace.</p>
+          <a class="cf-btn cf-btn-primary" href="/search">Clear all filters</a>
+        </div>
+      <% } else if (applyGate && applyGate.ready) { %>
+        <%
+          /* One letter, many landlords. This is a plain <form>: tick the places and submit,
+             and public/js/bulk-apply.js only makes the count live. The answers come from the
+             member's own profile, so the fields start filled and stay editable. */
+          const d = applyGate.defaults || {};
+          const bulkLetter = [
+            'Hello, I would like to apply.',
+            d.first_name ? `I am ${d.first_name}.` : '',
+            d.employment ? `I work as ${d.employment}.` : '',
+            d.monthly_income ? `Our household income is R ${d.monthly_income} a month.` : '',
+            `We are ${d.occupants || 1} ${Number(d.occupants || 1) === 1 ? 'person' : 'people'} moving in.`,
+            'Happy to share references and arrange a viewing.',
+          ].filter(Boolean).join(' ');
+        %>
+        <form method="post" action="/bulk-apply" data-cf-bulk class="cf-bulk">
+          <div class="cf-grid">
+            <% listings.forEach(function (item) { %>
+              <%- include('partials/listing-card', { listing: item, bulk: true }) %>
+            <% }); %>
+          </div>
+
+          <div class="cf-bulk-panel">
+            <div class="cf-bulk-head">
+              <strong>Apply to the places you ticked</strong>
+              <span class="muted small">one letter, sent to each landlord</span>
+            </div>
+            <div class="cf-grid cf-grid-tight">
+              <div class="cf-field cf-field-wide">
+                <label class="cf-label" for="bk-message">Message to each landlord</label>
+                <textarea id="bk-message" class="cf-textarea" name="message" maxlength="2000" rows="4"
+                          required><%= bulkLetter %></textarea>
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="bk-move">Preferred move-in date</label>
+                <input id="bk-move" class="cf-input" type="date" name="move_in_date">
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="bk-occ">Occupants</label>
+                <input id="bk-occ" class="cf-input" type="number" name="occupants" min="1" max="20"
+                       value="<%= d.occupants || 1 %>" required>
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="bk-emp">Work or study</label>
+                <input id="bk-emp" class="cf-input" type="text" name="employment" maxlength="200" value="<%= d.employment || '' %>">
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="bk-income">Monthly income (R)</label>
+                <input id="bk-income" class="cf-input" type="number" name="monthly_income" min="0" step="100"
+                       value="<%= d.monthly_income || '' %>">
+              </div>
+            </div>
+            <p class="cf-form-error" data-cf-bulk-error aria-live="polite"></p>
+            <p class="small muted">Applying sends the details on your profile to each of these landlords, as they stand right now.</p>
+            <button class="cf-btn cf-btn-primary" type="submit">
+              Send <span data-cf-bulk-count>0</span> application<span data-cf-bulk-plural>s</span>
+            </button>
+          </div>
+          <input type="hidden" name="next" value="/search">
+        </form>
+        <%- include('partials/pagination') %>
+      <% } else { %>
+        <div class="cf-grid">
+          <% listings.forEach(function (item) { %>
+            <%- include('partials/listing-card', { listing: item }) %>
+          <% }); %>
+        </div>
+        <%- include('partials/pagination') %>
+      <% } %>
+    </section>
+  </div>
+</main>

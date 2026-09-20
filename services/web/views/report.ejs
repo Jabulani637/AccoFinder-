@@ -1,0 +1,40 @@
+<main class="cf-container cf-narrow">
+  <div class="cf-card">
+    <div class="cf-card-body">
+      <h1>Report a listing</h1>
+      <% if (listing) { %>
+        <p class="muted">You are reporting <a href="<%= urls.listing(listing.id) %>"><%= listing.title %></a> (#<%= listing.id %>).</p>
+      <% } else { %>
+        <p class="muted">Listing #<%= listingId %> is no longer published, so there is nothing left to report.</p>
+      <% } %>
+
+      <p class="cf-flash cf-flash-info">
+        <strong>Not wired up yet.</strong> This page is an intentional stub: reports are not stored and no
+        moderator sees them. The staff review queue (services/staff) lands next, and this form will POST to it.
+      </p>
+
+      <form id="cf-report-form" method="get" action="<%= urls.listing(listingId) %>" data-endpoint="/api/listings/<%= listingId %>/report" data-cf-report>
+        <label class="cf-label" for="rp-reason">What is wrong with this listing?</label>
+        <select id="rp-reason" class="cf-select" name="reason">
+          <option value="scam">Scam or fake photos</option>
+          <option value="already_rented">Already rented</option>
+          <option value="wrong_price">Wrong price or details</option>
+          <option value="duplicate">Duplicate listing</option>
+          <option value="other">Something else</option>
+        </select>
+        <button class="cf-btn cf-btn-primary" type="submit">Send report</button>
+      </form>
+
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="<%= urls.listing(listingId) %>">Back to the listing</a>
+        <a class="cf-btn" href="/">Home</a>
+      </div>
+
+      <hr class="cf-divider">
+      <p class="small muted">
+        In the meantime, never pay before viewing and signing a lease.
+        <% if (staffUrl) { %>Staff review work happens at <a href="<%= staffUrl %>" rel="nofollow"><%= staffUrl %></a>.<% } %>
+      </p>
+    </div>
+  </div>
+</main>

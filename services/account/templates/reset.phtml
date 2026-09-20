@@ -1,0 +1,68 @@
+<?php
+
+/**
+ * GET /reset?token=… — the other half of the emailed link. A successful
+ * reset sets the new password, burns every outstanding link and signs the user out
+ * everywhere, so the page sends them back to /login rather than into a session.
+ * Vars: $resetToken, $nextParam.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">Choose a new password.</p>
+
+        <div class="cf-card">
+            <div class="cf-card-body">
+                <?php if ($resetToken === ''): ?>
+                    <h2>That link is not valid</h2>
+                    <p class="muted">Reset links work once and expire after an hour. Ask for a new one.</p>
+                    <a class="cf-btn cf-btn-primary" href="/forgot-password">Request a reset link</a>
+                <?php else: ?>
+                    <form id="reset-form" autocomplete="on">
+                        <input type="hidden" id="token" value="<?= e($resetToken) ?>">
+
+                        <label class="cf-label" for="password">New password</label>
+                        <input class="cf-input" id="password" name="password" type="password"
+                               autocomplete="new-password" minlength="8" required autofocus>
+
+                        <label class="cf-label" for="password_confirm">Repeat it</label>
+                        <input class="cf-input" id="password_confirm" name="password_confirm" type="password"
+                               autocomplete="new-password" minlength="8" required>
+
+                        <div class="cf-form-error" id="form-error" role="alert"></div>
+
+                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Save and sign back in</button>
+                        <p class="small muted">Every device currently signed in to this account will be signed out.</p>
+                    </form>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const form = document.getElementById('reset-form');
+        if (!form) { return; }
+        const errorBox = document.getElementById('form-error');
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            errorBox.textContent = '';
+            button.disabled = true;
+            try {
+                await cfAuth('/api/password/reset', {
+                    token: document.getElementById('token').value,
+                    password: document.getElementById('password').value,
+                    password_confirm: document.getElementById('password_confirm').value,
+                });
+                location.href = '/login?ok=password_changed';
+            } catch (err) {
+                errorBox.textContent = err.message;
+                button.disabled = false;
+            }
+        });
+    })();
+</script>

@@ -1,0 +1,8 @@
+<% const flashItems = (typeof flashes !== 'undefined' && flashes) ? flashes : []; %>
+<% if (flashItems.length) { %>
+  <div class="cf-container cf-flash-stack" role="status">
+    <% flashItems.forEach(function (f) { %>
+      <div class="cf-flash cf-flash-<%= f.level %>"><%= f.message %></div>
+    <% }); %>
+  </div>
+<% } %>

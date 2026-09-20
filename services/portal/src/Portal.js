@@ -1,0 +1,282 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+
+const { Config } = require('./core/Config');
+const { Logger } = require('./core/Logger');
+const { Db } = require('./core/Db');
+const { Cookies } = require('./core/Cookies');
+const { Flash } = require('./core/Flash');
+const { Photos } = require('./core/Photos');
+const { Http } = require('./core/Http');
+const { HttpClient } = require('./core/HttpClient');
+const { SessionAuth } = require('./core/SessionAuth');
+const { IdentityClient } = require('./core/IdentityClient');
+const { NotifyClient } = require('./core/NotifyClient');
+const { InternalAuth } = require('./core/InternalAuth');
+const { App } = require('./core/App');
+
+const { TaxonomyRepository } = require('./repositories/TaxonomyRepository');
+const { ListingRepository } = require('./repositories/ListingRepository');
+const { PhotoRepository } = require('./repositories/PhotoRepository');
+const { ApplicationRepository } = require('./repositories/ApplicationRepository');
+const { EventRepository } = require('./repositories/EventRepository');
+
+const { TaxonomyService } = require('./services/TaxonomyService');
+const { ListingService } = require('./services/ListingService');
+const { PhotoService } = require('./services/PhotoService');
+const { ChatService } = require('./services/ChatService');
+const { ApplicationService } = require('./services/ApplicationService');
+const { DashboardService } = require('./services/DashboardService');
+const { MaintenanceService } = require('./services/MaintenanceService');
+
+const { PageController } = require('./controllers/PageController');
+const { ListingController } = require('./controllers/ListingController');
+const { PhotoController } = require('./controllers/PhotoController');
+const { ApplicationController } = require('./controllers/ApplicationController');
+const { MaintenanceController } = require('./controllers/MaintenanceController');
+const { SessionController } = require('./controllers/SessionController');
+const { NotificationController } = require('./controllers/NotificationController');
+const { InternalController } = require('./controllers/InternalController');
+
+/**
+ * Composition root: builds core -> repositories -> services -> controllers, then registers the
+ * whole portal route table. server.js only calls `new Portal().start()`.
+ */
+class Portal {
+  constructor() {
+    this.config = Config.load(path.join(__dirname, '..'));
+    Logger.boot(this.config.service, this.config.env);
+
+    this.db = new Db(this.config);
+    this.cookies = new Cookies(this.config);
+    this.flash = new Flash(this.config, this.cookies);
+    this.photosCore = new Photos(this.config);
+
+    const repos = {
+      taxonomy: new TaxonomyRepository(this.db),
+      listings: new ListingRepository(this.db),
+      photos: new PhotoRepository(this.db),
+      applications: new ApplicationRepository(this.db),
+      events: new EventRepository(this.db),
+    };
+    this.repos = repos;
+
+    const chatHttp = new HttpClient({ baseUrl: this.config.urls.chatApi, name: 'chat', timeoutMs: 6000 });
+    /** §8.2: every maintenance read/write in portal goes through this client — never SQL. */
+    const providerHttp = new HttpClient({ baseUrl: this.config.urls.providerApi, name: 'provider', timeoutMs: 6000 });
+    /** §6: every user-facing moment in this service is delivered by the notify engine. */
+    this.notify = new NotifyClient({ config: this.config });
+    /** §8: identity is an HTTP read — this service has no grant on the account schema. */
+    this.identity = new IdentityClient({ config: this.config });
+    this.services = {
+      taxonomy: new TaxonomyService({ taxonomy: repos.taxonomy }),
+      chat: new ChatService({ config: this.config, http: chatHttp }),
+      maintenance: new MaintenanceService({ config: this.config, http: providerHttp, notify: this.notify }),
+      events: repos.events,
+    };
+    this.services.listing = new ListingService({
+      db: this.db,
+      listings: repos.listings,
+      photos: repos.photos,
+      taxonomy: this.services.taxonomy,
+      events: repos.events,
+      identity: this.identity,
+      config: this.config,
+    });
+    this.services.photo = new PhotoService({
+      config: this.config,
+      photos: this.photosCore,
+      photosRepo: repos.photos,
+      listings: repos.listings,
+    });
+    this.services.application = new ApplicationService({
+      db: this.db,
+      applications: repos.applications,
+      events: repos.events,
+      chat: this.services.chat,
+      identity: this.identity,
+      notify: this.notify,
+      config: this.config,
+    });
+    this.services.dashboard = new DashboardService({
+      listings: repos.listings,
+      applications: this.services.application,
+      events: repos.events,
+    });
+
+    this.auth = new SessionAuth({ config: this.config, cookies: this.cookies, identity: this.identity });
+
+    this.controllers = {
+      pages: new PageController({
+        config: this.config,
+        dashboardService: this.services.dashboard,
+        listingService: this.services.listing,
+        photoService: this.services.photo,
+        applicationService: this.services.application,
+        taxonomyService: this.services.taxonomy,
+        LISTING_STATUSES: ['draft', 'submitted', 'live', 'rejected', 'deactivated'],
+      }),
+      listings: new ListingController({
+        config: this.config,
+        listingService: this.services.listing,
+        photoService: this.services.photo,
+        taxonomyService: this.services.taxonomy,
+      }),
+      photos: new PhotoController({
+        config: this.config,
+        photos: this.photosCore,
+        photoService: this.services.photo,
+        listingService: this.services.listing,
+      }),
+      applications: new ApplicationController({
+        applicationService: this.services.application,
+        listingService: this.services.listing,
+      }),
+      maintenance: new MaintenanceController({ maintenance: this.services.maintenance }),
+      session: new SessionController({
+        config: this.config,
+        auth: this.auth,
+        cookies: this.cookies,
+      }),
+      notifications: new NotificationController({ config: this.config, notify: this.notify }),
+      internal: new InternalController({
+        config: this.config,
+        listingService: this.services.listing,
+        taxonomyService: this.services.taxonomy,
+        photoService: this.services.photo,
+        photos: this.photosCore,
+        listings: repos.listings,
+      }),
+    };
+
+    this.internalAuth = new InternalAuth({ config: this.config, logger: Logger });
+
+    this.app = new App(this.config, { flash: this.flash });
+    this.app.express.use(this.auth.attach());
+    this.#registerRoutes();
+    this.app.mountErrorHandling();
+  }
+
+  /** Middlewares: HTML pages need a landlord session; /api/* answers in JSON or 403 page style. */
+  get pageGuard() { return [this.auth.requireLandlord()]; }
+
+  get apiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi()]; }
+
+  #registerRoutes() {
+    const router = express.Router();
+    const c = this.controllers;
+    /** Express calls handlers with `this` unbound, so bind each one to its controller. */
+    const handler = (controller, name) => Http.wrap(controller[name].bind(controller));
+    const pages = (route, controller, name, method = 'get') => router[method](route, ...this.pageGuard, handler(controller, name));
+    const api = (route, controller, name, method = 'get') => router[method](route, ...this.apiGuard, handler(controller, name));
+    const form = (route, controller, name, method = 'post') => router[method](route, ...this.pageGuard, handler(controller, name));
+
+    // ---- liveness + identity (navbar.js calls /api/me on every page) -------------------------
+    /** CONTRACTS §4: no auth, no DB — the platform health probe. */
+    router.get('/api/health', (req, res) => res.json({ status: 'ok', service: this.config.service }));
+    router.get('/health', Http.wrap(async (req, res) => {
+      const dbUp = await this.db.health().catch(() => false);
+      res.status(dbUp ? 200 : 503).json({
+        service: this.config.service,
+        status: dbUp ? 'ok' : 'degraded',
+        db: dbUp,
+        session_cache: this.auth.stats,
+        uploads: this.photosCore.listStored().length,
+      });
+    }));
+    router.get('/api/me', handler(c.session, 'me'));
+    router.post('/api/logout', handler(c.session, 'logout'));
+    router.post('/logout', handler(c.session, 'logoutHtml'));
+    // The shared navbar bell polls these on every portal page (§9 one bell).
+    api('/api/notifications', c.notifications, 'bell');
+    api('/api/notifications/read', c.notifications, 'read', 'post');
+
+    // ---- pages -------------------------------------------------------------------------------
+    pages('/', c.pages, 'dashboard');
+    pages('/listings', c.pages, 'listings');
+    pages('/listings/new', c.pages, 'newListing');
+    pages('/listings/:id/edit', c.pages, 'editListing');
+    pages('/listings/:id/photos', c.pages, 'photos');
+    pages('/applications', c.pages, 'applications');
+
+    // ---- maintenance desk (§5 loop: approve -> assign -> confirm) ---------------------------
+    pages('/maintenance', c.maintenance, 'index');
+    pages('/providers', c.maintenance, 'directory');
+    api('/api/maintenance', c.maintenance, 'api');
+    form('/maintenance/:id/decide', c.maintenance, 'decide');
+    form('/maintenance/:id/assign', c.maintenance, 'assign');
+
+    // ---- HTML form actions (302 + flash, or the form re-rendered with .cf-form-error) --------
+    form('/listings', c.listings, 'create');
+    form('/listings/:id/save', c.listings, 'update');
+    form('/listings/:id/submit', c.listings, 'submit');
+    form('/listings/:id/deactivate', c.listings, 'deactivate');
+    form('/listings/:id/reactivate', c.listings, 'reactivate');
+    form('/listings/:id/photos', c.photos, 'upload');
+    form('/photos/:id/delete', c.photos, 'destroy');
+    form('/applications/:id/decision', c.applications, 'decide');
+    form('/applications/:id/chat', c.applications, 'chat');
+
+    // ---- JSON API (CONTRACTS §4, X-Requested-With: fetch guarded) ----------------------------
+    api('/api/taxonomy', c.listings, 'taxonomy');
+    api('/api/listings/mine', c.listings, 'mine');
+    api('/api/listings/:id/applications', c.applications, 'forListing');
+    api('/api/listings/:id/photos', c.photos, 'list');
+    api('/api/listings/:id', c.listings, 'show');
+    api('/api/listings', c.listings, 'create', 'post');
+    api('/api/listings/:id', c.listings, 'update', 'put');
+    api('/api/listings/:id/submit', c.listings, 'submit', 'post');
+    api('/api/listings/:id/deactivate', c.listings, 'deactivate', 'post');
+    api('/api/listings/:id/reactivate', c.listings, 'reactivate', 'post');
+    api('/api/listings/:id/photos', c.photos, 'upload', 'post');
+    api('/api/applications', c.applications, 'mine');
+    api('/api/applications/:id/identity', c.applications, 'identity');
+    api('/api/applications/:id/decision', c.applications, 'decide', 'put');
+    api('/api/photos/:id', c.photos, 'destroy', 'delete');
+
+    // ---- internal domain API (CONTRACTS §8.1/§8.3): token guard, never a cookie --------------
+    /** Other services read and move listings through here — no listings SQL lives outside portal. */
+    const internal = (route, name, method = 'get') => {
+      router[method](route, Http.markApi, this.internalAuth.middleware(), handler(c.internal, name));
+    };
+    internal('/internal/taxonomy', 'taxonomy');
+    internal('/internal/listings', 'search');
+    internal('/internal/listings', 'create', 'post');
+    internal('/internal/listings/:id(\\d+)', 'show');
+    internal('/internal/listings/:id(\\d+)/photos', 'uploadPhotos', 'post');
+    internal('/internal/listings/:id(\\d+)/transition', 'transition', 'post');
+
+    this.app.use(router);
+  }
+
+  async start() {
+    const dbUp = await this.db.health().catch((err) => { Logger.error(`database unreachable: ${err.message}`); return false; });
+    Logger.info(`database ${dbUp ? 'reachable' : 'UNREACHABLE'} (schema listings/applications owned elsewhere)`);
+    Logger.info(`photos storage ${this.config.paths.photos} served at ${this.config.uploads.publicPrefix}`);
+    this.server = await this.app.listen();
+    this.#watchdog();
+    return this.server;
+  }
+
+  /** Close idle-pool/pg + in-flight sessions on SIGINT/SIGTERM (dev-up/dev-down friendly). */
+  #watchdog() {
+    let closing = false;
+    const shutdown = (signal) => {
+      if (closing) return;
+      closing = true;
+      Logger.info(`${signal} received, closing portal`);
+      this.server.close(() => {});
+      this.db.close().finally(() => process.exit(0));
+      setTimeout(() => process.exit(0), 1500).unref();
+    };
+    ['SIGINT', 'SIGTERM'].forEach((signal) => process.on(signal, () => shutdown(signal)));
+    process.on('unhandledRejection', (reason) => Logger.error('unhandled rejection', String(reason)));
+    process.on('uncaughtException', (err) => {
+      Logger.error('uncaught exception', err.stack || err.message);
+      setTimeout(() => process.exit(1), 100);
+    });
+  }
+}
+
+module.exports = { Portal };

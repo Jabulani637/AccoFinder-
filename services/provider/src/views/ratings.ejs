@@ -1,0 +1,94 @@
+<%- include('partials/head') %>
+
+<%
+  const s = stats || {};
+  const avg = s.avg_rating === null || s.avg_rating === undefined ? null : Number(s.avg_rating);
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Ratings &amp; completions</h1>
+    <p class="muted small">Only jobs the landlord confirmed count here — that is what moves your
+      position in the directory.</p>
+  </div>
+  <a class="cf-btn cf-btn-sm" href="/directory">Where I rank</a>
+</div>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-label">Confirmed jobs</div>
+    <div class="cf-stat-value"><%= fmt.count(s.confirmed_jobs) %></div>
+    <div class="cf-stat-note"><%= fmt.count(s.awaiting_confirm) %> completed, awaiting confirmation</div>
+  </div>
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">Average rating</div>
+    <div class="cf-stat-value"><%= avg ? fmt.decimal(avg, 1) : '—' %></div>
+    <div class="cf-stat-note"><%= avg ? fmt.stars(avg) : 'no ratings yet' %></div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Landlords who rated</div>
+    <div class="cf-stat-value"><%= fmt.count(s.rated_jobs) %></div>
+    <div class="cf-stat-note">of <%= fmt.count(s.confirmed_jobs) %> confirmed jobs</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">All jobs so far</div>
+    <div class="cf-stat-value"><%= fmt.count(s.all_jobs) %></div>
+    <div class="cf-stat-note">every state: assigned, active, done</div>
+  </div>
+</section>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Confirmed jobs and their ratings</h2></div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>#</th><th>Job</th><th>Property</th><th>Landlord</th><th>Rating</th><th>Completed</th><th>Confirmed</th></tr>
+      </thead>
+      <tbody>
+        <% if (!jobs.length) { %>
+          <tr><td colspan="7" class="cf-empty">No confirmed jobs yet — finish a job and ask the landlord to confirm it.</td></tr>
+        <% } %>
+        <% for (const job of jobs) { %>
+          <tr class="is-clickable" data-click-row="/jobs/<%= job.id %>">
+            <td class="muted"><%= job.id %></td>
+            <td class="cf-row-title"><%= fmt.truncate(job.title, 60) %></td>
+            <td class="small"><%= fmt.label(job.listing_title, '—') %><%= job.listing_city ? ` · ${job.listing_city}` : '' %></td>
+            <td class="small"><%= job.landlord_name %></td>
+            <td><span class="stars"><%= job.rating ? fmt.stars(job.rating) : 'not rated' %></span></td>
+            <td class="small muted"><%= job.completed_at ? fmt.dateTime(job.completed_at) : '—' %></td>
+            <td class="small muted"><%= job.confirmed_at ? fmt.dateTime(job.confirmed_at) : '—' %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head spread">
+    <h2>Completion history</h2>
+    <span class="small muted">maintenance.request_status_history — completed / confirmed entries on my jobs</span>
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>When</th><th>Job</th><th>Transition</th><th>By account</th></tr>
+      </thead>
+      <tbody>
+        <% if (!history.length) { %>
+          <tr><td colspan="4" class="cf-empty">Nothing recorded yet.</td></tr>
+        <% } %>
+        <% for (const h of history) { %>
+          <tr>
+            <td class="small muted"><%= fmt.dateTime(h.at) %></td>
+            <td class="cf-row-title"><%= fmt.truncate(h.title, 50) %> <span class="muted small">#<%= h.request_id %></span></td>
+            <td><span class="<%= fmt.statusClass(h.to_status) %>"><%= h.from_status.replace('_',' ') %> &rarr; <%= h.to_status.replace('_',' ') %></span></td>
+            <td class="small muted"><%= fmt.label(h.by_user_id, '—') %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('partials/foot') %>

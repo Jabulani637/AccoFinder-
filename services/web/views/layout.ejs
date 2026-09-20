@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <%- include('partials/head') %>
+  </head>
+  <body class="<%= typeof bodyClass !== 'undefined' && bodyClass ? bodyClass : 'cf-page' %>">
+    <%- include('partials/nav') %>
+    <% if (typeof identityUnavailable !== 'undefined' && identityUnavailable) { %>
+      <div class="cf-container cf-fixtures-note">
+        <div class="cf-flash cf-flash-info" role="status">
+          <strong>Sign-in is unavailable.</strong>
+          The identity service is not answering, so you are browsing as a guest. Listings and search work as
+          normal; applying and chat are paused until it is back.
+        </div>
+      </div>
+    <% } %>
+
+    <%- body %>
+
+    <footer class="cf-site-foot">
+      <div class="cf-container">
+        <span class="muted small">AccoFinder — rooms, flats and houses for long-term rent in South Africa.</span>
+        <span class="cf-foot-links">
+          <a href="/search/latest">Latest listings</a>
+          <a href="/location">Location</a>
+          <a href="<%= urls.portalUrl %>" rel="nofollow">Landlord portal</a>
+        </span>
+      </div>
+    </footer>
+
+    <script src="/static/navbar.js"></script>
+    <script src="/assets/js/cf.js" defer></script>
+    <% (typeof scripts !== 'undefined' && scripts ? scripts : []).forEach(function (src) { %>
+    <script src="/assets/js/<%= src %>" defer></script>
+    <% }); %>
+  </body>
+</html>

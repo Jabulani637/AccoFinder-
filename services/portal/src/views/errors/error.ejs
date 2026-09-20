@@ -1,0 +1,35 @@
+<%- include('../partials/head') %>
+<%- include('../partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('../partials/sidebar') %>
+  <main>
+    <%- include('../partials/flash') %>
+    <div class="cf-card">
+      <div class="cf-card-head">
+        <div>
+          <h1><%= typeof title !== 'undefined' && title ? title : 'Something went wrong' %></h1>
+          <div class="small muted">
+            <% if (typeof status !== 'undefined') { %>HTTP <%= status %> ·<% } %>
+            portal.accofinder.localhost
+          </div>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <p><%= typeof message !== 'undefined' ? message : 'The portal could not complete that request.' %></p>
+        <% if (typeof details !== 'undefined' && details && Object.keys(details).length) { %>
+          <div class="cf-tile">
+            <% Object.keys(details).forEach(function (field) { %>
+              <div class="cf-form-error"><%= field %>: <%= details[field] %></div>
+            <% }); %>
+          </div>
+        <% } %>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-primary" href="/">Back to dashboard</a>
+          <a class="cf-btn" href="/listings">My listings</a>
+          <% if (typeof loginUrl !== 'undefined') { %><a class="cf-btn" href="<%= loginUrl %>">Sign in</a><% } %>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('../partials/foot') %>

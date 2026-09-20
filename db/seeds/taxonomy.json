@@ -1,0 +1,1178 @@
+{
+ "version": 1,
+ "source": "housing_rental_types_guide.pdf",
+ "categories": [
+  {
+   "slug": "traditional-residential",
+   "name": "Traditional Residential",
+   "types": [
+    {
+     "slug": "apartment",
+     "name": "Apartment",
+     "description": "Self-contained unit in a multi-unit building."
+    },
+    {
+     "slug": "flat",
+     "name": "Flat",
+     "description": "British term for an apartment."
+    },
+    {
+     "slug": "studio",
+     "name": "Studio",
+     "description": "Single-room unit with combined living/sleeping area."
+    },
+    {
+     "slug": "loft",
+     "name": "Loft",
+     "description": "Large open-concept space, often converted from industrial use."
+    },
+    {
+     "slug": "alcove-studio",
+     "name": "Alcove Studio",
+     "description": "Studio with a recessed sleeping nook."
+    },
+    {
+     "slug": "micro-apartment",
+     "name": "Micro-Apartment",
+     "description": "Very small unit, typically under 350 sq ft."
+    },
+    {
+     "slug": "junior-1-bedroom",
+     "name": "Junior 1-Bedroom",
+     "description": "Studio with a partial wall separating the sleeping area."
+    },
+    {
+     "slug": "1-bedroom-2-bedroom-3-bedroom",
+     "name": "1-Bedroom / 2-Bedroom / 3-Bedroom",
+     "description": "Standard units with separate bedrooms."
+    },
+    {
+     "slug": "penthouse",
+     "name": "Penthouse",
+     "description": "Top-floor luxury unit with premium views."
+    },
+    {
+     "slug": "garden-apartment",
+     "name": "Garden Apartment",
+     "description": "Ground-floor unit with direct outdoor access."
+    },
+    {
+     "slug": "walk-up",
+     "name": "Walk-Up",
+     "description": "Unit in a building with no elevator."
+    },
+    {
+     "slug": "high-rise-mid-rise",
+     "name": "High-Rise / Mid-Rise",
+     "description": "Unit in a tall or medium-height building with elevators."
+    },
+    {
+     "slug": "duplex",
+     "name": "Duplex",
+     "description": "Two-story apartment or house split into two units."
+    },
+    {
+     "slug": "triplex",
+     "name": "Triplex",
+     "description": "Building divided into three units."
+    },
+    {
+     "slug": "fourplex",
+     "name": "Fourplex",
+     "description": "Building divided into four units."
+    },
+    {
+     "slug": "townhouse",
+     "name": "Townhouse",
+     "description": "Multi-floor home sharing walls with adjacent units."
+    },
+    {
+     "slug": "row-house",
+     "name": "Row House",
+     "description": "Similar to a townhouse, often in a continuous line."
+    },
+    {
+     "slug": "brownstone",
+     "name": "Brownstone",
+     "description": "Townhouse built with brown sandstone, common in older cities."
+    },
+    {
+     "slug": "bungalow",
+     "name": "Bungalow",
+     "description": "Small single-story house with a porch."
+    },
+    {
+     "slug": "cottage",
+     "name": "Cottage",
+     "description": "Small, cozy detached house."
+    },
+    {
+     "slug": "cabin",
+     "name": "Cabin",
+     "description": "Small rustic house, usually in a rural or wooded area."
+    },
+    {
+     "slug": "villa",
+     "name": "Villa",
+     "description": "Large, often luxurious detached house."
+    },
+    {
+     "slug": "mansion",
+     "name": "Mansion",
+     "description": "Very large, upscale detached house."
+    },
+    {
+     "slug": "estate",
+     "name": "Estate",
+     "description": "Large property with a main house and extensive land."
+    },
+    {
+     "slug": "manor",
+     "name": "Manor",
+     "description": "Large historic house, often on rural land."
+    },
+    {
+     "slug": "chalet",
+     "name": "Chalet",
+     "description": "Wooden house with a sloping roof, common in mountain regions."
+    },
+    {
+     "slug": "ranch-house",
+     "name": "Ranch House",
+     "description": "Single-story long, low house."
+    },
+    {
+     "slug": "split-level",
+     "name": "Split-Level",
+     "description": "House with floors staggered by half-levels."
+    },
+    {
+     "slug": "cape-cod",
+     "name": "Cape Cod",
+     "description": "Small single-story house with a steep roof."
+    },
+    {
+     "slug": "colonial",
+     "name": "Colonial",
+     "description": "Symmetrical multi-story house with a central staircase."
+    },
+    {
+     "slug": "victorian",
+     "name": "Victorian",
+     "description": "Ornate, multi-story house from the Victorian era."
+    },
+    {
+     "slug": "craftsman",
+     "name": "Craftsman",
+     "description": "House with detailed woodwork and a low-pitched roof."
+    },
+    {
+     "slug": "tudor",
+     "name": "Tudor",
+     "description": "House with steep gables and half-timbering."
+    },
+    {
+     "slug": "mediterranean",
+     "name": "Mediterranean",
+     "description": "House with stucco walls and red tile roofs."
+    },
+    {
+     "slug": "mobile-home",
+     "name": "Mobile Home",
+     "description": "Prefabricated home transported to a site."
+    },
+    {
+     "slug": "manufactured-home",
+     "name": "Manufactured Home",
+     "description": "Factory-built home placed on a permanent or semi-permanent site."
+    },
+    {
+     "slug": "trailer",
+     "name": "Trailer",
+     "description": "Transportable living unit, often in a park."
+    },
+    {
+     "slug": "prefab-modular-home",
+     "name": "Prefab / Modular Home",
+     "description": "Factory-built sections assembled on-site."
+    },
+    {
+     "slug": "tiny-house",
+     "name": "Tiny House",
+     "description": "Very small dwelling, often on wheels or a small foundation."
+    },
+    {
+     "slug": "shipping-container-home",
+     "name": "Shipping Container Home",
+     "description": "House built from repurposed steel shipping containers."
+    },
+    {
+     "slug": "earthship",
+     "name": "Earthship",
+     "description": "Self-sustaining home built from natural and recycled materials."
+    },
+    {
+     "slug": "straw-bale-house",
+     "name": "Straw Bale House",
+     "description": "House with walls made of straw bales for insulation."
+    },
+    {
+     "slug": "cob-house",
+     "name": "Cob House",
+     "description": "House built from a mixture of clay, sand, and straw."
+    },
+    {
+     "slug": "geodesic-dome",
+     "name": "Geodesic Dome",
+     "description": "Spherical house made of triangular panels."
+    },
+    {
+     "slug": "yurt",
+     "name": "Yurt",
+     "description": "Circular tent-like structure with a collapsible frame."
+    },
+    {
+     "slug": "tipi-teepee",
+     "name": "Tipi / Teepee",
+     "description": "Conical tent, traditionally used by Indigenous peoples."
+    },
+    {
+     "slug": "tent",
+     "name": "Tent",
+     "description": "Temporary fabric shelter."
+    },
+    {
+     "slug": "glamping-tent",
+     "name": "Glamping Tent",
+     "description": "Luxury furnished tent for upscale camping."
+    },
+    {
+     "slug": "treehouse",
+     "name": "Treehouse",
+     "description": "House built in or around a tree."
+    },
+    {
+     "slug": "houseboat",
+     "name": "Houseboat",
+     "description": "Boat designed or modified for use as a home."
+    },
+    {
+     "slug": "floating-home",
+     "name": "Floating Home",
+     "description": "Permanently moored structure that floats on water."
+    },
+    {
+     "slug": "narrowboat",
+     "name": "Narrowboat",
+     "description": "Long, narrow boat for living on canals."
+    },
+    {
+     "slug": "canal-boat",
+     "name": "Canal Boat",
+     "description": "Boat designed for living on inland waterways."
+    },
+    {
+     "slug": "rv-motorhome",
+     "name": "RV / Motorhome",
+     "description": "Self-propelled vehicle with living quarters."
+    },
+    {
+     "slug": "camper-van-van-dwelling",
+     "name": "Camper Van / Van Dwelling",
+     "description": "Van converted for living."
+    },
+    {
+     "slug": "skoolie",
+     "name": "Skoolie",
+     "description": "Converted school bus used as a home."
+    },
+    {
+     "slug": "caravan-travel-trailer",
+     "name": "Caravan / Travel Trailer",
+     "description": "Towable living unit."
+    },
+    {
+     "slug": "fifth-wheel",
+     "name": "Fifth Wheel",
+     "description": "Large towable RV that hitches over a truck bed."
+    },
+    {
+     "slug": "pop-up-camper",
+     "name": "Pop-Up Camper",
+     "description": "Collapsible towable camper."
+    },
+    {
+     "slug": "ice-house-igloo",
+     "name": "Ice House / Igloo",
+     "description": "Shelter made of ice or snow."
+    },
+    {
+     "slug": "cave-house",
+     "name": "Cave House",
+     "description": "Dwelling built into or from a natural cave."
+    },
+    {
+     "slug": "windmill-house",
+     "name": "Windmill House",
+     "description": "Converted windmill used as a residence."
+    },
+    {
+     "slug": "lighthouse-keeper-s-quarters",
+     "name": "Lighthouse Keeper's Quarters",
+     "description": "Living space attached to a lighthouse."
+    },
+    {
+     "slug": "converted-church",
+     "name": "Converted Church",
+     "description": "Church building repurposed as a home."
+    },
+    {
+     "slug": "converted-barn",
+     "name": "Converted Barn",
+     "description": "Barn transformed into a living space."
+    },
+    {
+     "slug": "barndominium",
+     "name": "Barndominium",
+     "description": "Metal barn converted or built as a residential home."
+    },
+    {
+     "slug": "silo-house",
+     "name": "Silo House",
+     "description": "Grain silo converted into a home."
+    },
+    {
+     "slug": "water-tower-house",
+     "name": "Water Tower House",
+     "description": "Converted water tower used as a residence."
+    },
+    {
+     "slug": "fire-station-house",
+     "name": "Fire Station House",
+     "description": "Converted fire station used as a home."
+    },
+    {
+     "slug": "train-car-house",
+     "name": "Train Car House",
+     "description": "Converted railway car used as living space."
+    },
+    {
+     "slug": "aircraft-house",
+     "name": "Aircraft House",
+     "description": "Decommissioned airplane converted into a home."
+    }
+   ]
+  },
+  {
+   "slug": "shared-community-living",
+   "name": "Shared & Community Living",
+   "types": [
+    {
+     "slug": "commune",
+     "name": "Commune",
+     "description": "Group living with shared resources and often shared income."
+    },
+    {
+     "slug": "intentional-community",
+     "name": "Intentional Community",
+     "description": "Group living based on shared values or purpose."
+    },
+    {
+     "slug": "eco-village",
+     "name": "Eco-Village",
+     "description": "Community focused on environmental sustainability."
+    },
+    {
+     "slug": "co-housing",
+     "name": "Co-Housing",
+     "description": "Private homes with extensive shared common facilities."
+    },
+    {
+     "slug": "co-living-space",
+     "name": "Co-Living Space",
+     "description": "Private bedrooms with shared kitchens and living areas."
+    },
+    {
+     "slug": "housing-cooperative-co-op",
+     "name": "Housing Cooperative (Co-op)",
+     "description": "Residents own shares in a corporation that owns the building."
+    },
+    {
+     "slug": "collective-house",
+     "name": "Collective House",
+     "description": "Shared house with pooled resources and communal living."
+    },
+    {
+     "slug": "kibbutz",
+     "name": "Kibbutz",
+     "description": "Israeli communal settlement, traditionally agricultural."
+    },
+    {
+     "slug": "ashram",
+     "name": "Ashram",
+     "description": "Spiritual community or hermitage in Indian religions."
+    },
+    {
+     "slug": "monastery",
+     "name": "Monastery",
+     "description": "Religious community where monks live and work."
+    },
+    {
+     "slug": "convent",
+     "name": "Convent",
+     "description": "Religious community for nuns or sisters."
+    },
+    {
+     "slug": "monastery-guesthouse",
+     "name": "Monastery Guesthouse",
+     "description": "Temporary lodging within a monastery for visitors."
+    },
+    {
+     "slug": "retreat-center",
+     "name": "Retreat Center",
+     "description": "Facility for spiritual or wellness retreats."
+    },
+    {
+     "slug": "artist-colony-commune",
+     "name": "Artist Colony / Commune",
+     "description": "Community of artists living and working together."
+    },
+    {
+     "slug": "student-housing",
+     "name": "Student Housing",
+     "description": "Dormitories or apartments designated for students."
+    },
+    {
+     "slug": "dormitory",
+     "name": "Dormitory",
+     "description": "Large building with many individual rooms, often shared bathrooms."
+    },
+    {
+     "slug": "residence-hall",
+     "name": "Residence Hall",
+     "description": "University-owned student housing."
+    },
+    {
+     "slug": "sorority-fraternity-house",
+     "name": "Sorority / Fraternity House",
+     "description": "Greek-letter organization housing for college students."
+    },
+    {
+     "slug": "boarding-house",
+     "name": "Boarding House",
+     "description": "House where tenants rent rooms with meals provided."
+    },
+    {
+     "slug": "rooming-house",
+     "name": "Rooming House",
+     "description": "House where tenants rent individual rooms, shared common areas."
+    },
+    {
+     "slug": "lodging-house",
+     "name": "Lodging House",
+     "description": "Similar to a boarding house, often with fewer services."
+    },
+    {
+     "slug": "hostel",
+     "name": "Hostel",
+     "description": "Budget accommodation with shared dormitory-style rooms."
+    },
+    {
+     "slug": "guest-house",
+     "name": "Guest House",
+     "description": "Small separate house or building for guests on a property."
+    },
+    {
+     "slug": "pension",
+     "name": "Pension",
+     "description": "Small family-run guesthouse, common in Europe."
+    },
+    {
+     "slug": "bed-and-breakfast-b-b",
+     "name": "Bed and Breakfast (B&B)",
+     "description": "Small lodging offering overnight stays and breakfast."
+    },
+    {
+     "slug": "halfway-house",
+     "name": "Halfway House",
+     "description": "Transitional housing for people re-entering society."
+    },
+    {
+     "slug": "sober-living-home",
+     "name": "Sober Living Home",
+     "description": "Group home for people recovering from addiction."
+    },
+    {
+     "slug": "group-home",
+     "name": "Group Home",
+     "description": "Shared residence for people with special needs."
+    },
+    {
+     "slug": "orphanage",
+     "name": "Orphanage",
+     "description": "Residential institution for children without parents."
+    },
+    {
+     "slug": "foster-home",
+     "name": "Foster Home",
+     "description": "Private home providing care for foster children."
+    },
+    {
+     "slug": "care-home-nursing-home",
+     "name": "Care Home / Nursing Home",
+     "description": "Residential care for elderly or disabled individuals."
+    },
+    {
+     "slug": "assisted-living-facility",
+     "name": "Assisted Living Facility",
+     "description": "Housing with personal care services for seniors."
+    },
+    {
+     "slug": "independent-living-community",
+     "name": "Independent Living Community",
+     "description": "Senior housing with amenities but no medical care."
+    },
+    {
+     "slug": "memory-care-facility",
+     "name": "Memory Care Facility",
+     "description": "Specialized care for people with dementia."
+    },
+    {
+     "slug": "hospice",
+     "name": "Hospice",
+     "description": "Care facility for terminally ill patients."
+    },
+    {
+     "slug": "transitional-housing",
+     "name": "Transitional Housing",
+     "description": "Temporary housing to help people move to permanent housing."
+    },
+    {
+     "slug": "shelter",
+     "name": "Shelter",
+     "description": "Temporary housing for homeless or displaced individuals."
+    },
+    {
+     "slug": "emergency-shelter",
+     "name": "Emergency Shelter",
+     "description": "Immediate short-term housing in crisis situations."
+    },
+    {
+     "slug": "refugee-camp",
+     "name": "Refugee Camp",
+     "description": "Temporary settlement for displaced people."
+    },
+    {
+     "slug": "asylum-seeker-housing",
+     "name": "Asylum Seeker Housing",
+     "description": "Housing for individuals awaiting refugee status."
+    },
+    {
+     "slug": "worker-dormitory",
+     "name": "Worker Dormitory",
+     "description": "Housing provided by employers for workers."
+    },
+    {
+     "slug": "staff-quarters",
+     "name": "Staff Quarters",
+     "description": "On-site housing for employees."
+    },
+    {
+     "slug": "caretaker-housing",
+     "name": "Caretaker Housing",
+     "description": "Residence provided for a property caretaker."
+    },
+    {
+     "slug": "estate-cottage",
+     "name": "Estate Cottage",
+     "description": "Small house on a large estate for workers or guests."
+    },
+    {
+     "slug": "gatehouse",
+     "name": "Gatehouse",
+     "description": "Small house at the entrance of an estate."
+    },
+    {
+     "slug": "lodge-house",
+     "name": "Lodge House",
+     "description": "Small house, often at the entrance to a park or estate."
+    }
+   ]
+  },
+  {
+   "slug": "temporary-short-term",
+   "name": "Temporary & Short-Term",
+   "types": [
+    {
+     "slug": "vacation-rental",
+     "name": "Vacation Rental",
+     "description": "Short-term rental property for holiday stays."
+    },
+    {
+     "slug": "short-term-rental",
+     "name": "Short-Term Rental",
+     "description": "Property rented for days or weeks, not months."
+    },
+    {
+     "slug": "airbnb-vrbo",
+     "name": "Airbnb / Vrbo",
+     "description": "Online platforms for short-term property rentals."
+    },
+    {
+     "slug": "corporate-housing",
+     "name": "Corporate Housing",
+     "description": "Furnished temporary housing for business travelers."
+    },
+    {
+     "slug": "extended-stay-hotel",
+     "name": "Extended-Stay Hotel",
+     "description": "Hotel designed for long-term stays with kitchen facilities."
+    },
+    {
+     "slug": "serviced-apartment",
+     "name": "Serviced Apartment",
+     "description": "Fully furnished apartment with hotel-like services."
+    },
+    {
+     "slug": "apart-hotel",
+     "name": "Apart-Hotel",
+     "description": "Hybrid of apartment and hotel with flexible stays."
+    },
+    {
+     "slug": "timeshare",
+     "name": "Timeshare",
+     "description": "Shared ownership model with scheduled usage rights."
+    },
+    {
+     "slug": "fractional-ownership",
+     "name": "Fractional Ownership",
+     "description": "Partial ownership of a property with rotating access."
+    },
+    {
+     "slug": "home-exchange-swap",
+     "name": "Home Exchange / Swap",
+     "description": "Trading homes with another person temporarily."
+    },
+    {
+     "slug": "house-sitting",
+     "name": "House Sitting",
+     "description": "Living in someone's home while they are away."
+    },
+    {
+     "slug": "couchsurfing",
+     "name": "Couchsurfing",
+     "description": "Free short-term stay on a host's couch or spare room."
+    },
+    {
+     "slug": "crash-pad",
+     "name": "Crash Pad",
+     "description": "Informal, often free temporary sleeping space."
+    },
+    {
+     "slug": "capsule-hotel",
+     "name": "Capsule Hotel",
+     "description": "Hotel with very small pod-like sleeping compartments."
+    },
+    {
+     "slug": "pod-hotel",
+     "name": "Pod Hotel",
+     "description": "Hotel offering small, private sleeping pods."
+    },
+    {
+     "slug": "ice-hotel",
+     "name": "Ice Hotel",
+     "description": "Hotel built from ice and snow, rebuilt seasonally."
+    },
+    {
+     "slug": "underwater-hotel",
+     "name": "Underwater Hotel",
+     "description": "Hotel with rooms submerged below water."
+    },
+    {
+     "slug": "overwater-bungalow",
+     "name": "Overwater Bungalow",
+     "description": "Bungalow built on stilts over water."
+    },
+    {
+     "slug": "treehouse-hotel",
+     "name": "Treehouse Hotel",
+     "description": "Elevated hotel room built in trees."
+    },
+    {
+     "slug": "safari-tent",
+     "name": "Safari Tent",
+     "description": "Luxury tent accommodation in wildlife areas."
+    },
+    {
+     "slug": "floating-hotel",
+     "name": "Floating Hotel",
+     "description": "Hotel built on a floating platform or ship."
+    },
+    {
+     "slug": "train-hotel",
+     "name": "Train Hotel",
+     "description": "Hotel in a stationary or moving train."
+    },
+    {
+     "slug": "cruise-ship-cabin",
+     "name": "Cruise Ship Cabin",
+     "description": "Room on a cruise ship, sometimes used as residence."
+    }
+   ]
+  },
+  {
+   "slug": "ownership-models-functioning-as-rentals",
+   "name": "Ownership Models Functioning as Rentals",
+   "types": [
+    {
+     "slug": "leasehold",
+     "name": "Leasehold",
+     "description": "Right to use a property for a fixed term without owning land."
+    },
+    {
+     "slug": "ground-lease",
+     "name": "Ground Lease",
+     "description": "Lease of land only; tenant builds or places a structure on it."
+    },
+    {
+     "slug": "rent-to-own",
+     "name": "Rent-to-Own",
+     "description": "Rental agreement with an option to purchase later."
+    },
+    {
+     "slug": "land-contract-contract-for-deed",
+     "name": "Land Contract / Contract for Deed",
+     "description": "Buyer pays in installments while living in the home."
+    },
+    {
+     "slug": "life-estate",
+     "name": "Life Estate",
+     "description": "Right to live in a property for the duration of one's life."
+    },
+    {
+     "slug": "tenancy-for-years",
+     "name": "Tenancy for Years",
+     "description": "Fixed-term lease with a specific end date."
+    },
+    {
+     "slug": "periodic-tenancy",
+     "name": "Periodic Tenancy",
+     "description": "Lease that renews automatically (month-to-month, weekly)."
+    },
+    {
+     "slug": "tenancy-at-will",
+     "name": "Tenancy at Will",
+     "description": "Rental agreement with no fixed term, either party can end it."
+    },
+    {
+     "slug": "tenancy-at-sufferance",
+     "name": "Tenancy at Sufferance",
+     "description": "Occupancy after lease expiration without landlord consent."
+    },
+    {
+     "slug": "sublet-sublease",
+     "name": "Sublet / Sublease",
+     "description": "Renting from an existing tenant rather than the landlord."
+    },
+    {
+     "slug": "assignment-of-lease",
+     "name": "Assignment of Lease",
+     "description": "Transfer of remaining lease term to a new tenant."
+    },
+    {
+     "slug": "property-guardianship",
+     "name": "Property Guardianship",
+     "description": "Living in empty properties to deter squatters, often cheaply."
+    },
+    {
+     "slug": "social-housing-council-housing",
+     "name": "Social Housing / Council Housing",
+     "description": "Government-subsidized rental housing."
+    },
+    {
+     "slug": "public-housing",
+     "name": "Public Housing",
+     "description": "Federally or locally owned affordable housing."
+    },
+    {
+     "slug": "section-8-housing-voucher",
+     "name": "Section 8 / Housing Voucher",
+     "description": "Government voucher for private market rentals."
+    },
+    {
+     "slug": "affordable-housing",
+     "name": "Affordable Housing",
+     "description": "Below-market-rate housing for low-income residents."
+    },
+    {
+     "slug": "rent-controlled-rent-stabilized",
+     "name": "Rent-Controlled / Rent-Stabilized",
+     "description": "Housing with legally limited rent increases."
+    },
+    {
+     "slug": "protected-tenancy",
+     "name": "Protected Tenancy",
+     "description": "Rental with strong legal protections for the tenant."
+    },
+    {
+     "slug": "sro-single-room-occupancy",
+     "name": "SRO (Single Room Occupancy)",
+     "description": "Single room rental, often with shared bathrooms."
+    },
+    {
+     "slug": "supported-housing",
+     "name": "Supported Housing",
+     "description": "Housing with support services for vulnerable populations."
+    }
+   ]
+  },
+  {
+   "slug": "commercial-mixed-use",
+   "name": "Commercial & Mixed-Use",
+   "types": [
+    {
+     "slug": "office-space",
+     "name": "Office Space",
+     "description": "Room or building for business operations."
+    },
+    {
+     "slug": "retail-space",
+     "name": "Retail Space",
+     "description": "Storefront or shop for selling goods/services."
+    },
+    {
+     "slug": "warehouse",
+     "name": "Warehouse",
+     "description": "Large building for storage or distribution."
+    },
+    {
+     "slug": "industrial-space",
+     "name": "Industrial Space",
+     "description": "Factory or manufacturing facility."
+    },
+    {
+     "slug": "flex-space",
+     "name": "Flex Space",
+     "description": "Mixed-use space adaptable for office, retail, or industrial."
+    },
+    {
+     "slug": "co-working-space",
+     "name": "Co-Working Space",
+     "description": "Shared office space rented by individuals or small teams."
+    },
+    {
+     "slug": "live-work-space",
+     "name": "Live/Work Space",
+     "description": "Combined residential and commercial unit."
+    },
+    {
+     "slug": "studio-space",
+     "name": "Studio Space",
+     "description": "Workspace for artists, photographers, or creatives."
+    },
+    {
+     "slug": "music-studio",
+     "name": "Music Studio",
+     "description": "Soundproofed space for recording or practice."
+    },
+    {
+     "slug": "dance-studio",
+     "name": "Dance Studio",
+     "description": "Space with mirrors and flooring for dance practice."
+    },
+    {
+     "slug": "film-studio",
+     "name": "Film Studio",
+     "description": "Large space for movie or television production."
+    },
+    {
+     "slug": "workshop",
+     "name": "Workshop",
+     "description": "Space for manual work, repairs, or crafting."
+    },
+    {
+     "slug": "garage",
+     "name": "Garage",
+     "description": "Space for parking or working on vehicles."
+    },
+    {
+     "slug": "parking-space",
+     "name": "Parking Space",
+     "description": "Rented spot for vehicle storage."
+    },
+    {
+     "slug": "storage-unit",
+     "name": "Storage Unit",
+     "description": "Secure space for storing personal belongings."
+    },
+    {
+     "slug": "self-storage",
+     "name": "Self-Storage",
+     "description": "Rentable lockers or rooms for personal storage."
+    },
+    {
+     "slug": "wine-storage",
+     "name": "Wine Storage",
+     "description": "Climate-controlled space for wine collections."
+    },
+    {
+     "slug": "boat-slip-marina-berth",
+     "name": "Boat Slip / Marina Berth",
+     "description": "Rented space to dock a boat."
+    },
+    {
+     "slug": "rv-park-space",
+     "name": "RV Park Space",
+     "description": "Rented spot to park a recreational vehicle."
+    },
+    {
+     "slug": "campground-site",
+     "name": "Campground Site",
+     "description": "Rented space for tents or campers."
+    },
+    {
+     "slug": "agricultural-land",
+     "name": "Agricultural Land",
+     "description": "Rented farmland for crops or livestock."
+    },
+    {
+     "slug": "grazing-land",
+     "name": "Grazing Land",
+     "description": "Rented pasture for animals."
+    },
+    {
+     "slug": "hunting-lease",
+     "name": "Hunting Lease",
+     "description": "Rented land for hunting rights."
+    },
+    {
+     "slug": "fishing-rights",
+     "name": "Fishing Rights",
+     "description": "Rented access to fish in private waters."
+    }
+   ]
+  },
+  {
+   "slug": "specialized-institutional",
+   "name": "Specialized & Institutional",
+   "types": [
+    {
+     "slug": "military-housing",
+     "name": "Military Housing",
+     "description": "Housing provided for armed forces members and families."
+    },
+    {
+     "slug": "military-barracks",
+     "name": "Military Barracks",
+     "description": "Shared dormitory housing for soldiers."
+    },
+    {
+     "slug": "embassy-housing",
+     "name": "Embassy Housing",
+     "description": "Residences for diplomatic staff."
+    },
+    {
+     "slug": "diplomatic-quarters",
+     "name": "Diplomatic Quarters",
+     "description": "Housing designated for foreign diplomats."
+    },
+    {
+     "slug": "consulate-housing",
+     "name": "Consulate Housing",
+     "description": "Housing for consulate employees."
+    },
+    {
+     "slug": "prison-housing",
+     "name": "Prison Housing",
+     "description": "Cells or dormitories within correctional facilities."
+    },
+    {
+     "slug": "detention-center-housing",
+     "name": "Detention Center Housing",
+     "description": "Temporary holding cells for immigrants or detainees."
+    },
+    {
+     "slug": "hospital-housing",
+     "name": "Hospital Housing",
+     "description": "On-site housing for medical staff or patients' families."
+    },
+    {
+     "slug": "intern-housing",
+     "name": "Intern Housing",
+     "description": "Temporary housing for interns or trainees."
+    },
+    {
+     "slug": "research-station-housing",
+     "name": "Research Station Housing",
+     "description": "Living quarters in remote scientific facilities."
+    },
+    {
+     "slug": "antarctic-base-housing",
+     "name": "Antarctic Base Housing",
+     "description": "Living quarters in polar research stations."
+    },
+    {
+     "slug": "space-station-module",
+     "name": "Space Station Module",
+     "description": "Living quarters in orbital space stations (emerging)."
+    },
+    {
+     "slug": "oil-rig-housing",
+     "name": "Oil Rig Housing",
+     "description": "Living quarters on offshore drilling platforms."
+    },
+    {
+     "slug": "mining-camp-housing",
+     "name": "Mining Camp Housing",
+     "description": "Temporary housing near mining operations."
+    },
+    {
+     "slug": "construction-camp",
+     "name": "Construction Camp",
+     "description": "Temporary housing for large infrastructure projects."
+    },
+    {
+     "slug": "seasonal-worker-housing",
+     "name": "Seasonal Worker Housing",
+     "description": "Temporary housing for agricultural or tourism workers."
+    },
+    {
+     "slug": "migrant-worker-housing",
+     "name": "Migrant Worker Housing",
+     "description": "Housing for temporary laborers, often basic."
+    },
+    {
+     "slug": "fishing-hut-shanty",
+     "name": "Fishing Hut / Shanty",
+     "description": "Small shelter used during ice fishing or short stays."
+    },
+    {
+     "slug": "hunting-cabin",
+     "name": "Hunting Cabin",
+     "description": "Small shelter used during hunting trips."
+    }
+   ]
+  },
+  {
+   "slug": "emerging-alternative",
+   "name": "Emerging & Alternative",
+   "types": [
+    {
+     "slug": "3d-printed-house",
+     "name": "3D-Printed House",
+     "description": "Home constructed using 3D printing technology."
+    },
+    {
+     "slug": "smart-home-rental",
+     "name": "Smart Home Rental",
+     "description": "Tech-integrated home with automated systems."
+    },
+    {
+     "slug": "net-zero-home",
+     "name": "Net-Zero Home",
+     "description": "Housing producing as much energy as it consumes."
+    },
+    {
+     "slug": "passive-house",
+     "name": "Passive House",
+     "description": "Ultra-low-energy building requiring minimal heating/cooling."
+    },
+    {
+     "slug": "tiny-house-community",
+     "name": "Tiny House Community",
+     "description": "Planned neighborhood of tiny homes."
+    },
+    {
+     "slug": "van-life-community",
+     "name": "Van Life Community",
+     "description": "Organized areas for people living in converted vans."
+    },
+    {
+     "slug": "digital-nomad-housing",
+     "name": "Digital Nomad Housing",
+     "description": "Flexible housing designed for remote workers."
+    },
+    {
+     "slug": "build-to-rent-btr",
+     "name": "Build-to-Rent (BTR)",
+     "description": "Large-scale developments built specifically for renting."
+    },
+    {
+     "slug": "single-family-rental-sfr",
+     "name": "Single-Family Rental (SFR)",
+     "description": "Individually rented detached houses, often by institutions."
+    },
+    {
+     "slug": "build-to-sell-rent-to-own-variant",
+     "name": "Build-to-Sell (Rent-to-Own Variant)",
+     "description": "Homes built for sale with rental pathways."
+    },
+    {
+     "slug": "blockchain-rental",
+     "name": "Blockchain Rental",
+     "description": "Decentralized rental agreements using smart contracts."
+    },
+    {
+     "slug": "subscription-living",
+     "name": "Subscription Living",
+     "description": "All-inclusive monthly housing with flexible terms."
+    },
+    {
+     "slug": "coliving-2-0",
+     "name": "Coliving 2.0",
+     "description": "Tech-enabled shared housing with community programming."
+    },
+    {
+     "slug": "wellness-community",
+     "name": "Wellness Community",
+     "description": "Housing centered on health and well-being services."
+    },
+    {
+     "slug": "agrihood",
+     "name": "Agrihood",
+     "description": "Residential community built around a working farm."
+    },
+    {
+     "slug": "cohousing-for-seniors",
+     "name": "Cohousing for Seniors",
+     "description": "Elderly-focused cohousing with mutual support."
+    },
+    {
+     "slug": "intergenerational-living",
+     "name": "Intergenerational Living",
+     "description": "Housing mixing different age groups for mutual benefit."
+    },
+    {
+     "slug": "lgbtq-housing",
+     "name": "LGBTQ+ Housing",
+     "description": "Safe housing communities for LGBTQ+ individuals."
+    },
+    {
+     "slug": "women-s-shelter-housing",
+     "name": "Women's Shelter / Housing",
+     "description": "Safe housing specifically for women in need."
+    },
+    {
+     "slug": "veterans-housing",
+     "name": "Veterans Housing",
+     "description": "Housing with services for former military members."
+    },
+    {
+     "slug": "disability-accessible-housing",
+     "name": "Disability-Accessible Housing",
+     "description": "Modified housing for people with physical disabilities."
+    },
+    {
+     "slug": "sensory-friendly-housing",
+     "name": "Sensory-Friendly Housing",
+     "description": "Housing designed for people with sensory processing needs."
+    },
+    {
+     "slug": "autism-friendly-housing",
+     "name": "Autism-Friendly Housing",
+     "description": "Housing tailored for adults with autism."
+    }
+   ]
+  }
+ ]
+}

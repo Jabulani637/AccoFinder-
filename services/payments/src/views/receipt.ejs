@@ -1,0 +1,96 @@
+<%/*
+  GET /invoices/:id — a receipt a human can print and a support agent can trust.
+  The state line is the ledger's own money_history trail (BillingService.receipt →
+  LedgerRepo.historyFor), so this page shows WHEN the money moved and WHO moved it:
+  for every paid row that is a gateway webhook, never a click.
+*/%>
+<%- include('partials/head') %>
+
+<header class="cf-page-head">
+  <div>
+    <h1 style="margin:0">Receipt #<%= charge.id %></h1>
+    <p class="muted" style="margin:4px 0 0"><%= line.kind_label %> · raised <%= fmt.dateTime(charge.created_at) %></p>
+  </div>
+  <div class="row wrap">
+    <span class="<%= fmt.statusClass(charge.status) %>" data-status-pill><%= fmt.statusLabel(charge.status) %></span>
+    <a class="cf-btn cf-btn-sm" href="/">Back to billing</a>
+  </div>
+</header>
+
+<section class="cf-card">
+  <div class="cf-card-head spread row">
+    <div>
+      <div class="cf-stat-label">Amount</div>
+      <div class="pm-amount pm-amount-lg"><%= fmt.money(charge.amount_zar) %></div>
+      <div class="small muted">Charged to <%= fmt.label(payer_name) %> &lt;<%= fmt.label(payer_email, 'no email') %>&gt;</div>
+    </div>
+    <div class="row wrap">
+      <button class="cf-btn cf-btn-sm" data-copy="<%= fmt.label(charge.gateway_ref || charge.id, '') %>" type="button">Copy reference</button>
+      <button class="cf-btn cf-btn-sm" type="button" onclick="window.print()">Print</button>
+    </div>
+  </div>
+
+  <div class="pm-split">
+    <div class="pm-split-row"><span><%= line.kind_label %></span><span><%= fmt.money(line.gross_zar) %></span></div>
+    <% if (line.fee) { %>
+      <div class="pm-split-row"><span>Platform commission (<%= fmt.percent(line.fee.pct) %>, <%= line.fee.policy %>)</span><span><%= fmt.money(line.fee.platform_fee_zar) %></span></div>
+      <div class="pm-split-row"><span><%= charge.kind === 'invoice' ? 'Paid out to the provider' : 'Recognised by AccoFinder' %></span><span><%= fmt.money(line.fee.net_zar) %></span></div>
+      <div class="pm-split-row pm-split-total"><span>Total</span><span><%= fmt.money(line.fee.gross_zar) %></span></div>
+    <% } else { %>
+      <div class="pm-split-row pm-split-total"><span>Total</span><span><%= fmt.money(line.gross_zar) %></span></div>
+    <% } %>
+  </div>
+  <% if (line.fee) { %><div class="pm-fee-note">gross = commission + net, computed once by <code>Charge.feeOf()</code> and stored in this charge's own receipt — every reader shows the same numbers.</div><% } %>
+
+  <div class="cf-kv">
+    <div><dt>Charge id</dt><dd>#<%= charge.id %></dd></div>
+    <div><dt>Kind</dt><dd><%= charge.kind %></dd></div>
+    <div><dt>Gateway reference</dt><dd class="pm-ref"><%= fmt.ref(charge.gateway_ref) %></dd></div>
+    <div><dt>Customer</dt><dd class="pm-ref"><%= fmt.ref(customer_ref) %></dd></div>
+    <% if (charge.listing_id) { %><div><dt>Listing</dt><dd>#<%= charge.listing_id %></dd></div><% } %>
+    <% if (charge.request_id) { %><div><dt>Job</dt><dd>#<%= charge.request_id %></dd></div><% } %>
+    <% if (card) { %><div><dt>Paid with</dt><dd><%= fmt.cardLabel(null, card.last4, card.brand) %></dd></div><% } %>
+    <div><dt>Gateway</dt><dd><%= gateway.name %><%= gateway.live ? ' (live)' : ' (test)' %></dd></div>
+  </div>
+
+  <% if (charge.checkout_url) { %>
+    <div class="pm-pad"><a class="cf-btn cf-btn-primary cf-btn-sm" href="<%= charge.checkout_url %>">Open the payment page</a><div class="cf-hint">Status is read from the ledger; the gateway confirms the payment itself.</div></div>
+  <% } %>
+  <% if (gateway_error) { %>
+    <div class="pm-pad"><div class="cf-warning">Gateway: <%= fmt.truncate(gateway_error, 240) %></div></div>
+  <% } %>
+  <% if (refund) { %>
+    <div class="pm-split">
+      <div class="pm-split-row"><span>Refund requested <%= fmt.dateTime(refund.requested_at) %> by <%= fmt.label(refund.requested_by) %></span><span class="pm-ref"><%= fmt.ref(refund.refund_ref) %></span></div>
+      <div class="pm-split-row"><span>Reason</span><span><%= fmt.label(refund.reason) %></span></div>
+      <div class="pm-split-row"><span>Gateway says</span><span><%= fmt.statusLabel(refund.status) %></span></div>
+    </div>
+    <div class="pm-fee-note">A refund request is only a request: the charge reached <code>refunded</code> when <code>refund.processed</code> arrived.</div>
+  <% } %>
+</section>
+
+<section class="cf-card">
+  <div class="cf-card-head"><strong>Money trail</strong><div class="small muted">payments.money_history for this row — the audit answer to "when did the status change, and who moved it".</div></div>
+  <ol class="cf-timeline">
+    <% trail.slice().reverse().forEach(function (step) { %>
+      <li class="<%= step.to === 'paid' ? 'is-done' : (['failed', 'refunded'].includes(step.to) ? 'is-bad' : '') %>">
+        <div class="cf-tl-head"><%= step.from ? `${fmt.statusLabel(step.from)} → ${fmt.statusLabel(step.to)}` : `Created as ${fmt.statusLabel(step.to)}` %></div>
+        <div class="cf-tl-meta"><%= fmt.dateTime(step.at) %> · by <%= fmt.label(step.by, 'system') %></div>
+      </li>
+    <% }); %>
+    <% if (!trail.length) { %><li><div class="cf-tl-head">No history rows</div><div class="cf-tl-meta">This charge was never written through the ledger — that should not happen.</div></li><% } %>
+  </ol>
+</section>
+
+<% if (meta && Object.keys(meta).length) { %>
+<section class="cf-card">
+  <div class="cf-card-head"><strong>Context</strong><div class="small muted">Plain ids and labels the raising service attached — never an amount, never card data.</div></div>
+  <div class="cf-kv">
+    <% Object.entries(meta).forEach(function (entry) { %>
+      <div><dt><%= entry[0].replace(/_/g, ' ') %></dt><dd><%= fmt.truncate(String(entry[1]), 80) %></dd></div>
+    <% }); %>
+  </div>
+</section>
+<% } %>
+
+<%- include('partials/foot') %>

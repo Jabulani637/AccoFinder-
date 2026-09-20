@@ -1,0 +1,43 @@
+<%/* Business-Manager style left rail. Only shared design-system classes are used. */%>
+<%
+  const nav = [
+    { href: '/', label: 'Dashboard', key: 'dashboard', hint: 'overview' },
+    { href: '/listings', label: 'Listings', key: 'listings', hint: 'manage & submit' },
+    { href: '/listings/new', label: 'New listing', key: 'new', hint: 'create a draft' },
+    { href: '/applications', label: 'Applications', key: 'applications', hint: 'accept or decline' },
+    { href: '/maintenance', label: 'Maintenance', key: 'maintenance', hint: 'approve & assign' },
+  ];
+%>
+<aside class="cf-side">
+  <div class="cf-card">
+    <% if (typeof me !== 'undefined' && me) { %>
+      <div class="row">
+        <div class="cf-avatar"><%= String(me.full_name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
+        <div class="grow">
+          <div><strong><%= me.full_name %></strong></div>
+          <div class="small muted">Landlord · <%= me.email %></div>
+        </div>
+      </div>
+      <hr class="cf-divider">
+    <% } else { %>
+      <div class="small muted">Landlord portal</div>
+      <hr class="cf-divider">
+    <% } %>
+    <% nav.forEach(function (item) { %>
+      <div class="cf-tile">
+        <a href="<%= item.href %>">
+          <% if (typeof active !== 'undefined' && active === item.key) { %><strong><%= item.label %></strong><% } else { %><%= item.label %><% } %>
+        </a>
+        <div class="small muted"><%= item.hint %></div>
+      </div>
+    <% }); %>
+    <hr class="cf-divider">
+    <div class="cf-tile"><a href="<%= accountUrl %>/login?next=<%= encodeURIComponent(selfUrl + '/') %>">Account settings</a></div>
+    <div class="cf-tile"><a href="<%= chatWebUrl %>" target="_self">Messages (chat)</a></div>
+    <% if (typeof me !== 'undefined' && me) { %>
+      <form method="post" action="/logout" data-portal="logout">
+        <button type="submit" class="cf-btn cf-btn-block">Log out</button>
+      </form>
+    <% } %>
+  </div>
+</aside>

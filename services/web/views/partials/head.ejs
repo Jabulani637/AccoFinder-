@@ -1,0 +1,13 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><%= title %></title>
+<meta name="description" content="<%= description %>">
+<% if (canonical) { %>
+<meta property="og:title" content="<%= title %>">
+<meta property="og:url" content="<%= canonical %>">
+<meta property="og:type" content="website">
+<link rel="canonical" href="<%= canonical %>">
+<% } %>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/accofinder.css">
+<link rel="stylesheet" href="/assets/web.css">

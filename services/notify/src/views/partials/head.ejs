@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= title %> · AccoFinder notifications</title>
+  <link rel="stylesheet" href="/static/accofinder.css">
+  <link rel="stylesheet" href="/assets/notify.css">
+</head>
+<body>
+  <div id="cf-nav" data-app="notify" data-role="<%= user ? user.role : '' %>"></div>
+  <div class="nf-shell">
+    <aside class="nf-side">
+      <%- include('sidebar') %>
+    </aside>
+    <main class="nf-main">

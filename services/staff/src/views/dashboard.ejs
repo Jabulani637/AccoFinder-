@@ -1,0 +1,144 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'dashboard' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Platform health</h1>
+    <p class="muted small">Signed in as <strong><%= user.full_name %></strong> (<%= user.role %>).
+      Moderation queue, provider approvals and account management in one place.</p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm cf-btn-primary" href="/review">Open review queue</a>
+    <a class="cf-btn cf-btn-sm" href="/providers">Provider approvals</a>
+    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+  </div>
+</div>
+
+<% if (!stats.healthy) { %>
+  <div class="cf-card"><div class="cf-warning">
+    <strong>Some panels could not be read.</strong> The numbers below stay empty rather than
+    showing a made-up zero (docs/ARCHITECTURE.md §9.1).
+    <ul class="small">
+      <% for (const issue of stats.issues) { %><li><%= issue.panel %>: <%= issue.error %></li><% } %>
+    </ul>
+  </div></div>
+<% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-label">Submitted queue</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.listings.submitted) %></div>
+    <div class="cf-stat-note">
+      <% if (stats.oldest_submitted) { %>oldest waiting <%= stats.oldest_submitted.label %> (<%= fmt.ago(stats.oldest_submitted.at) %>)<% } else { %>nothing waiting<% } %>
+    </div>
+  </div>
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-label">Live listings</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.listings.live) %></div>
+    <div class="cf-stat-note"><%= fmt.count(stats.listings.total) %> total · <%= fmt.count(stats.listings.draft) %> draft · <%= fmt.count(stats.listings.deactivated) %> deactivated</div>
+  </div>
+  <div class="cf-stat-card cf-stat-bad">
+    <div class="cf-stat-label">Rejected</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.listings.rejected) %></div>
+    <div class="cf-stat-note"><%= fmt.count(stats.review.rejected_today) %> rejected / <%= fmt.count(stats.review.approved_today) %> approved by staff today</div>
+  </div>
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">Provider approvals</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.providers.pending) %></div>
+    <div class="cf-stat-note"><%= fmt.count(stats.providers.verified) %> verified · <%= fmt.count(stats.providers.suspended) %> suspended of <%= fmt.count(stats.providers.providers) %> profiles</div>
+  </div>
+</section>
+
+<div class="cf-columns-2">
+  <div class="cf-card">
+    <div class="cf-card-head spread">
+      <h2>Waiting for review</h2>
+      <span class="small muted">read from <%= stats.sources.queue %></span>
+    </div>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>#</th><th>Title</th><th>Landlord</th><th>City</th><th class="cf-num">Rent</th><th>Waiting</th></tr></thead>
+        <tbody>
+          <% if (!stats.queue_preview.length) { %>
+            <tr><td colspan="6" class="cf-empty">Queue is empty — every submitted listing has been decided.</td></tr>
+          <% } %>
+          <% for (const row of stats.queue_preview) { %>
+            <tr class="is-clickable" data-href="/review/<%= row.id %>">
+              <td class="muted"><%= row.id %></td>
+              <td class="cf-row-title"><%= fmt.truncate(row.title, 44) %></td>
+              <td><%= row.landlord_name %></td>
+              <td><%= row.city || '—' %></td>
+              <td class="cf-num"><%= fmt.money(row.rent_zar) %></td>
+              <td class="muted small"><%= fmt.ago(row.submitted_at) %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+    <div class="cf-card-foot"><a class="cf-btn cf-btn-sm cf-btn-primary" href="/review">All <%= fmt.count(stats.listings.submitted) %> submissions</a></div>
+  </div>
+
+  <div>
+    <div class="cf-card">
+      <div class="cf-card-head spread">
+        <h2>Staff activity</h2>
+        <span class="small muted">acco_staff</span>
+      </div>
+      <dl class="cf-kv">
+        <div><dt>Decisions today</dt><dd><%= fmt.count(stats.review.today) %></dd></div>
+        <div><dt>Decisions all time</dt><dd><%= fmt.count(stats.review.decisions_all_time) %></dd></div>
+        <div><dt>Account actions today</dt><dd><%= fmt.count(stats.users.actions_today) %></dd></div>
+        <div><dt>Suspensions / reinstatements</dt><dd><%= fmt.count(stats.users.suspensions_today) %> / <%= fmt.count(stats.users.reinstatements_today) %></dd></div>
+        <div><dt>Verification changes today</dt><dd><%= fmt.count(stats.users.verification_changes_today) %></dd></div>
+      </dl>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head spread">
+        <h2>Newest landlords</h2>
+        <span class="small muted">read from <%= stats.sources.users %></span>
+      </div>
+      <div class="cf-table-wrap">
+        <table class="cf-table">
+          <thead><tr><th>Name</th><th>Email</th><th>State</th><th>Registered</th></tr></thead>
+          <tbody>
+            <% if (!stats.users.recent_landlords.length) { %>
+              <tr><td colspan="4" class="cf-empty">No sign-ups read yet.</td></tr>
+            <% } %>
+            <% for (const l of stats.users.recent_landlords) { %>
+              <tr class="is-clickable" data-href="/users/<%= l.id %>">
+                <td class="cf-row-title"><%= l.full_name %></td>
+                <td class="muted small"><%= l.email || '—' %></td>
+                <td>
+                  <% if (l.is_suspended) { %><span class="cf-chip cf-chip-bad">suspended</span>
+                  <% } else if (l.is_verified === false) { %><span class="cf-chip">unverified</span>
+                  <% } else { %><span class="cf-chip selected">active</span><% } %>
+                </td>
+                <td class="muted small"><%= fmt.date(l.created_at) %></td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head"><h2>Where each number comes from</h2></div>
+  <div class="cf-card-body">
+    <p class="small muted">Staff owns no listing, user or provider rows (docs/ARCHITECTURE.md §3,
+      CONTRACTS §8): each panel calls the service that owns the data, and only
+      <code>staff.review_log</code>, <code>staff.user_admin_log</code> and <code>staff.events</code>
+      are written here.</p>
+    <div class="row wrap">
+      <span class="cf-chip">listings · <%= stats.sources.listings %></span>
+      <span class="cf-chip">queue · <%= stats.sources.queue %></span>
+      <span class="cf-chip">providers · <%= stats.sources.providers %></span>
+      <span class="cf-chip">users · <%= stats.sources.users %></span>
+      <span class="cf-chip selected">audit · <%= stats.sources.staff %></span>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

@@ -1,0 +1,42 @@
+<%/*
+  errors/error.ejs — the terminal HTML answer of App.errorHandler() for anything that is
+  not a 404 and not an identity outage. The JSON twin of this page is the platform's
+  `{"error":{"code","message","details"}}` shape; a browser gets the same three fields,
+  worded for a person. Money pages never show a raw stack, and a 5xx that is not an
+  explained dependency outage is rewritten to a generic sentence before it gets here.
+*/%>
+<%- include('../partials/plain-head') %>
+
+<div class="cf-card" style="padding:24px">
+  <div class="cf-stat-label"><%= error.status %></div>
+  <h1 style="margin:4px 0 8px"><%= error.code === 'internal_error' ? 'Something went wrong' : error.code.replace(/_/g, ' ') %></h1>
+  <p class="muted" style="margin:0 0 16px"><%= error.message %></p>
+
+  <% if (error.details && typeof error.details === 'object' && Object.keys(error.details).length) { %>
+    <ul class="pm-perks" style="margin-bottom:16px">
+      <% Object.entries(error.details).forEach(function (entry) { %>
+        <li><strong><%= String(entry[0]).replace(/_/g, ' ') %></strong>: <%= fmt.truncate(String(entry[1]), 200) %></li>
+      <% }); %>
+    </ul>
+  <% } else if (error.details) { %>
+    <p class="small muted"><%= fmt.truncate(String(error.details), 300) %></p>
+  <% } %>
+
+  <div class="row wrap">
+    <a class="cf-btn cf-btn-primary" href="/">Go to billing</a>
+    <a class="cf-btn" href="<%= config.portalUrl %>">Landlord portal</a>
+    <a class="cf-btn" href="<%= config.providerUrl %>">Provider portal</a>
+    <% if (!user) { %>
+      <a class="cf-btn" href="<%= accountUrl %>/login?next=<%= encodeURIComponent(config.publicUrl + '/') %>">Log in</a>
+    <% } %>
+  </div>
+
+  <hr class="cf-divider">
+  <div class="cf-doctrine">
+    <div>Your money is safe: a status on this service only ever changes from a verified gateway event, so a page like this one cannot leave a payment half-written.</div>
+    <div><code>GET /api/ready</code> reports the live state of the database, the gateway and the identity peer.</div>
+    <% if (user) { %><div>Signed in as <%= fmt.label(user.full_name) %> (<%= fmt.label(user.role) %>)</div><% } %>
+  </div>
+</div>
+
+<%- include('../partials/plain-foot') %>

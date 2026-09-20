@@ -1,0 +1,86 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'listings' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>All listings</h1>
+    <p class="muted small">Staff oversight browse — read-only here. Transitions: landlords move
+      draft → submitted and live ⇄ deactivated in the portal; staff move submitted → live / rejected on the review page.
+      <span class="cf-chip">rows from <%= result.source %></span></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/review">Review queue</a>
+    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <nav class="cf-tabs">
+    <% for (const s of statuses) { %>
+      <a class="<%= result.status === s ? 'active' : '' %>"
+         href="/listings<%= fmt.qs({ status: s === 'all' ? '' : s, q: result.q }) %>">
+        <%= s.charAt(0).toUpperCase() + s.slice(1) %> <span><%= fmt.count(result.counts[s]) %></span>
+      </a>
+    <% } %>
+  </nav>
+
+  <form class="cf-search" method="get" action="/listings">
+    <% if (result.status !== 'all') { %><input type="hidden" name="status" value="<%= result.status %>"><% } %>
+    <input class="cf-input" type="search" name="q" value="<%= result.q %>" placeholder="Search title, city, address or landlord">
+    <button class="cf-btn cf-btn-primary" type="submit">Search</button>
+    <% if (result.q) { %><a class="cf-btn" href="/listings<%= fmt.qs({ status: result.status === 'all' ? '' : result.status }) %>">Clear</a><% } %>
+  </form>
+
+  <div class="cf-card-sub"><%= fmt.count(result.total) %> result(s) · page <%= result.page %> of <%= result.pages %></div>
+
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>#</th><th>Listing</th><th>Type</th><th>Landlord</th><th>City</th>
+          <th class="cf-num">Rent</th><th>Status</th><th>Updated</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!result.rows.length) { %>
+          <tr><td colspan="9" class="cf-empty">No listings match this filter.</td></tr>
+        <% } %>
+        <% for (const row of result.rows) { %>
+          <tr class="is-clickable" data-href="/review/<%= row.id %>">
+            <td class="muted"><%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= fmt.truncate(row.title, 60) %></div>
+              <div class="small muted"><%= fmt.count(row.photo_count) %> photo<%= row.photo_count === 1 ? '' : 's' %></div>
+            </td>
+            <td><%= row.type_name || '—' %></td>
+            <td><%= row.landlord_name || '—' %></td>
+            <td><%= row.city || '—' %></td>
+            <td class="cf-num"><%= fmt.money(row.rent_zar) %></td>
+            <td><span class="<%= fmt.statusClass(row.status) %>"><%= row.status %></span></td>
+            <td class="muted small" title="<%= fmt.dateTime(row.updated_at) %>"><%= fmt.ago(row.updated_at) %></td>
+            <td>
+              <% if (row.status === 'submitted') { %>
+                <a class="cf-btn cf-btn-sm cf-btn-primary" href="/review/<%= row.id %>">Review</a>
+              <% } else { %>
+                <a class="cf-btn cf-btn-sm" href="/review/<%= row.id %>">Open</a>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (result.pages > 1) { %>
+    <div class="cf-card-foot">
+      <% if (result.page > 1) { %>
+        <a class="cf-btn cf-btn-sm" href="/listings<%= fmt.qs({ status: result.status === 'all' ? '' : result.status, q: result.q, page: result.page - 1 }) %>">Previous</a>
+      <% } %>
+      <% if (result.page < result.pages) { %>
+        <a class="cf-btn cf-btn-sm" href="/listings<%= fmt.qs({ status: result.status === 'all' ? '' : result.status, q: result.q, page: result.page + 1 }) %>">Next</a>
+      <% } %>
+    </div>
+  <% } %>
+</div>
+
+<%- include('partials/footer') %>

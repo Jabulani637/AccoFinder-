@@ -1,0 +1,211 @@
+'use strict';
+
+const express = require('express');
+const path = require('path');
+const cookieParser = require('cookie-parser');
+
+const SessionAuth = require('./core/SessionAuth');
+const ErrorHandler = require('./middleware/ErrorHandler');
+const ApiGuard = require('./middleware/ApiGuard');
+const RoleGate = require('./middleware/RoleGate');
+const RequestLocals = require('./middleware/RequestLocals');
+const SecurityHeaders = require('./middleware/SecurityHeaders');
+
+/**
+ * WebApp — the HTTP framework of services/web: Express, the middleware stack, and
+ * the route table (the task's "no App in src/core" rule, so this lives at src/).
+ *
+ * Stack order matters and is the whole design:
+ *   security headers → static passthrough (/static, /assets — no session work)
+ *   → cookie parser → body parsers → SessionAuth (req.user) → ApiGuard
+ *   → RequestLocals (views + req.flash) → routes → 404 → ErrorHandler
+ */
+class WebApp {
+  /** @param {object} deps resolved container (config, logger, template, services, controllers) */
+  constructor(deps) {
+    Object.assign(this, deps);
+    this.logger = deps.logger;
+    this.config = deps.config;
+    this.express = null;
+    this.server = null;
+
+    this.gate = new RoleGate({ config: deps.config, logger: deps.logger });
+    this.apiGuard = new ApiGuard({ logger: deps.logger });
+    this.security = new SecurityHeaders({ config: deps.config });
+    this.locals = new RequestLocals({
+      config: deps.config,
+      urls: deps.urls,
+      flashes: deps.flashes,
+      sessionAuth: deps.sessionAuth,
+    });
+    this.errors = new ErrorHandler({ template: deps.template, logger: deps.logger });
+  }
+
+  /**
+   * Bound handler bag for a controller: `{index, show, …}` of plain functions,
+   * so `this` inside the controller keeps working when Express calls them.
+   *
+   * The functions are read off the *prototype*, never off the instance: a
+   * controller may well hold a dependency under the same name as one of its
+   * actions (`this.taxonomy = taxonomyService` beside `taxonomy(req, res)`), and
+   * an instance property must not be able to shadow a route handler.
+   * @param {object} controller
+   */
+  bound(controller) {
+    const out = {};
+    let proto = Object.getPrototypeOf(controller);
+    while (proto && proto !== Object.prototype) {
+      for (const key of Object.getOwnPropertyNames(proto)) {
+        if (key === 'constructor') continue;
+        const fn = proto[key];
+        if (typeof fn !== 'function') continue;
+        out[key] = (req, res, next) => fn.call(controller, req, res, next);
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+    return out;
+  }
+
+  /** Wraps an async handler so a rejection reaches ErrorHandler (Express 4-safe). */
+  h(fn) {
+    return (req, res, next) => {
+      try {
+        const result = fn(req, res, next);
+        if (result && typeof result.catch === 'function') return result.catch((err) => next(err));
+      } catch (err) {
+        return next(err);
+      }
+      return undefined;
+    };
+  }
+
+  build() {
+    const app = express();
+    this.express = app;
+    app.disable('x-powered-by');
+    app.set('etag', 'strong');
+    app.set('view cache', this.config.isProduction);
+
+    app.use(this.security.middleware());
+
+    // Design-system files (navbar.js / accofinder.css) and our own assets are
+    // served without touching the session or the DB. The gateway also serves
+    // /static itself; this mount keeps :3020 usable directly.
+    app.use('/static', express.static(this.config.sharedUiDir, { fallthrough: true, maxAge: 0, index: false }));
+    app.use('/assets', express.static(this.config.publicDir, { fallthrough: true, maxAge: this.config.isProduction ? '1h' : 0, index: false }));
+
+    app.use(cookieParser());
+    app.use(express.json({ limit: '64kb' }));
+    app.use(express.urlencoded({ extended: false, limit: '64kb' }));
+
+    // Liveness probe BEFORE the session middleware: CONTRACTS §4 requires
+    // /api/health to need neither auth nor the database.
+    app.get('/api/health', this.h(this.controllers.pages.health.bind(this.controllers.pages)));
+
+    app.use(this.sessionAuth.middleware());
+    app.use('/api', this.apiGuard.middleware());
+    app.use(this.locals.middleware());
+    // Reads the flashes RequestLocals' req.flash() wrote on the previous request.
+    // Without this the store fills and nothing ever renders them.
+    app.use(this.flashes.middleware({ cookieName: this.config.cookie.name }));
+
+    this.routes(app);
+
+    app.use(this.errors.notFound());
+    app.use(this.errors.middleware());
+    return app;
+  }
+
+  /** @param {express.Application} app */
+  routes(app) {
+    const c = this.controllers = this.controllers || {};
+    const home = this.bound(c.home);
+    const search = this.bound(c.search);
+    const listing = this.bound(c.listing);
+    const application = this.bound(c.application);
+    const api = this.bound(c.api);
+    const auth = this.bound(c.auth);
+    const issues = this.bound(c.issues);
+    const notifications = this.bound(c.notifications);
+    const profile = this.bound(c.profile);
+    const pages = this.bound(c.pages);
+
+    const verified = this.gate.requireVerifiedSeeker();
+    const loggedIn = this.gate.requireUser();
+
+    // ---- identity / infrastructure -----------------------------------------
+    app.get('/api/me', this.h(auth.me));
+    app.post('/api/logout', this.h(auth.logoutApi));
+    app.post('/logout', this.h(auth.logoutForm));
+    app.get('/healthz', this.h(pages.readiness));
+    app.get('/favicon.ico', (req, res) => res.status(204).end());
+
+    // ---- public JSON API (CONTRACTS §4) ------------------------------------
+    app.get('/api/taxonomy', this.h(api.taxonomy));
+    app.get('/api/listings', this.h(api.index));
+    app.get('/api/listings/:id', this.h(api.show));
+    app.post('/api/listings/:id/apply', verified, this.h(listing.applyApi));
+    app.post('/api/listings/bulk-apply', verified, this.h(listing.bulkApplyApi));
+    app.post('/api/listings/:id/report', this.h(api.report));
+    app.get('/api/applications', loggedIn, this.h(application.listApi));
+    app.post('/api/applications/:id/withdraw', loggedIn, this.h(application.withdrawApi));
+    app.post('/api/issues', loggedIn, this.h(issues.createApi));
+    app.get('/api/notifications', this.h(notifications.bell));
+    app.post('/api/notifications/read', this.h(notifications.read));
+    app.get('/api/profile', loggedIn, this.h(profile.showApi));
+    app.post('/api/profile', loggedIn, this.h(profile.updateApi));
+    app.get('/api/tenant-profile', loggedIn, this.h(profile.showTenantApi));
+    app.post('/api/tenant-profile', loggedIn, this.h(profile.updateTenantApi));
+
+    // ---- pages --------------------------------------------------------------
+    app.get('/', this.h(home.index));
+    app.get('/search', this.h(search.index));
+    app.get('/search/latest', this.h(search.latest));
+    app.get('/listing/:id', this.h(listing.index));
+    app.post('/listing/:id/apply', verified, this.h(listing.applyForm));
+    app.post('/bulk-apply', verified, this.h(listing.bulkApplyForm));
+    app.post('/issues', loggedIn, this.h(issues.createForm));
+    app.get('/listing/:id/report', this.h(listing.report));
+    app.get('/listing/:id/message', verified, this.h(listing.message));
+    app.get('/applications', loggedIn, this.h(application.index));
+    app.get('/applications/:id/conversation', loggedIn, this.h(application.conversation));
+    app.get('/applications/:id', loggedIn, this.h(application.show));
+    app.post('/applications/:id/withdraw', loggedIn, this.h(application.withdrawForm));
+    // A member's own record. The data is account's; www only ever renders and forwards it.
+    app.get('/profile', loggedIn, this.h(profile.index));
+    app.post('/profile', loggedIn, this.h(profile.updateForm));
+    app.post('/tenant-profile', loggedIn, this.h(profile.updateTenantForm));
+    app.get('/location', this.h(pages.location));
+    app.get('/messages', (req, res) => res.redirect(302, this.config.chatPublicUrl));
+    app.get('/messages/:conversationId', (req, res) => {
+      const id = req.params.conversationId.replace(/[^0-9]/g, '');
+      return res.redirect(302, id ? `${this.config.chatPublicUrl}/conversation/${id}` : this.config.chatPublicUrl);
+    });
+  }
+
+  listen(port = this.config.port, host = this.config.host) {
+    if (!this.express) this.build();
+    return new Promise((resolve, reject) => {
+      const server = this.express.listen(port, host, () => {
+        this.server = server;
+        resolve(server);
+      });
+      server.once('error', reject);
+    });
+  }
+
+  async close() {
+    if (!this.server) return;
+    await new Promise((resolve) => this.server.close(resolve));
+    this.server = null;
+  }
+
+  get handler() {
+    if (!this.express) this.build();
+    return this.express;
+  }
+
+  static SHARED_UI_FALLBACK = path.join(__dirname, '..', '..', 'shared', 'ui');
+}
+
+module.exports = WebApp;

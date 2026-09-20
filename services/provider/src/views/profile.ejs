@@ -1,0 +1,95 @@
+<%- include('partials/head') %>
+
+<%
+  const selectedTrades = trades.filter((t) => t.selected).map((t) => t.id);
+  const areas = (profile.service_areas || []).join(', ');
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Business profile</h1>
+    <p class="muted small">This is what landlords see when they search the provider directory.
+      Verification itself is done by the AccoFinder staff team — you cannot set it here.</p>
+  </div>
+  <div class="row wrap">
+    <%- include('partials/verification-pill', { verification }) %>
+    <a class="cf-btn cf-btn-sm" href="/directory">See the directory</a>
+  </div>
+</div>
+
+<div class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-label">Confirmed jobs</div>
+    <div class="cf-stat-value"><%= fmt.count(stats.confirmed_jobs) %></div>
+    <div class="cf-stat-note"><%= fmt.count(stats.awaiting_confirm) %> more waiting to be confirmed</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Average rating</div>
+    <div class="cf-stat-value"><%= stats.avg_rating ? fmt.decimal(stats.avg_rating, 1) : '—' %></div>
+    <div class="cf-stat-note"><%= fmt.count(stats.rated_jobs) %> landlords rated you</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-label">Directory reach</div>
+    <div class="cf-stat-value"><%= profile.trades.length %> trade<%= profile.trades.length === 1 ? '' : 's' %></div>
+    <div class="cf-stat-note">
+      <%= profile.service_areas.length %> area<%= profile.service_areas.length === 1 ? '' : 's' %> covered &middot;
+      <%= discoverable ? 'findable by landlords' : 'not yet findable — complete the form' %>
+    </div>
+  </div>
+</div>
+
+<form class="cf-card" data-api="/api/mine/profile" data-method="PUT" data-redirect=".">
+  <div class="cf-card-head spread">
+    <h2>Who you are and where you work</h2>
+    <span class="small muted">maintenance.provider_profile</span>
+  </div>
+  <div class="pf-form-body">
+    <label class="cf-label" for="business_name">Business name *</label>
+    <input class="cf-input" id="business_name" name="business_name" maxlength="120"
+           value="<%= fmt.label(profile.business_name, '') %>" placeholder="Smoke Plumby &amp; Sons">
+    <div class="cf-hint">At least 3 characters. Landlords see this in the directory and on quotes.</div>
+    <div class="cf-error-text" data-for="business_name"></div>
+
+    <label class="cf-label">Trades you do * <span class="muted small">(tap to pick)</span></label>
+    <div class="pf-chips" data-chips data-chips-target="input[name='trades']">
+      <% for (const t of trades) { %>
+        <button type="button" class="cf-chip <%= t.selected ? 'selected' : '' %>" data-value="<%= t.id %>"><%= t.name %></button>
+      <% } %>
+    </div>
+    <input type="hidden" name="trades" value="<%= selectedTrades.join(',') %>">
+    <div class="cf-error-text" data-for="trades"></div>
+
+    <label class="cf-label" for="service_areas">Service areas * <span class="muted small">(comma separated)</span></label>
+    <input class="cf-input" id="service_areas" name="service_areas" value="<%= areas %>"
+           placeholder="Wynberg, Claremont, Constantia">
+    <div class="cf-hint">Suburbs or cities a landlord can search you by.</div>
+    <div class="cf-error-text" data-for="service_areas"></div>
+
+    <label class="cf-label" for="phone_public">Public phone number</label>
+    <input class="cf-input" id="phone_public" name="phone_public" maxlength="32"
+           value="<%= fmt.label(profile.phone_public, '') %>" placeholder="+27 82 000 0111">
+    <div class="cf-hint">Shown next to your profile in the directory. Leave empty to stay contactable via Messages only.</div>
+    <div class="cf-error-text" data-for="phone_public"></div>
+
+    <label class="cf-label" for="bio">About your business</label>
+    <textarea class="cf-textarea" id="bio" name="bio" maxlength="2000"
+      placeholder="20 years of geyser and leak work across the Southern Suburbs. SIRA registered."><%= fmt.label(profile.bio, '') %></textarea>
+    <div class="cf-error-text" data-for="bio"></div>
+
+    <input type="hidden" name="available" value="<%= profile.available ? 'true' : 'false' %>">
+    <label class="pf-switch">
+      <input type="checkbox" data-switch="/api/mine/availability" <%= profile.available ? 'checked' : '' %>>
+      <span class="pf-track"></span>
+      <span data-switch-label><%= profile.available ? 'Available for work' : 'Not taking jobs right now' %></span>
+    </label>
+    <div class="cf-hint">Saved immediately — it does not wait for the button below.</div>
+
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Save profile</button>
+      <a class="cf-btn" href="/">Back to job desk</a>
+      <span class="cf-hint" data-form-status></span>
+    </div>
+  </div>
+</form>
+
+<%- include('partials/foot') %>

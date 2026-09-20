@@ -1,0 +1,144 @@
+/* AccoFinder provider portal — layered on /static/accofinder.css (shared design system).
+   Component names match the other portals (.cf-*); .pf-* is provider-specific layout. */
+
+/* ---------- business-manager shell: left sidebar + content column ---------- */
+.pf-shell {
+  max-width: 1180px; margin: 0 auto; padding: 16px;
+  display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start;
+}
+@media (max-width: 900px) { .pf-shell { grid-template-columns: 1fr; } .pf-side { position: static !important; } }
+.pf-side { position: sticky; top: 72px; display: grid; gap: 12px; }
+.pf-main { display: grid; gap: 16px; min-width: 0; }
+.pf-nav { display: grid; gap: 2px; padding: 8px; }
+.pf-nav a {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border-radius: var(--cf-radius); color: var(--cf-text); font-weight: 600;
+}
+.pf-nav a:hover { background: var(--cf-canvas); text-decoration: none; }
+.pf-nav a.active { background: #E7F3FF; color: var(--cf-primary); }
+.pf-nav .pf-count {
+  margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 11px;
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 700; text-align: center;
+}
+.pf-nav a.active .pf-count { background: #BBD8FE; color: var(--cf-primary); }
+.pf-side-title { padding: 12px 16px 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
+
+.pf-pad { display: grid; gap: 10px; padding: 12px 16px; }
+
+/* ---------- page head + stat cards (same look as portal/staff) ---------- */
+.cf-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cf-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.cf-stat-card { background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); padding: 16px; }
+.cf-stat-label { color: var(--cf-text-2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.cf-stat-value { font-size: 32px; font-weight: 800; line-height: 1.1; margin-top: 4px; }
+.cf-stat-note { margin-top: 6px; font-size: 13px; color: var(--cf-text-2); }
+.cf-stat-accent { border-top: 3px solid var(--cf-primary); }
+.cf-stat-warn { border-top: 3px solid var(--cf-amber); }
+.cf-stat-ok { border-top: 3px solid var(--cf-green); }
+.cf-stat-bad { border-top: 3px solid var(--cf-red); }
+.cf-card-title { padding: 12px 16px 0; font-size: 17px; font-weight: 700; }
+.cf-card-sub { padding: 0 16px 12px; color: var(--cf-text-2); font-size: 13px; }
+
+/* ---------- tables / tabs / key-values / timeline ---------- */
+.cf-table-wrap { overflow-x: auto; }
+.cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E6EB; vertical-align: top; }
+.cf-table th { color: var(--cf-text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.cf-table tbody tr:last-child td { border-bottom: 0; }
+.cf-table tr.is-clickable { cursor: pointer; }
+.cf-table tr.is-clickable:hover td { background: #F7F8FA; }
+.cf-table td.cf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-table .cf-row-title { font-weight: 600; }
+.cf-table tr.pf-is-me td { background: #F1F7FF; }
+.cf-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
+.cf-tabs a { padding: 6px 12px; border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; }
+.cf-tabs a:hover { text-decoration: none; }
+.cf-tabs a.active { background: #E7F3FF; color: var(--cf-primary); }
+.cf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 12px 16px; }
+.cf-kv div { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 10px 12px; }
+.cf-kv dt { font-size: 12px; color: var(--cf-text-2); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; margin-bottom: 2px; }
+.cf-kv dd { margin: 0; font-weight: 600; }
+.cf-block-text { padding: 0 16px 12px; white-space: pre-wrap; }
+.cf-timeline { list-style: none; margin: 0; padding: 4px 16px 16px; }
+.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid #E4E6EB; margin-left: 6px; }
+.cf-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
+.cf-timeline li::before { content: ''; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--cf-primary); border: 2px solid var(--cf-surface); }
+.cf-timeline li.is-done::before { background: var(--cf-green); }
+.cf-timeline li.is-bad::before { background: var(--cf-red); }
+.cf-timeline .cf-tl-head { font-weight: 700; }
+.cf-timeline .cf-tl-meta { font-size: 12px; color: var(--cf-text-2); }
+.cf-timeline .cf-tl-note { font-size: 13px; background: var(--cf-canvas); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+
+/* ---------- job cards ---------- */
+.pf-job { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #E4E6EB; }
+.cf-card .pf-job:last-child { border-bottom: 0; }
+.pf-job-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.pf-job-title { font-size: 16px; font-weight: 700; }
+.pf-job-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 12px; font-size: 13px; color: var(--cf-text-2); }
+.pf-job-meta b { color: var(--cf-text); font-weight: 600; }
+.pf-job-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* ---------- people row (landlord / tenant avatars) ---------- */
+.pf-person { display: inline-flex; align-items: center; gap: 6px; }
+.pf-person .cf-avatar { width: 28px; height: 28px; font-size: 12px; }
+
+/* ---------- status + verification pills ---------- */
+.cf-status-assigned, .cf-status-approved { background: #DAE9FF; color: var(--cf-primary); }
+.cf-status-in_progress { background: #FFF3CD; color: var(--cf-amber); }
+.cf-status-completed { background: #D7F2DF; color: var(--cf-green); }
+.cf-status-confirmed { background: #D7F2DF; color: var(--cf-green); }
+.cf-status-cancelled, .cf-status-declined { background: #FDE2E7; color: var(--cf-red); }
+.pf-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; text-transform: capitalize; }
+.pf-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pf-pill-verified { background: #D7F2DF; color: var(--cf-green); }
+.pf-pill-pending { background: #FFF3CD; color: var(--cf-amber); }
+.pf-pill-unverified { background: #E4E6EB; color: var(--cf-text-2); }
+.pf-pill-suspended { background: #FDE2E7; color: var(--cf-red); }
+.pf-urgency { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.pf-urgency-emergency { background: var(--cf-red); color: #fff; }
+.pf-urgency-standard { background: #E4E6EB; color: var(--cf-text-2); }
+.pf-urgency-flexible { background: #DAE9FF; color: var(--cf-primary); }
+
+/* ---------- chips picker (trades) ---------- */
+.pf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-chips .cf-chip { user-select: none; }
+.pf-chips .cf-chip.selected { background: #E7F3FF; color: var(--cf-primary); border-color: #BBD8FE; }
+
+/* ---------- switch (availability) ---------- */
+.pf-switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
+.pf-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.pf-switch .pf-track {
+  width: 44px; height: 24px; border-radius: 12px; background: var(--cf-line);
+  position: relative; transition: background .15s; flex: none;
+}
+.pf-switch .pf-track::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s;
+}
+.pf-switch input:checked + .pf-track { background: var(--cf-primary); }
+.pf-switch input:checked + .pf-track::after { left: 22px; }
+.pf-switch input:focus-visible + .pf-track { outline: 2px solid #BBD8FE; }
+
+/* ---------- filters / forms ---------- */
+.cf-search { display: flex; gap: 8px; padding: 0 16px 14px; flex-wrap: wrap; }
+.cf-search .cf-input, .cf-search .cf-select { flex: 1; min-width: 160px; }
+.cf-form-error, .cf-error-text { color: var(--cf-red); font-size: 13px; min-height: 18px; margin-top: 6px; font-weight: 600; }
+.cf-input-error { border-color: var(--cf-red) !important; }
+.cf-form-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+.cf-hint { font-size: 12px; color: var(--cf-text-2); margin-top: 4px; }
+.cf-warning { background: #FFF3CD; color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.cf-success { background: #D7F2DF; color: var(--cf-green); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.pf-callout { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; }
+.pf-actions { display: grid; gap: 12px; padding: 0 16px 16px; }
+.pf-action-box { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 12px; }
+.pf-action-box h3 { font-size: 15px; }
+.stars { color: #B45309; letter-spacing: 1px; font-weight: 700; }
+
+/* ---------- two-column form blocks + centered message pages ---------- */
+.pf-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 16px; }
+@media (max-width: 700px) { .pf-grid-2 { grid-template-columns: 1fr; } }
+.pf-form-body { display: grid; gap: 4px; padding: 0 16px 16px; }
+.pf-auth-card { max-width: 620px; margin: 40px auto; padding: 0 16px; }
+.pf-auth-card .cf-card { padding: 24px; }
+.pf-auth-card h1 { font-size: 22px; }
+.pf-rank { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #E7F3FF; color: var(--cf-primary); font-weight: 800; }

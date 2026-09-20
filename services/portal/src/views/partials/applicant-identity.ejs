@@ -1,0 +1,93 @@
+<%
+/*
+  The applicant's rental details, as frozen for this landlord when they applied.
+  `identity` comes from services/account over HTTP (?identity=<id> in PageController) —
+  nothing here is stored in this database, and the plaintext ID number only ever exists
+  in this one reply. Include it only for a row carrying `disclosure_token`.
+*/
+  const t = identity.tenant || {};
+  const dash = (value) => (String(value ?? '') === '' ? '—' : value);
+  const label = (options, value) => {
+    const hit = options.find(([key]) => key === String(value ?? ''));
+    return hit ? hit[1] : dash(value);
+  };
+  const yesNo = (value) => (value ? 'Yes' : 'No');
+  const ID_TYPES = [['sa_id', 'South African ID number'], ['passport', 'Passport'],
+    ['refugee_permit', 'Refugee permit'], ['none', 'None given']];
+  const GENDERS = [['female', 'Female'], ['male', 'Male'], ['other', 'Other']];
+  const EMPLOYMENT = [['employed', 'Employed'], ['self_employed', 'Self-employed'], ['part_time', 'Part-time'],
+    ['student', 'Student'], ['retired', 'Retired'], ['unemployed', 'Between jobs'], ['other', 'Other']];
+  const referees = Array.isArray(t.referees) ? t.referees : [];
+  const street = [t.street, t.suburb].filter(Boolean).join(', ');
+  const town = [t.city, t.province].filter(Boolean).join(', ');
+  const address = [street, town, t.postal_code, t.country].filter(Boolean).join(' · ');
+%>
+<div class="cf-identity">
+  <div class="row spread wrap cf-identity-head">
+    <div>
+      <strong>Rental details</strong>
+      <span class="small muted">sent to you by the applicant · shared <%= fmt.datetime(identity.shared_at) %> ·
+        taken from their AccoFinder profile, not verified by us</span>
+    </div>
+    <a class="cf-btn cf-btn-sm" href="<%= hideUrl %>">Hide</a>
+  </div>
+
+  <h3 class="cf-identity-group">Who they are</h3>
+  <dl class="cf-spec">
+    <div><dt>Name</dt><dd><%= dash([t.first_name, t.last_name].filter(Boolean).join(' ')) %></dd></div>
+    <div><dt>Identification</dt><dd><%= label(ID_TYPES, t.id_type) %></dd></div>
+    <div><dt>ID number</dt><dd class="cf-mono"><%= dash(t.id_number) %></dd></div>
+    <div><dt>Date of birth</dt><dd><%= t.date_of_birth ? fmt.date(t.date_of_birth) : '—' %></dd></div>
+    <div><dt>Nationality</dt><dd><%= dash(t.nationality) %></dd></div>
+    <div><dt>Gender</dt><dd><%= t.gender ? label(GENDERS, t.gender) : '—' %></dd></div>
+  </dl>
+
+  <h3 class="cf-identity-group">Where they live now</h3>
+  <dl class="cf-spec">
+    <div><dt>Address</dt><dd><%= dash(address) %></dd></div>
+  </dl>
+
+  <h3 class="cf-identity-group">How they pay</h3>
+  <dl class="cf-spec">
+    <div><dt>Employment</dt><dd><%= t.employment_status ? label(EMPLOYMENT, t.employment_status) : '—' %></dd></div>
+    <div><dt>Occupation</dt><dd><%= dash(t.occupation) %></dd></div>
+    <div><dt>Employer</dt><dd><%= dash(t.employer_name) %></dd></div>
+    <div><dt>Employer phone</dt><dd><%= dash(t.employer_phone) %></dd></div>
+    <div><dt>Monthly income</dt><dd><%= t.monthly_income ? `${fmt.money(t.monthly_income)}/mo` : '—' %></dd></div>
+    <div><dt>Bank</dt><dd><%= dash(t.bank_name) %></dd></div>
+    <div><dt>Account number</dt><dd class="cf-mono"><%= dash(t.bank_account) %></dd></div>
+    <div><dt>Branch code</dt><dd class="cf-mono"><%= dash(t.bank_branch_code) %></dd></div>
+  </dl>
+
+  <h3 class="cf-identity-group">Who and what they bring</h3>
+  <dl class="cf-spec">
+    <div><dt>People moving in</dt><dd><%= Number(t.occupants) || 0 %></dd></div>
+    <div><dt>Vehicle</dt><dd><%= t.has_vehicle ? (t.vehicle_desc || 'Yes') : 'No' %></dd></div>
+    <div><dt>Pets</dt><dd><%= t.has_pets ? (t.pet_desc || 'Yes') : 'No' %></dd></div>
+    <div><dt>Smokes</dt><dd><%= yesNo(t.smokes) %></dd></div>
+    <div><dt>What they like</dt><dd><%= dash(t.likes) %></dd></div>
+  </dl>
+
+  <h3 class="cf-identity-group">Next of kin</h3>
+  <dl class="cf-spec">
+    <div><dt>Name</dt><dd><%= dash(t.kin_name) %></dd></div>
+    <div><dt>Relationship</dt><dd><%= dash(t.kin_relation) %></dd></div>
+    <div><dt>Phone</dt><dd><%= dash(t.kin_phone) %></dd></div>
+    <div><dt>Email</dt><dd><%= dash(t.kin_email) %></dd></div>
+    <div><dt>Address</dt><dd><%= dash(t.kin_address) %></dd></div>
+  </dl>
+
+  <h3 class="cf-identity-group">Referees</h3>
+  <% if (!referees.length) { %>
+    <div class="small muted">The applicant has not listed a referee.</div>
+  <% } %>
+  <% referees.forEach(function (row) { %>
+    <div class="small">
+      <strong><%= dash(row.name) %></strong> · <%= dash(row.relation) %> · <%= dash(row.phone) %>
+      <% if (row.years) { %> · known <%= row.years %> year(s) <% } %>
+    </div>
+  <% }); %>
+
+  <p class="small muted">This is the set of details as the applicant typed them when they applied — later edits on their
+    profile do not change what you see here. It was sent to you, for this listing, by them.</p>
+</div>

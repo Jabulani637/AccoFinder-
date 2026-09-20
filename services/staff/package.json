@@ -1,0 +1,21 @@
+{
+  "name": "accofinder-staff",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AccoFinder staff review portal (staff.accofinder.localhost) — listing moderation",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:init": "node scripts/db-init.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

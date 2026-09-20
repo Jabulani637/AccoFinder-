@@ -1,0 +1,14 @@
+<%/* One-shot flash messages, rendered server side (works with JS disabled). */%>
+<% if (typeof flashes !== 'undefined' && flashes && flashes.length) { %>
+  <% flashes.forEach(function (message) { %>
+    <div class="cf-card" data-flash>
+      <div class="cf-card-head row spread">
+        <span class="<%= message.type === 'error' ? 'cf-status cf-status-rejected' : message.type === 'success' ? 'cf-status cf-status-accepted' : 'cf-status cf-status-submitted' %>">
+          <%= message.type %>
+        </span>
+        <button type="button" class="cf-icon-btn" data-dismiss-flash title="Dismiss">&times;</button>
+      </div>
+      <div class="cf-card-body"><%= message.text %></div>
+    </div>
+  <% }); %>
+<% } %>

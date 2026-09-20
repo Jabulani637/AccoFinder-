@@ -1,0 +1,16 @@
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-error-card">
+    <div class="cf-card-body">
+      <p class="cf-error-code">500</p>
+      <h1>Something broke on our side</h1>
+      <p class="muted">The error was logged. Try again — if it keeps happening the marketplace stays readable while you wait.</p>
+      <% if (error && error.code && error.code !== 'internal') { %>
+        <p class="small muted">Reference: <code><%= error.code %></code></p>
+      <% } %>
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Back to the feed</a>
+        <a class="cf-btn" href="/healthz">Service status</a>
+      </div>
+    </div>
+  </div>
+</main>

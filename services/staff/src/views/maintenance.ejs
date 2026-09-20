@@ -1,0 +1,84 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'maintenance' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Maintenance oversight</h1>
+    <p class="muted small">Read-only: the request row belongs to the maintenance service, and the landlord runs the
+      approve → assign → confirm loop from their portal. Staff steps in on a job by suspending a provider or an
+      account from <a href="/providers">Providers</a> or <a href="/users">Users</a> — never by editing the job here.
+      <span class="cf-chip">rows from <%= result.source %></span></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/providers">Providers</a>
+    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+  </div>
+</div>
+
+<div class="cf-stat-grid">
+  <div class="cf-stat-card"><div class="cf-stat-value"><%= fmt.count(result.total) %></div><div class="cf-stat-label">job(s) in this view</div></div>
+  <div class="cf-stat-card"><div class="cf-stat-value"><%= fmt.count(result.by_status.pending || 0) %></div><div class="cf-stat-label">awaiting the landlord</div></div>
+  <div class="cf-stat-card"><div class="cf-stat-value"><%= fmt.count((result.by_status.assigned || 0) + (result.by_status.in_progress || 0)) %></div><div class="cf-stat-label">with a provider</div></div>
+  <div class="cf-stat-card cf-stat-ok"><div class="cf-stat-value"><%= fmt.count((result.by_status.confirmed || 0) + (result.by_status.completed || 0)) %></div><div class="cf-stat-label">done or closing</div></div>
+</div>
+
+<div class="cf-card">
+  <nav class="cf-tabs">
+    <% for (const s of states) { %>
+      <a class="<%= result.status === s ? 'active' : '' %>"
+         href="/maintenance<%= fmt.qs({ status: s === 'all' ? '' : s, provider_id: result.providerId, landlord_id: result.landlordId }) %>">
+        <%= s === 'in_progress' ? 'In progress' : s.charAt(0).toUpperCase() + s.slice(1) %>
+      </a>
+    <% } %>
+  </nav>
+
+  <form class="cf-search" method="get" action="/maintenance">
+    <% if (result.status !== 'all') { %><input type="hidden" name="status" value="<%= result.status %>"><% } %>
+    <input class="cf-input" type="text" name="landlord_id" value="<%= result.landlordId %>" placeholder="Landlord user id">
+    <input class="cf-input" type="text" name="provider_id" value="<%= result.providerId %>" placeholder="Provider user id">
+    <button class="cf-btn cf-btn-primary" type="submit">Filter</button>
+    <% if (result.landlordId || result.providerId) { %><a class="cf-btn" href="/maintenance">Clear</a><% } %>
+  </form>
+
+  <div class="cf-card-sub"><%= fmt.count(result.rows.length) %> of <%= fmt.count(result.total) %> job(s), newest first</div>
+
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>#</th><th>Job</th><th>Property</th><th>Urgency</th>
+          <th>Tenant</th><th>Landlord</th><th>Provider</th><th class="cf-num">Quote</th><th>Raised</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!result.rows.length) { %>
+          <tr><td colspan="9" class="cf-empty">No maintenance jobs in this state.</td></tr>
+        <% } %>
+        <% for (const row of result.rows) { %>
+          <tr>
+            <td class="muted"><%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= fmt.truncate(row.title, 60) %></div>
+              <div class="small muted">
+                <span class="cf-chip <%= ['completed','confirmed'].includes(row.status) ? 'selected' : (row.status === 'cancelled' || row.status === 'declined' ? 'cf-chip-bad' : '') %>"><%= row.status %></span>
+                <% if (row.category_name) { %> · <%= row.category_name %><% } %>
+              </div>
+            </td>
+            <td class="small"><% if (row.listing_id) { %>Listing #<%= row.listing_id %><% } else { %>—<% } %></td>
+            <td class="small">
+              <% if (row.urgency === 'emergency') { %><span class="cf-chip cf-chip-bad">emergency</span>
+              <% } else { %><%= row.urgency %><% } %>
+            </td>
+            <td class="small"><%= row.tenant_name %></td>
+            <td class="small"><%= row.landlord_name %></td>
+            <td class="small"><%= row.provider_name %></td>
+            <td class="cf-num"><%= row.quote_zar === null ? '—' : fmt.money(row.quote_zar) %></td>
+            <td class="muted small" title="<%= fmt.dateTime(row.created_at) %>"><%= fmt.ago(row.created_at) %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

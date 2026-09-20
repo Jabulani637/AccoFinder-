@@ -1,0 +1,63 @@
+<main class="cf-container cf-narrow">
+  <header class="cf-page-head">
+    <h1>My applications</h1>
+    <p class="muted">Every listing you have applied for, newest first. Landlords answer from their portal.</p>
+  </header>
+
+  <% if (!applications.length) { %>
+    <div class="cf-card cf-empty">
+      <h2>No applications yet</h2>
+      <p>Find a place you like and send your details — you can withdraw any application while it is pending.</p>
+      <a class="cf-btn cf-btn-primary" href="/">Browse live listings</a>
+    </div>
+  <% } else { %>
+    <div class="cf-list">
+      <% applications.forEach(function (app) { %>
+        <article class="cf-card cf-app-row" data-application-id="<%= app.id %>">
+          <div class="cf-app-main">
+            <a class="cf-app-title" href="<%= app.listingHref %>"><%= app.listingTitle %></a>
+            <div class="small muted">
+              <%= app.listing && app.listing.city ? app.listing.city : '' %>
+              <% if (app.listing) { %> · <%= app.listing.priceLabel %><% } %>
+              · applied <%= h.timeAgo(app.createdAt) || app.createdAtLabel %>
+            </div>
+            <div class="small muted cf-app-meta">
+              Move-in <%= app.moveInDate || 'not specified' %> · <%= app.occupants %>
+              <%= app.occupants === 1 ? 'occupant' : 'occupants' %><% if (app.monthlyIncome !== null) { %> · income <%= app.incomeLabel %> <% } %>
+            </div>
+            <% if (app.message) { %>
+              <blockquote class="cf-app-message"><%- h.nl2br(app.message.slice(0, 300)) %><%= app.message.length > 300 ? '…' : '' %></blockquote>
+            <% } %>
+            <% if (app.decisionLetter) { %>
+              <div class="cf-letter">
+                <div class="cf-letter-head">
+                  Acceptance letter
+                  <% if (app.decidedAt) { %><span class="muted"><%= h.timeAgo(app.decidedAt) %></span><% } %>
+                </div>
+                <div class="cf-letter-body"><%= app.decisionLetter %></div>
+              </div>
+            <% } %>
+            <% if (app.decisionNote) { %>
+              <p class="small"><strong>Landlord note:</strong> <%= app.decisionNote %></p>
+            <% } %>
+          </div>
+          <div class="cf-app-side">
+            <span class="cf-status cf-status-<%= app.status %>"><%= app.status %></span>
+            <% if (app.isFixture) { %><span class="cf-chip">sample listing</span><% } %>
+            <div class="row wrap cf-app-actions">
+              <% if (!app.isFixture) { %>
+                <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+              <% } %>
+              <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Details</a>
+              <% if (app.canWithdraw) { %>
+                <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
+                  <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Withdraw</button>
+                </form>
+              <% } %>
+            </div>
+          </div>
+        </article>
+      <% }); %>
+    </div>
+  <% } %>
+</main>

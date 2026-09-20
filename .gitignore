@@ -1,0 +1,26 @@
+# Secrets — every service reads its own .env; only the .sample templates belong in git.
+.env
+.env.*
+!.env.sample
+
+# Runtime output
+logs/
+*.log
+*.pid
+
+# Dependencies (installed per service with npm install / pip install -r requirements.txt)
+node_modules/
+vendor/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Uploaded listing photos: local-dev storage, replaced by the object-storage abstraction
+services/portal/storage/photos/
+!services/portal/storage/.gitkeep
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

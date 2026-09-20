@@ -1,0 +1,224 @@
+'use strict';
+const { HttpError } = require('../core/HttpError');
+
+/**
+ * All listing SQL. The landlord-facing statements are every scoped by landlord_id — a portal
+ * request can never read or mutate another landlord's row, even with a guessed id. The
+ * `platform*` statements at the bottom are unscoped on purpose: they exist only behind
+ * /internal/listings (§8.1), which the service guards with the shared internal token.
+ */
+class ListingRepository {
+  static COLUMNS = [
+    'type_id', 'title', 'description', 'address', 'city', 'lat', 'lng', 'capacity', 'rooms',
+    'bathrooms', 'area_sqm', 'rent_zar', 'deposit_zar', 'period', 'min_lease_months',
+    'available_from', 'available_to', 'status', 'reject_reason',
+    'approval_letter', 'approval_channels',
+  ];
+
+  static SELECT_COLUMNS = `
+    l.*, t.name AS type_name, t.slug AS type_slug, t.description AS type_description,
+    c.name AS category_name, c.slug AS category_slug, c.id AS category_id,
+    (SELECT count(*) FROM listings.listing_photo p WHERE p.listing_id = l.id)::int AS photo_count,
+    (SELECT count(*) FROM applications.application a WHERE a.listing_id = l.id)::int AS application_count,
+    (SELECT count(*) FROM applications.application a
+      WHERE a.listing_id = l.id AND a.status = 'pending')::int AS pending_application_count,
+    COALESCE((SELECT string_agg(a.name, ', ' ORDER BY a.name)
+      FROM listings.listing_amenity la JOIN listings.amenity a ON a.id = la.amenity_id
+      WHERE la.listing_id = l.id), '') AS amenity_names`;
+
+  static FROM_SQL = `
+    FROM listings.listing l
+    LEFT JOIN listings.taxonomy_type t ON t.id = l.type_id
+    LEFT JOIN listings.taxonomy_category c ON c.id = t.category_id`;
+
+  static SELECT_SQL = `SELECT ${ListingRepository.SELECT_COLUMNS} ${ListingRepository.FROM_SQL}`;
+
+  /** §8.1 detail: the same row plus its photos, amenities and history as json, one round trip. */
+  static PLATFORM_SELECT_SQL = `SELECT
+    ${ListingRepository.SELECT_COLUMNS},
+    COALESCE((SELECT json_agg(json_build_object('id', p.id, 'path', p.path, 'position', p.position)
+                               ORDER BY p.position, p.id)
+      FROM listings.listing_photo p WHERE p.listing_id = l.id), '[]'::json) AS photos,
+    COALESCE((SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'slug', a.slug) ORDER BY a.name)
+      FROM listings.listing_amenity la JOIN listings.amenity a ON a.id = la.amenity_id
+      WHERE la.listing_id = l.id), '[]'::json) AS amenities,
+    COALESCE((SELECT json_agg(json_build_object('id', h.id, 'from_status', h.from_status, 'to_status', h.to_status,
+                                                'reason', h.reason, 'by_user_id', h.by_user_id, 'at', h.at)
+                               ORDER BY h.at DESC, h.id DESC)
+      FROM listings.status_history h WHERE h.listing_id = l.id), '[]'::json) AS status_history
+    ${ListingRepository.FROM_SQL}`;
+
+  static FIND_SQL = `${ListingRepository.SELECT_SQL}
+    WHERE l.landlord_id = $1`;
+
+  constructor(db) {
+    this.db = db;
+  }
+
+  static #pick(values) {
+    const cols = [];
+    const params = [];
+    for (const col of ListingRepository.COLUMNS) {
+      if (Object.prototype.hasOwnProperty.call(values, col)) {
+        cols.push(col);
+        params.push(values[col]);
+      }
+    }
+    return { cols, params };
+  }
+
+  async list(landlordId, { status } = {}) {
+    const params = [landlordId];
+    let sql = ListingRepository.FIND_SQL;
+    if (status) {
+      params.push(status);
+      sql += ` AND l.status = $${params.length}`;
+    }
+    sql += ' ORDER BY l.updated_at DESC, l.id DESC';
+    return this.db.all(sql, params);
+  }
+
+  async find(landlordId, listingId, client = null) {
+    return this.db.one(`${ListingRepository.FIND_SQL} AND l.id = $2`, [landlordId, listingId], client);
+  }
+
+  async findBare(landlordId, listingId, client = null) {
+    return this.db.one('SELECT * FROM listings.listing WHERE landlord_id = $1 AND id = $2', [landlordId, listingId], client);
+  }
+
+  async insert(landlordId, values, client = null) {
+    const { cols, params } = ListingRepository.#pick(values);
+    const columns = ['landlord_id', ...cols];
+    const placeholders = columns.map((_, i) => `$${i + 1}`);
+    const sql = `INSERT INTO listings.listing (${columns.join(', ')})
+                 VALUES (${placeholders.join(', ')}) RETURNING *`;
+    return this.db.one(sql, [landlordId, ...params], client);
+  }
+
+  async update(landlordId, listingId, values, client = null) {
+    const { cols, params } = ListingRepository.#pick(values);
+    if (!cols.length) return this.find(landlordId, listingId, client);
+    const set = cols.map((c, i) => `${c} = $${i + 3}`).join(', ');
+    const sql = `UPDATE listings.listing SET ${set}, updated_at = now()
+                 WHERE landlord_id = $1 AND id = $2 RETURNING *`;
+    return this.db.one(sql, [landlordId, listingId, ...params], client);
+  }
+
+  async statusCounts(landlordId) {
+    const rows = await this.db.all(
+      'SELECT status, count(*)::int AS n FROM listings.listing WHERE landlord_id = $1 GROUP BY status',
+      [landlordId],
+    );
+    const out = { draft: 0, submitted: 0, live: 0, rejected: 0, deactivated: 0, total: 0 };
+    for (const row of rows) {
+      out[row.status] = row.n;
+      out.total += row.n;
+    }
+    return out;
+  }
+
+  /** Own-listing ids, used to scope application queries. */
+  async ids(landlordId) {
+    const rows = await this.db.all('SELECT id FROM listings.listing WHERE landlord_id = $1', [landlordId]);
+    return rows.map((r) => r.id);
+  }
+
+  async replaceAmenities(client, listingId, amenityIds) {
+    await client.query('DELETE FROM listings.listing_amenity WHERE listing_id = $1', [listingId]);
+    for (const amenityId of amenityIds) {
+      await client.query(
+        'INSERT INTO listings.listing_amenity (listing_id, amenity_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [listingId, amenityId],
+      );
+    }
+    return amenityIds.length;
+  }
+
+  /**
+   * Ownership-checked status transition + listings.status_history (CONTRACTS §5).
+   * Pass `client` to join a caller's transaction; otherwise one is opened here.
+   * Throws 404 when the row is not yours, 409 when it is not in `from`.
+   *
+   * `takenDownBy` is the staff member moderating a live listing away. It is the only
+   * reason a deactivated row carries a `reject_reason`: a landlord who takes their own
+   * listing down has nothing to read back, and must not be able to undo a takedown.
+   */
+  async transition(landlordId, listingId, { from, to, reason = null, byUserId = null, takenDownBy = null } = {}, client = null) {
+    const step = async (cl) => {
+      const current = await this.db.one(
+        'SELECT * FROM listings.listing WHERE id = $1 AND landlord_id = $2 FOR UPDATE',
+        [listingId, landlordId], cl,
+      );
+      if (!current) throw HttpError.notFound('You have no listing with that id');
+      if (from && !from.includes(current.status)) {
+        throw HttpError.conflict(`A listing that is ${current.status} cannot be moved to ${to}`);
+      }
+      const listing = await this.db.one(
+        `UPDATE listings.listing
+           SET status = $3,
+               reject_reason = CASE WHEN $3 = 'rejected' THEN $4
+                                    WHEN $3 = 'deactivated' THEN $5
+                                    ELSE NULL END,
+               taken_down_by = CASE WHEN $3 = 'deactivated' THEN $6::bigint ELSE NULL END,
+               updated_at = now()
+         WHERE id = $1 AND landlord_id = $2
+         RETURNING *`,
+        [listingId, landlordId, to, reason, to === 'deactivated' ? reason : null, takenDownBy], cl,
+      );
+      const history = await this.db.one(
+        `INSERT INTO listings.status_history (listing_id, from_status, to_status, reason, by_user_id)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [listingId, current.status, to, reason, byUserId], cl,
+      );
+      return { listing, from: current.status, history };
+    };
+    return client ? step(client) : this.db.tx(step);
+  }
+
+  /** Reviewer names are hydrated from the identity API by ListingService (never SQL on `account`). */
+  async history(landlordId, listingId) {
+    return this.db.all(`
+      SELECT h.* FROM listings.status_history h
+      JOIN listings.listing l ON l.id = h.listing_id
+      WHERE l.landlord_id = $1 AND h.listing_id = $2
+      ORDER BY h.at DESC, h.id DESC`, [landlordId, listingId]);
+  }
+
+  // ------------------------------------------------- platform reads (§8.1 only)
+
+  static #platformWhere({ status, q }) {
+    const where = [];
+    const params = [];
+    if (status && status !== 'all') {
+      params.push(status);
+      where.push(`l.status = $${params.length}`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      where.push(`(l.title ILIKE $${params.length} OR l.city ILIKE $${params.length} OR l.address ILIKE $${params.length})`);
+    }
+    return { sql: where.length ? ` WHERE ${where.join(' AND ')}` : '', params };
+  }
+
+  async platformList({ status = '', q = '', limit = 50, offset = 0, order = 'fifo' } = {}) {
+    const { sql, params } = ListingRepository.#platformWhere({ status, q });
+    const sort = order === 'recent' ? 'l.updated_at DESC' : 'l.updated_at ASC';
+    return this.db.all(
+      `${ListingRepository.SELECT_SQL}${sql} ORDER BY ${sort}, l.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, Number(limit) || 50, Number(offset) || 0],
+    );
+  }
+
+  async platformCount({ status = '', q = '' } = {}) {
+    const { sql, params } = ListingRepository.#platformWhere({ status, q });
+    const row = await this.db.one(`SELECT count(*)::int AS n FROM listings.listing l${sql}`, params);
+    return row ? Number(row.n) : 0;
+  }
+
+  /** One listing with its photos, amenity names and full status history, in one round trip. */
+  async platformDetail(listingId) {
+    return this.db.one(`${ListingRepository.PLATFORM_SELECT_SQL} WHERE l.id = $1`, [listingId]);
+  }
+}
+
+module.exports = { ListingRepository };

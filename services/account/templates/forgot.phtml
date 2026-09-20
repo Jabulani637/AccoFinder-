@@ -1,0 +1,65 @@
+<?php
+
+/**
+ * GET /forgot-password — asks the API for a reset link. The answer is always the
+ * same whether or not the address exists; only in dev does the response carry the
+ * link itself (CF_DEV_REVEAL_OTP), because that would leak which emails have accounts.
+ * Vars: $nextParam, $accountUrl.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-card">
+        <div class="cf-auth-brand">accofinder</div>
+        <p class="cf-auth-tag">Forgot your password? We will email you a link.</p>
+
+        <div class="cf-card">
+            <div class="cf-card-body">
+                <form id="forgot-form" autocomplete="on">
+                    <label class="cf-label" for="email">Email</label>
+                    <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required autofocus>
+
+                    <div class="cf-form-error" id="form-error" role="alert"></div>
+
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Email me a reset link</button>
+
+                    <hr class="cf-divider">
+                    <a class="small" href="/login<?= e($nextParam ?? '') ?>">Back to log in</a>
+                </form>
+
+                <div id="sent" hidden>
+                    <h2>Check your email</h2>
+                    <p class="muted">If that address has an AccoFinder account, a reset link is on its way.
+                        The link works once and expires in an hour.</p>
+                    <p class="small"><a id="dev-link" href="#" hidden>Open the dev reset link</a></p>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const form = document.getElementById('forgot-form');
+        const errorBox = document.getElementById('form-error');
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            errorBox.textContent = '';
+            button.disabled = true;
+            try {
+                const data = await cfAuth('/api/password/forgot', { email: form.email.value.trim() });
+                form.hidden = true;
+                document.getElementById('sent').hidden = false;
+                if (data && data.dev_link) {
+                    const link = document.getElementById('dev-link');
+                    link.href = data.dev_link;
+                    link.hidden = false;
+                }
+            } catch (err) {
+                errorBox.textContent = err.message;
+            }
+            button.disabled = false;
+        });
+    })();
+</script>

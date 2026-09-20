@@ -1,0 +1,8 @@
+node_modules/
+npm-debug.log*
+logs/
+*.log
+
+# real env stays local (docs/CONVENTIONS.md); .env.sample is the committed template
+.env
+.env.local

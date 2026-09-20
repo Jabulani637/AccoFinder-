@@ -1,0 +1,62 @@
+<%- include('partials/header') %>
+<%- include('partials/tabs', { active: 'review' }) %>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Review queue</h1>
+    <p class="muted small"><%= fmt.count(rows.length) %> listing<%= rows.length === 1 ? '' : 's' %> waiting, oldest change first.
+      Approving publishes a listing to the marketplace; rejecting sends the reason back to the landlord.
+      <span class="cf-chip">rows from <%= result.source %></span></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/">Dashboard</a>
+    <a class="cf-btn cf-btn-sm" href="/listings">All listings</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Listing</th>
+          <th>Type</th>
+          <th>Landlord</th>
+          <th>City</th>
+          <th class="cf-num">Rent</th>
+          <th>Submitted</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!rows.length) { %>
+          <tr><td colspan="8" class="cf-empty">Nothing in the submitted queue. Landlords submit from their portal.</td></tr>
+        <% } %>
+        <% for (const row of rows) { %>
+          <tr class="is-clickable" data-href="/review/<%= row.id %>">
+            <td class="muted"><%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= fmt.truncate(row.title, 60) %></div>
+              <div class="small muted"><%= fmt.count(row.photo_count) %> photo<%= row.photo_count === 1 ? '' : 's' %> · <%= fmt.count(row.capacity) %> sleep(s) · <%= fmt.count(row.rooms) %> room(s)</div>
+            </td>
+            <td>
+              <div><%= row.type_name || '—' %></div>
+              <div class="small muted"><%= row.category_name %></div>
+            </td>
+            <td>
+              <div><%= row.landlord_name || '—' %></div>
+              <div class="small muted"><%= row.landlord_email %></div>
+            </td>
+            <td><%= row.city || '—' %></td>
+            <td class="cf-num"><%= fmt.money(row.rent_zar) %><div class="small muted">per <%= row.period %></div></td>
+            <td class="muted small" title="<%= fmt.dateTime(row.submitted_at) %>"><%= fmt.ago(row.submitted_at) %></td>
+            <td><a class="cf-btn cf-btn-sm cf-btn-primary" href="/review/<%= row.id %>">Review</a></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

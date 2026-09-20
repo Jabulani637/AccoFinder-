@@ -1,0 +1,89 @@
+<%- include('partials/head') %>
+<%
+  const ent = (typeof entitlement !== 'undefined' && entitlement) ? entitlement
+    : { email_enabled: false, sms_enabled: false, premium_available: false, premium_reason: 'none', plan_code: null };
+  const spend = (typeof usage !== 'undefined' && usage) ? usage : null;
+  const price = (typeof costs !== 'undefined' && costs) ? costs : { email: 10, sms: 30 };
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1>Premium notification channels</h1>
+    <p class="muted">In-app notifications are free and always on. Email and SMS are premium per
+      <strong>owner account</strong> — switching them here affects every notification triggered for
+      properties you own.</p>
+  </div>
+  <a class="cf-btn" href="/">Back to notifications</a>
+</div>
+
+<% if (ent.premium_reason === 'auto_grant') { %>
+  <div class="cf-card"><div class="cf-card-body">
+    <strong>Dev auto-grant is on.</strong>
+    <p class="muted">This service was started with <code>CF_AUTO_GRANT_PREMIUM=1</code>, so premium
+      channels are usable without a subscription. Turn the flag off for any environment where money
+      is real.</p>
+  </div></div>
+<% } else if (!ent.premium_available) { %>
+  <div class="cf-card"><div class="cf-card-body">
+    <strong>No premium access on this account yet.</strong>
+    <p class="muted"><%= requireSubscription
+      ? 'Email and SMS need an active landlord Pro or Agency subscription, confirmed with services/payments.'
+      : 'Switch a channel on below — the engine records it against your owner account.' %></p>
+  </div></div>
+<% } %>
+
+<div class="cf-card">
+  <div class="cf-card-head">
+    <div>
+      <div class="cf-card-title">Channels</div>
+      <div class="cf-card-sub">Saved with <code>PUT /api/mine/entitlements</code></div>
+    </div>
+    <% if (ent.plan_code) { %><span class="cf-status cf-status-live"><%= fmt.label(ent.plan_code) %></span><% } %>
+  </div>
+
+  <div class="nf-pad">
+    <label class="nf-switch">
+      <input type="checkbox" id="nf-email" <%= ent.email_enabled ? 'checked' : '' %>>
+      <span class="nf-track" aria-hidden="true"></span>
+      <span class="grow">
+        <span class="nf-item-title">&#9993; Email</span>
+        <span class="small muted block">Metered at <%= fmt.cents(price.email) %> per send, billed to you.</span>
+      </span>
+    </label>
+    <label class="nf-switch">
+      <input type="checkbox" id="nf-sms" <%= ent.sms_enabled ? 'checked' : '' %>>
+      <span class="nf-track" aria-hidden="true"></span>
+      <span class="grow">
+        <span class="nf-item-title">&#128241; SMS</span>
+        <span class="small muted block">Metered at <%= fmt.cents(price.sms) %> per send, billed to you.</span>
+      </span>
+    </label>
+    <div class="row">
+      <button class="cf-btn cf-btn-primary" id="nf-save">Save channels</button>
+      <span class="small muted" id="nf-save-state">Premium status: <code><%= fmt.label(ent.premium_reason) %></code></span>
+    </div>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="cf-card-head">
+    <div>
+      <div class="cf-card-title">Usage so far</div>
+      <div class="cf-card-sub">Every accepted premium send writes a <code>notify.usage_log</code> row
+        with <code>billed = false</code>; services/payments invoices those rows later.</div>
+    </div>
+  </div>
+  <% if (!spend || !spend.sends) { %>
+    <div class="cf-empty"><p class="muted">No premium sends metered against this owner yet.</p></div>
+  <% } else { %>
+    <div class="cf-kv">
+      <div><dt>Emails</dt><dd><%= fmt.count(spend.emails) %></dd></div>
+      <div><dt>SMS</dt><dd><%= fmt.count(spend.sms) %></dd></div>
+      <div><dt>Metered value</dt><dd><%= fmt.cents(spend.cost_minor) %></dd></div>
+      <div><dt>Not yet billed</dt><dd><%= fmt.count(spend.unbilled_sends) %> · <%= fmt.cents(spend.unbilled_cost_minor) %></dd></div>
+    </div>
+  <% } %>
+  <div class="cf-card-foot"><a class="cf-btn cf-btn-sm" href="/usage">Full usage log</a></div>
+</div>
+
+<%- include('partials/foot') %>

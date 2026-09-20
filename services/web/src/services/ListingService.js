@@ -1,0 +1,173 @@
+'use strict';
+
+const Listing = require('../models/Listing');
+const User = require('../models/User');
+const SearchQuery = require('../models/SearchQuery');
+const HttpError = require('../core/HttpError');
+
+/**
+ * ListingService — business rules on top of ListingRepository + FixtureLoader:
+ *  - which listings a visitor may see (CONTRACTS §5: only `live` in the public
+ *    marketplace; a draft/submitted/rejected row is a 404, never a peek),
+ *  - landlord hydration for the detail page,
+ *  - the fixture fallback (CF_FIXTURES=1) that keeps the site demoable before
+ *    services/portal exists,
+ *  - JSON shapes for the public /api/listings surface.
+ */
+class ListingService {
+  /** @param {{listingRepo, userRepo, fixtureLoader, logger?, statusesAllowed?: string[]}} deps */
+  constructor({ listingRepo, userRepo, fixtureLoader, logger, statusesAllowed = ['live'] }) {
+    this.listingRepo = listingRepo;
+    this.userRepo = userRepo;
+    this.fixtures = fixtureLoader;
+    this.logger = logger ? logger.child('listings') : null;
+    this.statusesAllowed = statusesAllowed;
+  }
+
+  get fixturesActive() { return this.fixtures.enabled; }
+
+  /**
+   * Filtered, paginated marketplace page.
+   * @param {SearchQuery} search
+   * @returns {Promise<{items: Listing[], pagination: import('../core/Pagination'), fixtures: boolean}>}
+   */
+  async paginate(search) {
+    const query = search instanceof SearchQuery ? search : new SearchQuery(search);
+    let liveDb = true;
+
+    try {
+      const { rows, total } = await this.listingRepo.paginate(query);
+      if (total > 0 || !this.fixturesActive) {
+        return {
+          items: await this.hydrate(rows),
+          pagination: query.pagination(total),
+          fixtures: false,
+        };
+      }
+      liveDb = total > 0;
+    } catch (err) {
+      if (!this.fixturesActive) throw err;
+      if (this.logger) this.logger.warn('DB listing query failed, falling back to fixtures', { message: err.message });
+    }
+
+    if (!this.fixturesActive) {
+      return { items: [], pagination: query.pagination(0), fixtures: false };
+    }
+
+    // Fixtures honour the same filters, so /search keeps working while paginating.
+    query.limit = query.perPage;
+    const { rows, total } = this.fixtures.filter(query);
+    return {
+      items: await this.hydrate(rows, { forceFixture: true }),
+      pagination: query.pagination(total),
+      fixtures: !liveDb,
+    };
+  }
+
+  /** Home feed convenience (newest live, optionally several pages deep). */
+  async feed({ limit = 24, page = 1 } = {}) {
+    const search = new SearchQuery({ page });
+    search.perPage = Math.max(1, Math.min(48, Number(limit) || 24));
+    return this.paginate(search);
+  }
+
+  /**
+   * Rows → Listing models, batch-loading landlord rows for listings that need
+   * one (fixture rows may embed their landlord inline).
+   */
+  async hydrate(rows = [], { forceFixture = false } = {}) {
+    const items = rows.map((row) => Listing.fromRow(row, forceFixture ? { isFixture: true } : {}));
+
+    const missing = items.filter((l) => !l.landlord && l.landlordId).map((l) => l.landlordId);
+    if (missing.length) {
+      try {
+        const users = await this.userRepo.findByIds(missing);
+        const byId = new Map(users.map((u) => [Number(u.id), u]));
+        for (const item of items) {
+          const raw = byId.get(Number(item.landlordId));
+          if (raw) item.landlord = User.fromRow(raw);
+        }
+      } catch (err) {
+        if (this.logger) this.logger.warn('landlord lookup failed', { message: err.message });
+      }
+    }
+    return items;
+  }
+
+  /**
+   * Detail-page fetch. Throws 404 for unknown/non-live rows so nothing leaks
+   * listings staff has not approved.
+   * @returns {Promise<{listing: Listing, fixtures: boolean}>}
+   */
+  async findViewable(id) {
+    const num = Number(id);
+    if (!Number.isFinite(num) || num <= 0) throw HttpError.notFound('That listing does not exist.');
+
+    let row = null;
+    let dbBroken = false;
+    try {
+      row = await this.listingRepo.findById(num);
+    } catch (err) {
+      dbBroken = true;
+      if (this.logger) this.logger.warn('findById failed', { message: err.message });
+    }
+
+    if (row) {
+      if (!this.statusesAllowed.includes(String(row.status))) {
+        throw HttpError.notFound('This listing is no longer published.');
+      }
+      const [listing] = await this.hydrate([row]);
+      return { listing, fixtures: false };
+    }
+
+    if (!row && this.fixturesActive) {
+      const fixture = this.fixtures.byId(num);
+      if (fixture) {
+        const [listing] = await this.hydrate([fixture], { forceFixture: true });
+        return { listing, fixtures: true };
+      }
+    }
+    throw HttpError.notFound('This listing is no longer published.');
+  }
+
+  /** Ids of live listings, used to resolve `latest` for the feed. */
+  async latestIds(limit = 24) {
+    const rows = await this.listingRepo.liveFeed({ limit });
+    return rows.map((r) => Number(r.id));
+  }
+
+  async countLive() {
+    if (!this.fixturesActive) return this.listingRepo.countLive();
+    const dbCount = await this.listingRepo.countLive().catch(() => 0);
+    return dbCount || this.fixtures.live().length;
+  }
+
+  /** Cities with stock, for the search sidebar datalist. */
+  async cities(limit = 24) {
+    try {
+      const rows = await this.listingRepo.liveCities(limit);
+      if (rows.length || !this.fixturesActive) return rows;
+      const tally = new Map();
+      for (const r of this.fixtures.live()) {
+        const city = String(r.city || '').trim();
+        if (!city) continue;
+        tally.set(city, (tally.get(city) || 0) + 1);
+      }
+      return [...tally.entries()].map(([city, count]) => ({ city, listings: count })).slice(0, limit);
+    } catch (err) {
+      if (this.logger) this.logger.warn('cities failed', { message: err.message });
+      return [];
+    }
+  }
+
+  /** Same category, different listing — the "more like this" strip. */
+  async similar(listing, { limit = 6 } = {}) {
+    if (!listing) return [];
+    const search = new SearchQuery({ cat: listing.categorySlug || undefined, type: undefined });
+    search.perPage = limit + 3;
+    const { items } = await this.paginate(search);
+    return items.filter((i) => Number(i.id) !== Number(listing.id)).slice(0, limit);
+  }
+}
+
+module.exports = ListingService;

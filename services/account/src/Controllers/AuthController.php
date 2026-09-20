@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AccoFinder\Controllers;
+
+use AccoFinder\Core\Config;
+use AccoFinder\Core\HttpException;
+use AccoFinder\Core\Request;
+use AccoFinder\Core\Response;
+use AccoFinder\Models\User;
+use AccoFinder\Services\AuthService;
+
+/**
+ * JSON API of the identity service (CONTRACTS.md §4 "services/account").
+ * Thin: read the request, call AuthService, shape the JSON. No SQL, no rules.
+ */
+final class AuthController
+{
+    public function __construct(
+        private readonly AuthService $auth,
+        private readonly Config $config,
+    ) {
+    }
+
+    /** POST /api/register → 201 {user_id} (+ verification when 2FA is enforced) */
+    public function register(Request $request): Response
+    {
+        $result = $this->auth->register($request->all());
+        $payload = ['user_id' => $result['user_id']];
+        if (isset($result['verification'])) {
+            $payload['verification'] = $result['verification'];
+        }
+
+        return Response::json($payload, 201);
+    }
+
+    /** POST /api/login {email, password} → 200 {user} + Set-Cookie cf_session */
+    public function login(Request $request): Response
+    {
+        $password = $request->input('password', '');
+
+        $result = $this->auth->login(
+            $request->stringInput('email'),
+            is_string($password) ? $password : '',
+            $request->userAgent(),
+            $request->host(),
+        );
+
+        return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
+    }
+
+    /** POST /api/logout → 200 {ok} + expired cf_session */
+    public function logout(Request $request): Response
+    {
+        $result = $this->auth->logout($this->token($request), $request->host());
+
+        return Response::json(['ok' => true, 'revoked' => $result['revoked']])->withCookie($result['cookie']);
+    }
+
+    /** GET /api/me → 200 {user} | 401 {"error":{"code":"unauthenticated"}} */
+    public function me(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            return Response::error('unauthenticated', 'No valid cf_session cookie.', 401);
+        }
+
+        return Response::json(['user' => $user->toSessionArray()]);
+    }
+
+    /** POST /api/phone/otp-request {user_id?} → {ok, channel, expires_in[, dev_code]} */
+    public function otpRequest(Request $request): Response
+    {
+        return Response::json($this->auth->requestPhoneOtp($this->subject($request)));
+    }
+
+    /** POST /api/phone/otp-verify {code, user_id?} → {ok, user} */
+    public function otpVerify(Request $request): Response
+    {
+        $code = $request->input('code', '');
+
+        return Response::json($this->auth->verifyPhoneOtp($this->subject($request), is_string($code) ? $code : ''));
+    }
+
+    /** POST /api/verify/resend {email, channel?} → {ok, channel[, dev_codes]} */
+    public function verifyRequest(Request $request): Response
+    {
+        return Response::json($this->auth->requestVerification(
+            $request->stringInput('email'),
+            $request->stringInput('channel', 'email') ?: 'email',
+        ));
+    }
+
+    /** POST /api/verify {email, code} → 200 {user} + Set-Cookie cf_session */
+    public function verifyConfirm(Request $request): Response
+    {
+        $result = $this->auth->confirmVerification(
+            $request->stringInput('email'),
+            $request->input('code'),
+            $request->userAgent(),
+            $request->host(),
+        );
+        $cookie = $result['cookie'];
+        unset($result['cookie']);
+
+        return Response::json($result)->withCookie($cookie);
+    }
+
+    /** POST /api/password/forgot {email} → {ok} (same answer whether or not the address exists) */
+    public function passwordForgot(Request $request): Response
+    {
+        return Response::json($this->auth->forgotPassword(
+            $request->stringInput('email'),
+            $request->clientIp(),
+        ));
+    }
+
+    /** POST /api/password/reset {token, password, password_confirm} → {ok, sessions_revoked} */
+    public function passwordReset(Request $request): Response
+    {
+        return Response::json($this->auth->resetPassword($request->all()));
+    }
+
+    private function token(Request $request): ?string
+    {
+        return $request->cookie($this->config->sessionCookieName());
+    }
+
+    private function userOrNull(Request $request): ?User
+    {
+        return $this->auth->authenticate($this->token($request));
+    }
+
+    /**
+     * Which user a phone-OTP call acts on: the logged-in one, or — only when
+     * nobody is logged in — the explicit user_id from the body (dev/CLI helper;
+     * rate-limited in AuthService).
+     */
+    private function subject(Request $request): User
+    {
+        $sessionUser = $this->userOrNull($request);
+        $bodyUserId = $request->input('user_id');
+        $explicitId = is_numeric($bodyUserId) ? (int) $bodyUserId : null;
+
+        if ($sessionUser !== null) {
+            if ($explicitId !== null && $explicitId !== $sessionUser->id) {
+                throw HttpException::forbidden('You can only request codes for your own account.', 'not_your_account');
+            }
+
+            // the §1 projection has no phone column — OTP needs the real row
+            return $this->auth->refresh($sessionUser);
+        }
+
+        if ($explicitId === null) {
+            throw HttpException::unauthenticated('Sign in first, or pass user_id.');
+        }
+
+        return $this->auth->userById($explicitId);
+    }
+}

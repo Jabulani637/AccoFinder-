@@ -1,0 +1,62 @@
+<%
+/*
+ * One landlord-details control, driven entirely by the field table in
+ * src/models/TenantProfile.js — adding a question there puts it on the page here.
+ *
+ * `value` is always the member's own answer. A secret field renders empty by
+ * construction: account never hands the plaintext ID number back, so nothing can
+ * echo it into the DOM, and a blank save means "keep what is stored".
+ */
+const f = field;
+const id = 'pf-' + f.name;
+const val = value === undefined || value === null ? '' : String(value);
+const err = typeof error === 'string' ? error : '';
+const hintId = f.hint ? id + '-hint' : '';
+const errId = err ? id + '-err' : '';
+const describe = [hintId, errId].filter(Boolean).join(' ');
+const checked = val === 'on' || val === '1' || val === 'true';
+%>
+<div class="cf-field<%= f.type === 'checkbox' ? ' cf-pf-check' : '' %>">
+  <% if (f.type === 'checkbox') { %>
+    <label>
+      <input type="checkbox" name="<%= f.name %>" value="on"
+             <% if (checked) { %>checked<% } %>
+             <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>>
+      <%= f.label %>
+    </label>
+  <% } else if (f.type === 'select') { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <select class="cf-select" id="<%= id %>" name="<%= f.name %>"
+            <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>>
+      <% f.options.forEach(function (option) { %>
+        <option value="<%= option[0] %>"<% if (val === option[0]) { %> selected<% } %>><%= option[1] %></option>
+      <% }); %>
+    </select>
+    <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    <% if (err) { %><div class="cf-field-error" id="<%= errId %>"><%= err %></div><% } %>
+  <% } else if (f.type === 'textarea') { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <textarea class="cf-textarea" id="<%= id %>" name="<%= f.name %>" rows="<%= f.rows || 4 %>"
+              <% if (f.max) { %>maxlength="<%= f.max %>"<% } %>
+              <% if (f.required) { %>required<% } %>
+              <% if (err) { %>aria-invalid="true"<% } %>
+              <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>><%= val %></textarea>
+    <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    <% if (err) { %><div class="cf-field-error" id="<%= errId %>"><%= err %></div><% } %>
+  <% } else { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <input class="cf-input" id="<%= id %>" name="<%= f.name %>"
+           type="<%= f.secret ? 'text' : (f.type || 'text') %>"
+           value="<%= f.secret ? '' : val %>"
+           <% if (f.max) { %>maxlength="<%= f.max %>"<% } %>
+           <% if (f.min !== undefined) { %>min="<%= f.min %>"<% } %>
+           <% if (f.type === 'number') { %><% if (f.max) { %>max="<%= f.max %>"<% } %> step="<%= f.step || 1 %>" inputmode="decimal"<% } %>
+           <% if (f.secret) { %>inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="<%= masked ? 'Stored: ' + masked : 'Not saved yet' %>"<% } %>
+           <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } %>
+           <% if (!f.secret && f.required) { %>required<% } %>
+           <% if (err) { %>aria-invalid="true"<% } %>
+           <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>>
+    <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    <% if (err) { %><div class="cf-field-error" id="<%= errId %>"><%= err %></div><% } %>
+  <% } %>
+</div>

@@ -1,0 +1,338 @@
+/* ==========================================================================
+   AccoFinder — services/web only styles.
+   Loads AFTER shared/ui/accofinder.css, which owns the design system
+   (.cf-card, .cf-btn, .cf-chip, .cf-nav, .cf-columns …). This file adds only
+   what the marketplace pages need: feed/rails, listing cards with placeholder
+   gradients, detail layout, application rows, error/flash pages, bell widget.
+   No inline styles anywhere (CONVENTIONS), all colours from the shared tokens.
+   ========================================================================== */
+
+/* ---------- page furniture ------------------------------------------------ */
+.cf-narrow { max-width: 760px; }
+.cf-block, .block { display: block; }
+.cf-mt { margin-top: 12px; }
+.cf-page-head { margin-bottom: 16px; }
+.cf-site-foot { margin: 32px 0 24px; }
+.cf-site-foot .cf-container { display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; align-items: center; }
+.cf-foot-links { display: flex; gap: 14px; }
+
+/* ---------- flashes / banners -------------------------------------------- */
+.cf-flash-stack { padding: 0 16px; }
+.cf-flash-stack .cf-flash + .cf-flash { margin-top: 8px; }
+.cf-flash {
+  border-radius: var(--cf-radius); padding: 10px 14px; font-size: 14px;
+  background: #E7F3FF; color: #144a86; border: 1px solid #BBD8FE;
+}
+.cf-flash-success { background: #D7F2DF; color: #1c6b34; border-color: #A7E0B6; }
+.cf-flash-error { background: #FDE2E7; color: #9b132c; border-color: #F7B6C4; }
+.cf-flash-info { background: #E7F3FF; color: #144a86; border-color: #BBD8FE; }
+.cf-fixtures-note { padding-bottom: 0; }
+
+/* ---------- feed + rails (home) ------------------------------------------ */
+.cf-feed { min-width: 0; }
+.cf-feed-title { font-size: 18px; margin: 4px 0 12px; }
+.cf-feed-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+/* Rails stay put while the feed scrolls (Facebook-style). top clears the 56px
+   sticky navbar; the rail scrolls internally so a tall rail never loses a card. */
+.cf-side-left, .cf-side-right {
+  min-width: 0;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cf-line) transparent;
+}
+.cf-side-left::-webkit-scrollbar, .cf-side-right::-webkit-scrollbar { width: 8px; }
+.cf-side-left::-webkit-scrollbar-track { background: transparent; }
+.cf-side-left::-webkit-scrollbar-thumb, .cf-side-right::-webkit-scrollbar-thumb {
+  background: #ccd0d5; border-radius: 4px;
+}
+.cf-side-left::-webkit-scrollbar-thumb:hover, .cf-side-right::-webkit-scrollbar-thumb:hover {
+  background: #b8bcc2;
+}
+.cf-side-title { font-size: 15px; margin-bottom: 4px; }
+.cf-soon {
+  display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 12px;
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 700;
+}
+.cf-searchbox .cf-label:first-child { margin-top: 0; }
+
+.cf-cat-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.cf-cat-list a {
+  display: flex; justify-content: space-between; gap: 8px; align-items: baseline;
+  padding: 8px 10px; border-radius: var(--cf-radius); color: var(--cf-text);
+}
+.cf-cat-list a:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-cat-name { font-weight: 600; }
+
+.cf-recent ul { list-style: none; margin: 0; padding: 0; }
+.cf-recent li { padding: 4px 0; }
+.cf-recent button {
+  border: 0; background: none; padding: 0; font: inherit; color: var(--cf-primary); cursor: pointer;
+}
+.cf-recent .row { justify-content: space-between; }
+
+/* ---------- issue-report composer ----------------------------------------
+   The feed's "Create post" equivalent (views/partials/issue-composer.ejs).
+   Without JavaScript the card shows the real <form>; composer.js adds .cf-js to
+   the cards that hold one, which collapses them to the trigger + Post bar. The
+   form is then lifted into the dialog, so it stops matching `.cf-composer
+   .cf-composer-form` and becomes visible again — one markup, no duplication. */
+.cf-composer { padding-bottom: 0; }
+.cf-composer-collapsed {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 14px 16px; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+.cf-composer-collapsed:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-composer-collapsed:focus-visible { outline: 2px solid var(--cf-primary); outline-offset: -2px; }
+.cf-composer .cf-avatar { flex: none; width: 36px; height: 36px; font-size: 14px; }
+.cf-composer-ask {
+  flex: 1 1 auto; min-width: 0; padding: 8px 14px; border: 1px solid var(--cf-line);
+  border-radius: 999px; background: #fff; color: var(--cf-text-2); font-size: 16px; font-weight: 600;
+}
+.cf-composer-collapsed:hover .cf-composer-ask { border-color: #BBD8FE; color: var(--cf-text); }
+.cf-composer-foot {
+  display: flex; align-items: center; gap: 8px; margin: 0 16px;
+  padding: 10px 0; border-top: 1px solid #E4E6EB;
+}
+.cf-composer-add { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--cf-radius); font-size: 19px; }
+.cf-composer-bar {
+  display: block; width: calc(100% - 32px); margin: 0 16px 14px; height: 36px;
+  border: 0; border-radius: var(--cf-radius); background: var(--cf-canvas);
+  color: var(--cf-text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.cf-composer-bar:hover { background: #E4E6EB; }
+.cf-composer-form { padding: 0 16px 14px; border-top: 1px solid #E4E6EB; }
+.cf-composer-head { display: flex; align-items: center; gap: 10px; padding: 14px 0 4px; }
+.cf-composer-who { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.cf-composer-who strong { font-size: 16px; }
+.cf-composer-audience { color: var(--cf-text-2); font-size: 12px; font-weight: 600; }
+.cf-composer-about { margin: 10px 0 0; }
+.cf-composer-urgency { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; padding: 0; border: 0; }
+.cf-radio {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+  border: 1px solid var(--cf-line); border-radius: 999px; font-size: 14px; cursor: pointer;
+}
+.cf-radio:has(input:checked) { border-color: var(--cf-primary); background: #E7F3FF; color: var(--cf-primary); font-weight: 600; }
+.cf-radio input { accent-color: var(--cf-primary); }
+.cf-composer-form .cf-label:first-of-type { margin-top: 4px; }
+/* Lifted into the dialog, .cf-modal-body already supplies the padding and there is no card to divide from. */
+.cf-modal .cf-composer-form { padding: 0; border-top: 0; }
+/* JS on: collapse to the trigger. */
+.cf-composer.cf-js .cf-composer-form { display: none; }
+.cf-composer.cf-js button.cf-composer-collapsed, .cf-composer.cf-js .cf-composer-bar { display: flex; }
+/* JS off: the two buttons that only open a dialog are dead weight, so they stay hidden. */
+button.cf-composer-collapsed, .cf-composer-bar { display: none; }
+
+/* ---------- listing cards ------------------------------------------------ */
+.cf-card-media { display: block; color: inherit; }
+.cf-card-media:hover { text-decoration: none; }
+.cf-listing-card .cf-card-title { font-size: 15px; margin: 6px 0 2px; }
+.cf-listing-card .cf-card-title a { color: inherit; }
+.cf-listing-card .cf-card-title a:hover { color: var(--cf-primary); text-decoration: none; }
+.cf-capacity { margin-top: 8px; }
+.cf-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Facebook post action row: three equal, flat, hover-filled slots under the card */
+.cf-listing-actions {
+  display: flex; gap: 4px; padding: 4px 6px;
+  border-top: 1px solid #E4E6EB;
+}
+.cf-act {
+  flex: 1 1 0; min-width: 0; height: 36px; padding: 0 4px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 0; background: none; border-radius: var(--cf-radius);
+  color: var(--cf-text-2); font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; text-decoration: none;
+}
+.cf-act:hover { background: var(--cf-canvas); color: var(--cf-text); text-decoration: none; }
+.cf-act:focus-visible { outline: 2px solid var(--cf-primary); outline-offset: 1px; }
+.cf-act-ic { font-size: 14px; line-height: 1; }
+.cf-act-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-act-apply { color: var(--cf-primary); }
+.cf-act-apply:hover { background: #E7F3FF; color: var(--cf-primary-hover); }
+.cf-act-applied { color: var(--cf-green); }
+.cf-act-applied:hover { background: #EAF7EE; color: var(--cf-green); }
+.cf-act[disabled] { opacity: .6; cursor: default; }
+
+/* Bulk apply on the results page: a native tick replaces the single Apply link,
+   and each card is stamped with its own outcome once the run finishes. */
+.cf-act-tick { cursor: pointer; color: var(--cf-primary); }
+.cf-act-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--cf-primary); }
+.cf-act-tick:hover { background: #E7F3FF; color: var(--cf-primary-hover); }
+.cf-act-already_applied { color: var(--cf-green); }
+.cf-act-not_available { color: var(--cf-text-2); }
+
+.cf-bulk-panel {
+  margin-top: 16px; padding: 16px;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
+}
+.cf-bulk-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 10px; margin-bottom: 12px;
+}
+.cf-grid-tight { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.cf-field-wide { grid-column: 1 / -1; }
+
+/* Cards.js needs this for a throwaway copy textarea; inline styles are blocked by CSP. */
+.cf-visually-hidden {
+  position: fixed; top: -1000px; left: -1000px; width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+
+/* Quick-apply dialog (public/js/cards.js) */
+.cf-modal-backdrop {
+  position: fixed; inset: 0; z-index: 80; padding: 16px;
+  display: grid; place-items: center; background: rgba(0, 0, 0, .45);
+}
+.cf-modal {
+  width: min(430px, 100%); max-height: calc(100vh - 32px); overflow-y: auto;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
+}
+.cf-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid #E4E6EB;
+}
+.cf-modal-head strong { font-size: 17px; }
+.cf-modal-x {
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%;
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 15px; cursor: pointer;
+}
+.cf-modal-x:hover { background: #E4E6EB; color: var(--cf-text); }
+.cf-modal-body { padding: 14px 16px 16px; }
+.cf-modal-card {
+  display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
+  padding: 10px 12px; margin-bottom: 12px;
+  background: var(--cf-canvas); border-radius: var(--cf-radius);
+}
+
+/* Placeholder photo tiles: one deterministic gradient per listing, so a card
+   without photos still looks like a card. Compound selectors keep these above
+   the shared .cf-photo-ph gradient. */
+.cf-listing-card .cf-photo-ph.cf-tile-0, .cf-hero-ph.cf-tile-0 { background: linear-gradient(135deg, #DAE9FF, #B6D4FE); }
+.cf-listing-card .cf-photo-ph.cf-tile-1, .cf-hero-ph.cf-tile-1 { background: linear-gradient(135deg, #D7F2DF, #A7E0B6); }
+.cf-listing-card .cf-photo-ph.cf-tile-2, .cf-hero-ph.cf-tile-2 { background: linear-gradient(135deg, #FFE9C7, #FFD591); }
+.cf-listing-card .cf-photo-ph.cf-tile-3, .cf-hero-ph.cf-tile-3 { background: linear-gradient(135deg, #FDE2E7, #F7B6C4); }
+.cf-listing-card .cf-photo-ph.cf-tile-4, .cf-hero-ph.cf-tile-4 { background: linear-gradient(135deg, #E4E1FF, #C4BEFF); }
+.cf-listing-card .cf-photo-ph.cf-tile-5, .cf-hero-ph.cf-tile-5 { background: linear-gradient(135deg, #D6F0F5, #A5DEE9); }
+.cf-listing-card .cf-photo-ph.cf-tile-6, .cf-hero-ph.cf-tile-6 { background: linear-gradient(135deg, #EFEFEF, #D8DBE0); }
+.cf-listing-card .cf-photo-ph.cf-tile-7, .cf-hero-ph.cf-tile-7 { background: linear-gradient(135deg, #E9F2D9, #CBDFAC); }
+.cf-photo-ph { display: grid; place-content: center; gap: 4px; text-align: center; color: #14457d; }
+.cf-hero-ph.cf-tile-0, .cf-hero-ph.cf-tile-1, .cf-hero-ph.cf-tile-2, .cf-hero-ph.cf-tile-3,
+.cf-hero-ph.cf-tile-4, .cf-hero-ph.cf-tile-5, .cf-hero-ph.cf-tile-6, .cf-hero-ph.cf-tile-7 {
+  display: grid; place-content: center; gap: 6px; text-align: center; color: #14457d;
+}
+.cf-ph-mark { font-size: 40px; line-height: 1; }
+.cf-ph-label { font-size: 13px; font-weight: 700; }
+
+/* ---------- search page -------------------------------------------------- */
+.cf-results-head { margin: 2px 0 14px; }
+.cf-results-head h1 { font-size: 20px; margin-bottom: 2px; }
+.cf-filters .cf-label:first-child { margin-top: 0; }
+.cf-filter-actions { margin-top: 14px; }
+.cf-filter-actions .cf-btn { flex: 1; }
+.cf-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 20px 0 8px; }
+.cf-pager-links { display: flex; gap: 6px; align-items: center; }
+.cf-btn-current { background: #E7F3FF; color: var(--cf-primary); cursor: default; }
+
+/* ---------- listing detail ---------------------------------------------- */
+.cf-crumbs { margin-bottom: 10px; }
+.cf-detail-main { min-width: 0; }
+.cf-detail-side { min-width: 0; }
+.cf-detail-card h2 { font-size: 16px; margin-top: 4px; }
+.cf-hero, .cf-hero-ph {
+  width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block;
+  border-radius: var(--cf-radius-lg); background: #DDE1E7; margin-bottom: 8px;
+}
+.cf-gallery { margin: 0 0 16px; }
+.cf-thumbs { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; padding-bottom: 4px; }
+.cf-thumb {
+  flex: 0 0 auto; width: 84px; height: 60px; padding: 0; border: 2px solid transparent;
+  border-radius: var(--cf-radius); overflow: hidden; background: none; cursor: pointer;
+}
+.cf-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cf-thumb.selected, .cf-thumb:hover { border-color: var(--cf-primary); }
+.cf-price-lg { font-size: 22px; }
+.cf-prose { line-height: 1.55; }
+.cf-inline-form { display: inline; margin: 0; }
+
+/* ---------- profile: readiness + landlord-details form ------------------- */
+.cf-meter { height: 6px; border-radius: 3px; background: #E4E6EB; overflow: hidden; margin: 10px 0 8px; }
+.cf-meter span { display: block; height: 100%; background: var(--cf-primary); }
+.cf-meter-full span { background: var(--cf-green); }
+/* What the apply gate still wants, under the meter and on the listing's apply card. */
+.cf-missing-list { list-style: none; margin: 8px 0; padding: 0; }
+.cf-missing-list li { padding: 2px 0 2px 16px; position: relative; font-size: 13px; color: var(--cf-text-2); }
+.cf-missing-list li::before { content: '•'; position: absolute; left: 4px; color: var(--cf-red); }
+.cf-pf-group { border-top: 1px solid #E4E6EB; margin-top: 18px; padding-top: 2px; }
+.cf-pf-group:first-of-type { border-top: 0; margin-top: 4px; }
+.cf-pf-group > h3 { margin: 10px 0 2px; font-size: 16px; }
+.cf-pf-group > .small { margin: 0 0 8px; }
+.cf-pf-check { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--cf-text-2); margin-top: 22px; }
+.cf-pf-check input { width: 18px; height: 18px; accent-color: var(--cf-primary); }
+.cf-field-help { font-size: 12px; color: var(--cf-text-2); margin-top: 4px; }
+.cf-field-error { font-size: 13px; color: var(--cf-red); margin-top: 4px; font-weight: 600; }
+.cf-input[aria-invalid="true"], .cf-select[aria-invalid="true"] { border-color: var(--cf-red); }
+.cf-pf-referee { border: 1px solid #E4E6EB; border-radius: var(--cf-radius); padding: 4px 12px 12px; margin-top: 10px; }
+.cf-pf-referee-head { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); margin-top: 10px; }
+.cf-pf-app { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 1px solid #E4E6EB; padding: 10px 0; }
+.cf-pf-app:first-child { border-top: 0; }
+
+/* ---------- applications list / detail ---------------------------------- */
+.cf-list > .cf-card + .cf-card { margin-top: 12px; }
+.cf-app-row { display: grid; grid-template-columns: 1fr 220px; gap: 16px; padding: 14px 16px; }
+.cf-app-title { font-weight: 700; color: var(--cf-text); }
+.cf-app-title:hover { color: var(--cf-primary); text-decoration: none; }
+.cf-app-meta { margin-top: 4px; }
+.cf-app-message {
+  margin: 10px 0 0; padding: 8px 12px; border-left: 3px solid var(--cf-line);
+  background: var(--cf-canvas); border-radius: 0 var(--cf-radius) var(--cf-radius) 0; font-size: 14px;
+}
+.cf-app-side { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.cf-app-actions { flex-wrap: wrap; }
+@media (max-width: 700px) { .cf-app-row { grid-template-columns: 1fr; } }
+
+.cf-success-card .cf-card-body { padding-top: 22px; }
+.cf-success-mark {
+  width: 46px; height: 46px; border-radius: 50%; background: #D7F2DF; color: var(--cf-green);
+  display: grid; place-items: center; font-size: 24px; font-weight: 800; margin-bottom: 10px;
+}
+.cf-code {
+  background: var(--cf-canvas); border: 1px solid var(--cf-line); border-radius: var(--cf-radius);
+  padding: 12px; font-size: 13px; overflow-x: auto; white-space: pre;
+}
+
+/* ---------- error pages -------------------------------------------------- */
+.cf-error-card .cf-card-body { padding: 26px; }
+.cf-error-code { font-size: 46px; font-weight: 800; color: #C4C7CC; margin: 0; line-height: 1; }
+.cf-error-hints { margin: 12px 0 16px; padding-left: 18px; }
+
+/* ---------- navbar bell (services/web only) ----------------------------- */
+.cf-bell { position: relative; }
+.cf-bell-btn {
+  width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative;
+}
+.cf-bell-count {
+  position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; background: var(--cf-red); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--cf-surface);
+}
+.cf-bell-menu {
+  position: absolute; right: 0; top: 48px; width: 320px; max-height: 60vh; overflow: auto;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
+  padding: 8px; display: none; z-index: 70;
+}
+.cf-bell-menu.open { display: block; }
+.cf-bell-item { display: flex; gap: 10px; padding: 10px; border-radius: var(--cf-radius); color: var(--cf-text); }
+.cf-bell-item:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-bell-item.unread { background: #F2F6FF; }
+.cf-bell-body { min-width: 0; }
+.cf-bell-title { font-weight: 700; font-size: 14px; }
+.cf-bell-snip { font-size: 13px; color: var(--cf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-bell-empty, .cf-bell-head { padding: 8px 10px; color: var(--cf-text-2); font-size: 13px; }
+.cf-bell-head { display: flex; justify-content: space-between; align-items: center; }

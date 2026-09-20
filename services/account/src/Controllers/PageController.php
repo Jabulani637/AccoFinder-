@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AccoFinder\Controllers;
+
+use AccoFinder\Core\Config;
+use AccoFinder\Core\NextUrl;
+use AccoFinder\Core\Request;
+use AccoFinder\Core\Response;
+use AccoFinder\Core\View;
+use AccoFinder\Services\AuthService;
+
+/**
+ * The Facebook-accounts-style HTML pages this service owns: /register, /login
+ * and the "who am I" home page. They post to the same JSON API the browser
+ * bundles use, so there is exactly one implementation of every rule.
+ */
+final class PageController
+{
+    public function __construct(
+        private readonly View $view,
+        private readonly AuthService $auth,
+        private readonly Config $config,
+        private readonly NextUrl $nextUrl,
+    ) {
+    }
+
+    /** GET /login?next=… */
+    public function loginForm(Request $request): Response
+    {
+        return $this->page('login', $request, 'Log in to AccoFinder');
+    }
+
+    /** GET /register?next=… */
+    public function registerForm(Request $request): Response
+    {
+        return $this->page('register', $request, 'Create your AccoFinder account');
+    }
+
+    /** GET /verify?email=…&next=… — the code-entry step registration sends you to. */
+    public function verifyForm(Request $request): Response
+    {
+        $vars = $this->baseVars($request);
+        $vars['title'] = 'Confirm your AccoFinder account';
+        $vars['prefillEmail'] = (string) $request->queryParam('email', '');
+
+        return Response::html($this->view->render('verify', $vars));
+    }
+
+    /** GET /forgot-password */
+    public function forgotPasswordForm(Request $request): Response
+    {
+        return $this->page('forgot', $request, 'Reset your AccoFinder password');
+    }
+
+    /**
+     * GET /reset?token=… — target of the emailed link. The token is only ever
+     * placed into the form by the template (escaped), never into a redirect.
+     */
+    public function resetForm(Request $request): Response
+    {
+        $vars = $this->baseVars($request);
+        $vars['title'] = 'Choose a new password';
+        $vars['resetToken'] = (string) $request->queryParam('token', '');
+
+        return Response::html($this->view->render('reset', $vars));
+    }
+
+    /** GET / — who am I (or a login prompt when there is no session). */
+    public function home(Request $request): Response
+    {
+        $vars = $this->baseVars($request);
+        $vars['title'] = $vars['user'] !== null ? 'Your AccoFinder account' : 'AccoFinder account';
+
+        return Response::html($this->view->render('home', $vars));
+    }
+
+    /** HTML error page (used by App for 404/405/500 on browser routes). */
+    public function errorPage(int $status, string $title, string $message): Response
+    {
+        $platform = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
+
+        return Response::html($this->view->render('error', [
+            'title' => $title,
+            'status' => $status,
+            'message' => $message,
+            'user' => null,
+            'platformUrl' => $platform,
+            'accountUrl' => $this->config->string('CF_PUBLIC_URL', $platform),
+            'urls' => $this->serviceUrls(),
+            'next' => '',
+            'nextParam' => '',
+            'fallbackUrl' => $platform,
+            'roles' => [],
+        ]), $status);
+    }
+
+    /**
+     * Sibling services, derived from the platform URL so the dev box and a real
+     * domain both work: http://accofinder.localhost -> http://portal.accofinder.localhost.
+     *
+     * @return array<string, string>
+     */
+    private function serviceUrls(): array
+    {
+        $platform = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
+        $parts = parse_url($platform) ?: [];
+        $scheme = (string) ($parts['scheme'] ?? 'http');
+        $host = (string) ($parts['host'] ?? 'accofinder.localhost');
+        $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+
+        $sub = static function (string $prefix) use ($scheme, $host, $port): string {
+            return $prefix === ''
+                ? $scheme . '://' . $host . $port
+                : $scheme . '://' . $prefix . '.' . $host . $port;
+        };
+
+        return [
+            'web' => $sub(''),
+            'www' => $sub('www'),
+            'portal' => $sub('portal'),
+            'staff' => $sub('staff'),
+            'provider' => $sub('provider'),
+            'chat' => $sub('chat'),
+            'account' => $sub('account'),
+        ];
+    }
+
+    private function page(string $template, Request $request, string $title): Response
+    {
+        $vars = $this->baseVars($request);
+        $vars['title'] = $title;
+
+        return Response::html($this->view->render($template, $vars));
+    }
+
+    /**
+     * Vars every page needs. The post-success redirect is resolved here (never in
+     * the browser), so nobody can widen the ?next= whitelist client-side.
+     *
+     * @return array<string, mixed>
+     */
+    private function baseVars(Request $request): array
+    {
+        $fallback = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
+        $nextRaw = $request->queryParam('next');
+        $next = $this->nextUrl->sanitize($nextRaw, $fallback);
+        $user = $this->auth->authenticate($request->cookie($this->config->sessionCookieName()));
+        $urls = $this->serviceUrls();
+
+        return [
+            'user' => $user?->toSessionArray(),
+            'next' => $next,
+            'nextExplicit' => $nextRaw !== null && $nextRaw !== '' && $next !== $fallback,
+            'nextParam' => ($nextRaw !== null && $nextRaw !== '' && $next !== $fallback)
+                ? '?next=' . rawurlencode($next)
+                : '',
+            'fallbackUrl' => $fallback,
+            'accountUrl' => $this->config->string('CF_PUBLIC_URL', $request->origin()),
+            'platformUrl' => $fallback,
+            'urls' => $urls,
+            // CONTRACTS §2: every role lands on its OWN portal when nothing asked otherwise
+            'roleLanding' => [
+                'seeker' => $urls['web'],
+                'landlord' => $urls['portal'],
+                'provider' => $urls['provider'],
+                'staff' => $urls['staff'],
+                'admin' => $urls['staff'],
+            ],
+            'selfPath' => $request->path,
+            'cookieName' => $this->config->sessionCookieName(),
+            'roles' => [
+                // The value is the internal slug every role gate checks; the label is
+                // what the member calls themselves.
+                ['value' => 'seeker', 'label' => 'A tenant'],
+                ['value' => 'landlord', 'label' => 'A property owner'],
+                ['value' => 'provider', 'label' => 'A service provider'],
+                ['value' => 'staff', 'label' => 'Staff'],
+            ],
+        ];
+    }
+}

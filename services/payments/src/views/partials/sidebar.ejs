@@ -1,0 +1,68 @@
+<%/*
+  Left rail for pay.accofinder.localhost — .pm-* is this service's own layout (public/
+  payments.css), everything else is the shared design system. Defensive about locals
+  because the SAME partial renders on /, /invoices/:id and (via head.ejs) anywhere a
+  charge shape is in scope. It links out to the sibling portals; it never reads them.
+*/%>
+<%
+  const here = typeof path !== 'undefined' ? String(path) : '/';
+  const u = typeof user !== 'undefined' && user ? user : null;
+  const role = u ? String(u.role || '') : '';
+  const portalFor = {
+    landlord: [config.portalUrl, 'Landlord portal'],
+    provider: [config.providerUrl, 'Provider portal'],
+    seeker: [config.webUrl, 'Find a place'],
+    staff: [config.staffUrl, 'Staff console'],
+    admin: [config.staffUrl, 'Staff console'],
+  };
+  const home = portalFor[role] || [config.webUrl, 'AccoFinder'];
+  const open = typeof totals !== 'undefined' && totals ? Number(totals.open_count) || 0 : 0;
+  const paidOut = typeof totals !== 'undefined' && totals ? Number(totals.payout_count) || 0 : 0;
+  const gw = typeof gateway !== 'undefined' && gateway ? gateway : null;
+%>
+<div class="cf-card pm-nav">
+  <div class="pm-side-title">Money</div>
+  <a href="/" class="<%= here === '/' ? 'active' : '' %>">
+    <span>Billing</span>
+    <% if (open) { %><span class="pm-count"><%= open %></span><% } %>
+  </a>
+  <a href="/#charges">Charges</a>
+  <% if (home[1] && role === 'provider') { %>
+    <a href="/#payouts">Payouts</a>
+  <% } %>
+</div>
+
+<div class="cf-card">
+  <div class="pm-side-title">Gateway</div>
+  <div class="pm-pad">
+    <% if (gw) { %>
+      <span class="pm-pill <%= gw.stub ? 'pm-pill-stub' : 'pm-pill-live' %>" data-status-pill><%= gw.name %></span>
+      <div class="small muted"><%= fmt.truncate(gw.detail, 120) %></div>
+    <% } else { %>
+      <div class="small muted">Gateway state is on the billing page.</div>
+    <% } %>
+    <hr class="cf-divider">
+    <div class="small">Platform commission <strong><%= fmt.percent(typeof platform_fee_pct !== 'undefined' ? platform_fee_pct : config.platformFeePct) %></strong></div>
+    <div class="small muted">Currency <%= typeof (gw && gw.currency) ? gw.currency : config.currency %></div>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="pm-side-title">Elsewhere</div>
+  <div class="pm-nav">
+    <a href="<%= home[0] %>" target="_self" rel="noreferrer"><span><%= home[1] %></span></a>
+    <a href="<%= config.accountUrl %>/settings">Account settings</a>
+    <a href="<%= config.publicUrl %>/api/ready">Service status</a>
+  </div>
+</div>
+
+<div class="cf-card">
+  <div class="pm-side-title">Money rules</div>
+  <div class="cf-doctrine">
+    <div>Nothing on this page can set an amount — prices come from <code>payments.plan</code> or a charge the platform raised.</div>
+    <div>Only a signed gateway webhook moves a charge, payout or plan.</div>
+    <% if (u) { %>
+      <div>You see <strong>your own</strong> money only (user <code><%= u.id %></code>).</div>
+    <% } %>
+  </div>
+</div>

@@ -1,0 +1,34 @@
+<%
+  const code = error && error.code ? error.code : 'service_unavailable';
+  const isChat = code === 'service_unavailable' || code === 'chat_refused' || code === 'chat_bad_response' || code === 'upstream_chat_502' || String(code).indexOf('chat') === 0;
+  const isDb = code === 'database_unavailable';
+%>
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-error-card">
+    <div class="cf-card-body">
+      <p class="cf-error-code">502</p>
+      <% if (isChat) { %>
+        <h1>Chat is not answering</h1>
+        <p class="muted">
+          AccoFinder chat runs as its own service. It is not reachable right now, so we could not open a
+          conversation for you. Your application is safe — nothing was lost.
+        </p>
+        <ul class="cf-error-hints small muted">
+          <li>Start it with <code>scripts\\dev-up.ps1</code> (it listens on port 4000).</li>
+          <li>Retry here: <a href="<%= urls.chatUrl %>/"><%= urls.chatUrl %></a></li>
+        </ul>
+      <% } else if (isDb) { %>
+        <h1>The database is not reachable</h1>
+        <p class="muted">PostgreSQL on port 5433 did not answer. Start it, or run <code>scripts\\db-init.ps1</code>.</p>
+      <% } else { %>
+        <h1>A service we depend on is down</h1>
+        <p class="muted"><%= error && error.message ? error.message : 'Try again in a moment.' %></p>
+      <% } %>
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Back to the feed</a>
+        <a class="cf-btn" href="/applications">My applications</a>
+        <a class="cf-btn" href="/healthz">Service status</a>
+      </div>
+    </div>
+  </div>
+</main>

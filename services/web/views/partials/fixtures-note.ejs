@@ -1,0 +1,11 @@
+<% if (typeof fixturesActive !== 'undefined' && fixturesActive) { %>
+  <div class="cf-container cf-fixtures-note">
+    <div class="cf-flash cf-flash-info">
+      <strong>Sample data.</strong>
+      These listings come from <code>fixtures/listings.json</code> because no live rows exist in the database yet
+      (<code>CF_FIXTURES=1</code>). Applying is accepted in-process only — nothing is written to
+      <code>applications.application</code>, and chat hand-off is disabled until
+      <code>services/portal</code> publishes real stock.
+    </div>
+  </div>
+<% } %>

@@ -1,0 +1,160 @@
+'use strict';
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const { HttpError } = require('./HttpError');
+const { ViewHelpers } = require('./ViewHelpers');
+
+/**
+ * App — framework layer: the Express instance, shared middlewares (cookies, body
+ * parsers, /static design system served from shared/ui, view locals), the CSRF
+ * header rule and the platform error pipeline (JSON `{"error":{…}}` for /api,
+ * HTML pages elsewhere). Route registration lives in Router; no business rules here.
+ *
+ * Error mapping is where this service's fault isolation becomes visible
+ * (docs/ARCHITECTURE.md §9.3): a dead account service or a dead notify database is
+ * a named 503 with a friendly page, never an unhandled crash.
+ */
+class App {
+  constructor({ config, logger, auth }) {
+    this.config = config;
+    this.logger = logger;
+    this.auth = auth;
+    this.fmt = new ViewHelpers(config);
+
+    this.http = express();
+    this.http.disable('x-powered-by');
+    this.http.set('etag', false);
+    this.http.set('view engine', 'ejs');
+    this.http.set('views', config.viewsDir);
+    this.http.locals.cache = false; // templates read fresh — dev-friendly
+
+    this.http.use(cookieParser());
+    this.http.use(express.json({ limit: '32kb' }));
+    this.http.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+    // Design system (the gateway also serves /static/*; mounting here keeps
+    // http://127.0.0.1:3400 usable without the gateway) + this service's own CSS/JS.
+    this.http.use('/static', express.static(config.sharedUiDir, { maxAge: '5m', index: false }));
+    this.http.use('/assets', express.static(config.publicDir, { maxAge: '5m', index: false }));
+
+    this.http.use(this.auth.readToken());
+    this.http.use(this.viewLocals());
+    this.http.use(this.accessLog());
+  }
+
+  get expressApp() { return this.http; }
+
+  /** Locals every view may rely on (never trust query values straight from the URL). */
+  viewLocals() {
+    return (req, res, next) => {
+      res.locals.fmt = this.fmt;
+      res.locals.config = this.config;
+      res.locals.app = 'notify';
+      res.locals.path = req.path;
+      res.locals.user = req.user || null;
+      next();
+    };
+  }
+
+  accessLog() {
+    return (req, res, next) => {
+      const started = Date.now();
+      res.on('finish', () => {
+        if (req.path.startsWith('/static') || req.path.startsWith('/assets')) return;
+        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+      });
+      next();
+    };
+  }
+
+  /**
+   * CSRF per docs/CONVENTIONS.md: state-changing browser API calls must send
+   * `X-Requested-With: fetch` (a cross-site <form> post cannot set it). Internal
+   * machine routes are guarded by X-Internal-Token instead (see Router).
+   */
+  xhrOnly() {
+    const SAFE = ['GET', 'HEAD', 'OPTIONS'];
+    return (req, res, next) => {
+      if (SAFE.includes(String(req.method).toUpperCase())) return next();
+      const header = String(req.get('x-requested-with') || '').toLowerCase();
+      if (header !== 'fetch') {
+        return next(new HttpError(403, 'invalid_request', 'State-changing API calls must send the X-Requested-With: fetch header'));
+      }
+      next();
+    };
+  }
+
+  wantsJson(req) {
+    return req.path.startsWith('/api/') || req.path.startsWith('/internal/') || String(req.get('accept') || '').includes('application/json');
+  }
+
+  /** Registered last: unmatched route → the same 404 pipeline (page or JSON). */
+  notFound() {
+    return (req, res, next) => {
+      next(new HttpError(404, 'not_found', `No notify route for ${req.method} ${req.path}`));
+    };
+  }
+
+  /** Which friendly 503 page explains this outage to a browser visitor. */
+  static outageView(error) {
+    if (error.status !== 503) return null;
+    if (error.code === 'identity_unavailable') return 'errors/identity_down';
+    if (error.code === 'database_unavailable') return 'errors/store_down';
+    return 'errors/error';
+  }
+
+  /** Terminal error middleware: JSON for APIs, HTML pages elsewhere. */
+  errorHandler() {
+    // eslint-disable-next-line no-unused-vars
+    return (err, req, res, next) => {
+      const error = err instanceof HttpError
+        ? err
+        : new HttpError(
+          err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500,
+          err && err.status === 400 && err.type === 'entity.parse.failed' ? 'bad_json' : 'internal_error',
+          (err && err.message) || 'Unexpected server error',
+          err && err.details
+        );
+      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (res.headersSent) return;
+
+      const explained = error.status === 503 && ['identity_unavailable', 'database_unavailable'].includes(error.code);
+      // 5xx detail stays in the log, except the outages we must explain to the user.
+      const publicError = (error.status >= 500 && !explained)
+        ? new HttpError(500, 'internal_error', 'Something went wrong on our side. Try again.')
+        : error;
+
+      if (this.wantsJson(req)) {
+        return res.status(publicError.status).json(publicError.toJSON());
+      }
+      try {
+        const view = App.outageView(publicError) || (publicError.status === 404 ? 'errors/not_found' : 'errors/error');
+        res.status(publicError.status).render(view, {
+          title: view === 'errors/identity_down' ? 'Identity service unavailable'
+            : view === 'errors/store_down' ? 'Notification store unavailable' : `${publicError.status} ${publicError.code}`,
+          error: publicError,
+          user: req.user,
+          accountUrl: this.config.accountUrl,
+        });
+      } catch (renderErr) {
+        this.logger.error(`error page render failed: ${renderErr.message}`);
+        if (!res.headersSent) res.status(publicError.status).type('text/plain').send(`${publicError.status} ${publicError.message}`);
+      }
+    };
+  }
+
+  listen() {
+    return new Promise((resolve) => {
+      this.server = this.http.listen(this.config.port, '0.0.0.0', () => {
+        this.logger.info(`notification engine up ${this.config.summary()}`);
+        resolve(this.server);
+      });
+    });
+  }
+
+  async close() {
+    if (this.server) await new Promise((resolve) => this.server.close(resolve));
+  }
+}
+
+module.exports = { App };

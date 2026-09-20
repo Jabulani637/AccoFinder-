@@ -1,0 +1,69 @@
+<%
+  const app = application;
+  const sent = app.isFixture;
+%>
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-success-card">
+    <div class="cf-card-body">
+      <div class="cf-success-mark" aria-hidden="true">✓</div>
+      <% if (justApplied) { %>
+        <h1>Application sent</h1>
+      <% } else { %>
+        <h1>Application #<%= app.id %></h1>
+      <% } %>
+      <p class="muted">
+        <% if (sent) { %>
+          This is a <strong>sample (fixture) listing</strong>, so your application is held in this process only —
+          nothing was written to the database and no landlord was notified. Turn <code>CF_FIXTURES</code> off once
+          real listings exist.
+        <% } else { %>
+          The landlord sees you in their portal now. Their answer lands in your bell, and an acceptance can
+          also reach you by email or SMS — however this landlord sends their letter.
+        <% } %>
+      </p>
+
+      <dl class="cf-spec">
+        <div><dt>Listing</dt><dd><a href="<%= app.listingHref %>"><%= app.listingTitle %></a></dd></div>
+        <div><dt>Status</dt><dd><span class="cf-status cf-status-<%= app.status %>"><%= app.status %></span></dd></div>
+        <div><dt>Preferred move-in</dt><dd><%= app.moveInDate || 'not specified' %></dd></div>
+        <div><dt>Occupants</dt><dd><%= app.occupants %></dd></div>
+        <% if (app.employment) { %><div><dt>Work or study</dt><dd><%= app.employment %></dd></div><% } %>
+        <% if (app.monthlyIncome !== null) { %><div><dt>Monthly income</dt><dd><%= app.incomeLabel %></dd></div><% } %>
+        <div><dt>Sent</dt><dd><%= app.createdAtLabel %></dd></div>
+      </dl>
+
+      <% if (app.message) { %>
+        <h2>Your message</h2>
+        <blockquote class="cf-app-message"><%- h.nl2br(app.message) %></blockquote>
+      <% } %>
+
+      <% if (app.decisionLetter) { %>
+        <h2>Your acceptance letter</h2>
+        <div class="cf-letter">
+          <div class="cf-letter-head">
+            From the landlord
+            <% if (app.decidedAt) { %><span class="muted"><%= h.timeAgo(app.decidedAt) %></span><% } %>
+          </div>
+          <div class="cf-letter-body"><%= app.decisionLetter %></div>
+        </div>
+      <% } %>
+
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
+        <% if (!sent) { %>
+          <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+        <% } %>
+        <% if (app.canWithdraw) { %>
+          <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
+            <button class="cf-btn cf-btn-danger" type="submit">Withdraw application</button>
+          </form>
+        <% } %>
+        <a class="cf-btn" href="/">Keep browsing</a>
+      </div>
+    </div>
+    <div class="cf-card-foot">
+      <span class="small muted">Every decision lands in your bell first. An acceptance letter may also go out by
+        email or SMS, on whichever channels the landlord set for this listing — and it stays on this page either way.</span>
+    </div>
+  </div>
+</main>

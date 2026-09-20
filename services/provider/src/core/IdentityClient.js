@@ -1,0 +1,348 @@
+'use strict';
+const crypto = require('crypto');
+const { HttpError } = require('./HttpError');
+
+/**
+ * IdentityClient — identity OVER HTTP, never over the database (docs/CONTRACTS.md §1,
+ * user mandate: services talk to the account service, they do not read its schema).
+ *
+ * Primary call:
+ *   GET <CF_ACCOUNT_INTERNAL>/api/session/validate
+ *       X-Internal-Token: <CF_INTERNAL_SECRET>
+ *       X-Session-Token:  <cf_session cookie value>
+ *   200 → { user: { id, email, full_name, role, is_verified, [is_suspended] } }
+ *   401 → { error: { code: 'unauthenticated' } }
+ *
+ * The account service is built in parallel and may not ship /api/session/validate yet,
+ * so a 404/405 makes us fall back to the browser-facing
+ *   GET <CF_ACCOUNT_INTERNAL>/api/me     Cookie: cf_session=<value>
+ * (same shape, cookie-forwarded) and remember that the internal endpoint is missing so
+ * later requests skip the extra hop. Every call is retried against the public account
+ * origin if the internal host is unreachable.
+ *
+ * Results are cached in-process for 60 s keyed by sha256(token) / user id, so a page
+ * with several jobs does not add an HTTP hop per row. Account being down surfaces as
+ * HttpError 503 `identity_unavailable` (App renders the friendly page — never a crash),
+ * EXCEPT for a session this process already resolved: ARCHITECTURE §9.3 keeps a signed-in
+ * provider working for CF_IDENTITY_STALE_MS past the TTL (stale-while-error) instead of
+ * logging people out because one service blinked. A definitive 401 is never stretched.
+ */
+class IdentityClient {
+  constructor({ config, logger, fetchImpl = null } = {}) {
+    this.config = config;
+    this.logger = logger;
+    this.fetch = fetchImpl || ((url, init) => fetch(url, init));
+    this.ttlMs = config.sessionCacheMs || 60000;
+    this.timeoutMs = config.identityTimeoutMs || 4000;
+    this.staleGraceMs = Number(config.identityStaleGraceMs) || 0;
+    /** @type {Map<string,{value:any,expires:number,staleUntil:number}>} */
+    this.cache = new Map();
+    this.probeMissingForMs = 300000; // re-probe /api/session/validate every 5 min
+    this.validateMissingUntil = 0;
+    this.statsCount = { hits: 0, misses: 0, fallbacks: 0, down: 0, staleServed: 0 };
+  }
+
+  static hashToken(token) {
+    return crypto.createHash('sha256').update(String(token), 'utf8').digest('hex');
+  }
+
+  /** CONTRACTS §1: session values are 64 hex chars; anything else is not a token. */
+  static looksLikeToken(token) {
+    return typeof token === 'string' && /^[0-9a-f]{64}$/i.test(token);
+  }
+
+  // ------------------------------------------------------------------- cache
+
+  #get(key) {
+    const hit = this.cache.get(key);
+    if (!hit) return undefined;
+    if (hit.expires <= Date.now()) {
+      // Kept on purpose: this is the row the §9.3 grace window may still serve.
+      return undefined;
+    }
+    this.statsCount.hits += 1;
+    return hit.value;
+  }
+
+  #put(key, value) {
+    if (this.cache.size > 1000) this.#prune();
+    const expires = Date.now() + this.ttlMs;
+    this.cache.set(key, { value, expires, staleUntil: expires + this.staleGraceMs });
+  }
+
+  /**
+   * ARCHITECTURE §9.3: during an account outage a session that was already resolved
+   * keeps working. Only ever returns a real user — a cached "not signed in" is never
+   * resurrected, and once the grace window is gone the caller gets the 503 page.
+   */
+  #stale(key) {
+    const hit = this.cache.get(key);
+    if (!hit || !hit.value || Date.now() > hit.staleUntil) return undefined;
+    return hit.value;
+  }
+
+  #prune() {
+    const now = Date.now();
+    for (const [k, v] of this.cache) if (v.expires <= now) this.cache.delete(k);
+  }
+
+  /** Drop cached identity (logout, or after a session-changing action). */
+  forget(tokenOrHash) {
+    const value = String(tokenOrHash || '');
+    if (!value) return;
+    this.cache.delete(value);
+    this.cache.delete(`u:${IdentityClient.hashToken(value)}`);
+  }
+
+  // ------------------------------------------------------------- http helper
+
+  /** Ordered candidate origins: internal first, public account origin second. */
+  #hosts() {
+    const out = [{ base: this.config.accountInternalUrl, label: 'internal' }];
+    const publicOrigin = String(this.config.accountUrl || '').replace(/\/+$/, '');
+    if (publicOrigin && publicOrigin !== out[0].base) out.push({ base: publicOrigin, label: 'public' });
+    return out.filter((h) => /^https?:\/\//.test(h.base));
+  }
+
+  async #request(host, path, headers) {
+    const url = `${host.base}${path}`;
+    try {
+      const res = await this.fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.timeoutMs),
+        cache: 'no-store',
+      });
+      const text = await res.text().catch(() => '');
+      let data = null;
+      if (text) {
+        try { data = JSON.parse(text); } catch (err) { data = { raw: text.slice(0, 200) }; }
+      }
+      return { status: res.status, data, host: host.label };
+    } catch (err) {
+      const reason = err && err.name === 'TimeoutError' ? 'timeout' : (err && err.message) || 'unreachable';
+      return { status: 0, data: null, host: host.label, transportError: reason };
+    }
+  }
+
+  async #postLogout(host, headers) {
+    try {
+      const res = await this.fetch(`${host.base}/api/logout`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', ...headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      return { status: res.status, ok: res.ok };
+    } catch (err) {
+      return { status: 0, ok: false, transportError: (err && err.message) || 'unreachable' };
+    }
+  }
+
+  static #isMissing(status) {
+    return status === 404 || status === 405;
+  }
+
+  static #isNegative(status) {
+    return status === 400 || status === 401 || status === 403;
+  }
+
+  static #normalize(raw) {
+    if (!raw || raw.id === undefined || raw.id === null) return null;
+    return {
+      id: String(raw.id),
+      email: raw.email === undefined ? '' : String(raw.email),
+      full_name: raw.full_name === undefined ? '' : String(raw.full_name),
+      role: raw.role === undefined ? '' : String(raw.role),
+      is_verified: raw.is_verified === true || raw.is_verified === 1 || raw.is_verified === 't' || raw.is_verified === 'true',
+      // /api/me does not expose is_suspended yet; absent means "not reported as suspended"
+      is_suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
+      suspended_reported: raw.is_suspended !== undefined && raw.is_suspended !== null,
+    };
+  }
+
+  // ---------------------------------------------------------------- identity
+
+  /**
+   * Resolve a cf_session cookie value to the signed-in user.
+   * @param {string} token raw cookie value
+   * @param {string} [rawCookieHeader] caller's full Cookie header (used by /api/me fallback)
+   * @returns {Promise<object|null>} null = definitively not signed in
+   * @throws {HttpError} 503 identity_unavailable when the account service cannot answer
+   */
+  async validate(token, rawCookieHeader) {
+    if (!IdentityClient.looksLikeToken(token)) return null;
+    const key = `u:${IdentityClient.hashToken(token)}`;
+    const cached = this.#get(key);
+    if (cached !== undefined) return cached;
+    this.statsCount.misses += 1;
+
+    const cookieHeader = rawCookieHeader || `${this.config.cookieName}=${token}`;
+    const hosts = this.#hosts();
+    const problems = [];
+    let sawOnlyMissing = false;
+
+    if (Date.now() > this.validateMissingUntil) {
+      for (const host of hosts) {
+        const res = await this.#request(host, '/api/session/validate', {
+          'X-Internal-Token': this.config.internalSecret,
+          'X-Session-Token': String(token),
+        });
+        if (res.transportError) { problems.push(`${host.label}: ${res.transportError}`); continue; }
+        if (IdentityClient.#isMissing(res.status)) { sawOnlyMissing = true; continue; }
+        if (IdentityClient.#isNegative(res.status)) {
+          this.#put(key, null);
+          return null;
+        }
+        if (res.status >= 500) { problems.push(`${host.label}: HTTP ${res.status}`); continue; }
+        const user = IdentityClient.#normalize(res.data && res.data.user);
+        if (!user) { problems.push(`${host.label}: malformed validate response`); continue; }
+        this.#put(key, user);
+        return user;
+      }
+    }
+
+    // Fallback (CONTRACTS §1 shape is identical, but authenticated by the cookie itself).
+    this.statsCount.fallbacks += 1;
+    for (const host of hosts) {
+      const res = await this.#request(host, '/api/me', { Cookie: cookieHeader });
+      if (res.transportError) { problems.push(`${host.label}: ${res.transportError}`); continue; }
+      if (IdentityClient.#isMissing(res.status)) { sawOnlyMissing = true; continue; }
+      if (IdentityClient.#isNegative(res.status)) {
+        // A 401 from /api/me is the account service saying "no valid session".
+        if (res.status === 401) {
+          this.#put(key, null);
+          return null;
+        }
+        problems.push(`${host.label}: HTTP ${res.status}`);
+        continue;
+      }
+      if (res.status >= 500) { problems.push(`${host.label}: HTTP ${res.status}`); continue; }
+      const user = IdentityClient.#normalize(res.data && res.data.user);
+      if (!user) { problems.push(`${host.label}: malformed /api/me response`); continue; }
+      if (sawOnlyMissing) this.validateMissingUntil = Date.now() + this.probeMissingForMs;
+      this.#put(key, user);
+      return user;
+    }
+
+    this.statsCount.down += 1;
+    // §9.3: the account service is not answering. A session this process already
+    // resolved keeps working for the grace window; only genuinely new sign-ins fail.
+    const stale = this.#stale(key);
+    if (stale) {
+      this.statsCount.staleServed += 1;
+      if (!this.staleWarned) {
+        this.staleWarned = true;
+        if (this.logger) {
+          this.logger.warn(`identity unreachable — serving cached session user=${stale.id} `
+            + `for up to ${this.staleGraceMs}ms (§9.3); reset with a restart`);
+        }
+        setTimeout(() => { this.staleWarned = false; }, this.ttlMs).unref?.();
+      }
+      return stale;
+    }
+    if (sawOnlyMissing && problems.length === 0) {
+      this.validateMissingUntil = Date.now() + this.probeMissingForMs;
+      throw HttpError.identityUnavailable('The identity service exposes no session endpoint yet (/api/session/validate and /api/me are missing)');
+    }
+    throw HttpError.identityUnavailable(`Identity service unavailable (${problems.slice(0, 2).join('; ') || 'no response'})`);
+  }
+
+  /** Convenience: the raw cookie header + token from an Express request. */
+  async userFromRequest(req) {
+    const token = req && req.sessionToken ? req.sessionToken : null;
+    if (!token) return null;
+    return this.validate(token, req.headers && req.headers.cookie);
+  }
+
+  // ------------------------------------------------------------ user cards
+
+  /**
+   * GET /api/users/:id — display card for a landlord/tenant named on a job.
+   * Never throws: an unreachable account service degrades to `null` so the job
+   * page still renders (the name shows as "User #123" instead).
+   * @returns {Promise<{id:string,full_name:string,role:string,avatar_seed?:string}|null>}
+   */
+  async user(id) {
+    const key = `c:${id}`;
+    if (id === null || id === undefined || id === '') return null;
+    const cached = this.#get(key);
+    if (cached !== undefined) return cached;
+
+    for (const host of this.#hosts()) {
+      const res = await this.#request(host, `/api/users/${encodeURIComponent(String(id))}`, {
+        'X-Internal-Token': this.config.internalSecret,
+      });
+      if (res.transportError) continue;
+      if (res.status === 404) { this.#put(key, null); return null; }
+      if (res.status >= 400) continue;
+      const card = res.data && res.data.user;
+      if (!card || card.id === undefined) continue;
+      const value = {
+        id: String(card.id),
+        full_name: String(card.full_name || ''),
+        role: String(card.role || ''),
+        avatar_seed: card.avatar_seed ? String(card.avatar_seed) : '',
+        city: card.city ? String(card.city) : '',
+      };
+      this.#put(key, value);
+      return value;
+    }
+    if (this.logger) this.logger.warn(`user card unavailable for user=${id} (identity down?)`);
+    return null;
+  }
+
+  /** Batched cards for a page of jobs (sequential, cache-friendly, bounded). */
+  async users(ids) {
+    const unique = Array.from(new Set((ids || []).filter((v) => v !== null && v !== undefined && v !== '')
+      .map((v) => String(v)))).slice(0, 40);
+    const out = new Map();
+    for (const id of unique) {
+      // eslint-disable-next-line no-await-in-loop
+      out.set(id, await this.user(id));
+    }
+    return out;
+  }
+
+  /** Display name with a graceful fallback for anonymous/unknown users. */
+  displayName(cardOrUser, fallbackId) {
+    const name = (cardOrUser && cardOrUser.full_name || '').trim();
+    if (name) return name;
+    return fallbackId ? `User #${fallbackId}` : 'Unknown user';
+  }
+
+  // ---------------------------------------------------------------- logout
+
+  /**
+   * Proxy the caller's logout to the account service (CONTRACTS §4: no other service
+   * writes account.* directly), then drop the local cache entry.
+   * @returns {Promise<boolean>} true when account confirmed the revocation
+   */
+  async logout(token, rawCookieHeader) {
+    const cookieHeader = rawCookieHeader || `${this.config.cookieName}=${token}`;
+    let revoked = false;
+    if (token) {
+      for (const host of this.#hosts()) {
+        // eslint-disable-next-line no-await-in-loop
+        // account rejects state-changing calls without this header (403 csrf_check_failed),
+        // so the forwarded logout must carry it — as portal and web already do.
+        const res = await this.#postLogout(host, {
+          Cookie: cookieHeader,
+          'X-Requested-With': 'fetch',
+        });
+        if (res.ok) { revoked = true; break; }
+        if (!res.transportError && IdentityClient.#isMissing(res.status)) continue;
+      }
+      this.forget(token);
+    }
+    if (this.logger) this.logger.info(`logout forwarded revoked=${revoked ? 'yes' : 'no'}`);
+    return revoked;
+  }
+
+  get stats() {
+    return { entries: this.cache.size, ...this.statsCount, validateFallbackActive: Date.now() < this.validateMissingUntil };
+  }
+}
+
+module.exports = { IdentityClient };

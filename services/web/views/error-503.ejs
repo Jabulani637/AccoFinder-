@@ -1,0 +1,33 @@
+<%
+  // Degraded state, not a crash: services/account (the identity service) is not
+  // answering, so this request could not be resolved. ARCHITECTURE §9.
+  const code = error && error.code ? error.code : 'identity_unavailable';
+  const isIdentity = code === 'identity_unavailable' || code === 'identity_unreachable';
+%>
+<main class="cf-container cf-narrow">
+  <div class="cf-card cf-error-card">
+    <div class="cf-card-body">
+      <p class="cf-error-code">503</p>
+      <% if (isIdentity) { %>
+        <h1>Sign-in is unavailable</h1>
+        <p class="muted">
+          AccoFinder accounts are handled by one identity service, and it is not answering right now —
+          so we cannot tell who you are, and this page needs you to be signed in. Nothing was lost.
+        </p>
+        <ul class="cf-error-hints small muted">
+          <li><a href="/">Listings and search</a> keep working while it is down.</li>
+          <li>Start the identity service with <code>scripts\\dev-up.ps1</code> (it listens on port 8000).</li>
+          <li>Check what else is affected on <a href="/healthz">Service status</a>.</li>
+        </ul>
+      <% } else { %>
+        <h1>This page is temporarily unavailable</h1>
+        <p class="muted"><%= error && error.message ? error.message : 'Try again in a moment.' %></p>
+      <% } %>
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Browse listings</a>
+        <a class="cf-btn" href="/applications">Try again</a>
+        <a class="cf-btn" href="/healthz">Service status</a>
+      </div>
+    </div>
+  </div>
+</main>

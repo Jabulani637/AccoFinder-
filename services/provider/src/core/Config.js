@@ -1,0 +1,152 @@
+'use strict';
+const path = require('path');
+const fs = require('fs');
+
+/**
+ * Config — reads services/provider/.env (no dotenv dependency) and overlays real
+ * process.env values (process wins over the file). Every key is CF_* per
+ * docs/CONVENTIONS.md "Configuration".
+ *
+ * Unlike the other Node services this portal owns NO identity SQL: the identity
+ * layer is HTTP-only (docs/CONTRACTS.md §1), so Config exposes both the public
+ * account origin (used for login/register links) and the internal origin the
+ * IdentityClient calls (127.0.0.1:8000 by default). The same doctrine applies to
+ * listings: `acco_market` belongs to portal, so CF_MARKET (not a second DB
+ * connection) is how a job learns its property — see MarketClient.
+ */
+class Config {
+  constructor(opts = {}) {
+    this.rootDir = opts.rootDir || path.resolve(__dirname, '..', '..');
+    this.repoRoot = path.join(this.rootDir, '..', '..');
+    this.fileValues = Config.parseEnvFile(path.join(this.rootDir, '.env'));
+    this.env = { ...this.fileValues, ...process.env };
+
+    this.serviceName = this.str('CF_SERVICE', 'provider');
+    this.port = this.int('CF_PORT', 3300);
+    this.viewsDir = path.join(this.rootDir, 'src', 'views');
+    this.publicDir = path.join(this.rootDir, 'public');
+    this.sharedUiDir = Config.existingDir([
+      path.join(this.repoRoot, 'shared', 'ui'),
+    ]);
+
+    // PostgreSQL — connects as acco_service: full DML on `maintenance` (our schema:
+    // provider_profile, service_request, request_status_history, service_category) and
+    // INSERT/tail on the `platform.events` outbox. `account`, `listings` and
+    // `applications` are NOT reachable from here by design — identity comes from
+    // IdentityClient and listing context from MarketClient, both over HTTP (§1, §8.1).
+    this.db = {
+      host: this.str('CF_DB_HOST', '127.0.0.1'),
+      port: this.int('CF_DB_PORT', 5433),
+      database: this.str('CF_DB_NAME', 'accofinder'),
+      user: this.str('CF_DB_USER', 'acco_service'),
+      password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
+      max: this.int('CF_DB_POOL_MAX', 8),
+      application_name: 'accofinder-provider',
+    };
+
+    // SSO cookie (set only by services/account; we read it, we never mint it)
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
+    this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
+
+    // Identity over HTTP (CONTRACTS §1) — the only way this service learns who you are
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+    this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 4000);
+    // ARCHITECTURE §9.3: while the account service is down, an already-resolved session
+    // keeps working for this long past its cache TTL (stale-while-error). New sign-ins
+    // still get the friendly 503 page.
+    this.identityStaleGraceMs = this.int('CF_IDENTITY_STALE_MS', 60000);
+
+    // Listings (CONTRACTS §8.1): portal owns `acco_market`, so a job's property and the
+    // §5 tenancy proof are read over HTTP by MarketClient — this service runs no SQL
+    // against listings.* or applications.*.
+    this.marketInternalUrl = this.str('CF_MARKET', 'http://127.0.0.1:3100').replace(/\/+$/, '');
+    // v1 fallback while portal has no §8.1 listing API: web's public read path (§4).
+    this.webInternalUrl = this.str('CF_WEB_INTERNAL', 'http://127.0.0.1:3020').replace(/\/+$/, '');
+    this.marketTimeoutMs = this.int('CF_MARKET_TIMEOUT_MS', 1500);
+    this.marketCacheMs = this.int('CF_MARKET_CACHE_MS', 60000);
+    this.marketBreakerThreshold = this.int('CF_MARKET_BREAKER_COUNT', 3);
+    this.marketBreakerMs = this.int('CF_MARKET_BREAKER_MS', 20000);
+
+    // Chat + sibling portals (links only — no server-side writes happen here)
+    this.chatApiUrl = this.str('CF_CHAT', 'http://127.0.0.1:4000').replace(/\/+$/, '');
+    this.chatUrl = this.str('CF_CHAT_PUBLIC', Config.publicOrigin('chat', this.cookieDomain));
+    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain));
+    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain));
+    /** This portal as a member sees it — where a bell row with a relative link lands. */
+    this.selfUrl = this.str('CF_PROVIDER_PUBLIC', Config.publicOrigin('provider', this.cookieDomain));
+
+    // Notification engine (CONTRACTS §6): the only way this service can tell a user
+    // anything — it holds no notification table of its own.
+    this.notifyUrl = this.str('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, '');
+    /** The same engine as a member sees it — where a bell row with no link of its own goes. */
+    this.notifyWebUrl = this.str('CF_NOTIFY_PUBLIC', Config.publicOrigin('notify', this.cookieDomain));
+    this.notifyTimeoutMs = this.int('CF_NOTIFY_TIMEOUT_MS', 2000);
+    /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
+    this.notifyBellTimeoutMs = this.int('CF_NOTIFY_BELL_TIMEOUT_MS', 4000);
+
+    // Access rule for this portal (docs/CONTRACTS.md §2)
+    this.role = 'provider';
+    this.registerUrl = `${this.accountUrl}/register?role=provider`;
+  }
+
+  /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
+  static parseEnvFile(file) {
+    const out = {};
+    if (!fs.existsSync(file)) return out;
+    for (const rawLine of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (value.length >= 2 && ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))) {
+        value = value.slice(1, -1);
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  static existingDir(candidates) {
+    return candidates.find((c) => fs.existsSync(c)) || candidates[0];
+  }
+
+  /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
+  static publicOrigin(sub, domain) {
+    const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
+    return `http://${sub ? `${sub}.` : ''}${bare}`;
+  }
+
+  str(key, fallback = '') {
+    const v = this.env[key];
+    return v === undefined || v === '' ? fallback : String(v);
+  }
+
+  int(key, fallback = 0) {
+    const v = parseInt(this.str(key, String(fallback)), 10);
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  bool(key, fallback = false) {
+    const v = this.str(key, '').toLowerCase();
+    if (v === '') return fallback;
+    return ['1', 'true', 'yes', 'on'].includes(v);
+  }
+
+  /** Absolute login URL for a protected page with no session (CONTRACTS §1 SSO). */
+  loginUrl(nextUrl) {
+    return `${this.accountUrl}/login?next=${encodeURIComponent(nextUrl)}`;
+  }
+
+  summary() {
+    return `:${this.port} db=${this.db.user}@${this.db.host}:${this.db.port}/${this.db.database} `
+      + `cookie=${this.cookieName}@${this.cookieDomain} identity=${this.accountInternalUrl} `
+      + `listings=${this.marketInternalUrl}`;
+  }
+}
+
+module.exports = { Config };

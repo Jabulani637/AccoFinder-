@@ -1,0 +1,111 @@
+'use strict';
+
+/**
+ * Router — the single place that maps URLs → controller methods and states the access
+ * rule for each line (docs/CONTRACTS.md §4 "services/provider").
+ *
+ *   public:     /api/health, /healthz
+ *   identity:   /api/me, /api/logout          (any signed-in AccoFinder user)
+ *   pages:      /, /jobs, /jobs/:id, /profile, /directory, /ratings   → 302 / 403 page
+ *   JSON API:   /api/jobs…, /api/mine/…, /api/directory, /api/notifications  → 401 / 403 JSON
+ *   writes:     POST /api/jobs/:id/<transition>, POST /api/notifications/read,
+ *               PUT /api/mine/…     → X-Requested-With
+ *   machines:   /internal/requests…, /internal/provider-profiles…/,
+ *               /api/events                                 → X-Internal-Token (§8.2)
+ */
+class Router {
+  constructor({ app, auth, internal, config, controllers }) {
+    this.app = app;
+    this.auth = auth;
+    this.internal = internal;
+    this.config = config;
+    this.c = controllers;
+    this.http = app.expressApp;
+  }
+
+  /** Express 4 does not await handlers: turn a rejected promise into next(err). */
+  static wrap(fn) {
+    return (req, res, next) => {
+      try {
+        const out = fn(req, res, next);
+        if (out && typeof out.catch === 'function') out.catch(next);
+      } catch (err) {
+        next(err);
+      }
+    };
+  }
+
+  pageGuard() {
+    return [Router.wrap(this.auth.requireProviderPage())];
+  }
+
+  apiGuard() {
+    return [Router.wrap(this.auth.requireProviderApi())];
+  }
+
+  writeGuard() {
+    return [this.app.xhrOnly(), ...this.apiGuard()];
+  }
+
+  /** CONTRACTS §8: service-to-service routes — shared secret, no cookie, no CSRF header. */
+  internalGuard() {
+    return [Router.wrap(this.internal.requireInternalToken())];
+  }
+
+  register() {
+    const { session, dashboard, jobs, profile, directory, ratings, notifications, internal } = this.c;
+    const h = Router.wrap;
+    const i = () => this.internalGuard();
+
+    // --- navbar + ops endpoints every AccoFinder service exposes --------------
+    this.http.get('/api/health', h(session.health));
+    this.http.get('/healthz', h(session.health));
+    this.http.get('/api/me', this.auth.optionalIdentity(), h(session.me));
+    this.http.post('/api/logout', h(session.logout));
+    this.http.get('/favicon.ico', (req, res) => res.status(204).end());
+
+    // --- provider HTML pages -------------------------------------------------
+    this.http.get('/', this.pageGuard(), h(dashboard.index));
+    this.http.get('/jobs', this.pageGuard(), h(jobs.page));
+    this.http.get('/jobs/:id(\\d+)', this.pageGuard(), h(jobs.detail));
+    this.http.get('/profile', this.pageGuard(), h(profile.page));
+    this.http.get('/directory', this.pageGuard(), h(directory.page));
+    this.http.get('/ratings', this.pageGuard(), h(ratings.page));
+
+    // --- provider JSON API ---------------------------------------------------
+    this.http.get('/api/jobs', this.apiGuard(), h(jobs.apiList));
+    this.http.get('/api/jobs/:id(\\d+)', this.apiGuard(), h(jobs.apiDetail));
+    this.http.get('/api/directory', this.apiGuard(), h(directory.api));
+
+    this.http.get('/api/mine/profile', this.apiGuard(), h(profile.apiShow));
+    this.http.put('/api/mine/profile', this.writeGuard(), h(profile.apiUpdate));
+    this.http.put('/api/mine/availability', this.writeGuard(), h(profile.apiAvailability));
+
+    // --- navbar bell, CONTRACTS §9 (the engine owns the rows and the read state) --
+    this.http.get('/api/notifications', this.apiGuard(), h(notifications.bell));
+    this.http.post('/api/notifications/read', this.writeGuard(), h(notifications.read));
+
+    // --- the provider's three state-machine transitions ----------------------
+    this.http.post('/api/jobs/:id(\\d+)/accept', this.writeGuard(), h(jobs.accept));
+    this.http.post('/api/jobs/:id(\\d+)/complete', this.writeGuard(), h(jobs.complete));
+    this.http.post('/api/jobs/:id(\\d+)/decline-assignment', this.writeGuard(), h(jobs.decline));
+
+    // --- internal domain API, CONTRACTS §8.2 (we own `acco_maintenance`) -----
+    this.http.get('/internal/requests', i(), h(internal.requests));
+    this.http.post('/internal/requests', i(), h(internal.createRequest));
+    this.http.get('/internal/request-categories', i(), h(internal.requestCategories));
+    this.http.post('/internal/requests/:id(\\d+)/transition', i(), h(internal.transition));
+    this.http.get('/internal/providers', i(), h(internal.providers));
+    this.http.get('/internal/provider-profiles/:user_id(\\d+)', i(), h(internal.providerProfile));
+    this.http.post('/internal/provider-profiles/:user_id(\\d+)/verification', i(), h(internal.verification));
+
+    // --- outbox pull, CONTRACTS §3.4 (consumers keep their own after_id) ------
+    this.http.get('/api/events', i(), h(internal.events));
+
+    this.http.use(this.app.notFound());
+    this.http.use(this.app.errorHandler());
+    return this;
+  }
+}
+
+module.exports = { Router };

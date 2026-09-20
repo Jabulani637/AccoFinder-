@@ -1,0 +1,10 @@
+<%/* The role is printed server-side so the first paint is the member's own shell;
+    navbar.js only re-paints if /api/me disagrees with it. The data-*-url origins are
+    what lets a property owner's bar link out to the portal without guessing a host. */%>
+<div id="cf-nav" data-app="web" data-bell="1"
+     data-role="<%= user ? user.role : '' %>"
+     data-portal-url="<%= urls.portalUrl %>"
+     data-provider-url="<%= urls.providerUrl %>"
+     data-notify-url="<%= urls.notifyUrl %>"
+     data-staff-url="<%= urls.staffUrl %>"></div>
+<%- include('flashes') %>

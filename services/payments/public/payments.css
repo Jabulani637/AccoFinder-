@@ -1,0 +1,130 @@
+/* AccoFinder payments engine — layered on /static/accofinder.css (shared design system).
+   Component names match the other portals (.cf-*); .pm-* is money-screen-specific layout.
+   The look is deliberately identical to portal/provider/staff: same blue, same cards,
+   same pills — only the content differs per role (ARCHITECTURE "Role-based front doors"). */
+
+/* ---------------- business-manager shell: sidebar + content column ---------------- */
+.pm-shell {
+  max-width: 1180px; margin: 0 auto; padding: 16px;
+  display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start;
+}
+@media (max-width: 900px) { .pm-shell { grid-template-columns: 1fr; } .pm-side { position: static !important; } }
+.pm-side { position: sticky; top: 72px; display: grid; gap: 12px; }
+.pm-main { display: grid; gap: 16px; min-width: 0; }
+.pm-nav { display: grid; gap: 2px; padding: 8px; }
+.pm-nav a {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border-radius: var(--cf-radius); color: var(--cf-text); font-weight: 600;
+}
+.pm-nav a:hover { background: var(--cf-canvas); text-decoration: none; }
+.pm-nav a.active { background: #E7F3FF; color: var(--cf-primary); }
+.pm-nav .pm-count {
+  margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 11px;
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 700; text-align: center;
+}
+.pm-nav a.active .pm-count { background: #BBD8FE; color: var(--cf-primary); }
+.pm-side-title { padding: 12px 16px 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
+.pm-pad { display: grid; gap: 10px; padding: 12px 16px; }
+
+/* ---------------- page head + stat cards (same look as portal/provider/staff) ------ */
+.cf-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cf-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.cf-stat-card { background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); padding: 16px; }
+.cf-stat-label { color: var(--cf-text-2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.cf-stat-value { font-size: 30px; font-weight: 800; line-height: 1.15; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.cf-stat-note { margin-top: 6px; font-size: 13px; color: var(--cf-text-2); }
+.cf-stat-accent { border-top: 3px solid var(--cf-primary); }
+.cf-stat-warn { border-top: 3px solid var(--cf-amber); }
+.cf-stat-ok { border-top: 3px solid var(--cf-green); }
+.cf-stat-bad { border-top: 3px solid var(--cf-red); }
+.cf-card-title { padding: 12px 16px 0; font-size: 17px; font-weight: 700; }
+.cf-card-sub { padding: 0 16px 12px; color: var(--cf-text-2); font-size: 13px; }
+
+/* ---------------- tables / tabs / key-values / timeline ---------------- */
+.cf-table-wrap { overflow-x: auto; }
+.cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E6EB; vertical-align: top; }
+.cf-table th { color: var(--cf-text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.cf-table tbody tr:last-child td { border-bottom: 0; }
+.cf-table td.cf-num, .cf-table th.cf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-table .cf-row-title { font-weight: 600; }
+.cf-table tr.is-clickable { cursor: pointer; }
+.cf-table tr.is-clickable:hover td { background: #F7F8FA; }
+.cf-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
+.cf-tabs a { padding: 6px 12px; border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; }
+.cf-tabs a:hover { text-decoration: none; }
+.cf-tabs a.active { background: #E7F3FF; color: var(--cf-primary); }
+.cf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 12px 16px; }
+.cf-kv div { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 10px 12px; }
+.cf-kv dt { font-size: 12px; color: var(--cf-text-2); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; margin-bottom: 2px; }
+.cf-kv dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cf-timeline { list-style: none; margin: 0; padding: 4px 16px 16px; }
+.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid #E4E6EB; margin-left: 6px; }
+.cf-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
+.cf-timeline li::before { content: ''; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--cf-primary); border: 2px solid var(--cf-surface); }
+.cf-timeline li.is-done::before { background: var(--cf-green); }
+.cf-timeline li.is-bad::before { background: var(--cf-red); }
+.cf-timeline .cf-tl-head { font-weight: 700; }
+.cf-timeline .cf-tl-meta { font-size: 12px; color: var(--cf-text-2); }
+
+/* ---------------- money bits ---------------- */
+.pm-amount { font-variant-numeric: tabular-nums; font-weight: 800; }
+.pm-amount-lg { font-size: 34px; letter-spacing: -.01em; }
+.pm-amount-in { color: var(--cf-green); }
+.pm-amount-out { color: var(--cf-text); }
+.pm-split { display: grid; gap: 6px; padding: 12px 16px; font-size: 14px; }
+.pm-split-row { display: flex; justify-content: space-between; gap: 12px; }
+.pm-split-row span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pm-split-total { border-top: 1px solid #E4E6EB; margin-top: 4px; padding-top: 8px; font-weight: 800; }
+.pm-fee-note { padding: 0 16px 12px; font-size: 12px; color: var(--cf-text-2); }
+.pm-ref { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--cf-text-2); }
+
+/* ---------------- plan cards ---------------- */
+.pm-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; padding: 0 16px 16px; }
+.pm-plan { display: grid; gap: 8px; align-content: start; border: 1px solid var(--cf-line); border-radius: var(--cf-radius-lg); padding: 14px; background: var(--cf-surface); }
+.pm-plan.is-current { border-color: var(--cf-primary); box-shadow: 0 0 0 3px #E7F3FF inset; }
+.pm-plan-name { font-size: 15px; font-weight: 800; }
+.pm-plan-price { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pm-plan-price small { font-size: 12px; font-weight: 600; color: var(--cf-text-2); }
+.pm-perks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: var(--cf-text-2); }
+.pm-perks li::before { content: '✓ '; color: var(--cf-green); font-weight: 800; }
+
+/* ---------------- status pills for money states ---------------- */
+.pm-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; }
+.pm-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pm-pill-stub { background: #FFF3CD; color: var(--cf-amber); }
+.pm-pill-live { background: #D7F2DF; color: var(--cf-green); }
+.pm-pill-open { background: #E4E6EB; color: var(--cf-text-2); }
+.pm-kind { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 700; }
+
+/* ---------------- the simulated gateway page (StubGateway) ---------------- */
+.pm-checkout { max-width: 520px; margin: 32px auto; padding: 0 16px; display: grid; gap: 16px; }
+.pm-gateway-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
+.pm-gateway-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--cf-primary); color: #fff; font-weight: 800; }
+.pm-merchant { font-weight: 800; }
+.pm-summary { display: grid; gap: 8px; padding: 16px; }
+.pm-summary-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.pm-card-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 16px 16px; }
+.pm-card-fields .cf-field:first-child { grid-column: 1 / -1; }
+@media (max-width: 520px) { .pm-card-fields { grid-template-columns: 1fr; } }
+.pm-sim-note { font-size: 12px; color: var(--cf-text-2); padding: 0 16px 14px; }
+.pm-outcomes { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 16px 16px; }
+
+/* ---------------- forms / messages ---------------- */
+.cf-form-error, .cf-error-text { color: var(--cf-red); font-size: 13px; min-height: 18px; margin-top: 6px; font-weight: 600; }
+.cf-input-error { border-color: var(--cf-red) !important; }
+.cf-form-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+.cf-hint { font-size: 12px; color: var(--cf-text-2); margin-top: 4px; }
+.cf-warning { background: #FFF3CD; color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.cf-success { background: #D7F2DF; color: var(--cf-green); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.cf-doctrine { display: grid; gap: 6px; padding: 12px 16px; font-size: 13px; color: var(--cf-text-2); }
+.cf-doctrine code { background: var(--cf-canvas); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.pm-actions { display: grid; gap: 10px; padding: 0 16px 16px; }
+.pm-auth-card { max-width: 620px; margin: 40px auto; padding: 0 16px; }
+.pm-auth-card .cf-card { padding: 24px; }
+.pm-auth-card h1 { font-size: 22px; }
+@media print {
+  .cf-nav, .pm-side, .pm-actions, .cf-form-actions, .pm-outcomes { display: none !important; }
+  .pm-shell { grid-template-columns: 1fr; }
+  .cf-card { box-shadow: none; border: 1px solid #E4E6EB; }
+}

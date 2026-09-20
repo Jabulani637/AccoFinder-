@@ -1,0 +1,70 @@
+<%
+  const status = (typeof applicationStatus !== 'undefined' && applicationStatus) ? applicationStatus : (listing.applicationStatus || null);
+  const href = urls.listing(listing.id);
+  const canApply = typeof user !== 'undefined' && user && user.canApply;
+  const bulkMode = (typeof bulk !== 'undefined' && bulk) && !status && canApply;
+  const statusLabels = { pending: 'Applied', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
+%>
+<article class="cf-card cf-listing-card" data-listing-id="<%= listing.id %>">
+  <a class="cf-card-media" href="<%= href %>" aria-label="<%= listing.title %>">
+    <% if (listing.hasPhoto) { %>
+      <img class="cf-photo" src="<%= urls.photo(listing.coverPath) %>" alt="Photo of <%= listing.title %>" loading="lazy">
+    <% } else { %>
+      <span class="cf-photo-ph <%= h.tileClass(listing.tileSeed) %>">
+        <span class="cf-ph-mark">⌂</span>
+        <span class="cf-ph-label"><%= listing.typeLabel %></span>
+      </span>
+    <% } %>
+  </a>
+  <div class="cf-listing-info">
+    <div class="row spread">
+      <span class="cf-price"><%= listing.price %> <small><%= listing.priceSuffix %></small></span>
+      <% if (status) { %>
+        <span class="cf-status cf-status-<%= status %>"><%= status %></span>
+      <% } %>
+    </div>
+    <h3 class="cf-card-title cf-truncate"><a href="<%= href %>"><%= listing.title %></a></h3>
+    <div class="muted small cf-truncate">
+      <%= listing.city || 'Location on request' %><% if (listing.address) { %> · <%= listing.address %><% } %>
+    </div>
+    <div class="row wrap cf-capacity">
+      <% listing.capacityIcons.forEach(function (icon) { %>
+        <span class="cf-chip"><%= icon.icon %> <%= icon.label %></span>
+      <% }); %>
+    </div>
+    <div class="small muted cf-truncate">
+      <%= listing.typeLabel %><% if (listing.categoryName) { %> · <%= listing.categoryName %><% } %> · <%= listing.availableLabel %>
+    </div>
+  </div>
+
+  <div class="cf-listing-actions">
+    <% if (status) { %>
+      <a class="cf-act cf-act-applied" href="<%= urls.myApplications %>" rel="nofollow"
+         title="Your application for this listing is <%= status %>">
+        <span class="cf-act-ic" aria-hidden="true">✓</span><span class="cf-act-label"><%= statusLabels[status] || 'Applied' %></span>
+      </a>
+    <% } else if (bulkMode) { %>
+      <label class="cf-act cf-act-tick" title="Tick to apply to this place">
+        <input type="checkbox" name="listing_ids" value="<%= listing.id %>" data-cf-bulk-tick>
+        <span class="cf-act-label">Apply here</span>
+      </label>
+    <% } else if (canApply) { %>
+      <a class="cf-act cf-act-apply" href="<%= href %>#cf-apply"
+         data-cf-quick-apply data-endpoint="/api/listings/<%= listing.id %>/apply"
+         data-title="<%= listing.title %>" data-price="<%= listing.priceLabel %>"
+         data-city="<%= listing.city || '' %>" data-move-in="<%= listing.availableFrom || '' %>">
+        <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
+      </a>
+    <% } else { %>
+      <a class="cf-act cf-act-apply" href="<%= urls.loginUrl(href) %>" rel="nofollow">
+        <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
+      </a>
+    <% } %>
+    <a class="cf-act" href="<%= href %>">
+      <span class="cf-act-ic" aria-hidden="true">👁</span><span class="cf-act-label">View</span>
+    </a>
+    <button type="button" class="cf-act" data-cf-share="<%= href %>" data-title="<%= listing.title %>">
+      <span class="cf-act-ic" aria-hidden="true">↗</span><span class="cf-act-label">Share</span>
+    </button>
+  </div>
+</article>

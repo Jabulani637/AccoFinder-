@@ -1,0 +1,45 @@
+<main class="cf-container cf-narrow">
+  <div class="cf-card">
+    <div class="cf-card-body">
+      <h1>Share my location</h1>
+      <p class="muted">
+        This page proves the browser half of the Phase&nbsp;1 location idea: your coordinates are read with
+        <code>navigator.geolocation</code> and kept in this tab.
+      </p>
+
+      <div class="cf-flash cf-flash-info">
+        <strong>Relay not built yet.</strong> Sending <code>location.update</code> to the other participant is the
+        next milestone and belongs to the chat service WebSocket (<code><%= wsUrl %></code>), using the versioned
+        envelope from CONTRACTS §3.3. Nothing leaves this page today — by design.
+      </div>
+
+      <div class="row wrap">
+        <button id="cf-geo-share" class="cf-btn cf-btn-primary" type="button">Share my location</button>
+        <button id="cf-geo-stop" class="cf-btn" type="button" disabled>Stop sharing</button>
+        <a class="cf-btn" href="<%= chatUrl %>/">Open chat</a>
+      </div>
+
+      <dl class="cf-spec" id="cf-geo-out">
+        <div><dt>Status</dt><dd id="cf-geo-status">Not shared yet.</dd></div>
+        <div><dt>Latitude</dt><dd id="cf-geo-lat">—</dd></div>
+        <div><dt>Longitude</dt><dd id="cf-geo-lng">—</dd></div>
+        <div><dt>Accuracy</dt><dd id="cf-geo-acc">—</dd></div>
+        <div><dt>Source</dt><dd id="cf-geo-src">—</dd></div>
+      </dl>
+
+      <h2>The envelope this will use</h2>
+      <pre class="cf-code">{
+  "v": 1,
+  "id": "&lt;uuid&gt;",
+  "type": "location.update",
+  "ts": "&lt;ISO-8601&gt;",
+  "actor": "&lt;your user id&gt;",
+  "payload": { "lat": 0.0, "lng": 0.0, "accuracy": 0, "source": "gps" }
+}</pre>
+      <p class="small muted">
+        When the relay ships, the button above opens a WebSocket to <code><%= wsUrl %></code> (the chat service
+        owns the socket) and streams that frame; the marker then appears in the conversation on the other side.
+      </p>
+    </div>
+  </div>
+</main>
