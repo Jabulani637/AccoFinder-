@@ -744,7 +744,8 @@ final class AuthService
 
     /**
      * CONTRACTS.md §1 attributes: HttpOnly, Path=/, SameSite=Lax,
-     * Domain=.accofinder.localhost. The Domain attribute must be attached even
+     * Domain=.accofinder.localhost, Secure in any non-dev environment. The Domain
+     * attribute must be attached even
      * when the request arrives as a bare hostname — the gateway forwards
      * Host without a port, and omitting Domain there would pin the cookie to
      * one subdomain and silently kill SSO. It is dropped only when the config
@@ -764,6 +765,7 @@ final class AuthService
             $this->config->string('CF_COOKIE_SAMESITE', 'Lax'),
             '/',
             $domain,
+            $this->config->cookieSecure(),
         );
     }
 

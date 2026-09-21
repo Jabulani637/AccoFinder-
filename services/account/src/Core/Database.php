@@ -36,13 +36,21 @@ final class Database
 
     public static function connect(Config $config): Database
     {
+        $dsn = sprintf(
+            'pgsql:host=%s;port=%d;dbname=%s',
+            $config->string('CF_DB_HOST', '127.0.0.1'),
+            $config->int('CF_DB_PORT', 5433),
+            $config->string('CF_DB_NAME', 'accofinder'),
+        );
+        // Azure Database for PostgreSQL refuses non-TLS clients by default; left
+        // unset, libpq keeps its own `prefer` so local development is untouched.
+        $sslmode = $config->string('CF_DB_SSLMODE', '');
+        if ($sslmode !== '') {
+            $dsn .= ';sslmode=' . $sslmode;
+        }
+
         return self::$instance ??= new self(
-            sprintf(
-                'pgsql:host=%s;port=%d;dbname=%s',
-                $config->string('CF_DB_HOST', '127.0.0.1'),
-                $config->int('CF_DB_PORT', 5433),
-                $config->string('CF_DB_NAME', 'accofinder'),
-            ),
+            $dsn,
             $config->string('CF_DB_USER', 'acco_owner'),
             $config->string('CF_DB_PASS', 'acco_owner_dev'),
         );

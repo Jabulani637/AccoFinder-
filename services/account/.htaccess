@@ -1,0 +1,7 @@
+# App Service serves the site root, not public/, so this is what makes the deployed
+# docroot the same as the dev one (dev-router.php does it for `php -S`).
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^$ public/index.php [L]
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>

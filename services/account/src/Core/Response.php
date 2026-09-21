@@ -71,6 +71,7 @@ final class Response
         string $sameSite = 'Lax',
         string $path = '/',
         string $domain = '',
+        bool $secure = false,
     ): array {
         return [
             'name' => $name,
@@ -80,6 +81,7 @@ final class Response
             'sameSite' => $sameSite,
             'path' => $path,
             'domain' => $domain,
+            'secure' => $secure,
         ];
     }
 
@@ -148,6 +150,9 @@ final class Response
         $sameSite = (string) ($spec['sameSite'] ?? 'Lax');
         if ($sameSite !== '') {
             $parts[] = 'SameSite=' . $sameSite;
+        }
+        if (($spec['secure'] ?? false) !== false) {
+            $parts[] = 'Secure';
         }
 
         return implode('; ', $parts);

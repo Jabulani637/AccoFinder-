@@ -1,0 +1,8 @@
+# Everything that is not a real file inside public/ goes to the front controller,
+# exactly as src/Core/dev-router.php does under `php -S`.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>

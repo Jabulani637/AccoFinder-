@@ -121,6 +121,18 @@ final class Config
         return $this->string('CF_COOKIE_DOMAIN', '.accofinder.localhost');
     }
 
+    /**
+     * `Secure` on the session cookie. Dev runs over plain http on .localhost, so it
+     * is implied by the environment rather than set per deployment;
+     * CF_COOKIE_SECURE=true/false overrides either way.
+     */
+    public function cookieSecure(): bool
+    {
+        $explicit = $this->get('CF_COOKIE_SECURE');
+
+        return $explicit === null || $explicit === '' ? !$this->isDev() : $this->bool('CF_COOKIE_SECURE');
+    }
+
     /** "accofinder.localhost" — host suffix used for ?next= whitelisting. */
     public function allowedHostSuffix(): string
     {
