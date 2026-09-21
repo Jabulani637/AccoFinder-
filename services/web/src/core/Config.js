@@ -137,7 +137,14 @@ class Config {
   /** §9: a bell poll gets a longer budget than a trigger sent inside a user's request. */
   get notifyBellTimeoutMs() { return this.getInt('CF_NOTIFY_BELL_TIMEOUT_MS', 4000); }
   get chatPublicUrl() { return this.url('CF_CHAT_PUBLIC'); }
-  get fixturesEnabled() { return this.getBool('CF_FIXTURES', false); }
+  /**
+   * Fixtures stand in for a listings table that has no rows yet, so a developer
+   * can see the marketplace. A fixture is a property no landlord owns, and
+   * ApplicationService answers an application to one from memory — so on a
+   * production host the flag must not be able to put those pages in front of a
+   * member, whatever the copied .env says.
+   */
+  get fixturesEnabled() { return !this.isProduction && this.getBool('CF_FIXTURES', false); }
 
   /** pg Pool constructor options. */
   get db() {
