@@ -54,6 +54,12 @@ class Config {
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
     this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+    // A value published in this repository is not a secret. On a production host the
+    // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
+    // answering anyone who read the source (CONTRACTS §8).
+    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+      this.internalSecret = '';
+    }
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     this.identityBreakerThreshold = this.int('CF_IDENTITY_BREAKER_THRESHOLD', 3);
     this.identityBreakerMs = this.int('CF_IDENTITY_BREAKER_MS', 15000);

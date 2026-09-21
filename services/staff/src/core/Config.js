@@ -61,6 +61,12 @@ class Config {
 
     // ---- shared internal token (CONTRACTS §8) --------------------------------
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+    // A value published in this repository is not a secret. On a production host the
+    // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
+    // answering anyone who read the source (CONTRACTS §8).
+    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+      this.internalSecret = '';
+    }
 
     // ---- peers -------------------------------------------------------------
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');

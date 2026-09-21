@@ -50,6 +50,9 @@ class AuditController {
   events = async (req, res) => {
     const presented = String(req.get('x-internal-token') || '');
     const expected = this.config.internalSecret;
+    // Two empty buffers compare equal, so without this an unset secret would
+    // answer a caller that sent no token at all.
+    if (!expected) throw HttpError.unavailable('This service has no CF_INTERNAL_SECRET configured');
     const same = presented.length === expected.length
       && crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(expected));
     if (!same) throw HttpError.forbidden('Internal token required');

@@ -123,7 +123,16 @@ class Config {
   get accountUrl() { return this.url('CF_ACCOUNT'); }
   /** Server-side origin of the identity service (CONTRACTS §1). */
   get accountInternalUrl() { return this.url('CF_ACCOUNT_INTERNAL') || this.url('CF_ACCOUNT'); }
-  get internalSecret() { return this.get('CF_INTERNAL_SECRET'); }
+  /**
+   * The built-in default is printed in this repository, so on a production host
+   * it can only mean nobody set the App Setting. Handing out a public secret
+   * fails the contract's intent; an empty one fails the call, which is the
+   * outcome that reaches an engineer.
+   */
+  get internalSecret() {
+    const secret = this.get('CF_INTERNAL_SECRET');
+    return this.isProduction && secret === Config.DEFAULTS.CF_INTERNAL_SECRET ? '' : secret;
+  }
   get portalUrl() { return this.url('CF_PORTAL'); }
   get staffUrl() { return this.url('CF_STAFF'); }
   get providerUrl() { return this.url('CF_PROVIDER'); }

@@ -1,5 +1,5 @@
 # AccoFinder — stop every service by port
-foreach ($p in 80, 8000, 4000, 3020, 3100, 3200, 3300) {
+foreach ($p in 80, 8000, 4000, 3020, 3100, 3200, 3300, 3400, 3500) {
   $conns = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue
   foreach ($c in $conns) {
     $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue

@@ -128,8 +128,16 @@ class Config:
 
     @property
     def internal_secret(self) -> str:
-        """``X-Internal-Token`` value shared with the account service (CONTRACTS §1/§8)."""
-        return self.get("CF_INTERNAL_SECRET", "acco-dev-secret-2026")
+        """``X-Internal-Token`` value shared with the account service (CONTRACTS §1/§8).
+
+        The fallback is printed in this repository, so on a production host it can
+        only mean the setting was never provided. Empty fails the call; the default
+        would authenticate us with a secret anyone who reads GitHub also knows.
+        """
+        secret = self.get("CF_INTERNAL_SECRET", "acco-dev-secret-2026")
+        if self.get("CF_ENV", "development") == "production" and secret == "acco-dev-secret-2026":
+            return ""
+        return secret
 
     @property
     def identity_timeout_seconds(self) -> float:

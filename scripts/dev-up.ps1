@@ -1,4 +1,5 @@
-# AccoFinder — start every service (gateway :80, account :8000, web :3020, portal :3100, staff :3200, chat :4000)
+# AccoFinder — start every service: gateway :80, account :8000, chat :4000, web :3020,
+# portal :3100, staff :3200, provider :3300, notify :3400, payments :3500
 $root = Split-Path -Parent $PSScriptRoot
 $logs = Join-Path $root "logs"; New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
@@ -14,6 +15,8 @@ Start-Svc "web"     "node" "src/server.js" (Join-Path $root "services\web")
 Start-Svc "portal"  "node" "src/server.js" (Join-Path $root "services\portal")
 Start-Svc "staff"   "node" "src/server.js" (Join-Path $root "services\staff")
 Start-Svc "provider" "node" "src/server.js" (Join-Path $root "services\provider")
-Start-Svc "gateway" "node" "src/Gateway.js" (Join-Path $root "services\gateway")
+Start-Svc "notify"   "node" "src/server.js" (Join-Path $root "services\notify")
+Start-Svc "payments" "node" "src/server.js" (Join-Path $root "services\payments")
+Start-Svc "gateway"  "node" "src/Gateway.js" (Join-Path $root "services\gateway")
 
 Write-Host "`nAccoFinder is up: http://accofinder.localhost  (stop: scripts\dev-down.ps1)" -ForegroundColor Green

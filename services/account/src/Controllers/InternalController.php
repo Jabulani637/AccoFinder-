@@ -127,6 +127,11 @@ final class InternalController
     {
         $given = (string) ($request->header('x-internal-token') ?? '');
         $expected = $this->config->string('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+        // The default is printed in this repository, so outside development it can only
+        // mean the setting was never provided. Empty makes the check below refuse.
+        if (!$this->config->isDev() && $expected === 'acco-dev-secret-2026') {
+            $expected = '';
+        }
         if ($expected === '' || !hash_equals($expected, $given)) {
             throw HttpException::forbidden('Missing or wrong X-Internal-Token.', 'bad_internal_token');
         }

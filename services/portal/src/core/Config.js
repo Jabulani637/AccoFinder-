@@ -97,6 +97,12 @@ class Config {
 
     /** Shared dev secret for every internal account call (CONTRACTS §1/§8). */
     this.internalSecret = pick('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+    // A value published in this repository is not a secret. On a production host the
+    // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
+    // answering anyone who read the source (CONTRACTS §8).
+    if (this.isProd && this.internalSecret === 'acco-dev-secret-2026') {
+      this.internalSecret = '';
+    }
 
     /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
     this.notifyBellTimeoutMs = Number(pick('CF_NOTIFY_BELL_TIMEOUT_MS', 4000));
