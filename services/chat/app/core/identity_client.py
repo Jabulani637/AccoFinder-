@@ -24,7 +24,8 @@ runtime dependency set stays exactly ``psycopg`` + ``fastapi`` + ``uvicorn``.
 
 ARCHITECTURE §9.1.2 containment, since account is this service's only internal peer: a
 short timeout per call, exactly one retry with jitter and *only* on a transport failure
-(a 5xx may already have had its side effect, so a status is never replayed), and one
+(a 5xx may already have had its side effect, so a status is never replayed, and a timeout
+has already spent the budget the cap exists for, so it is not replayed either), and one
 :class:`CircuitBreaker` for the peer. While the breaker is open the call is refused
 without touching the network, instead of stacking worker threads on a dead account.
 
@@ -85,9 +86,21 @@ def urllib_transport(method: str, url: str, headers: dict[str, str],
             payload = None
         return exc.code, payload, ""
     except urllib.error.URLError as exc:
-        return 0, None, str(getattr(exc, "reason", exc) or "unreachable")
+        return 0, None, _reason(getattr(exc, "reason", exc) or "unreachable")
     except (TimeoutError, OSError, ValueError) as exc:
-        return 0, None, f"{type(exc).__name__}: {exc}"
+        return 0, None, _reason(exc)
+
+
+def _reason(exc: BaseException | None) -> str:
+    """A transport failure as one string, led by `timeout:` when we gave up waiting.
+
+    The prefix is what lets `_call` tell "our deadline expired" from "the socket never
+    opened": only the second is cheap enough to dial again (§9.1.2).
+    """
+    text = str(exc or "") or "unreachable"
+    if isinstance(exc, TimeoutError) or "timed out" in text.lower():
+        return f"timeout: {text}"
+    return f"{type(exc).__name__}: {text}" if not isinstance(exc, str) else text
 
 
 def _decode(raw: bytes) -> dict[str, Any] | None:
@@ -220,7 +233,7 @@ class IdentityClient:
         try:
             return self._transport(method, url, merged, body, self.timeout)
         except (TimeoutError, OSError) as exc:
-            return 0, None, f"{type(exc).__name__}: {exc}"
+            return 0, None, _reason(exc)
 
     def _call(self, method: str, path: str, headers: dict[str, str] | None = None,
               body: bytes | None = None) -> tuple[int, dict[str, Any] | None]:
@@ -232,16 +245,21 @@ class IdentityClient:
                                 f"({self._breaker.last_problem})")
 
         status, payload, reason = self._attempt(method, url, headers, body)
-        if status == 0 or reason:
+        failed = status == 0 or bool(reason)
+        # A timeout has already spent the request's whole budget, so dialling again would
+        # double the wait the ≤2 s cap exists to prevent. Only a socket that never opened
+        # is cheap enough to repeat.
+        if failed and not reason.startswith("timeout:"):
             self.retries += 1
             time.sleep(RETRY_DELAY_S + random.random() * RETRY_SPREAD_S)
             status, payload, reason = self._attempt(method, url, headers, body)
-            if status == 0 or reason:
-                self.failures += 1
-                self.errors += 1
-                self._breaker.record_failure(reason)
-                log.warning("account service unreachable at %s: %s", url, reason)
-                raise IdentityError(f"Cannot reach the identity service ({reason})")
+            failed = status == 0 or bool(reason)
+        if failed:
+            self.failures += 1
+            self.errors += 1
+            self._breaker.record_failure(reason)
+            log.warning("account service unreachable at %s: %s", url, reason)
+            raise IdentityError(f"Cannot reach the identity service ({reason})")
         # A 401 or a 500 is still account answering, which is all the breaker asks for;
         # what the status means for this caller is decided by the caller itself.
         self._breaker.record_success()
