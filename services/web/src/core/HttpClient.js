@@ -18,17 +18,34 @@ const ServiceUnavailableError = require('./ServiceUnavailableError');
  *  - 4xx/5xx                      → returned as a normal response, caller decides
  *  - the caller's `cf_session` cookie is forwarded verbatim so the peer can run
  *    its own identity check against the account service (CONTRACTS §1).
+ *
+ * Resilience (ARCHITECTURE §9.1.2), the same three rules every service's peer client
+ * enforces so a slow dependency degrades one feature instead of stalling the page:
+ *  - a short timeout, `CF_HTTP_TIMEOUT_MS` (2 s default: a request path may not take
+ *    longer to fail than a user is willing to wait for a page),
+ *  - exactly ONE retry, jittered, and only for a method that is safe to send twice —
+ *    a connection error can mean "it never arrived" or "it arrived and we lost the
+ *    answer", so repeating an application mutation is not on the table,
+ *  - a circuit breaker per peer, so a dead chat fails fast instead of hanging every
+ *    Messages page behind a socket that will never answer.
  */
+const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+
 class HttpClient {
   /**
-   * @param {{baseUrl: string, name?: string, timeoutMs?: number, logger?: object, defaultHeaders?: object}} opts
+   * @param {{baseUrl: string, name?: string, timeoutMs?: number, logger?: object,
+   *          defaultHeaders?: object, breaker?: CircuitBreaker, retries?: number}} opts
    */
-  constructor({ baseUrl, name = 'peer', timeoutMs = 4000, logger = null, defaultHeaders = {} }) {
+  constructor({ baseUrl, name = 'peer', timeoutMs = 2000, logger = null, defaultHeaders = {},
+    breaker = null, retries = 1 }) {
     if (!baseUrl) throw new Error(`HttpClient("${name}") needs a baseUrl`);
     this.name = name;
     this.baseUrl = String(baseUrl).replace(/\/+$/, '');
-    this.timeoutMs = timeoutMs;
+    this.timeoutMs = Math.max(200, Number(timeoutMs) || 2000);
     this.logger = logger;
+    this.breaker = breaker;
+    this.retries = Math.max(0, Number(retries) || 0);
+    this.stats = { sent: 0, retried: 0, refused: 0 };
     this.defaultHeaders = { accept: 'application/json', ...defaultHeaders };
     this.origin = new URL(this.baseUrl);
     this.transport = this.origin.protocol === 'https:' ? https : http;
@@ -37,10 +54,40 @@ class HttpClient {
   /**
    * @param {string} method
    * @param {string} path           e.g. `/api/conversations`
-   * @param {{json?: object, query?: object, headers?: object, cookie?: string}} [opts]
+   * @param {{json?: object, query?: object, headers?: object, cookie?: string, retries?: number}} [opts]
    * @returns {Promise<{status:number, ok:boolean, body:any, text:string, headers:object}>}
    */
-  request(method, path, opts = {}) {
+  async request(method, path, opts = {}) {
+    const verb = String(method).toUpperCase();
+    if (this.breaker && !this.breaker.allow()) {
+      this.stats.refused += 1;
+      throw new ServiceUnavailableError(this.name, 'circuit breaker open');
+    }
+    const maxAttempts = REPEATABLE.has(verb)
+      ? 1 + Math.max(0, Number.isFinite(Number(opts.retries)) ? Number(opts.retries) : this.retries)
+      : 1;
+
+    let last = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      this.stats.sent += 1;
+      if (attempt > 0) {
+        this.stats.retried += 1;
+        await HttpClient.sleep(120 * attempt + Math.floor(Math.random() * 180));
+      }
+      try {
+        const res = await this.#once(verb, path, opts);
+        if (this.breaker) this.breaker.onSuccess();
+        return res;
+      } catch (err) {
+        last = err;
+      }
+    }
+    if (this.breaker) this.breaker.onFailure(last.causeMessage || last.message);
+    throw last;
+  }
+
+  /** One socket, one timeout. Rejects only when the peer could not be reached. */
+  #once(method, path, opts) {
     const target = this.buildUrl(path, opts.query);
     const payload = opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json), 'utf8');
 
@@ -59,7 +106,7 @@ class HttpClient {
           hostname: target.hostname,
           port: target.port || (target.protocol === 'https:' ? 443 : 80),
           path: `${target.pathname}${target.search}`,
-          method: String(method).toUpperCase(),
+          method,
           headers,
         },
         (res) => {
@@ -125,6 +172,23 @@ class HttpClient {
       try { return JSON.parse(text); } catch { return { raw: text }; }
     }
     return { raw: text };
+  }
+
+  static sleep(ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      if (timer.unref) timer.unref();
+    });
+  }
+
+  /** What /api/ready reports: an open breaker is a degradation, never an unreachable peer. */
+  health() {
+    return {
+      name: this.name,
+      timeout_ms: this.timeoutMs,
+      ...this.stats,
+      breaker: this.breaker ? this.breaker.stateJson() : null,
+    };
   }
 }
 

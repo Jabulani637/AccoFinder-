@@ -47,7 +47,7 @@ class Config {
     CF_PUBLIC_URL: 'http://accofinder.localhost',
     CF_SESSION_CACHE_MS: '60000',
     CF_IDENTITY_GRACE_MS: '300000',
-    CF_HTTP_TIMEOUT_MS: '4000',
+    CF_HTTP_TIMEOUT_MS: '2000',
     CF_FIXTURES: '0',
     CF_SHARED_UI: '',
     CF_ENV: 'development',
@@ -184,7 +184,11 @@ class Config {
   get sessionCacheMs() { return this.getInt('CF_SESSION_CACHE_MS', 60000); }
   /** How long a *stale* identity may still be served when account is unreachable. */
   get identityGraceMs() { return this.getInt('CF_IDENTITY_GRACE_MS', 300000); }
-  get httpTimeoutMs() { return this.getInt('CF_HTTP_TIMEOUT_MS', 4000); }
+  get httpTimeoutMs() { return this.getInt('CF_HTTP_TIMEOUT_MS', 2000); }
+  /** Consecutive transport failures that mark a peer down (§9.2). */
+  get breakerThreshold() { return this.getInt('CF_BREAKER_THRESHOLD', 3); }
+  /** How long a tripped peer fails fast before a single probe is allowed through. */
+  get breakerOpenMs() { return this.getInt('CF_BREAKER_MS', 15000); }
 
   /** Absolute path of the shared design-system folder served at /static. */
   get sharedUiDir() {

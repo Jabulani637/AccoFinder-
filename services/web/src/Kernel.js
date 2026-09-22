@@ -7,6 +7,7 @@ const Template = require('./core/Template');
 const IdentityClient = require('./core/IdentityClient');
 const SessionAuth = require('./core/SessionAuth');
 const HttpClient = require('./core/HttpClient');
+const { CircuitBreaker } = require('./core/CircuitBreaker');
 const NotifyClient = require('./core/NotifyClient');
 const UrlBuilder = require('./core/UrlBuilder');
 const FlashStore = require('./core/FlashStore');
@@ -62,20 +63,25 @@ class Kernel {
     this.sessionAuth = new SessionAuth({ config: this.config, logger: this.logger, identity: this.identity });
     this.flashes = new FlashStore();
     this.urls = new UrlBuilder({ config: this.config });
+    /** @type {Map<string, CircuitBreaker>} one breaker per downstream peer (§9.2). */
+    this.peers = new Map();
     this.chatClient = new HttpClient({
       baseUrl: this.config.chatApiUrl, name: 'chat', timeoutMs: this.config.httpTimeoutMs, logger: this.logger,
+      breaker: this.#breaker('chat'),
     });
     // CONTRACTS §8.2: maintenance issues are provider's rows. We call its internal API
     // with the shared token; we never open a connection to `maintenance.*`.
     this.providerClient = new HttpClient({
       baseUrl: this.config.providerInternalUrl, name: 'provider', timeoutMs: this.config.httpTimeoutMs,
       logger: this.logger, defaultHeaders: { 'x-internal-token': this.config.internalSecret },
+      breaker: this.#breaker('provider'),
     });
     // A member's own profile is account's row, so www reads and writes it over HTTP with
     // the visitor's cookie forwarded — no internal token, because the cookie is the
     // credential (same transport IdentityClient uses for /api/me). CONTRACTS §1.
     this.accountClient = new HttpClient({
       baseUrl: this.config.accountInternalUrl, name: 'account', timeoutMs: this.config.httpTimeoutMs, logger: this.logger,
+      breaker: this.#breaker('account'),
     });
     // CONTRACTS §6: a landlord hears about a new applicant from the engine, never from a
     // row we write ourselves.
@@ -140,7 +146,7 @@ class Kernel {
       profile: new ProfileController({
         ...shared, profileService: this.profileService, applicationService: this.applicationService,
       }),
-      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService }),
+      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, peers: () => this.peerStatus() }),
     };
 
     // ---- HTTP
@@ -148,6 +154,29 @@ class Kernel {
       config: this.config, logger: this.logger, template: this.template, urls: this.urls,
       flashes: this.flashes, sessionAuth: this.sessionAuth, controllers: this.controllers,
     });
+  }
+
+  /** One breaker per peer, so a dead chat cannot stop account from being tried (§9.2). */
+  #breaker(name) {
+    if (!this.peers.has(name)) {
+      this.peers.set(name, new CircuitBreaker({
+        name,
+        threshold: this.config.breakerThreshold,
+        openMs: this.config.breakerOpenMs,
+        logger: this.logger,
+      }));
+    }
+    return this.peers.get(name);
+  }
+
+  /** Who is currently failing fast, for /api/ready and the startup log. */
+  peerStatus() {
+    const out = {};
+    for (const [name, breaker] of this.peers) {
+      out[name] = breaker.isBroken() ? `circuit_open (${breaker.lastProblem})` : 'ok';
+    }
+    Object.assign(out, this.notify.peerStatus());
+    return out;
   }
 
   /** Starts listening; reports what it can actually reach. */

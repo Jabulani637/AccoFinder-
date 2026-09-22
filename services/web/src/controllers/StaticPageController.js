@@ -11,11 +11,13 @@ const Controller = require('./Controller');
  *  - GET /healthz: dependency probe for supervisors/gateway.
  */
 class StaticPageController extends Controller {
-  /** @param {{db, listingService, config}} deps */
+  /** @param {{db, listingService, config, peers?: function}} deps */
   constructor(deps) {
     super(deps);
     this.db = deps.db;
     this.listings = deps.listingService;
+    /** () => {{chat|account|provider|notify: 'ok'|'circuit_open (…)'}} — the kernel's breakers. */
+    this.peers = deps.peers || null;
     this.startedAt = Date.now();
   }
 
@@ -91,6 +93,14 @@ class StaticPageController extends Controller {
       : { available: true };
     checks.identity = identity.available === false ? (identity.lastProblem || 'unreachable') : 'ok';
     if (detail === 'ready' && identity.available === false) detail = 'degraded';
+
+    // A tripped breaker is what an operator wants to see here: which peer, and that the
+    // pages around it are serving their fallback rather than queueing on a dead socket.
+    const peers = this.peers ? this.peers() : {};
+    for (const [peer, state] of Object.entries(peers)) {
+      checks[peer] = state;
+      if (detail === 'ready' && state !== 'ok') detail = 'degraded';
+    }
 
     return this.json(res, {
       status: detail,

@@ -1,5 +1,6 @@
 'use strict';
 const HttpClient = require('./HttpClient');
+const { CircuitBreaker } = require('./CircuitBreaker');
 
 /**
  * NotifyClient — CONTRACTS §6: a service that wants a user notified asks the
@@ -22,6 +23,10 @@ class NotifyClient {
       name: 'notify',
       timeoutMs: 2000,
       logger,
+      // A POST that is answered twice would notify a landlord twice, so this one is
+      // allowed to time out but never to repeat.
+      retries: 0,
+      breaker: new CircuitBreaker({ name: 'notify', threshold: config.breakerThreshold, openMs: config.breakerOpenMs, logger }),
     });
     /** A bell poll is background work: an empty badge costs a member more than a slow one. */
     this.bellHttp = http || new HttpClient({
@@ -29,9 +34,21 @@ class NotifyClient {
       name: 'notify-bell',
       timeoutMs: Number(config.notifyBellTimeoutMs || 4000),
       logger,
+      // Read-only, so the extra attempt is free.
+      breaker: new CircuitBreaker({ name: 'notify-bell', threshold: config.breakerThreshold, openMs: config.breakerOpenMs, logger }),
     });
     this.stats = { sent: 0, failed: 0 };
     this.lastProblem = null;
+  }
+
+  /** Which engine face is failing fast, for /api/ready (§9.2). */
+  peerStatus() {
+    const out = {};
+    for (const [key, client] of [['notify', this.http], ['notify_bell', this.bellHttp]]) {
+      const breaker = client && client.breaker;
+      out[key] = breaker && breaker.isBroken() ? `circuit_open (${breaker.lastProblem})` : 'ok';
+    }
+    return out;
   }
 
   /**
