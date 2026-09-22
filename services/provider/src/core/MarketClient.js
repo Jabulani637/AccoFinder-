@@ -171,8 +171,12 @@ class MarketClient {
         this.#record(origin, true);
         return { state: STATE.OK, data };
       } catch (err) {
-        const reason = err && err.name === 'TimeoutError' ? 'timeout' : (err && err.message) || 'unreachable';
-        const retryable = /timeout|fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|socket hang/i.test(String(reason));
+        const deadline = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        const reason = deadline ? 'timeout' : (err && err.message) || 'unreachable';
+        // A deadline has already spent the call's whole budget, so dialling again would
+        // double the wait §9.1.2 caps. Only a socket that never opened is cheap to repeat.
+        const retryable = !deadline
+          && /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|socket hang/i.test(String(reason));
         if (attempt === 0 && retryable) continue;
         this.#record(origin, false);
         return { state: STATE.DOWN, data: null, error: reason };

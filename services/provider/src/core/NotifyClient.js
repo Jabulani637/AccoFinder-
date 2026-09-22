@@ -1,4 +1,5 @@
 'use strict';
+const { CircuitBreaker } = require('./CircuitBreaker');
 
 /**
  * NotifyClient — CONTRACTS §6: the provider portal asks the notification engine
@@ -9,6 +10,11 @@
  *
  * `send` cannot throw. The transition is already committed and the page must show it,
  * so a dead engine costs one dropped notice, not a 500 (ARCHITECTURE §9.1 rule 3).
+ *
+ * §9.1.2 adds the breaker for this peer: while notify is failing fast, `send` records a
+ * drop without dialling. Nothing here ever repeats a request — a POST answered twice
+ * would notify the landlord twice, so a lost connection is a dropped notice, not a
+ * second attempt.
  */
 class NotifyClient {
   constructor({ config, logger = null, fetchImpl = null }) {
@@ -19,7 +25,13 @@ class NotifyClient {
     this.bellTimeoutMs = Math.max(200, Number(config.notifyBellTimeoutMs || 4000));
     this.logger = logger;
     this.fetch = fetchImpl || ((url, init) => fetch(url, init));
-    this.stats = { sent: 0, failed: 0 };
+    this.breaker = new CircuitBreaker({
+      name: 'notify',
+      threshold: Number(config.breakerThreshold) || 3,
+      openMs: Number(config.breakerMs) || 15000,
+      logger,
+    });
+    this.stats = { sent: 0, failed: 0, retried: 0, breakerSkips: 0 };
     this.lastProblem = null;
   }
 
@@ -30,8 +42,12 @@ class NotifyClient {
   async send({ recipient, kind, vars = {}, link = '' }) {
     const to = Number(recipient);
     if (!Number.isInteger(to) || to <= 0) return { ok: false, problem: 'no recipient' };
+    if (!this.breaker.allow()) {
+      this.stats.breakerSkips += 1;
+      return this.#failed(kind, to, `circuit open (${this.breaker.lastProblem || 'unreachable'})`, false);
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.bellTimeoutMs);
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const response = await this.fetch(`${this.baseUrl}/api/notify`, {
         method: 'POST',
@@ -50,23 +66,30 @@ class NotifyClient {
         }),
         signal: controller.signal,
       });
+      this.breaker.onSuccess();
       const body = await response.json().catch(() => null);
       if (!body || !body.notification_id) {
         const message = (body && body.error && (body.error.message || body.error.code)) || `notify answered ${response.status}`;
-        return this.#failed(kind, to, message);
+        return this.#failed(kind, to, message, false);
       }
       this.stats.sent += 1;
       return { ok: true, notification_id: String(body.notification_id) };
     } catch (err) {
-      return this.#failed(kind, to, err.name === 'AbortError' ? 'timed out' : err.message);
+      const message = err.name === 'AbortError' ? 'timed out' : err.message;
+      return this.#failed(kind, to, message, true);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  #failed(kind, to, message) {
+  /**
+   * @param {boolean} [transport] false when the engine answered: a status is a working
+   *        peer giving a bad reply, not the peer being down (§9.2).
+   */
+  #failed(kind, to, message, transport = false) {
     this.stats.failed += 1;
     this.lastProblem = message;
+    if (transport) this.breaker.onFailure(message);
     if (this.logger) this.logger.warn(`notify ${kind} → user ${to} dropped: ${message}`);
     return { ok: false, problem: message };
   }
@@ -89,6 +112,34 @@ class NotifyClient {
   async #read(method, path, payload, userId) {
     const to = Number(userId);
     if (!Number.isInteger(to) || to <= 0) return { ok: false, problem: 'no user' };
+    // Reading the bell is idempotent, so a socket that never opened gets one more dial.
+    // Marking read is a POST and never repeats, and neither retries once its own deadline
+    // has passed — that wait is already spent, so a second dial only doubles it.
+    const attempts = method === 'GET' ? 2 : 1;
+    let problem = 'no answer';
+    let transport = false;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (attempt > 0) {
+        this.stats.retried += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await NotifyClient.sleep(120 + Math.floor(Math.random() * 180));
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const dial = await this.#dial(method, path, payload, to);
+      if (dial.value) return dial.value;
+      problem = dial.problem;
+      transport = dial.transport;
+      if (!dial.retry) break;
+    }
+    return this.#failed('bell', to, problem, transport);
+  }
+
+  /** One dial, never a throw: `{value}` when the engine gave an answer worth reporting. */
+  async #dial(method, path, payload, to) {
+    if (!this.breaker.allow()) {
+      this.stats.breakerSkips += 1;
+      return { value: this.#failed('bell', to, `circuit open (${this.breaker.lastProblem || 'unreachable'})`, false) };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.bellTimeoutMs);
     try {
@@ -103,17 +154,27 @@ class NotifyClient {
         body: payload === null ? undefined : JSON.stringify(payload),
         signal: controller.signal,
       });
+      this.breaker.onSuccess();
       const body = await response.json().catch(() => null);
       const shape = method === 'GET' ? (body && Array.isArray(body.items)) : (body && typeof body.updated === 'number');
       if (!response.ok || !shape) {
-        return this.#failed('bell', to, (body && body.error && (body.error.message || body.error.code)) || `notify answered ${response.status}`);
+        const message = (body && body.error && (body.error.message || body.error.code)) || `notify answered ${response.status}`;
+        return { value: this.#failed('bell', to, message, false) };
       }
-      return { ok: true, ...body };
+      return { value: { ok: true, ...body } };
     } catch (err) {
-      return this.#failed('bell', to, err.name === 'AbortError' ? 'timed out' : err.message);
+      const timedOut = err.name === 'AbortError';
+      return { problem: timedOut ? 'timed out' : err.message, transport: true, retry: !timedOut };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  static sleep(ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      if (timer.unref) timer.unref();
+    });
   }
 }
 

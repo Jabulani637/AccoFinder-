@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const { HttpError } = require('./HttpError');
+const { CircuitBreaker } = require('./CircuitBreaker');
 
 /**
  * IdentityClient — identity OVER HTTP, never over the database (docs/CONTRACTS.md §1,
@@ -26,6 +27,12 @@ const { HttpError } = require('./HttpError');
  * EXCEPT for a session this process already resolved: ARCHITECTURE §9.3 keeps a signed-in
  * provider working for CF_IDENTITY_STALE_MS past the TTL (stale-while-error) instead of
  * logging people out because one service blinked. A definitive 401 is never stretched.
+ *
+ * ARCHITECTURE §9.1.2 adds the third guard: one circuit breaker for the account peer.
+ * While it is open nothing is dialled at all and the caller gets the very same 503
+ * `identity_unavailable`, whose message says the circuit is open — so no call site
+ * branches on a new error. Only connection-level failures count; a host that answers
+ * 401/403/500 has proven it is alive.
  */
 class IdentityClient {
   constructor({ config, logger, fetchImpl = null } = {}) {
@@ -33,13 +40,21 @@ class IdentityClient {
     this.logger = logger;
     this.fetch = fetchImpl || ((url, init) => fetch(url, init));
     this.ttlMs = config.sessionCacheMs || 60000;
-    this.timeoutMs = config.identityTimeoutMs || 4000;
+    this.timeoutMs = config.identityTimeoutMs || 2000;
     this.staleGraceMs = Number(config.identityStaleGraceMs) || 0;
+    this.breaker = new CircuitBreaker({
+      name: 'account',
+      threshold: Number(config.breakerThreshold) || 3,
+      openMs: Number(config.breakerMs) || 15000,
+      logger,
+    });
     /** @type {Map<string,{value:any,expires:number,staleUntil:number}>} */
     this.cache = new Map();
     this.probeMissingForMs = 300000; // re-probe /api/session/validate every 5 min
     this.validateMissingUntil = 0;
-    this.statsCount = { hits: 0, misses: 0, fallbacks: 0, down: 0, staleServed: 0 };
+    this.statsCount = {
+      hits: 0, misses: 0, fallbacks: 0, down: 0, staleServed: 0, breakerSkips: 0,
+    };
   }
 
   static hashToken(token) {
@@ -104,7 +119,16 @@ class IdentityClient {
     return out.filter((h) => /^https?:\/\//.test(h.base));
   }
 
+  /**
+   * One dial of one host, never throwing. §9.1.2: the breaker is consulted before a
+   * socket exists, and a refusal is reported as a transport error so `validate` answers
+   * with the 503 every caller already handles and `user` degrades to null as designed.
+   */
   async #request(host, path, headers) {
+    if (!this.breaker.allow()) {
+      this.statsCount.breakerSkips += 1;
+      return { status: 0, data: null, host: host.label, transportError: `circuit open (${this.breaker.lastProblem || 'unreachable'})` };
+    }
     const url = `${host.base}${path}`;
     try {
       const res = await this.fetch(url, {
@@ -114,6 +138,7 @@ class IdentityClient {
         signal: AbortSignal.timeout(this.timeoutMs),
         cache: 'no-store',
       });
+      this.breaker.onSuccess();
       const text = await res.text().catch(() => '');
       let data = null;
       if (text) {
@@ -121,12 +146,18 @@ class IdentityClient {
       }
       return { status: res.status, data, host: host.label };
     } catch (err) {
-      const reason = err && err.name === 'TimeoutError' ? 'timeout' : (err && err.message) || 'unreachable';
-      return { status: 0, data: null, host: host.label, transportError: reason };
+      const deadline = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      const reason = deadline ? 'timeout' : (err && err.message) || 'unreachable';
+      this.breaker.onFailure(reason);
+      return { status: 0, data: null, host: host.label, transportError: reason, deadline };
     }
   }
 
   async #postLogout(host, headers) {
+    if (!this.breaker.allow()) {
+      this.statsCount.breakerSkips += 1;
+      return { status: 0, ok: false, transportError: `circuit open (${this.breaker.lastProblem || 'unreachable'})` };
+    }
     try {
       const res = await this.fetch(`${host.base}/api/logout`, {
         method: 'POST',
@@ -134,9 +165,13 @@ class IdentityClient {
         redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       });
+      this.breaker.onSuccess();
       return { status: res.status, ok: res.ok };
     } catch (err) {
-      return { status: 0, ok: false, transportError: (err && err.message) || 'unreachable' };
+      const deadline = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      const reason = deadline ? 'timeout' : (err && err.message) || 'unreachable';
+      this.breaker.onFailure(reason);
+      return { status: 0, ok: false, transportError: reason, deadline };
     }
   }
 
@@ -189,7 +224,12 @@ class IdentityClient {
           'X-Internal-Token': this.config.internalSecret,
           'X-Session-Token': String(token),
         });
-        if (res.transportError) { problems.push(`${host.label}: ${res.transportError}`); continue; }
+        if (res.transportError) {
+          problems.push(`${host.label}: ${res.transportError}`);
+          // The budget is already spent; a second origin would cost it again.
+          if (res.deadline) break;
+          continue;
+        }
         if (IdentityClient.#isMissing(res.status)) { sawOnlyMissing = true; continue; }
         if (IdentityClient.#isNegative(res.status)) {
           this.#put(key, null);
@@ -274,7 +314,7 @@ class IdentityClient {
       const res = await this.#request(host, `/api/users/${encodeURIComponent(String(id))}`, {
         'X-Internal-Token': this.config.internalSecret,
       });
-      if (res.transportError) continue;
+      if (res.transportError) { if (res.deadline) break; continue; }
       if (res.status === 404) { this.#put(key, null); return null; }
       if (res.status >= 400) continue;
       const card = res.data && res.data.user;
@@ -332,6 +372,7 @@ class IdentityClient {
           'X-Requested-With': 'fetch',
         });
         if (res.ok) { revoked = true; break; }
+        if (res.deadline) break;
         if (!res.transportError && IdentityClient.#isMissing(res.status)) continue;
       }
       this.forget(token);
@@ -341,7 +382,13 @@ class IdentityClient {
   }
 
   get stats() {
-    return { entries: this.cache.size, ...this.statsCount, validateFallbackActive: Date.now() < this.validateMissingUntil };
+    return {
+      entries: this.cache.size,
+      ...this.statsCount,
+      // Same shape as MarketClient.stats.breakers — ready()/health() read one key per peer.
+      breakers: { account: { failures: this.breaker.failures, open: this.breaker.isBroken() } },
+      validateFallbackActive: Date.now() < this.validateMissingUntil,
+    };
   }
 }
 

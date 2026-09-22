@@ -59,11 +59,18 @@ class Config {
     if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
       this.internalSecret = '';
     }
-    this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 4000);
+    /** §9.1.2: an internal call may not take longer to fail than a page is worth waiting for. */
+    this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     // ARCHITECTURE §9.3: while the account service is down, an already-resolved session
     // keeps working for this long past its cache TTL (stale-while-error). New sign-ins
     // still get the friendly 503 page.
     this.identityStaleGraceMs = this.int('CF_IDENTITY_STALE_MS', 60000);
+    /**
+     * §9.1.2 breaker defaults for the peers with no breaker key of their own (account,
+     * notify); listings already carries the tuned CF_MARKET_BREAKER_* pair below.
+     */
+    this.breakerThreshold = this.int('CF_BREAKER_THRESHOLD', 3);
+    this.breakerMs = this.int('CF_BREAKER_MS', 15000);
 
     // Listings (CONTRACTS §8.1): portal owns `acco_market`, so a job's property and the
     // §5 tenancy proof are read over HTTP by MarketClient — this service runs no SQL

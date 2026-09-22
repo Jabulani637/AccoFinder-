@@ -54,7 +54,7 @@ class SessionController {
    */
   async ready(req, res, next) {
     try {
-      const checks = { database: 'unknown', identity: 'ok', listings: 'ok' };
+      const checks = { database: 'unknown', identity: 'ok', identity_breaker: 'closed', listings: 'ok' };
       let detail = 'ready';
       try {
         await this.db.ping();
@@ -68,6 +68,12 @@ class SessionController {
         checks.identity = identity;
         if (detail === 'ready') detail = 'degraded';
       }
+      // A refused peer is visible even though the probe above never waited on it.
+      const refused = Object.entries((this.identity && this.identity.stats.breakers) || {})
+        .filter(([, breaker]) => breaker && breaker.open)
+        .map(([peer]) => peer);
+      checks.identity_breaker = refused.length ? 'open' : 'closed';
+      if (refused.length && detail === 'ready') detail = 'degraded';
       const open = Object.entries((this.market && this.market.stats.breakers) || {})
         .filter(([, breaker]) => breaker && breaker.open)
         .map(([origin]) => origin);
