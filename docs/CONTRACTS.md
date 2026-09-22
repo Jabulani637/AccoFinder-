@@ -478,9 +478,13 @@ Proven end to end by `node scripts/smoke-test.mjs` (`scripts/e2e/notify.js`).
 
 ## 7. File uploads
 
-Listing photos: multipart upload to portal `/api/listings/:id/photos`; stored under
-`services/portal/storage/photos/` as `{uuid}.{ext}`; served by portal at `/media/photos/…`; DB keeps
-relative path. Max 8 photos/listing, ≤5 MB each, jpg/png/webp only.
+Listing photos: multipart upload to portal `/api/listings/:id/photos`; max 8 photos/listing, ≤5 MB each,
+jpg/png/webp only (magic bytes re-checked after write, so the declared mime is not trusted). The DB keeps a
+**storage key** — `photos/{uuid}.{ext}` — never a host or an absolute path; portal writes the bytes behind
+that key through its media adapter, which is the local `services/portal/storage/photos/` directory by default
+(`CF_MEDIA_BACKEND=disk`, served by portal at `/media/photos/…`) or an Azure Blob container when
+`CF_MEDIA_BACKEND=blob` (DEPLOYMENT §1/§3). Every consumer receives the **absolute URL** beside the key
+(§8.1), because no other service can know where portal keeps the bytes.
 
 ## 8. Internal domain APIs (replace every cross-database SQL read — v2, per "each service has its own database")
 

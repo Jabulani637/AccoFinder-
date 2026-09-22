@@ -47,12 +47,19 @@ users are rejected too (CONTRACTS §2).
 | `CF_COOKIE_NAME` / `CF_COOKIE_DOMAIN` / `CF_COOKIE_SECURE` | `cf_session` · `.accofinder.localhost` · `false` | minted by services/account, read-only here |
 | `CF_ACCOUNT_API` | `http://127.0.0.1:8000` | **identity origin** — `GET /api/session/validate`, `GET /api/users/:id`, `POST /api/logout` |
 | `CF_INTERNAL_SECRET` | dev fallback in `Config.js` | sent as `X-Internal-Token` on every identity call; set it in every real env |
-| `CF_IDENTITY_TIMEOUT_MS` | `4000` | per identity call; slower/failed calls ⇒ 503 `identity_unavailable` |
+| `CF_IDENTITY_TIMEOUT_MS` | `2000` | per identity call (§9.1.2 request-path cap); slower/failed calls ⇒ 503 `identity_unavailable` |
 | `CF_SESSION_CACHE_MS` / `CF_SESSION_CACHE_MAX` | `60000` / `500` | in-process identity cache (keyed by `sha256(token)`) |
 | `CF_ACCOUNT_WEB_URL` / `CF_CHAT_URL` / `CF_CHAT_WEB_URL` / `CF_SELF_URL` | see `.env.sample` | login redirect, chat API origin, chat deep links |
 | `CF_MAX_PHOTOS` / `CF_MAX_PHOTO_BYTES` | `8` / `5242880` | upload limits (CONTRACTS §7) |
+| `CF_MEDIA_BACKEND` | `disk` | `disk` = `storage/photos/`, `blob` = Azure container over REST |
+| `CF_AZURE_BLOB_ENDPOINT` / `CF_AZURE_CONTAINER` / `CF_AZURE_BLOB_SAS` | unset | blob backend only; the SAS is the whole authorisation |
+| `CF_MEDIA_PUBLIC_BASE` | per backend | origin every `<img src>` uses: `CF_SELF_URL/media`, or the container/CDN URL |
+| `CF_MEDIA_TIMEOUT_MS` | `15000` | one upload's budget — the outbound call §9.1.2 does not cap at 2 s |
 
-Uploads land in `storage/photos/<uuid>.<ext>` and are served from `/media/photos`.
+Uploads are staged in `tmp/uploads/`, verified there, then written to the media backend under the
+key the DB holds (`photos/<uuid>.<ext>`). On disk that key is a path under `storage/`, which this
+service publishes at `/media`, so a photo reads back as `/media/photos/<uuid>.jpg` (CONTRACTS §7).
+Every API response also carries the absolute `url` (§8.1).
 `/static` is the repo-wide design system (`shared/ui`), `/assets` is `public/`.
 
 ## Identity (why there is no AccountRepository)
@@ -126,14 +133,15 @@ withdrawn`. Staff (:3200) is the only service that turns `submitted` into `live`
 ```
 src/server.js            entry point — new Portal().start()
 src/Portal.js            composition root: core → repos → services → controllers → route table
-src/core/                Config Db Cookies Flash Photos Http HttpClient HttpError
+src/core/                Config Db Cookies Flash Photos MediaStore Http HttpClient HttpError
                          IdentityClient SessionAuth App Logger Validators
 src/repositories/        SQL only: Listing Photo Application Taxonomy Event
 src/services/            rules: Listing Photo Application Chat ChatMessages Dashboard Taxonomy
 src/controllers/         thin HTTP adapters (dual HTML/JSON flavours): Page Listing Photo Application Session
 src/views/               dashboard · listings · listing-form · photos · applications (+ errors/*)
 public/portal.js         progressive enhancement (fetch calls with the CSRF header)
-storage/photos/          uploaded files, served at /media/photos
+storage/photos/          disk backend's files, published at /media/photos
+tmp/uploads/             multer staging: verified here, then handed to the media store
 ```
 
 ## Notes for the integrator

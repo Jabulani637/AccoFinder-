@@ -85,7 +85,11 @@ class App {
     const cache = this.config.isProd ? { maxAge: '1h' } : { etag: false, lastModified: false };
     this.server.use('/static', express.static(paths.sharedUi, cache));
     this.server.use('/assets', express.static(paths.public, cache));
-    this.server.use(this.config.uploads.publicPrefix, express.static(paths.photos, { maxAge: this.config.isProd ? '7d' : 0 }));
+    // Only the disk backend keeps the bytes here; with blob the URLs point at the
+    // storage origin and mounting an empty directory would only hide a misconfig.
+    if (this.config.media.backend === 'disk') {
+      this.server.use(this.config.uploads.publicPrefix, express.static(paths.storage, { maxAge: this.config.isProd ? '7d' : 0 }));
+    }
   }
 
   static #requestLog(req, res, next) {

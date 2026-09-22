@@ -117,7 +117,6 @@ class Config {
       views: path.join(this.serviceRoot, 'src', 'views'),
       public: path.join(this.serviceRoot, 'public'),
       storage: path.join(this.serviceRoot, 'storage'),
-      photos: path.join(this.serviceRoot, 'storage', 'photos'),
       sharedUi: path.join(this.repoRoot, 'shared', 'ui'),
     };
 
@@ -125,10 +124,34 @@ class Config {
       maxPerListing: Number(pick('CF_MAX_PHOTOS', 8)),
       maxBytes: Number(pick('CF_MAX_PHOTO_BYTES', 5 * 1024 * 1024)),
       field: 'photos',
-      /** DB stores relative paths ("photos/<uuid>.jpg"); the storage dir is served at /media/photos. */
+      /** A key is a path below the store: photos/<uuid>.jpg on disk, the same name in a container. */
       dbPrefix: 'photos',
-      publicPrefix: '/media/photos',
+      /** The storage dir is served here, so a key reads back as /media/photos/<uuid>.jpg (§7). */
+      publicPrefix: '/media',
+      /** multer's landing zone, deliberately outside the published tree. */
+      staging: path.join(this.serviceRoot, 'tmp', 'uploads'),
     };
+
+    /**
+     * Where photo bytes live (CONTRACTS §7, DEPLOYMENT §1). `disk` is the dev and
+     * single-VPS default; `blob` writes to Azure Blob over REST with a container SAS.
+     * publicBase is the origin the rest of the platform puts in an img src, so it must be
+     * reachable by a tenant's browser — not by this host.
+     */
+    const blobEndpoint = pick('CF_AZURE_BLOB_ENDPOINT', '').replace(/\/+$/, '');
+    const blobContainer = pick('CF_AZURE_CONTAINER', '');
+    const blobBase = blobEndpoint && blobContainer ? `${blobEndpoint}/${blobContainer}` : '';
+    this.media = {
+      backend: pick('CF_MEDIA_BACKEND', 'disk').toLowerCase(),
+      endpoint: blobEndpoint,
+      container: blobContainer,
+      sas: pick('CF_AZURE_BLOB_SAS', ''),
+      // Left unset, each backend already publishes at a well-known place.
+      publicBase: pick('CF_MEDIA_PUBLIC_BASE', blobBase || `${this.urls.self}${this.uploads.publicPrefix}`),
+      /** Not §9.1.2's 2 s: an upload waits on the landlord's browser, not a page render. */
+      timeoutMs: Number(pick('CF_MEDIA_TIMEOUT_MS', 15000)),
+    };
+    this.media.publicBase = this.media.publicBase.replace(/\/+$/, '');
 
     this.auth = {
       cacheMs: Number(pick('CF_SESSION_CACHE_MS', 60000)),

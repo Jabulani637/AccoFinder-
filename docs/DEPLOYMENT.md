@@ -15,7 +15,7 @@ own dependencies, environment, **and database**; nothing in the code changes bet
 | staff (Node) | `node :3200` | App Service — `acco-staff` |
 | chat (Python ws) | `uvicorn :4000` | App Service (Python 3.12, **WebSockets enabled**) or **Container Apps** for sticky WS scaling — `acco-chat` |
 | PostgreSQL 14+ | local install :5433 | **One dedicated database per service** (`acco_account`, `acco_market`, `acco_maintenance`, `acco_chat`, `acco_staff`) — each may be a separate instance on any cloud (see 1b) |
-| Listing photos | `services/portal/storage/photos` | **Azure Blob Storage** `accophotos` container (portal uploads via SAS/`Azure\Storage\Blob` REST; served through CDN) |
+| Listing photos | `services/portal/storage/photos` (served at `/media/photos`) | **Azure Blob Storage** `accophotos` container — `CF_MEDIA_BACKEND=blob` + `CF_AZURE_BLOB_SAS`, plain REST, no SDK; `CF_MEDIA_PUBLIC_BASE` to the CDN (served through CDN) |
 | SMS OTP | ConsoleSms (`CF_AUTO_VERIFY=1`) | **Twilio** (creds in account's App Settings) |
 | Email OTP/reset | ConsoleMailer | SMTP provider (e.g. Twilio SendGrid) via Azure App Settings |
 | TLS | none (http://*.localhost) | Azure-managed certs on custom domain `accofinder.com` (cookie `Secure` flag turns on) |
@@ -68,6 +68,15 @@ az appservice plan create -g accofinder -n accofinder-plan --is-linux -sku B1
 # ×5 (php:8.3, node:20 ×3, python:3.12 with websocket)
 az webapp create -g accofinder -p accofinder-plan -n acco-account --runtime "PHP:8.3"
 az storage account create -g accofinder -n accophotosstore --sku Standard_LRS
+az storage container create -n accophotos --account-name accophotosstore           # listing photos
+az storage container policy create -g accofinder --account-name accophotosstore \
+  -c accophotos -n uploaders --start 2026-01-01T00:00:00Z --expiry 2027-01-01T00:00:00Z \
+  --permissions rcwd
+az storage container sas create -g accofinder --account-name accophotosstore \
+  -c accophotos --policy uploaders --permissions rcwd --https-only
+# → put the printed token in portal's app settings:
+#   CF_MEDIA_BACKEND=blob  CF_AZURE_BLOB_ENDPOINT=https://accophotosstore.blob.core.windows.net
+#   CF_AZURE_CONTAINER=accophotos  CF_AZURE_BLOB_SAS=<token>  CF_MEDIA_PUBLIC_BASE=https://photos.accofinder.com
 az cdn endpoint create …                             # optional first pass
 ```
 Then: `git deploy` each `services/<name>` folder (zip-deploy or GitHub Actions

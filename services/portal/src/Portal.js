@@ -8,6 +8,7 @@ const { Db } = require('./core/Db');
 const { Cookies } = require('./core/Cookies');
 const { Flash } = require('./core/Flash');
 const { Photos } = require('./core/Photos');
+const { buildMediaStore } = require('./core/MediaStore');
 const { Http } = require('./core/Http');
 const { HttpClient } = require('./core/HttpClient');
 const { CircuitBreaker } = require('./core/CircuitBreaker');
@@ -54,7 +55,9 @@ class Portal {
     this.db = new Db(this.config);
     this.cookies = new Cookies(this.config);
     this.flash = new Flash(this.config, this.cookies);
-    this.photosCore = new Photos(this.config);
+    /** CONTRACTS §7: where a listing photo's bytes live, chosen by CF_MEDIA_BACKEND. */
+    this.media = buildMediaStore(this.config);
+    this.photosCore = new Photos(this.config, this.media);
 
     const repos = {
       taxonomy: new TaxonomyRepository(this.db),
@@ -214,7 +217,7 @@ class Portal {
         status: dbUp ? 'ok' : 'degraded',
         db: dbUp,
         session_cache: this.auth.stats,
-        uploads: this.photosCore.listStored().length,
+        uploads: await this.photosCore.storedCount(),
       });
     }));
     /**
@@ -256,6 +259,9 @@ class Portal {
         status: detail,
         service: this.config.service,
         checks,
+        // Not a probe: which backend holds the photos, and the origin a browser must be
+        // able to reach for them. Wrong here means an unreachable <img src> everywhere.
+        media: this.media.describe(),
         uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
       });
     }));
@@ -327,7 +333,7 @@ class Portal {
   async start() {
     const dbUp = await this.db.health().catch((err) => { Logger.error(`database unreachable: ${err.message}`); return false; });
     Logger.info(`database ${dbUp ? 'reachable' : 'UNREACHABLE'} (schema listings/applications owned elsewhere)`);
-    Logger.info(`photos storage ${this.config.paths.photos} served at ${this.config.uploads.publicPrefix}`);
+    Logger.info(`photos backend ${JSON.stringify(this.media.describe())}, uploads staged in ${this.config.uploads.staging}`);
     this.server = await this.app.listen();
     this.#watchdog();
     return this.server;

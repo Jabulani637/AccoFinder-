@@ -19,6 +19,7 @@ __pycache__/
 # Uploaded listing photos: local-dev storage, replaced by the object-storage abstraction
 services/portal/storage/photos/
 !services/portal/storage/.gitkeep
+services/portal/tmp/
 
 # Editors / OS
 .vscode/

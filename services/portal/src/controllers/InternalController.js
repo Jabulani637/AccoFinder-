@@ -190,15 +190,11 @@ class InternalController extends Controller {
 
   /**
    * §8.1: image URLs served here are absolute, because the caller is another service's
-   * page and cannot know this one's host. `photos/<uuid>.jpg` is what the row stores;
-   * the storage dir is mounted at config.uploads.publicPrefix.
+   * page and cannot know where a photo actually lives. `photos/<uuid>.jpg` is what the row
+   * stores; the media backend (disk, or Azure Blob on a CDN) owns the origin in front of it.
    */
   photoUrl(stored) {
-    if (!stored) return '';
-    const value = String(stored);
-    if (value.startsWith('http')) return value;
-    const filename = value.split(/[\\/]/).pop();
-    return `${this.config.urls.self}${this.config.uploads.publicPrefix}/${filename}`;
+    return this.photos.publicUrl(stored);
   }
 }
 

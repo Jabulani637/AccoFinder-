@@ -8,9 +8,13 @@ const { HttpError } = require('./HttpError');
 const { Logger } = require('./Logger');
 
 /**
- * Listing photo plumbing (CONTRACTS §7): multer disk storage into services/portal/storage/photos
- * as {uuid}.{ext}, jpg/png/webp only, <= 5 MB, magic-byte sniffed after write (the browser
- * declared mime is not trusted), and relative `photos/<file>` paths for the DB.
+ * Listing photo pipeline (CONTRACTS §7): jpg/png/webp only, <= 5 MB, `{uuid}.{ext}` keys.
+ *
+ * multer lands the bytes in a staging directory, because nothing may reach the real store
+ * until the file has been re-read and proved to be the image its own name claims — the
+ * mime type the browser declared is not evidence. From there the bytes go to whichever
+ * backend `CF_MEDIA_BACKEND` selected (core/MediaStore) and the DB keeps only the storage
+ * key, so a photo uploaded on a VPS and one uploaded on Azure are rows of one shape.
  */
 class Photos {
   static KINDS = {
@@ -19,14 +23,11 @@ class Photos {
     webp: { mime: 'image/webp', exts: ['webp'], header: null, riff: 'RIFF', chunk: 'WEBP' },
   };
 
-  constructor(config) {
+  /** @param {MediaStore} store where accepted bytes are written */
+  constructor(config, store) {
     this.config = config;
-    this.dir = config.paths.photos;
-    this.mimeTypeByExt = new Map();
-    for (const [kind, spec] of Object.entries(Photos.KINDS)) {
-      for (const ext of spec.exts) this.mimeTypeByExt.set(ext, spec.mime);
-      void kind;
-    }
+    this.store = store;
+    this.dir = config.uploads.staging;
     this.ensureDir();
   }
 
@@ -34,21 +35,17 @@ class Photos {
     fs.mkdirSync(this.dir, { recursive: true });
   }
 
-  absolute(relativePath) {
-    const rel = String(relativePath || '').replace(/^photos[\\/]/, '');
-    const abs = path.join(this.dir, path.basename(rel));
-    return abs.startsWith(path.resolve(this.dir)) ? abs : null;
+  /** Storage key for a staged filename — `photos/<uuid>.jpg`, i.e. the DB column value. */
+  keyFor(filename) {
+    return `${this.config.uploads.dbPrefix}/${path.basename(String(filename || ''))}`;
   }
 
-  /** DB-relative path, e.g. photos/9f1c….jpg */
-  relativePath(filename) {
-    return `${this.config.uploads.dbPrefix}/${filename}`;
-  }
-
-  /** Public URL for <img src> */
-  publicUrl(relativePath) {
-    const filename = path.basename(String(relativePath || ''));
-    return filename ? `${this.config.uploads.publicPrefix}/${filename}` : null;
+  /** Absolute URL for <img src> (§8.1); anything already absolute is passed through. */
+  publicUrl(key) {
+    const raw = String(key || '').trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return this.store.publicUrl(raw);
   }
 
   static extensionOf(originalName, mime) {
@@ -61,7 +58,7 @@ class Photos {
     return byMime ? byMime.exts[0] : null;
   }
 
-  /** multer middleware: field `photos`, up to `maxFiles` per request. */
+  /** multer middleware: field `photos`, up to `maxFiles` per request, into staging. */
   uploader(maxFiles) {
     const storage = multer.diskStorage({
       destination: (req, file, cb) => {
@@ -73,7 +70,7 @@ class Photos {
         cb(null, `${crypto.randomUUID()}.${ext}`);
       },
     });
-    const allowed = new Set([...this.mimeTypeByExt.values()]);
+    const allowed = new Set([...this.mimeTypeByExt().values()]);
     const upload = multer({
       storage,
       limits: { fileSize: this.config.uploads.maxBytes, files: maxFiles, fields: 10 },
@@ -92,6 +89,14 @@ class Photos {
         reject(Photos.translateError(err, this.config.uploads));
       });
     });
+  }
+
+  mimeTypeByExt() {
+    const map = new Map();
+    for (const spec of Object.values(Photos.KINDS)) {
+      for (const ext of spec.exts) map.set(ext, spec.mime);
+    }
+    return map;
   }
 
   static translateError(err, uploads) {
@@ -128,24 +133,60 @@ class Photos {
     }
   }
 
-  /** Verify content-type + size of freshly written files; unlink everything on any failure. */
+  /**
+   * Verify and publish freshly staged files. Takes ownership of everything it is handed:
+   * the staging copies are always removed, and anything that reached the store before a
+   * later file failed is removed with it, so a rejected upload leaves nothing behind.
+   *
+   * @returns {Promise<Array<{key, url, size, mime}>>}
+   */
   async accept(files) {
-    const checked = [];
-    for (const file of files) {
-      const okSignature = await this.sniff(file.path);
-      if (!okSignature || file.size > this.config.uploads.maxBytes || file.size === 0) {
-        await this.removeAbsolute(file.path);
-        throw HttpError.unsupported(`"${file.originalname}" is not a readable jpg/png/webp image`);
+    const written = [];
+    try {
+      const accepted = [];
+      for (const file of files) {
+        const okSignature = await this.sniff(file.path);
+        if (!okSignature || file.size > this.config.uploads.maxBytes || file.size === 0) {
+          throw HttpError.unsupported(`"${file.originalname}" is not a readable jpg/png/webp image`);
+        }
+        const key = this.keyFor(file.filename);
+        const put = await this.store.put(file.path, key);
+        written.push(key);
+        accepted.push({
+          key,
+          filename: file.filename,
+          url: put.url || this.publicUrl(key),
+          size: file.size,
+          mime: Photos.mimeTypeOf(file.filename),
+        });
       }
-      checked.push({ filename: file.filename, relative: this.relativePath(file.filename), size: file.size, mime: Photos.mimeTypeOf(file.filename) });
+      return accepted;
+    } catch (err) {
+      for (const key of written) await this.#unsafelyRemove(key);
+      throw err;
+    } finally {
+      await this.discard(files);
     }
-    return checked;
   }
 
+  /** Undo an accept() whose caller lost the next step (a failed DB insert). */
+  async rollback(accepted) {
+    for (const item of accepted || []) await this.#unsafelyRemove(item.key);
+  }
+
+  async #unsafelyRemove(key) {
+    try {
+      await this.store.remove(key);
+    } catch (err) {
+      Logger.warn('photo rollback failed', `${key}: ${err.message}`);
+    }
+  }
+
+  /** Drop staged copies that never reached the store. */
   async discard(files) {
-    for (const file of files) {
+    for (const file of files || []) {
       const target = typeof file === 'string' ? file : file.path;
-      if (target) await this.removeAbsolute(target);
+      if (target) await Photos.unlink(target);
     }
   }
 
@@ -155,23 +196,24 @@ class Photos {
     return 'application/octet-stream';
   }
 
-  async removeAbsolute(absPath) {
+  static async unlink(absPath) {
     if (!absPath) return false;
     try { await fsp.unlink(absPath); return true; }
     catch (err) {
       if (err.code === 'ENOENT') return false;
-      Logger.warn('photo unlink failed', `${absPath}: ${err.message}`);
+      Logger.warn('staged photo unlink failed', `${absPath}: ${err.message}`);
       return false;
     }
   }
 
-  /** Delete a file referenced by a DB row. */
-  async remove(relativePath) {
-    return this.removeAbsolute(this.absolute(relativePath));
+  /** Delete a stored photo referenced by a DB row. */
+  async remove(key) {
+    return this.store.remove(key);
   }
 
-  listStored() {
-    try { return fs.readdirSync(this.dir); } catch { return []; }
+  /** How many files the backend holds, or null when only a network call could tell. */
+  async storedCount() {
+    return this.store.count();
   }
 }
 

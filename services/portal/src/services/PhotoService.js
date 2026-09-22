@@ -4,9 +4,10 @@ const { HttpError } = require('../core/HttpError');
 const { Logger } = require('../core/Logger');
 
 /**
- * Photo business rules (CONTRACTS §7): max 8 per listing, <= 5 MB, jpg/png/webp only,
- * {uuid}.{ext} filenames under services/portal/storage/photos, DB path `photos/<file>`,
- * served by this service at /media/photos/<file>.
+ * Photo business rules (CONTRACTS §7): max 8 per listing, <= 5 MB, jpg/png/webp only.
+ * A row holds a storage key (`photos/<uuid>.jpg`), which is a path under
+ * services/portal/storage on disk and a blob name in Azure, and every consumer is handed
+ * the absolute URL the media backend publishes it at (§8.1).
  */
 class PhotoService {
   constructor({ config, photos, photosRepo, listings }) {
@@ -60,12 +61,12 @@ class PhotoService {
     const created = [];
     try {
       for (const file of accepted) {
-        const row = await this.photosRepo.insert(landlordId, listingId, file.relative);
+        const row = await this.photosRepo.insert(landlordId, listingId, file.key);
         if (!row) throw HttpError.unprocessable('Could not store the photo');
         created.push(row);
       }
     } catch (err) {
-      await this.photos.discard(accepted.map((f) => path.join(this.config.paths.photos, f.filename)));
+      await this.photos.rollback(accepted);
       throw err;
     }
     Logger.info(`photos uploaded listing=${listingId} n=${created.length}`);
@@ -76,14 +77,14 @@ class PhotoService {
     };
   }
 
-  /** Deletes the DB row and unlinks the file. */
+  /** Deletes the DB row, then the object the backend holds for it. */
   async remove(landlordId, photoId) {
     const photo = await this.photosRepo.findOwned(landlordId, photoId);
     if (!photo) throw HttpError.notFound('That photo is not yours');
     const removed = await this.photosRepo.delete(landlordId, photoId);
     if (!removed) throw HttpError.notFound('That photo is not yours');
     const unlinked = await this.photos.remove(removed.path);
-    Logger.info(`photo ${photoId} deleted (file ${unlinked ? 'unlinked' : 'already gone'})`);
+    Logger.info(`photo ${photoId} deleted (stored object ${unlinked ? 'removed' : 'already gone'})`);
     return { id: removed.id, listing_id: removed.listing_id, path: removed.path, file_removed: unlinked };
   }
 }
