@@ -132,6 +132,17 @@ test('a peer that accepts but never answers costs the timeout, not the request p
   await assert.rejects(http1.get('/x'), ServiceUnavailableError);
   const took = Date.now() - started;
   assert.ok(took < 1500, `gave up after ${took}ms, expected ~250ms`);
+
+  // The rule that matters is on the *default* budget: our own deadline is not a
+  // connection error, so the one retry the client carries must not double the wait.
+  const http2 = new HttpClient({
+    baseUrl: `http://127.0.0.1:${server.address().port}`, name: 'slow-again', timeoutMs: 250,
+  });
+  const started2 = Date.now();
+  await assert.rejects(http2.get('/x'), ServiceUnavailableError);
+  const took2 = Date.now() - started2;
+  assert.equal(http2.stats.retried, 0, 'a timeout has already spent the budget it was given');
+  assert.ok(took2 < 1500, `a replayed timeout cost ${took2}ms, expected ~250ms`);
 });
 
 test('the default timeout is a page render, not a queue', () => {

@@ -80,6 +80,10 @@ class HttpClient {
         return res;
       } catch (err) {
         last = err;
+        // A timeout has already spent the page's whole budget; dialling again would
+        // double the wait the ≤2 s cap exists to prevent. Only a connection that never
+        // opened is cheap enough to repeat.
+        if (err && err.deadline) break;
       }
     }
     if (this.breaker) this.breaker.onFailure(last.causeMessage || last.message);
@@ -99,6 +103,7 @@ class HttpClient {
     }
 
     const started = Date.now();
+    let deadline = false;
     return new Promise((resolve, reject) => {
       const req = this.transport.request(
         {
@@ -125,11 +130,14 @@ class HttpClient {
       );
 
       req.setTimeout(this.timeoutMs, () => {
+        deadline = true;
         req.destroy(new Error(`${this.name} timed out after ${this.timeoutMs}ms`));
       });
       req.on('error', (err) => {
         if (this.logger) this.logger.warn(`${this.name} request failed`, { path: target.pathname, message: err.message });
-        reject(new ServiceUnavailableError(this.name, err.message));
+        const failure = new ServiceUnavailableError(this.name, err.message);
+        failure.deadline = deadline;
+        reject(failure);
       });
       if (payload) req.write(payload);
       req.end();
