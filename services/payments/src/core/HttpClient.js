@@ -2,6 +2,14 @@
 const { PeerUnavailableError } = require('./PeerUnavailableError');
 
 /**
+ * A connection error cannot tell "the peer never got it" from "the peer acted on it and
+ * we lost the answer", so only a method that is safe to send twice gets the retry. Here
+ * that is not a nicety: a repeated POST could be a second payout transfer, a second
+ * notification, or a charge marked billed twice.
+ */
+const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+
+/**
  * HttpClient — the one way this service makes an outbound JSON call (identity, the
  * notification engine, the Paystack REST API). Built on Node's global fetch: this is a
  * four-dependency service and an HTTP library is not worth it (same call as services/web).
@@ -10,7 +18,8 @@ const { PeerUnavailableError } = require('./PeerUnavailableError');
  *   - timeout: AbortSignal.timeout(timeoutMs) — ≤ 2 s for request-path peers
  *     (CF_IDENTITY_TIMEOUT_MS / CF_HTTP_TIMEOUT_MS), configurable for the gateway
  *     because a payment initiation is allowed to take longer than a page render;
- *   - ONE retry with jitter, and only on connection errors/timeouts — never on 4xx;
+ *   - ONE retry with jitter, and only on a connection error for a repeatable method —
+ *     never on an HTTP status, never after our own timeout, never a POST;
  *   - a circuit breaker per peer, so a dead Paystack fails fast instead of hanging
  *     every checkout request.
  *
@@ -22,10 +31,11 @@ class HttpClient {
   /**
    * @param {{baseUrl:string, name?:string, timeoutMs?:number, logger?:object,
    *          breaker?:CircuitBreaker, defaultHeaders?:object, retries?:number,
-   *          redactHeaders?:string[]}} opts
+   *          fetchImpl?:function, redactHeaders?:string[]}} opts
    */
   constructor({ baseUrl, name = 'peer', timeoutMs = 2000, logger = null, breaker = null,
-    defaultHeaders = {}, retries = 1, redactHeaders = ['authorization', 'x-paystack-signature'] }) {
+    defaultHeaders = {}, retries = 1, fetchImpl = null,
+    redactHeaders = ['authorization', 'x-paystack-signature'] }) {
     if (!baseUrl) throw new Error(`HttpClient("${name}") needs a baseUrl`);
     this.name = name;
     this.baseUrl = String(baseUrl).replace(/\/+$/, '');
@@ -33,6 +43,7 @@ class HttpClient {
     this.logger = logger;
     this.breaker = breaker;
     this.retries = retries;
+    this.fetch = fetchImpl || ((url, init) => fetch(url, init));
     this.redactHeaders = redactHeaders;
     this.defaultHeaders = { accept: 'application/json', ...defaultHeaders };
   }
@@ -64,14 +75,16 @@ class HttpClient {
     }
 
     let lastError = null;
-    for (let attempt = 0; attempt <= this.retries; attempt += 1) {
+    const verb = String(method).toUpperCase();
+    const maxAttempts = REPEATABLE.has(verb) ? this.retries + 1 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (attempt > 0) {
-        // One retry, jittered, only ever reached for connection errors/timeouts.
+        // One retry, jittered, only ever reached for a connection error on a repeatable method.
         await HttpClient.sleep(120 * attempt + Math.floor(Math.random() * 180));
       }
       try {
-        const res = await fetch(url, {
-          method: String(method).toUpperCase(),
+        const res = await this.fetch(url, {
+          method: verb,
           headers,
           body: payload,
           redirect: 'manual',
@@ -96,7 +109,8 @@ class HttpClient {
       } catch (err) {
         const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
         lastError = new PeerUnavailableError(this.name, timedOut ? `timeout after ${this.timeoutMs}ms` : (err && err.message) || 'unreachable');
-        if (attempt === this.retries) break;
+        // The budget is already spent; a second dial would double the wait the cap exists for.
+        if (timedOut) break;
       }
     }
     if (this.breaker) this.breaker.onFailure(lastError.cause || 'unreachable');

@@ -9,7 +9,8 @@
     "dev": "node --watch src/server.js",
     "db:init": "node scripts/init-db.js",
     "check": "node -e \"const fs=require('fs'),p=require('path');const walk=(d)=>fs.readdirSync(d).forEach(f=>{const fp=p.join(d,f);if(fs.statSync(fp).isDirectory())return walk(fp);if(fp.endsWith('.js')){const r=require('child_process').spawnSync(process.execPath,['--check',fp],{stdio:'inherit'});if(r.status)process.exit(1)}});walk('src');walk('scripts')\"",
-    "verify": "node scripts/verify-e2e.js"
+    "verify": "node scripts/verify-e2e.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
