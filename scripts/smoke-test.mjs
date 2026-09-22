@@ -14,6 +14,7 @@
  *   e2e/bank-share-probe.js     the sealed number reaches the one landlord they applied to
  *   e2e/bulk-apply-probe.js     one letter, several ticked listings, per-listing outcomes
  *   e2e/publish-probe.js        a landlord's "Save & Post" goes straight live, staff can take it down
+ *   e2e/media-probe.js          CONTRACTS §7/§8.1: a photo travels from upload to every reader's src
  *   e2e/bell-probe.js           CONTRACTS §9: www, portal and provider read one engine bell
  *   e2e/letter-probe.js         CONTRACTS §10: the landlord's own wording, sent on their own channels
  *   e2e/role-journey.js         three brand-new sign-ups work their own product: roles, gate, letter
@@ -31,7 +32,7 @@ const E2E_DIR = path.join(__dirname, 'e2e');
 const SUITES = [
   'journey.js', 'notify.js', 'pages.js',
   'seed-tenant-answers.js', 'gate-probe.js', 'bank-share-probe.js', 'bulk-apply-probe.js',
-  'publish-probe.js', 'bell-probe.js', 'letter-probe.js', 'role-journey.js',
+  'publish-probe.js', 'media-probe.js', 'bell-probe.js', 'letter-probe.js', 'role-journey.js',
 ];
 
 /** Every port the stack needs, with what lives there. */
