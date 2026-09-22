@@ -83,11 +83,47 @@ Then: `git deploy` each `services/<name>` folder (zip-deploy or GitHub Actions
 `azure/webapps-deploy`), point DNS CNAMEs at Front Door, bind `accofinder.com` + the four
 subdomains, and run `psql` with `db/schema.sql` + seeds against Flexible Server.
 
-## 4. CI/CD (recommended next step, not yet scaffolded)
+## 4. CI/CD (`.github/workflows`)
 
-One GitHub Actions workflow per service (they're independently deployable by design):
-push → install deps → tests → build zip → deploy to that App Service only. Database migrations
-stay a manual/explicit step (`psql -f`) until a migration tool is chosen.
+One workflow per service, because that is the whole point of §1b: a push that touches portal
+must not be able to redeploy staff.
+
+| File | Covers | Gate it runs |
+|---|---|---|
+| `_service-node.yml` | reusable: `npm ci` → the service's own tests → zip without `node_modules` → deploy | `npm test` (notify overrides: `npm run check`) |
+| `web.yml` `portal.yml` `staff.yml` `provider.yml` `notify.yml` `payments.yml` | call the reusable with their directory + App Service name | Node 20 suite |
+| `account.yml` | PHP 8.3: `php -l` over every file, then `scripts/package-account-deploy.mjs` | no PHP test suite exists yet |
+| `chat.yml` | Python 3.12: `pip install -r requirements-dev.txt` → `python -m pytest -q` | 25 offline tests |
+
+`services/gateway` has no workflow on purpose: it is the local dev router that port 80 listens
+on, and Front Door replaces it in §1.
+
+Each workflow triggers on its own `services/<name>/**`, plus `shared/**` where the service
+renders the shared design system, plus `.github/workflows/**` so a pipeline change re-proves
+itself.
+
+**Nothing deploys until an operator says so, one service at a time:**
+
+1. set the repository **variable** `<NAME>_DEPLOY` to `true` (`WEB_DEPLOY`, `PORTAL_DEPLOY`, …);
+2. add the repository **secret** `<NAME>_PUBLISH_PROFILE` from that App Service's publish
+   profile, and create the `production` environment if GitHub asks on the first run;
+3. the deploy job then needs `main`, a push (never a PR), and a green check job.
+
+Deploy stays switched off by default because §1b leaves each target open — portal and staff are
+*suggested* AWS, chat ECS on Fargate — and a job that aims at an App Service nobody created
+turns red on every push, which is how a pipeline gets ignored. Moving one service to another
+cloud is a job edit in that service's file, not a shared pipeline edit.
+
+The zip deliberately excludes `node_modules`: the Linux Node stack installs production
+dependencies at deploy time, and a tree built on the runner is not portable to it. `.env` never
+enters an artefact — it is gitignored, and its values arrive as App Settings (§2).
+
+Database migrations stay a manual/explicit step (`psql -f`) until a migration tool is chosen.
+
+**What CI cannot cover here:** the 12-suite `scripts/smoke-test.mjs` needs the whole stack up
+behind the :80 gateway plus Postgres on :5433, so it stays the local source of truth (§5). Two
+holes it currently papers over, stated plainly: `services/notify` has **no unit tests** (its CI
+gate is a syntax walk), and `services/payments` has five.
 
 ## 5. Local testing remains the source of truth for development
 

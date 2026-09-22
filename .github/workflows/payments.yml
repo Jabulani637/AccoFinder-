@@ -1,0 +1,24 @@
+# pay.accofinder — the only service that touches money (Paystack or the dev StubGateway, one
+# ledger, payouts, subscriptions).
+name: payments
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/payments/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/payments/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: payments
+      # Only five tests here today (peer resilience). The charge/payout/payout-idempotency
+      # probes are the remaining work on task #17, and this gate is why they belong in `test`:
+      # a money path that never fails a pipeline is not a protected path.
+      app_name: acco-pay
+      deploy_flag: PAYMENTS_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.PAYMENTS_PUBLISH_PROFILE }}

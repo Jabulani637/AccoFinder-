@@ -1,0 +1,24 @@
+# portal.accofinder.com — the landlord portal, and the only service that writes photo bytes
+# (CONTRACTS §7). Its tests cover the media adapter against a fake storage peer, so a blob
+# regression is caught here rather than on a landlord's upload.
+name: portal
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/portal/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/portal/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: portal
+      # DEPLOYMENT §1b leaves portal's target open (AWS is suggested); acco-portal is the
+      # Azure name from §1 and the deploy job stays off until PORTAL_DEPLOY=true.
+      app_name: acco-portal
+      deploy_flag: PORTAL_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.PORTAL_PUBLISH_PROFILE }}

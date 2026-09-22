@@ -1,0 +1,23 @@
+# provider.accofinder.com — the service provider portal (maintenance loop: a tenant's report
+# becomes a job here only after the landlord approves and assigns it).
+name: provider
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/provider/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/provider/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: provider
+      # §1b suggests Azure or a VPS for this one — smallest surface, so it is the service most
+      # likely to move; PROVIDER_DEPLOY stays unset until its target is chosen.
+      app_name: acco-provider
+      deploy_flag: PROVIDER_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.PROVIDER_PUBLISH_PROFILE }}

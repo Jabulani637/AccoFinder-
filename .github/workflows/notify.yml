@@ -1,0 +1,26 @@
+# notify.accofinder — the notification engine (every portal's bell reads it).
+#
+# Honest gap: this service has no unit tests yet, so `npm run check` only proves every file
+# parses. The engine's behaviour is covered by the local e2e probes instead (bell-probe,
+# letter-probe, journey through the :80 gateway) — which need a running stack and so stay out
+# of CI. A `test` script here is the fix; this file will pick it up automatically.
+name: notify
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/notify/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/notify/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: notify
+      test_command: npm run check
+      app_name: acco-notify
+      deploy_flag: NOTIFY_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.NOTIFY_PUBLISH_PROFILE }}

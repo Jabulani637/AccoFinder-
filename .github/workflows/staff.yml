@@ -1,0 +1,24 @@
+# staff.accofinder.com — the moderation portal (CONTRACTS §8: it reads listings through
+# portal, so a payload change that breaks staff's photo rendering fails here, not on a
+# moderator's screen).
+name: staff
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/staff/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/staff/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: staff
+      # DEPLOYMENT §1b puts staff behind a private subnet / Entra access. That is an infra
+      # choice, not this file's business — the deploy job stays off until STAFF_DEPLOY=true.
+      app_name: acco-staff
+      deploy_flag: STAFF_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.STAFF_PUBLISH_PROFILE }}

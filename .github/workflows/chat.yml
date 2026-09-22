@@ -1,0 +1,75 @@
+# chat.accofinder.com — the Python WebSocket service (DEPLOYMENT §1: App Service Python 3.12
+# with WebSockets enabled, or Container Apps for sticky scaling — the socket affinity is an
+# infra setting, so this file only proves the code and builds the package).
+name: chat
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/chat/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/chat/**', '.github/workflows/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: chat · test + artefact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/chat/requirements*.txt
+
+      # requirements-dev.txt pulls in requirements.txt plus httpx/pytest: the test extras
+      # belong in CI, and none of this service's tests need a database or a network peer.
+      - name: Install dependencies
+        working-directory: services/chat
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Tests
+        working-directory: services/chat
+        run: python -m pytest -q
+
+      - name: Build the deployment artefact
+        run: |
+          cd services/chat
+          zip -qr "$GITHUB_WORKSPACE/chat.zip" . -x '*__pycache__*' '*.pyc' '.venv/*' 'logs/*' '*.log'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-dist
+          path: chat.zip
+          if-no-files-found: error
+
+  deploy:
+    name: chat · deploy
+    needs: check
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && vars.CHAT_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chat-dist
+          path: dist
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: acco-chat
+          publish-profile: ${{ secrets.CHAT_PUBLISH_PROFILE }}
+          package: dist/chat.zip

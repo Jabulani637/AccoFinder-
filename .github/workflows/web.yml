@@ -1,0 +1,24 @@
+# www.accofinder.com — the seeker site (DEPLOYMENT §4: push → deps → tests → artefact → this
+# App Service only). Everything that decides *how* is in _service-node.yml; this file only says
+# which service it is and what counts as a change to it.
+#
+# shared/** is listed because the site renders the shared design system out of that folder.
+name: web
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/web/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/web/**', 'shared/**', '.github/workflows/**']
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: web
+      app_name: acco-web
+      deploy_flag: WEB_DEPLOY
+    secrets:
+      PUBLISH_PROFILE: ${{ secrets.WEB_PUBLISH_PROFILE }}

@@ -1,0 +1,100 @@
+# Reusable pipeline for the Node services (DEPLOYMENT §4): install → test → artefact →
+# deploy to *this* service's App Service and nothing else. One push, one service.
+#
+# The deploy job stays switched off until the operator says so, because DEPLOYMENT §1b leaves
+# each service's target open (Azure for some, AWS for others): set the repository variable
+# <NAME>_DEPLOY to `true` and add the <NAME>_PUBLISH_PROFILE secret when the service really
+# does live on App Service. Until then the pipeline still runs the tests on every push, which
+# is the half that costs nothing to keep.
+name: node-service pipeline
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Directory name under services/
+        type: string
+        required: true
+      test_command:
+        description: Command that runs this service's own tests
+        type: string
+        default: npm test
+      node_version:
+        description: Node major the App Service stack runs (DEPLOYMENT §1)
+        type: string
+        default: '20'
+      app_name:
+        description: App Service to deploy to; empty means CI only
+        type: string
+        default: ''
+      deploy_flag:
+        description: Repository variable that must equal "true" before this service deploys
+        type: string
+        default: ''
+    secrets:
+      PUBLISH_PROFILE:
+        description: This App Service's publish profile; only read when deploy_flag is true
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.service }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ inputs.service }} · test + artefact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+          cache-dependency-path: services/${{ inputs.service }}/package-lock.json
+
+      # npm ci, never npm install: the lockfile is the dependency contract (§1b rule that a
+      # service carries its own dependencies), and a silent resolution change in CI is how a
+      # working deploy turns into a broken one.
+      - name: Install dependencies
+        working-directory: services/${{ inputs.service }}
+        run: npm ci --no-audit --no-fund
+
+      - name: Tests
+        working-directory: services/${{ inputs.service }}
+        run: ${{ inputs.test_command }}
+
+      # node_modules stays out: the App Service Linux node stack installs production deps at
+      # deploy time, and a zip of a Linux tree is not portable to its runner anyway.
+      - name: Build the deployment artefact
+        run: |
+          cd services/${{ inputs.service }}
+          zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'node_modules/*' 'logs/*' '*.log'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.service }}-dist
+          path: ${{ inputs.service }}.zip
+          if-no-files-found: error
+
+  deploy:
+    name: ${{ inputs.service }} · deploy
+    needs: check
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && inputs.app_name != '' && vars[inputs.deploy_flag] == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.service }}-dist
+          path: dist
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ inputs.app_name }}
+          publish-profile: ${{ secrets.PUBLISH_PROFILE }}
+          package: dist/${{ inputs.service }}.zip

@@ -1,0 +1,77 @@
+# account.accofinder.com — the PHP identity service (DEPLOYMENT §1: App Service Linux, PHP 8.3).
+#
+# It is the one service whose artefact is not a plain directory copy: the deployment package
+# has to carry shared/ui into public/static, because the local dev-router that maps /static/*
+# does not exist on the deployed docroot. scripts/package-account-deploy.mjs does that copy,
+# keeps .env out (its values arrive as App Settings), and is shared by CI and by a local
+# build for `az webapp deploy` — which is why the packaging lives in a script, not in YAML.
+name: account
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/account/**', 'shared/**', 'scripts/package-account-deploy.mjs', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/account/**', 'shared/**', 'scripts/package-account-deploy.mjs', '.github/workflows/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: account · lint + artefact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      # No composer.json and no installed dependencies by design: this service runs on the
+      # PHP standard library, so the whole static gate available here is that every file
+      # parses. Its behaviour is covered by the local e2e probes against a running stack.
+      - name: Lint every PHP file
+        run: |
+          find services/account \( -name '*.php' -o -name '*.phtml' \) -print0 \
+            | xargs -0 -n1 php -l
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build the deployment artefact
+        run: node scripts/package-account-deploy.mjs
+
+      - name: Publish the artefact
+        uses: actions/upload-artifact@v4
+        with:
+          path: build/accofinder-account.zip
+          name: account-dist
+          if-no-files-found: error
+
+  deploy:
+    name: account · deploy
+    needs: check
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && vars.ACCOUNT_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: account-dist
+          path: dist
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: acco-account
+          publish-profile: ${{ secrets.ACCOUNT_PUBLISH_PROFILE }}
+          package: dist/accofinder-account.zip
