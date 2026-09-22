@@ -8,7 +8,7 @@
 <article class="cf-card cf-listing-card" data-listing-id="<%= listing.id %>">
   <a class="cf-card-media" href="<%= href %>" aria-label="<%= listing.title %>">
     <% if (listing.hasPhoto) { %>
-      <img class="cf-photo" src="<%= urls.photo(listing.coverPath) %>" alt="Photo of <%= listing.title %>" loading="lazy">
+      <img class="cf-photo" src="<%= urls.photo(listing.coverSrc) %>" alt="Photo of <%= listing.title %>" loading="lazy">
     <% } else { %>
       <span class="cf-photo-ph <%= h.tileClass(listing.tileSeed) %>">
         <span class="cf-ph-mark">⌂</span>

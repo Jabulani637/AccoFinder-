@@ -40,7 +40,7 @@ class Listing {
 
     /** @type {{slug:string,name:string}[]} */
     this.amenities = Listing.amenities(props.amenities);
-    /** @type {{path:string,position:number}[]} portal-relative paths, ordered */
+    /** @type {{url:string,path:string,position:number}[]} ordered; portal's `url` is absolute (§8.1) */
     this.photos = Listing.photos(props.photos);
     /** @type {User|null} */
     this.landlord = props.landlord instanceof User ? props.landlord : (props.landlord ? User.fromRow(props.landlord) : null);
@@ -85,9 +85,13 @@ class Listing {
     if (!Array.isArray(rows)) return [];
     return rows
       .map((r, i) => (typeof r === 'string'
-        ? { path: r, position: i }
-        : { path: String(r.path || ''), position: Number.isFinite(Number(r.position)) ? Number(r.position) : i }))
-      .filter((p) => p.path)
+        ? { url: '', path: r, position: i }
+        : {
+          url: String(r.url || ''),
+          path: String(r.path || ''),
+          position: Number.isFinite(Number(r.position)) ? Number(r.position) : i,
+        }))
+      .filter((p) => p.path || p.url)
       .sort((a, b) => a.position - b.position)
       .slice(0, 8);
   }
@@ -104,6 +108,10 @@ class Listing {
   get area() { return this.areaSqm ? `${Math.round(this.areaSqm)} m²` : ''; }
   get hasPhoto() { return this.photos.length > 0; }
   get coverPath() { return this.photos.length ? this.photos[0].path : ''; }
+  /** What an <img src> gets: portal's absolute url (§8.1), or the stored path on an older row. */
+  get coverSrc() { return this.photos.length ? (this.photos[0].url || this.photos[0].path) : ''; }
+  /** The same value per photo, in order — whatever the row arrived with, url first. */
+  get photoRefs() { return this.photos.map((p) => p.url || p.path); }
   get amenitySlugs() { return this.amenities.map((a) => a.slug); }
   get typeLabel() { return this.typeName || this.categoryName || 'Listing'; }
   get locationLabel() { return [this.address, this.city].filter(Boolean).join(', '); }
@@ -172,7 +180,8 @@ class Listing {
       category: this.categorySlug ? { slug: this.categorySlug, name: this.categoryName } : null,
       type: this.typeSlug ? { slug: this.typeSlug, name: this.typeName } : null,
       amenities: this.amenities,
-      photos: this.photos.map((p) => p.path),
+      // Whatever the row carried: portal's absolute url when it sent one, the stored path otherwise.
+      photos: this.photoRefs,
       landlord: this.landlord
         ? { id: this.landlord.id, full_name: this.landlord.fullName, role: this.landlord.role }
         : null,

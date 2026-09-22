@@ -19,10 +19,11 @@ class AccommodationService {
   static INT_FIELDS = ['type_id', 'rooms', 'bathrooms', 'capacity', 'min_lease_months', 'landlord_user_id'];
   static NUM_FIELDS = ['area_sqm', 'rent_zar', 'deposit_zar'];
 
-  constructor({ market, directory, logger }) {
+  constructor({ market, directory, logger, media }) {
     this.market = market;
     this.directory = directory;
     this.logger = logger;
+    this.media = media;
   }
 
   /** The add form's option lists: taxonomy from portal, member accounts from the directory. */
@@ -63,7 +64,13 @@ class AccommodationService {
   }
 
   async show(listingId) {
-    return this.market.detail(listingId);
+    const listing = await this.market.detail(listingId);
+    if (!listing) return null;
+    // The photos page puts these straight in an <img src>, and the stored path alone does not load.
+    return {
+      ...listing,
+      photos: (listing.photos || []).map((p) => ({ ...p, url: this.media.photo(p.url || p.path) })),
+    };
   }
 
   /** Multipart passthrough to portal's photo store (§7). */

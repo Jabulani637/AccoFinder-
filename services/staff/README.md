@@ -60,7 +60,8 @@ here as well, so the service also works when reached directly on `:3200` without
 | `CF_SESSION_COOKIE` | `cf_session` | cookie set only by services/account |
 | `CF_SESSION_CACHE_MS` | `60000` | in-process session validation cache TTL |
 | `CF_ACCOUNT` | `http://account.accofinder.localhost` | login redirect target |
-| `CF_PORTAL` | `http://portal.accofinder.localhost` | origin used for listing photos |
+| `CF_PORTAL` | `http://portal.accofinder.localhost` | portal origin: API base and photo fallback |
+| `CF_MEDIA_BASE` | `CF_PORTAL` | only override it when photos are published from elsewhere (a CDN) |
 
 ## 3. Run
 
@@ -148,18 +149,18 @@ Rules enforced here:
 `listing.status.changed` with `{listing_id, to, by}` (e.g. web drops a de-listed
 listing from cache, the in-app bell renders a notification for the landlord).
 
-**Photos** — staff renders `<img src>` against the portal origin
-(`CONTRACTS §7`: portal stores `services/portal/storage/photos/{uuid}.{ext}`, DB keeps the
-relative path):
+**Photos** — portal owns where the bytes live (`CONTRACTS §7`: a local directory by default, an
+Azure Blob container in prod) and hands every reader an **absolute** url, so staff renders what it
+is given:
 
 ```
-http://portal.accofinder.localhost/media/photos/<file>
+http://portal.accofinder.localhost/media/photos/<uuid>.jpg
 ```
 
-`core/MediaUrl.js` builds that from `listings.listing_photo.path`: a stored
-`photos/<uuid>.jpg` becomes `<CF_PORTAL>/media/photos/<uuid>.jpg` (no duplicated
-`photos/` segment), a bare filename gets the `photos/` prefix, and an already-absolute URL is
-passed through.
+`core/MediaUrl.js` is the fallback for a row that arrives with only its storage key: a stored
+`photos/<uuid>.jpg` becomes `<CF_MEDIA_BASE>/media/photos/<uuid>.jpg` (no duplicated `photos/`
+segment), a bare filename gets the `photos/` prefix, and an already-absolute URL is passed
+through unchanged.
 
 ## 7. Verification performed
 

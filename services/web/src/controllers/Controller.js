@@ -9,12 +9,13 @@
  * src/repositories.
  */
 class Controller {
-  /** @param {{template, config, logger?, sessionAuth?}} deps */
-  constructor({ template, config, logger, sessionAuth } = {}) {
+  /** @param {{template, config, logger?, sessionAuth?, urls?}} deps */
+  constructor({ template, config, logger, sessionAuth, urls } = {}) {
     this.template = template;
     this.config = config;
     this.logger = logger;
     this.sessionAuth = sessionAuth;
+    this.urls = urls;
   }
 
   /** Renders a view into the layout and sends it. */

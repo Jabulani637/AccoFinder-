@@ -39,7 +39,7 @@
   <% if (listing.photos.length) { %>
     <div class="cf-photo-grid">
       <% for (const photo of listing.photos) { %>
-        <img src="<%= photo.path %>" alt="Listing photo <%= photo.position + 1 %>" loading="lazy">
+        <img src="<%= photo.url %>" alt="Listing photo <%= photo.position + 1 %>" loading="lazy">
       <% } %>
     </div>
   <% } else { %>

@@ -19,13 +19,13 @@
       <!-- ============ gallery ============ -->
       <% if (gallery.length) { %>
         <figure class="cf-gallery">
-          <img id="cf-hero-photo" class="cf-hero" src="<%= urls.photo(gallery[0].path) %>" alt="<%= l.title %> — main photo">
+          <img id="cf-hero-photo" class="cf-hero" src="<%= urls.photo(gallery[0].url || gallery[0].path) %>" alt="<%= l.title %> — main photo">
           <% if (gallery.length > 1) { %>
             <figcaption class="cf-thumbs">
               <% gallery.forEach(function (p, i) { %>
-                <button type="button" class="cf-thumb <%= i === 0 ? 'selected' : '' %>" data-full="<%= urls.photo(p.path) %>"
+                <button type="button" class="cf-thumb <%= i === 0 ? 'selected' : '' %>" data-full="<%= urls.photo(p.url || p.path) %>"
                         aria-label="Show photo <%= i + 1 %>">
-                  <img src="<%= urls.photo(p.path) %>" alt="" loading="lazy">
+                  <img src="<%= urls.photo(p.url || p.path) %>" alt="" loading="lazy">
                 </button>
               <% }); %>
             </figcaption>

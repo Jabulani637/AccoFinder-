@@ -30,7 +30,7 @@
 
     <div class="cf-card">
       <div class="cf-card-head"><h2>Photos (<%= snapshot.photos.length %>)</h2>
-        <span class="small muted">served by the portal: <%= fmt.truncate(config.portalUrl, 40) %>/media/photos/…</span>
+        <span class="small muted">served by the portal: <%= fmt.truncate(config.mediaBaseUrl, 40) %>/media/photos/…</span>
       </div>
       <% if (!snapshot.photos.length) { %>
         <div class="cf-card-body"><div class="cf-empty">The landlord uploaded no photos.</div></div>

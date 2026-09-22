@@ -119,7 +119,7 @@ class Kernel {
     this.notificationService = new NotificationService({ notify: this.notify, config: this.config, logger: this.logger });
 
     // ---- controllers
-    const shared = { template: this.template, config: this.config, logger: this.logger, sessionAuth: this.sessionAuth };
+    const shared = { template: this.template, config: this.config, logger: this.logger, sessionAuth: this.sessionAuth, urls: this.urls };
     this.controllers = {
       home: new HomeController({
         ...shared, listingService: this.listingService, applicationService: this.applicationService,

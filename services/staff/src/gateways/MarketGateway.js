@@ -294,6 +294,8 @@ class MarketGateway {
         ? null : String(row.landlord_id),
       photo_count: Number(row.photo_count ?? (photos.length || 0)),
       cover_path: row.cover_path || pathOf(cover),
+      // §8.1: portal's own absolute url is what loads; the path is only its fallback.
+      cover_url: row.cover_url || ((cover && typeof cover === 'object' && cover.url) || ''),
       photos,
       amenities: Array.isArray(row.amenities) ? row.amenities : [],
       history: Array.isArray(row.status_history) ? row.status_history : (Array.isArray(row.history) ? row.history : []),
@@ -307,8 +309,14 @@ class MarketGateway {
     return {
       ...base,
       photos: (row.photos || []).map((photo) => (typeof photo === 'string'
-        ? { id: null, path: photo, position: 0 }
-        : { id: photo.id ?? null, path: photo.path || photo.url || '', position: Number(photo.position) || 0 })),
+        ? { id: null, path: photo, url: '', position: 0 }
+        : {
+          id: photo.id ?? null,
+          path: photo.path || photo.url || '',
+          // §8.1 keeps the absolute url next to the path: it is the value that loads.
+          url: photo.url || '',
+          position: Number(photo.position) || 0,
+        })),
       amenities: (row.amenities || []).map((a) => (typeof a === 'string'
         ? { id: null, slug: a, name: a }
         : { id: a.id ?? null, slug: a.slug || '', name: a.name || a.slug || '' })),

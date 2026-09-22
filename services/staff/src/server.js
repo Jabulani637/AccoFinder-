@@ -60,7 +60,7 @@ class StaffPortal {
     // --- identity over HTTP (§1) -------------------------------------------
     this.identity = overrides.identity || new IdentityClient({ config: this.config, logger: this.logger });
     this.auth = new SessionAuth({ identity: this.identity, config: this.config, logger: this.logger });
-    this.media = new MediaUrl(this.config.marketUrl);
+    this.media = new MediaUrl(this.config.mediaBaseUrl);
 
     // --- transitional bridges (README §Transitional sources) ----------------
     this.legacyDb = null;
@@ -93,7 +93,7 @@ class StaffPortal {
         notify: this.notify, config: this.config,
       }),
       listings: new ListingService({ market: this.market, media: this.media, identity: this.identity }),
-      accommodation: new AccommodationService({ market: this.market, directory: this.directory, logger: this.logger }),
+      accommodation: new AccommodationService({ market: this.market, directory: this.directory, logger: this.logger, media: this.media }),
       users: new UserAdminService({
         directory: this.directory, identity: this.identity, adminLog: this.repos.adminLog, config: this.config, logger: this.logger,
       }),

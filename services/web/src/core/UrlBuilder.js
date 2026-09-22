@@ -53,13 +53,15 @@ class UrlBuilder {
   }
 
   /**
-   * Listing photos are owned by services/portal (CONTRACTS §7); `path` is the
-   * DB-relative value (`photos/<uuid>.jpg`), so it must not be joined blindly.
+   * Listing photos are owned by services/portal (CONTRACTS §7). §8.1: the `url` the API
+   * hands us is already absolute, so it loads verbatim — only an older/cached payload with
+   * just the DB-relative value (`photos/<uuid>.jpg`) still needs resolving against a base.
    */
-  photo(relPath) {
-    const clean = String(relPath || '').replace(/^\/+/, '');
-    if (!clean || clean.includes('..')) return '';
-    return `${this.config.portalUrl}/media/${clean}`;
+  photo(ref) {
+    const raw = String(ref || '').trim();
+    if (!raw || raw.includes('..')) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return `${this.config.mediaBaseUrl}/media/${raw.replace(/^\/+/, '')}`;
   }
 
   /** Same-origin asset (our own css/js). */

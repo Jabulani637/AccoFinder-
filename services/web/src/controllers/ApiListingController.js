@@ -18,13 +18,18 @@ class ApiListingController extends Controller {
     this.applications = deps.applicationService;
   }
 
+  /** §4 consumers render these, so the JSON says the same thing an <img src> would. */
+  #payload(listing) {
+    return { ...listing.toJSON(), photos: listing.photoRefs.map((ref) => this.urls.photo(ref)) };
+  }
+
   /** GET /api/listings?cat=&type=&min=&max=&q=&city=&lease=&page= */
   async index(req, res) {
     const search = new SearchQuery(req.query);
     const { items, pagination, fixtures } = await this.listings.paginate(search);
     await this.applications.attachStatuses(items, req.user);
     return this.json(res, {
-      listings: items.map((l) => l.toJSON()),
+      listings: items.map((l) => this.#payload(l)),
       pagination: pagination.toJSON(),
       filters: {
         cat: search.cat || null, type: search.type || null, q: search.term || null,
@@ -42,7 +47,12 @@ class ApiListingController extends Controller {
     const { listing, fixtures } = await this.listings.findViewable(id);
     const mine = req.user ? await this.applications.forListing(id, req.user.id).catch(() => null) : null;
     return this.json(res, {
-      listing: { ...listing.toJSON(), landlord: listing.landlord ? { id: listing.landlord.id, full_name: listing.landlord.fullName, role: listing.landlord.role } : null },
+      listing: {
+        ...this.#payload(listing),
+        landlord: listing.landlord
+          ? { id: listing.landlord.id, full_name: listing.landlord.fullName, role: listing.landlord.role }
+          : null,
+      },
       my_application: mine ? mine.toJSON() : null,
       source: fixtures ? 'fixtures' : 'database',
     });

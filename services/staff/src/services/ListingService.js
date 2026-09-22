@@ -57,7 +57,7 @@ class ListingService {
       page: current,
       rows: rows.map((row) => ({
         ...row,
-        cover_url: row.cover_path ? this.media.photo(row.cover_path) : '',
+        cover_url: this.media.photo(row.cover_url || row.cover_path),
         landlord_name: cards.get(String(row.landlord_id || '')) ? cards.get(String(row.landlord_id)).full_name : (row.landlord_id ? `User #${row.landlord_id}` : '—'),
       })),
       total,

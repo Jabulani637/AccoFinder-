@@ -72,6 +72,12 @@ class Config {
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
     this.accountApi = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000');
     this.marketUrl = this.str('CF_PORTAL', 'http://portal.accofinder.localhost');
+    /**
+     * Base for a photo row that carries only its stored relative path — CONTRACTS §8.1 hands
+     * an absolute url with every row, so this is the fallback. CF_MEDIA_BASE lets an operator
+     * point every <img src> at a CDN without a code change.
+     */
+    this.mediaBaseUrl = this.str('CF_MEDIA_BASE', this.marketUrl);
     this.marketApi = this.str('CF_MARKET', 'http://127.0.0.1:3100');
     this.maintUrl = this.str('CF_PROVIDER', 'http://provider.accofinder.localhost');
     this.maintApi = this.str('CF_MAINT', 'http://127.0.0.1:3300');

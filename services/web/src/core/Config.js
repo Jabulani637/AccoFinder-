@@ -134,6 +134,12 @@ class Config {
     return this.isProduction && secret === Config.DEFAULTS.CF_INTERNAL_SECRET ? '' : secret;
   }
   get portalUrl() { return this.url('CF_PORTAL'); }
+  /**
+   * Where a relative photo path is resolved (§8.1 makes the URL portal hands us absolute,
+   * so this base is only the fallback). CF_MEDIA_BASE lets an operator front the files
+   * with a CDN without a code change.
+   */
+  get mediaBaseUrl() { return this.url('CF_MEDIA_BASE') || this.portalUrl; }
   get staffUrl() { return this.url('CF_STAFF'); }
   get providerUrl() { return this.url('CF_PROVIDER'); }
   /** Server-side origin of services/provider's §8.2 internal API (CONTRACTS §8). */
