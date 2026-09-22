@@ -141,7 +141,7 @@ class Config:
 
     @property
     def identity_timeout_seconds(self) -> float:
-        raw = self.get_int("CF_IDENTITY_TIMEOUT_MS", 4000) / 1000.0
+        raw = self.get_int("CF_IDENTITY_TIMEOUT_MS", 2000) / 1000.0
         return max(0.5, raw)
 
     def get_bool(self, key: str, default: bool = False) -> bool:

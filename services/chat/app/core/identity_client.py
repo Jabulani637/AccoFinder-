@@ -22,6 +22,12 @@ Synchronous on purpose: FastAPI runs ``def`` routes and ``run_in_threadpool`` ca
 worker threads, which is where every caller here lives. stdlib ``urllib`` only — the
 runtime dependency set stays exactly ``psycopg`` + ``fastapi`` + ``uvicorn``.
 
+ARCHITECTURE §9.1.2 containment, since account is this service's only internal peer: a
+short timeout per call, exactly one retry with jitter and *only* on a transport failure
+(a 5xx may already have had its side effect, so a status is never replayed), and one
+:class:`CircuitBreaker` for the peer. While the breaker is open the call is refused
+without touching the network, instead of stacking worker threads on a dead account.
+
 Two shapes are merged to build a caller's :class:`User`: ``/api/session/validate`` carries
 ``email``/``is_verified`` but no ``avatar_seed``, while ``/api/users/:id`` carries
 ``avatar_seed`` but no ``email``. The card lookup is best-effort — a missing avatar seed
@@ -32,7 +38,8 @@ Failures are classified deliberately:
 * 401 (or a malformed/non-hex token) → ``None`` → REST 401 / WS close 4401;
 * suspended account (CONTRACTS §2) → ``None``, and the result is never cached so a
   suspension lifts the moment the cache-less path re-asks;
-* unreachable / 5xx / wrong internal secret → :class:`IdentityError` → friendly 503.
+* unreachable after one retry / 5xx / wrong internal secret / open breaker →
+  :class:`IdentityError` → friendly 503.
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import re
 import threading
 import time
@@ -97,9 +105,85 @@ class _Miss:
 
 _MISS = _Miss()
 
+#: §9.1.2: three consecutive transport failures mark account dead for 15 s of fail-fast.
+BREAKER_THRESHOLD = 3
+BREAKER_OPEN_MS = 15000.0
+
+#: Long enough for a restarting peer to bind its port again; the spread keeps the threads
+#: that were waiting on it from all knocking at the same instant.
+RETRY_DELAY_S = 0.12
+RETRY_SPREAD_S = 0.18
+
+
+class CircuitBreaker:
+    """One peer's fail-fast window, the same state machine as ``notify/CircuitBreaker``.
+
+    Only transport failures count: an HTTP answer at any status proves the peer is alive.
+    After the cool-off the next caller is the half-open probe, and a probe that cannot
+    connect re-opens it without waiting for a fresh threshold.
+    """
+
+    def __init__(self, threshold: int = BREAKER_THRESHOLD, open_ms: float = BREAKER_OPEN_MS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.threshold = max(1, int(threshold))
+        self.open_for = max(0.0, float(open_ms)) / 1000.0
+        self._clock = clock
+        # Its own lock: _call runs on worker threads, and the client's lock guards the cache.
+        self._lock = threading.Lock()
+        self.failures = 0
+        self.trips = 0
+        self.open_until = 0.0
+        self.last_problem = ""
+
+    def allow(self) -> bool:
+        """False while the peer is open — the caller fails fast instead of dialling it."""
+        with self._lock:
+            return self._clock() >= self.open_until
+
+    def record_success(self) -> None:
+        """Any HTTP answer — 401, 403, 500 included — proves the peer is alive."""
+        with self._lock:
+            self.failures = 0
+            self.open_until = 0.0
+            self.last_problem = ""
+
+    def record_failure(self, problem: str) -> None:
+        """Transport failure: trips at the threshold, a failed probe re-trips at once."""
+        with self._lock:
+            now = self._clock()
+            was_open = self.open_until > now
+            probing = self.open_until > 0.0 and not was_open
+            self.failures += 1
+            self.last_problem = problem or "unreachable"
+            if probing or self.failures >= self.threshold:
+                self.open_until = now + self.open_for
+                if not was_open:
+                    self.trips += 1
+                    log.warning("identity peer OPEN for %dms (%s) — failing fast instead of "
+                                "queueing threads on a dead account service",
+                                int(self.open_for * 1000), self.last_problem)
+
+    def _state(self) -> str:
+        """``open`` while refused, ``half_open`` once the cool-off elapsed, else ``closed``."""
+        if self._clock() < self.open_until:
+            return "open"
+        return "half_open" if self.open_until else "closed"
+
+    def state(self) -> str:
+        """Where the peer stands, for the readiness report."""
+        with self._lock:
+            return self._state()
+
+    def snapshot(self) -> dict[str, Any]:
+        """The whole breaker, so ``/api/health`` can show why a peer is being refused."""
+        with self._lock:
+            return {"state": self._state(), "failures": self.failures, "trips": self.trips,
+                    "threshold": self.threshold, "open_ms": int(self.open_for * 1000),
+                    "last_problem": self.last_problem or None}
+
 
 class IdentityClient:
-    """Session validation + user cards over HTTP, each cached 60 s in-process."""
+    """Session validation + user cards over HTTP: 60 s cache, one peer breaker."""
 
     def __init__(self, config: Config, transport: Transport | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -112,9 +196,13 @@ class IdentityClient:
         self._clock = clock
         self._cards: dict[int, tuple[User | None, float]] = {}
         self._lock = threading.Lock()
+        self._breaker = CircuitBreaker(clock=clock)
         self.hits = 0
         self.misses = 0
         self.errors = 0
+        self.retries = 0
+        self.breaker_skips = 0
+        self.failures = 0
 
     # ------------------------------------------------------------------ primitives
     @staticmethod
@@ -125,15 +213,38 @@ class IdentityClient:
     def _headers(self) -> dict[str, str]:
         return {"X-Internal-Token": self.secret}
 
+    def _attempt(self, method: str, url: str, headers: dict[str, str] | None,
+                 body: bytes | None) -> tuple[int, dict[str, Any] | None, str]:
+        """One transport call, with a raising transport normalised to ``status == 0``."""
+        merged = {**self._headers(), **(headers or {})}
+        try:
+            return self._transport(method, url, merged, body, self.timeout)
+        except (TimeoutError, OSError) as exc:
+            return 0, None, f"{type(exc).__name__}: {exc}"
+
     def _call(self, method: str, path: str, headers: dict[str, str] | None = None,
               body: bytes | None = None) -> tuple[int, dict[str, Any] | None]:
+        """One call to account: breaker first, then a single jittered retry on transport loss."""
         url = f"{self.base_url}{path}"
-        status, payload, transport_error = self._transport(
-            method, url, {**self._headers(), **(headers or {})}, body, self.timeout)
-        if transport_error:
-            self.errors += 1
-            log.warning("account service unreachable at %s: %s", url, transport_error)
-            raise IdentityError(f"Cannot reach the identity service ({transport_error})")
+        if not self._breaker.allow():
+            self.breaker_skips += 1
+            raise IdentityError("The identity service is failing fast — its circuit is open "
+                                f"({self._breaker.last_problem})")
+
+        status, payload, reason = self._attempt(method, url, headers, body)
+        if status == 0 or reason:
+            self.retries += 1
+            time.sleep(RETRY_DELAY_S + random.random() * RETRY_SPREAD_S)
+            status, payload, reason = self._attempt(method, url, headers, body)
+            if status == 0 or reason:
+                self.failures += 1
+                self.errors += 1
+                self._breaker.record_failure(reason)
+                log.warning("account service unreachable at %s: %s", url, reason)
+                raise IdentityError(f"Cannot reach the identity service ({reason})")
+        # A 401 or a 500 is still account answering, which is all the breaker asks for;
+        # what the status means for this caller is decided by the caller itself.
+        self._breaker.record_success()
         return status, payload
 
     # --------------------------------------------------------------- session (§1)
@@ -252,8 +363,11 @@ class IdentityClient:
     def stats(self) -> dict[str, Any]:
         with self._lock:
             entries = len(self._cards)
+        breaker = self._breaker.snapshot()
         return {"base_url": self.base_url, "ttl_seconds": self.ttl, "card_cache": entries,
-                "cache_hits": self.hits, "lookups": self.misses, "errors": self.errors}
+                "cache_hits": self.hits, "lookups": self.misses, "errors": self.errors,
+                "retries": self.retries, "breaker_skips": self.breaker_skips,
+                "failures": self.failures, "state": breaker["state"], "breaker": breaker}
 
     def _card_cached(self, user_id: int) -> "User | None | object":
         with self._lock:
@@ -279,4 +393,4 @@ class IdentityClient:
             self._cards.pop(stale, None)
 
 
-__all__ = ["IdentityClient", "Transport", "urllib_transport", "TOKEN_RE"]
+__all__ = ["IdentityClient", "CircuitBreaker", "Transport", "urllib_transport", "TOKEN_RE"]

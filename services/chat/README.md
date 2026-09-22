@@ -41,7 +41,7 @@ counters.
 | `CF_INTERNAL_SECRET` | `acco-dev-secret-2026` | sent as `X-Internal-Token` |
 | `CF_SESSION_COOKIE` | `cf_session` | |
 | `CF_IDENTITY_CACHE_TTL` | `60` | seconds, CONTRACTS §1 |
-| `CF_IDENTITY_TIMEOUT_MS` | `4000` | per identity call |
+| `CF_IDENTITY_TIMEOUT_MS` | `2000` | per identity call, one retry (§9.1.2) |
 | `CF_REQUIRE_VERIFIED` | `1` | §2: unverified accounts are refused |
 | `CF_REQUIRE_CSRF_HEADER` | `0` | set `1` to demand `X-Requested-With: fetch` on writes |
 | `CF_HOST` / `CF_PORT` | 127.0.0.1 · 4000 | |

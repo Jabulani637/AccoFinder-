@@ -88,7 +88,10 @@ def ready(request: Request) -> JSONResponse:
         "database": "ok" if db.get("ok") else str(db.get("error") or "unreachable"),
     }
     status = "ready" if db.get("ok") else "not_ready"
-    # No breaker to read here, so ask account outright; the token is a probe, never a user.
+    # The probe is the live answer and the breaker is the recent history: an open circuit
+    # means every caller is being refused right now, which is what an operator needs here.
+    breaker = request.app.state.identity.stats().get("breaker") or {}
+    checks["identity_breaker"] = str(breaker.get("state") or "closed")
     try:
         request.app.state.identity.find_user_by_token(_PROBE_TOKEN)
         checks["identity"] = "ok"
@@ -96,6 +99,8 @@ def ready(request: Request) -> JSONResponse:
         checks["identity"] = str(exc)
         if status == "ready":
             status = "degraded"
+    if checks["identity_breaker"] == "open" and status == "ready":
+        status = "degraded"
     return JSONResponse(
         status_code=503 if status == "not_ready" else 200,
         content={
