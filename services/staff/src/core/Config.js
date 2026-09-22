@@ -82,7 +82,7 @@ class Config {
     this.selfUrl = this.str('CF_SELF_URL', 'http://staff.accofinder.localhost');
 
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
-    this.peerTimeoutMs = this.int('CF_PEER_TIMEOUT_MS', 2500);
+    this.peerTimeoutMs = this.int('CF_PEER_TIMEOUT_MS', 2000);
     this.breakerThreshold = this.int('CF_CIRCUIT_THRESHOLD', 3);
     this.breakerOpenMs = this.int('CF_CIRCUIT_OPEN_MS', 15000);
 

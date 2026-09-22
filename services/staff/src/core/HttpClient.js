@@ -3,6 +3,13 @@ const { CircuitBreaker } = require('./CircuitBreaker');
 const { HttpError } = require('./HttpError');
 
 /**
+ * A connection error cannot tell "the peer never got it" from "the peer acted on it and
+ * we lost the answer", so only a method that is safe to send twice gets the retry: a
+ * repeated POST could notify a member twice or write something that was already written.
+ */
+const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+
+/**
  * HttpClient — the one way this service talks to another service (§8): JSON in,
  * JSON out, never a shared database. Built on global fetch (Node 18+), so it adds
  * no dependency.
@@ -40,16 +47,21 @@ class HttpClient {
     }
     const url = this.urlFor(path, query);
     const limit = timeoutMs || this.timeoutMs;
+    const verb = String(method).toUpperCase();
+    const attempts = REPEATABLE.has(verb) ? 2 : 1;
     let lastError = null;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       this.calls.sent += 1;
-      if (attempt > 0) this.calls.retried += 1;
+      if (attempt > 0) {
+        this.calls.retried += 1;
+        await HttpClient.sleep(120 + Math.floor(Math.random() * 180));
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), limit);
       try {
         const response = await this.fetch(url, {
-          method,
+          method: verb,
           headers: {
             accept: 'application/json',
             ...(body === null ? {} : { 'content-type': 'application/json' }),
@@ -70,6 +82,8 @@ class HttpClient {
         if (this.logger) {
           this.logger.warn(`${this.name} ${method} ${path} attempt ${attempt + 1} failed: ${err.name || 'Error'} ${err.message}`);
         }
+        // The budget is already spent; a second dial would double the wait it caps.
+        if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) break;
       } finally {
         clearTimeout(timer);
       }
@@ -93,6 +107,14 @@ class HttpClient {
       if (qs) url += (url.includes('?') ? '&' : '?') + qs;
     }
     return url;
+  }
+
+  /** A pause that can never hold the process open. */
+  static sleep(ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      if (timer.unref) timer.unref();
+    });
   }
 
   /** JSON body when the peer sends it; a text snippet otherwise (never throws). */
