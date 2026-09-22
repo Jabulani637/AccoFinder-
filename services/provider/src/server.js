@@ -99,7 +99,8 @@ class ProviderPortal {
 
     this.controllers = {
       session: new SessionController({
-        config: this.config, identity: this.identity, market: this.market, auth: this.auth, logger: this.logger,
+        config: this.config, identity: this.identity, market: this.market, auth: this.auth,
+        logger: this.logger, db: this.db,
       }),
       dashboard: new DashboardController({ profile: this.services.profile, jobs: this.services.jobs }),
       jobs: new JobController({ jobs: this.services.jobs }),

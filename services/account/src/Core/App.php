@@ -133,6 +133,7 @@ final class App
         // probes (§9 resilience) — never behind a token, never carrying secrets
         $this->router->get('/healthz', [$health, 'health']);
         $this->router->get('/api/health', [$health, 'health']);
+        $this->router->get('/api/ready', [$health, 'ready']);
 
         // HTML pages
         $this->router->get('/', [$this->pages, 'home']);

@@ -7,6 +7,8 @@ const { HttpError } = require('../core/HttpError');
  * ARCHITECTURE §9 "health endpoints").
  *
  *   GET  /healthz     this service + own database + each peer, no auth
+ *   GET  /api/ready   same dependencies, in the platform's readiness shape: only our own
+ *                     database can make it 503, a peer down is "degraded" (§6)
  *   GET  /api/me      who am I (proxied to account /api/session/validate)
  *   POST /api/logout  asks account to revoke the session, then clears our cookie
  *
@@ -84,6 +86,31 @@ class AuthController {
       login_url: this.config.loginUrl(this.selfUrl(req, '/')),
     };
     res.status(dbOk ? 200 : 503).json(body);
+  };
+
+  /**
+   * GET /api/ready — dependency detail, per DEPLOYMENT §6. Only staff's own database
+   * answers 503: a peer that is unreachable or whose breaker is open degrades the panels
+   * that need it while the rest of the queue still renders, so a load balancer must not
+   * drop this instance for it — that would take working capacity with it (§9.2).
+   */
+  ready = async (req, res) => {
+    const dbOk = this.db ? await this.db.health(700) : false;
+    const checks = { database: dbOk ? 'ok' : 'unreachable' };
+    const peers = this.dashboard ? this.dashboard.health() : {};
+    // The breaker is the live answer; a peer nobody has called yet is not a failure.
+    const peer = (snap) => (snap && snap.state === 'open' ? 'circuit_open' : 'ok');
+    checks.identity = peer(peers.identity && peers.identity.transport);
+    checks.listings = peer(peers.market);
+    checks.providers = peer(peers.providers);
+    const degraded = Object.keys(checks).some((key) => checks[key] !== 'ok');
+
+    res.status(dbOk ? 200 : 503).json({
+      status: dbOk ? (degraded ? 'degraded' : 'ready') : 'not_ready',
+      service: this.config.serviceName,
+      checks,
+      uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+    });
   };
 }
 

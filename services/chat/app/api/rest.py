@@ -1,20 +1,22 @@
 """REST surface of the chat service — CONTRACTS §4 (``services/chat``).
 
-All routes are cookie-authenticated except ``GET /api/health``. Bodies/responses are JSON;
-failures are rendered by the handlers in ``app.main`` as ``{"error": {"code", "message"}}``.
+All routes are cookie-authenticated except ``GET /api/health`` and ``GET /api/ready``.
+Bodies/responses are JSON; failures are rendered by the handlers in ``app.main`` as
+``{"error": {"code", "message"}}``.
 Endpoints are plain ``def`` so FastAPI runs the synchronous psycopg3 work on a thread.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.api.schemas import ConversationCreateRequest
-from app.core.errors import AuthError
+from app.core.errors import AuthError, IdentityError
 from app.models.chat import User, now_iso
 from app.services.auth import AuthService
 from app.services.chat_hub import ChatHub
@@ -23,6 +25,13 @@ from app.services.chat_service import ChatService
 log = logging.getLogger("chat.rest")
 
 router = APIRouter(tags=["chat-rest"])
+
+#: Boot reference for the readiness report's ``uptime_s``.
+_STARTED = time.monotonic()
+
+#: A well-formed session token nobody can hold: it asks the account service whether it
+#: answers at all, which is the only question /api/ready asks it.
+_PROBE_TOKEN = "0" * 64
 
 
 def auth_service(request: Request) -> AuthService:
@@ -63,6 +72,39 @@ def health(request: Request) -> dict[str, Any]:
         "identity": request.app.state.identity.stats(),
     }
     return payload
+
+
+@router.get("/api/ready")
+def ready(request: Request) -> JSONResponse:
+    """GET /api/ready — dependency detail, per DEPLOYMENT §6.
+
+    Only chat's own database answers 503. An unreachable account service is
+    ``degraded``: the pages that need a live session say so, already-connected sockets
+    keep flowing, and dropping this instance for a peer outage would take working
+    capacity down with it (§9.2).
+    """
+    db = request.app.state.db.health()
+    checks: dict[str, Any] = {
+        "database": "ok" if db.get("ok") else str(db.get("error") or "unreachable"),
+    }
+    status = "ready" if db.get("ok") else "not_ready"
+    # No breaker to read here, so ask account outright; the token is a probe, never a user.
+    try:
+        request.app.state.identity.find_user_by_token(_PROBE_TOKEN)
+        checks["identity"] = "ok"
+    except IdentityError as exc:
+        checks["identity"] = str(exc)
+        if status == "ready":
+            status = "degraded"
+    return JSONResponse(
+        status_code=503 if status == "not_ready" else 200,
+        content={
+            "status": status,
+            "service": request.app.state.config.service_name,
+            "checks": checks,
+            "uptime_s": round(time.monotonic() - _STARTED),
+        },
+    )
 
 
 @router.get("/api/me")

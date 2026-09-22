@@ -53,6 +53,17 @@ async function section(name) {
       `${res.status} ${res.text.slice(0, 70).replace(/\s+/g, ' ')}`);
   }
 
+  // DEPLOYMENT §6: /api/health is liveness, /api/ready is what an operator reads to see
+  // whether the instance can actually do its job — so it must exist and answer JSON here.
+  await section('1b. All eight services report readiness');
+  for (const [host] of [[WEB], [ACCOUNT], [PORTAL], [STAFF], [PROVIDER], [NOTIFY], [PAY], [CHAT]]) {
+    const res = await get(host, '/api/ready');
+    let json = null;
+    try { json = JSON.parse(res.text); } catch { /* not json */ }
+    check(`${host.padEnd(32)} /api/ready`, res.status === 200 && json && ['ready', 'degraded'].includes(json.status),
+      `${res.status} ${res.text.slice(0, 70).replace(/\s+/g, ' ')}`);
+  }
+
   // ================================================================ 2. sign in every role
   await section('2. Staff, landlord, seeker and provider all sign in');
   const staffCookie = await signIn('staff@accofinder.local', 'Staff1234!');

@@ -4,7 +4,7 @@
  * Router — the single place that maps URLs → controller methods and states the access
  * rule for each line (docs/CONTRACTS.md §4 "services/provider").
  *
- *   public:     /api/health, /healthz
+ *   public:     /api/health, /healthz, /api/ready
  *   identity:   /api/me, /api/logout          (any signed-in AccoFinder user)
  *   pages:      /, /jobs, /jobs/:id, /profile, /directory, /ratings   → 302 / 403 page
  *   JSON API:   /api/jobs…, /api/mine/…, /api/directory, /api/notifications  → 401 / 403 JSON
@@ -60,6 +60,7 @@ class Router {
     // --- navbar + ops endpoints every AccoFinder service exposes --------------
     this.http.get('/api/health', h(session.health));
     this.http.get('/healthz', h(session.health));
+    this.http.get('/api/ready', h(session.ready));
     this.http.get('/api/me', this.auth.optionalIdentity(), h(session.me));
     this.http.post('/api/logout', h(session.logout));
     this.http.get('/favicon.ico', (req, res) => res.status(204).end());

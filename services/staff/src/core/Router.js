@@ -5,7 +5,7 @@
  * access rule for each line.
  *
  * Gates (docs/CONTRACTS.md §2, docs/CONVENTIONS.md "CSRF"):
- *   public      /healthz, /api/me, /api/logout, /static, /assets
+ *   public      /healthz, /api/ready, /api/me, /api/logout, /static, /assets
  *   pageGuard   staff/admin session — anonymous 302 to account login, wrong role 403 page
  *   apiGuard    X-Requested-With: fetch on writes + staff/admin session → 401/403 JSON
  *   adminGuard  role 'admin' only (role changes)
@@ -60,6 +60,7 @@ class Router {
     // --- ops + navbar endpoints every AccoFinder service exposes -------------
     this.http.get('/healthz', h(auth.health));
     this.http.get('/api/health', h(auth.health));
+    this.http.get('/api/ready', h(auth.ready));
     this.http.get('/api/me', h(auth.me));
     this.http.post('/api/logout', h(auth.logout));
 

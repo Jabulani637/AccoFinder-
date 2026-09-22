@@ -69,6 +69,37 @@ class StaticPageController extends Controller {
     }
     return this.json(res, out, status);
   }
+
+  /**
+   * GET /api/ready — dependency detail, per DEPLOYMENT §6. Only this service's own
+   * database answers 503: an unreachable account service degrades the pages that need
+   * a live session while the rest still render, so a load balancer must not drop the
+   * instance for it.
+   */
+  async ready(req, res) {
+    const checks = { database: 'unknown', identity: 'unknown' };
+    let detail = 'ready';
+    try {
+      await this.db.ping();
+      checks.database = 'ok';
+    } catch (err) {
+      checks.database = (err && err.message) || 'unreachable';
+      detail = 'not_ready';
+    }
+    const identity = this.sessionAuth && this.sessionAuth.identityState
+      ? this.sessionAuth.identityState()
+      : { available: true };
+    checks.identity = identity.available === false ? (identity.lastProblem || 'unreachable') : 'ok';
+    if (detail === 'ready' && identity.available === false) detail = 'degraded';
+
+    return this.json(res, {
+      status: detail,
+      service: 'web',
+      checks,
+      listings_live: detail === 'not_ready' ? 0 : await this.listings.countLive().catch(() => 0),
+      uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+    }, detail === 'not_ready' ? 503 : 200);
+  }
 }
 
 module.exports = StaticPageController;

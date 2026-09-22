@@ -47,6 +47,8 @@ class Portal {
   constructor() {
     this.config = Config.load(path.join(__dirname, '..'));
     Logger.boot(this.config.service, this.config.env);
+    /** Reference point for /api/ready's `uptime_s`. */
+    this.startedAt = Date.now();
 
     this.db = new Db(this.config);
     this.cookies = new Cookies(this.config);
@@ -183,6 +185,39 @@ class Portal {
         db: dbUp,
         session_cache: this.auth.stats,
         uploads: this.photosCore.listStored().length,
+      });
+    }));
+    /**
+     * GET /api/ready — dependency detail, per DEPLOYMENT §6. Only portal's own database
+     * answers 503: an unreachable account service degrades the pages that need a live
+     * session while the rest still render, so a load balancer must not drop this
+     * instance for a peer outage — that would take working capacity with it (§9.2).
+     */
+    router.get('/api/ready', Http.wrap(async (req, res) => {
+      const checks = { database: 'unknown', identity: 'unknown' };
+      let detail = 'ready';
+      try {
+        await this.db.health();
+        checks.database = 'ok';
+      } catch (err) {
+        checks.database = (err && err.message) || 'unreachable';
+        detail = 'not_ready';
+      }
+      // Portal keeps no breaker for account, so ask it outright (notify's probe does the
+      // same): counters only show that a call failed once, never whether it answers now.
+      try {
+        const { status } = await this.identity.http.get('/healthz');
+        checks.identity = status < 500 ? 'ok' : `account answered ${status}`;
+      } catch (err) {
+        checks.identity = (err && err.message) || 'unreachable';
+      }
+      if (detail === 'ready' && checks.identity !== 'ok') detail = 'degraded';
+
+      res.status(detail === 'not_ready' ? 503 : 200).json({
+        status: detail,
+        service: this.config.service,
+        checks,
+        uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
       });
     }));
     router.get('/api/me', handler(c.session, 'me'));

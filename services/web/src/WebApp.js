@@ -138,6 +138,7 @@ class WebApp {
     app.post('/api/logout', this.h(auth.logoutApi));
     app.post('/logout', this.h(auth.logoutForm));
     app.get('/healthz', this.h(pages.readiness));
+    app.get('/api/ready', this.h(pages.ready));
     app.get('/favicon.ico', (req, res) => res.status(204).end());
 
     // ---- public JSON API (CONTRACTS §4) ------------------------------------
