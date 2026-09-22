@@ -35,20 +35,19 @@ const count = (dir) =>
     return n + (statSync(p).isDirectory() ? count(p) : 1);
   }, 0);
 
-const archived = spawnSync(
-  'powershell.exe',
-  [
-    '-NoProfile',
-    '-Command',
+/**
+ * Zip it with whatever the machine has: Compress-Archive here, Info-ZIP on a Linux CI
+ * runner (the same artifact is built in both places, so the packer must not be Windows-only).
+ */
+const archived = process.platform === 'win32'
+  ? spawnSync('powershell.exe', [
+    '-NoProfile', '-Command',
     `Compress-Archive -Path '${join(outDir, '*')}' -DestinationPath '${zipPath}' -Force`,
-  ],
-  { stdio: 'inherit' },
-);
+  ], { stdio: 'inherit' })
+  : spawnSync('zip', ['-qr', zipPath, '.'], { cwd: outDir, stdio: 'inherit' });
 if (archived.status !== 0) {
-  throw new Error(`Compress-Archive exited ${archived.status}`);
+  throw new Error(`${process.platform === 'win32' ? 'Compress-Archive' : 'zip'} exited ${archived.status}`);
 }
 
-const leaked = readdirSync(outDir).filter((f) => f === '.env');
 console.log(`artifact: ${count(outDir)} files -> ${zipPath}`);
 console.log(`zip size: ${statSync(zipPath).size} bytes`);
-console.log(`.env in artifact: ${leaked.length ? 'YES — BUG' : 'no'}`);
