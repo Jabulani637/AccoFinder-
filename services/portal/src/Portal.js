@@ -10,6 +10,7 @@ const { Flash } = require('./core/Flash');
 const { Photos } = require('./core/Photos');
 const { Http } = require('./core/Http');
 const { HttpClient } = require('./core/HttpClient');
+const { CircuitBreaker } = require('./core/CircuitBreaker');
 const { SessionAuth } = require('./core/SessionAuth');
 const { IdentityClient } = require('./core/IdentityClient');
 const { NotifyClient } = require('./core/NotifyClient');
@@ -64,9 +65,17 @@ class Portal {
     };
     this.repos = repos;
 
-    const chatHttp = new HttpClient({ baseUrl: this.config.urls.chatApi, name: 'chat', timeoutMs: 6000 });
+    /** @type {Map<string, CircuitBreaker>} one breaker per downstream peer (§9.2). */
+    this.peers = new Map();
+    const chatHttp = new HttpClient({
+      baseUrl: this.config.urls.chatApi, name: 'chat',
+      timeoutMs: this.config.httpTimeoutMs, breaker: this.#breaker('chat'),
+    });
     /** §8.2: every maintenance read/write in portal goes through this client — never SQL. */
-    const providerHttp = new HttpClient({ baseUrl: this.config.urls.providerApi, name: 'provider', timeoutMs: 6000 });
+    const providerHttp = new HttpClient({
+      baseUrl: this.config.urls.providerApi, name: 'provider',
+      timeoutMs: this.config.httpTimeoutMs, breaker: this.#breaker('provider'),
+    });
     /** §6: every user-facing moment in this service is delivered by the notify engine. */
     this.notify = new NotifyClient({ config: this.config });
     /** §8: identity is an HTTP read — this service has no grant on the account schema. */
@@ -165,6 +174,25 @@ class Portal {
 
   get apiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi()]; }
 
+  /** One breaker per peer, so a dead chat cannot stop provider from being tried (§9.2). */
+  #breaker(name) {
+    if (!this.peers.has(name)) {
+      this.peers.set(name, new CircuitBreaker({
+        name, threshold: this.config.breakerThreshold, openMs: this.config.breakerOpenMs, logger: Logger,
+      }));
+    }
+    return this.peers.get(name);
+  }
+
+  /** Who is failing fast right now, for /api/ready (§9.2). */
+  peerStatus() {
+    const out = {};
+    for (const [name, breaker] of this.peers) {
+      out[name] = breaker.isBroken() ? `circuit_open (${breaker.lastProblem})` : 'ok';
+    }
+    return Object.assign(out, this.notify.peerStatus());
+  }
+
   #registerRoutes() {
     const router = express.Router();
     const c = this.controllers;
@@ -203,13 +231,22 @@ class Portal {
         checks.database = (err && err.message) || 'unreachable';
         detail = 'not_ready';
       }
-      // Portal keeps no breaker for account, so ask it outright (notify's probe does the
-      // same): counters only show that a call failed once, never whether it answers now.
+      // The account probe rides the identity breaker, so an open circuit says so here in
+      // the same words the other peers use rather than as a timeout to be interpreted.
       try {
         const { status } = await this.identity.http.get('/healthz');
         checks.identity = status < 500 ? 'ok' : `account answered ${status}`;
       } catch (err) {
-        checks.identity = (err && err.message) || 'unreachable';
+        const breaker = this.identity.http.breaker;
+        checks.identity = breaker && breaker.isBroken()
+          ? `circuit_open (${breaker.lastProblem})`
+          : ((err && err.message) || 'unreachable');
+      }
+      // A tripped breaker is a degradation, never a reason to leave the load balancer:
+      // the feature around that peer is serving its fallback (§9.2).
+      for (const [peer, state] of Object.entries(this.peerStatus())) {
+        checks[peer] = state;
+        if (detail === 'ready' && state !== 'ok') detail = 'degraded';
       }
       if (detail === 'ready' && checks.identity !== 'ok') detail = 'degraded';
 

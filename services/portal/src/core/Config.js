@@ -104,6 +104,12 @@ class Config {
       this.internalSecret = '';
     }
 
+    /** §9.1.2: an internal call may not take longer to fail than a page is worth waiting for. */
+    this.httpTimeoutMs = Number(pick('CF_HTTP_TIMEOUT_MS', 2000));
+    /** Consecutive transport failures that mark a peer down, and how long it then fails fast. */
+    this.breakerThreshold = Number(pick('CF_BREAKER_THRESHOLD', 3));
+    this.breakerOpenMs = Number(pick('CF_BREAKER_MS', 15000));
+
     /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
     this.notifyBellTimeoutMs = Number(pick('CF_NOTIFY_BELL_TIMEOUT_MS', 4000));
 
@@ -127,7 +133,8 @@ class Config {
     this.auth = {
       cacheMs: Number(pick('CF_SESSION_CACHE_MS', 60000)),
       cacheMax: Number(pick('CF_SESSION_CACHE_MAX', 500)),
-      timeoutMs: Number(pick('CF_IDENTITY_TIMEOUT_MS', 4000)),
+      /** §9.1.2: account is a request-path peer, so it inherits the peer cap unless tuned. */
+      timeoutMs: Number(pick('CF_IDENTITY_TIMEOUT_MS', this.httpTimeoutMs)),
       role: 'landlord',
     };
   }

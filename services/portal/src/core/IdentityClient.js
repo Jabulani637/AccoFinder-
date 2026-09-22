@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const { HttpError } = require('./HttpError');
 const { HttpClient } = require('./HttpClient');
+const { CircuitBreaker } = require('./CircuitBreaker');
 const { Logger } = require('./Logger');
 
 /**
@@ -32,6 +33,9 @@ class IdentityClient {
       baseUrl: config.urls.identityApi,
       name: 'identity',
       timeoutMs: config.auth.timeoutMs,
+      breaker: new CircuitBreaker({
+        name: 'identity', threshold: config.breakerThreshold, openMs: config.breakerOpenMs, logger: Logger,
+      }),
     });
     this.secret = config.internalSecret;
     this.ttlMs = config.auth.cacheMs;

@@ -1,5 +1,6 @@
 'use strict';
 const { HttpClient } = require('./HttpClient');
+const { CircuitBreaker } = require('./CircuitBreaker');
 const { Logger } = require('./Logger');
 
 /**
@@ -24,13 +25,23 @@ class NotifyClient {
     this.http = http || new HttpClient({
       baseUrl: config.urls.notifyApi,
       name: 'notify',
-      timeoutMs: Number(config.notifyTimeoutMs || 2000),
+      timeoutMs: Number(config.notifyTimeoutMs || config.httpTimeoutMs),
+      // A POST that is answered twice would notify a landlord twice, so this one is
+      // allowed to time out but never to repeat.
+      retries: 0,
+      breaker: new CircuitBreaker({
+        name: 'notify', threshold: config.breakerThreshold, openMs: config.breakerOpenMs, logger: Logger,
+      }),
     });
     /** A bell poll is background work: an empty badge costs more than a slow one. */
     this.bellHttp = http || new HttpClient({
       baseUrl: config.urls.notifyApi,
       name: 'notify-bell',
       timeoutMs: Number(config.notifyBellTimeoutMs || 4000),
+      // Read-only, so the extra attempt is free.
+      breaker: new CircuitBreaker({
+        name: 'notify-bell', threshold: config.breakerThreshold, openMs: config.breakerOpenMs, logger: Logger,
+      }),
     });
     this.stats = { sent: 0, failed: 0 };
     this.lastProblem = null;
@@ -75,6 +86,16 @@ class NotifyClient {
       Logger.warn(`notify ${kind} → user ${to} dropped: ${err.message}`);
       return { ok: false, problem: err.message };
     }
+  }
+
+  /** Which engine face is failing fast, for /api/ready (§9.2). */
+  peerStatus() {
+    const out = {};
+    for (const [key, client] of [['notify', this.http], ['notify_bell', this.bellHttp]]) {
+      const breaker = client && client.breaker;
+      out[key] = breaker && breaker.isBroken() ? `circuit_open (${breaker.lastProblem})` : 'ok';
+    }
+    return out;
   }
 
   headers() {
