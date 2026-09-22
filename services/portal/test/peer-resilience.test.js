@@ -168,6 +168,14 @@ test('a peer that accepts but never answers costs the timeout, not the request p
   await assert.rejects(peerClient.get('/x'), HttpError);
   const took = Date.now() - started;
   assert.ok(took < 1500, `gave up after ${took}ms, expected ~250ms`);
+
+  // A replay would still fit under the bound above, so the counter is the proof: our own
+  // deadline is not a connection error, and the default retry must not spend it twice.
+  const withRetry = new HttpClient({
+    baseUrl: `http://127.0.0.1:${server.address().port}`, name: 'slow-again', timeoutMs: 250,
+  });
+  await assert.rejects(withRetry.get('/x'), HttpError);
+  assert.equal(withRetry.health().retried, 0, 'a timeout has already spent the budget it was given');
 });
 
 test('the default timeout is a page render, not a queue', () => {

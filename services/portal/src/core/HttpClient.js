@@ -66,6 +66,10 @@ class HttpClient {
         return result;
       } catch (err) {
         last = err;
+        // A timeout has already spent the page's whole budget; dialling again would
+        // double the wait the ≤2 s cap exists to prevent. Only a connection that never
+        // opened is cheap enough to repeat.
+        if (err && err.deadline) break;
       }
     }
     if (this.breaker) this.breaker.onFailure(last.message);
@@ -90,7 +94,10 @@ class HttpClient {
       response = await fetch(url, init);
     } catch (err) {
       Logger.warn(`${this.name} unreachable ${method} ${route}: ${err.message}`);
-      throw HttpError.upstream(`${this.name} service is not responding`);
+      const failure = HttpError.upstream(`${this.name} service is not responding`);
+      // AbortSignal.timeout surfaces as a TimeoutError, not a connection error.
+      failure.deadline = err.name === 'TimeoutError' || err.name === 'AbortError';
+      throw failure;
     }
     const text = await response.text().catch(() => '');
     let data = {};

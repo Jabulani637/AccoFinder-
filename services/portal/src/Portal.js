@@ -188,7 +188,9 @@ class Portal {
   peerStatus() {
     const out = {};
     for (const [name, breaker] of this.peers) {
-      out[name] = breaker.isBroken() ? `circuit_open (${breaker.lastProblem})` : 'ok';
+      // The state name, not a blanket "circuit_open": a peer whose recovery probe is
+      // still in flight is a different thing to read at 03:00 than one being refused.
+      out[name] = breaker.state === 'closed' ? 'ok' : `${breaker.state} (${breaker.lastProblem})`;
     }
     return Object.assign(out, this.notify.peerStatus());
   }

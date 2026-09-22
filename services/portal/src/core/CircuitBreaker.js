@@ -29,8 +29,10 @@ class CircuitBreaker {
 
   get state() {
     if (!this.openedAt) return 'closed';
-    if (Date.now() - this.openedAt < this.openMs) return this.halfOpen ? 'half_open' : 'open';
-    return 'closed';
+    // halfOpen is only ever set once the cool-off has elapsed, so a window check can
+    // never see it: ask it first, or a recovery probe in flight reports as healthy.
+    if (this.halfOpen) return 'half_open';
+    return Date.now() - this.openedAt < this.openMs ? 'open' : 'closed';
   }
 
   /** False while the peer is still cooling off. */
