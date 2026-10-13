@@ -1,0 +1,138 @@
+<%/*
+  CalendarLanes — 3-states/02-calendar-lanes.md. One row per unit, one cell per day in the window the
+  server sent (`grid.days`), so this page and the phone draw the same cells from the same list.
+
+  No cell is pointer-only: every block row is listed under its lane with its own Remove button, and
+  every lane has a typed-date form, so the whole component works with no JavaScript and with a
+  keyboard. The drag-to-create popover is the same two POSTs with less typing (P5's craft pass).
+*/%>
+<%
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const dayName = (iso) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+  const monthLabel = (iso) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+  const covering = (blocks, iso) => blocks.find((b) => b.starts_on <= iso && iso <= b.ends_on) || null;
+%>
+<div class="cf-cal">
+  <div class="cf-cal-head row spread wrap">
+    <div class="grow">
+      <strong><%= property ? property.name : 'One unit' %></strong>
+      <span class="muted"> · <%= monthLabel(grid.month) %></span>
+    </div>
+    <div class="row cf-cal-nav">
+      <a class="cf-btn cf-btn-sm" href="?<%= navPrefix %>&month=<%= grid.prev_month %>">&lsaquo; Prev</a>
+      <a class="cf-btn cf-btn-sm" href="?<%= navPrefix %>&month=<%= grid.next_month %>">Next &rsaquo;</a>
+    </div>
+  </div>
+
+  <% /* §6: a grid is not a sentence, so one plain-language summary goes above it. */ %>
+  <p class="cf-cal-summary small muted" id="cf-cal-summary">
+    <%= property ? property.name : 'This unit' %>, <%= monthLabel(grid.month) %>.
+    <%= lanes.length %> unit(s)<%= unassignedCount ? `, ${unassignedCount} with no property yet` : '' %>.
+    <% lanes.forEach(function (lane) { %>
+      <%= lane.title %> is<%= lane.blocks.length ? ` ${lane.blocks.length} marked date(s),` : ' free in this window,' %> free from <%= lane.next_free || 'no date yet' %>.
+    <% }); %>
+  </p>
+
+  <div class="cf-cal-scroll">
+    <div class="cf-cal-grid" role="grid"
+         aria-label="Availability for <%= property ? property.name : 'one unit' %>, <%= monthLabel(grid.month) %>"
+         aria-describedby="cf-cal-summary">
+      <div class="cf-cal-corner" role="presentation"></div>
+      <% ['Mo','Tu','We','Th','Fr','Sa','Su'].forEach(function (w) { %>
+        <div class="cf-cal-weekday" role="columnheader"><%= w %></div>
+      <% }); %>
+
+      <% lanes.forEach(function (lane) { %>
+        <div class="cf-cal-label" role="rowheader">
+          <a href="/listings/<%= lane.listing_id %>/edit"><%= lane.title %></a>
+          <span class="small muted"><%= lane.status %><%= lane.free_now ? ' · free now' : ` · free ${lane.next_free || '—'}` %></span>
+        </div>
+        <% grid.days.forEach(function (d) { %>
+          <% const block = covering(lane.blocks, d); %>
+          <div class="cf-cal-cell" role="gridcell"
+            <% if (block) { %>data-reason="<%= block.reason %>"<% } %>
+            <% if (d.slice(0, 7) !== grid.month.slice(0, 7)) { %>data-outside="1"<% } %>
+            <% if (d < grid.today) { %>data-past="1"<% } %>
+            <% if (d === grid.today) { %>data-today="1"<% } %>
+            aria-label="<%= lane.title %>, <%= dayName(d) %><% if (block) { %>, <%= block.reason %>: <%= block.label %><% } %>"></div>
+        <% }); %>
+      <% }); %>
+    </div>
+  </div>
+
+  <div class="cf-cal-legend row wrap">
+    <% reasons.forEach(function (r) { %>
+      <span class="cf-cal-legend-item"><span class="cf-cal-swatch" data-reason="<%= r %>"></span><%= r.replace(/_/g, ' ') %></span>
+    <% }); %>
+    <span class="cf-cal-legend-item"><span class="cf-cal-swatch" data-reason="free"></span>free</span>
+  </div>
+
+  <% lanes.forEach(function (lane) { %>
+    <div class="cf-cal-lane-detail" data-listing-id="<%= lane.listing_id %>">
+      <h3><%= lane.title %></h3>
+      <% if (lane.stale_from) { %>
+        <div class="cf-form-error">
+          <p>
+            This unit is advertised as free from <%= lane.available_from %>, but your own calendar
+            cannot free it until <%= lane.stale_from %>. Seekers are reading a date that is not real.
+          </p>
+          <form method="post" action="/listings/<%= lane.listing_id %>/availability/publish" class="row">
+            <button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Publish <%= lane.stale_from %></button>
+          </form>
+        </div>
+      <% } %>
+
+      <% if (!lane.blocks.length) { %>
+        <p class="small muted">No dates marked on this unit yet.</p>
+      <% } else { %>
+        <ul class="cf-cal-blocks">
+          <% lane.blocks.forEach(function (b) { %>
+            <li class="row spread wrap" data-reason="<%= b.reason %>">
+              <span class="grow">
+                <span class="cf-cal-chip" data-reason="<%= b.reason %>"></span>
+                <strong><%= b.starts_on === b.ends_on ? dayName(b.starts_on) : `${dayName(b.starts_on)} – ${dayName(b.ends_on)}` %></strong>
+                <span class="muted small"> · <%= b.reason.replace(/_/g, ' ') %><%= b.label ? ` · ${b.label}` : '' %></span>
+              </span>
+              <% if (b.removable) { %>
+                <form method="post" action="/blocks/<%= b.id %>/remove">
+                  <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Remove</button>
+                </form>
+              <% } else { %>
+                <span class="small muted">Decide this on the application, not here.</span>
+              <% } %>
+            </li>
+          <% }); %>
+        </ul>
+      <% } %>
+
+      <details class="cf-cal-add">
+        <summary>Mark dates on <%= lane.title %></summary>
+        <form method="post" action="/listings/<%= lane.listing_id %>/blocks" class="cf-form">
+          <div class="cf-grid">
+            <label>First day
+              <input type="date" name="starts_on" min="<%= grid.today %>" required>
+            </label>
+            <label>Last day
+              <input type="date" name="ends_on" min="<%= grid.today %>" required>
+            </label>
+            <label>Reason
+              <select name="reason">
+                <% reasons.forEach(function (r) { %>
+                  <option value="<%= r %>"><%= r.replace(/_/g, ' ') %></option>
+                <% }); %>
+              </select>
+            </label>
+          </div>
+          <label>Note (optional, only you see this)
+            <input type="text" name="note" maxlength="200">
+          </label>
+          <p class="cf-hint">
+            A block never moves the advertised date earlier. If it overtakes the date seekers are
+            reading, this page tells you and raises it in the same step.
+          </p>
+          <button class="cf-btn cf-btn-primary" type="submit">Save block</button>
+        </form>
+      </details>
+    </div>
+  <% }); %>
+</div>

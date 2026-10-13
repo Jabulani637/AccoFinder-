@@ -25,7 +25,7 @@ class ConsoleSms extends Transport {
     const text = String(message.text || '');
     if (this.logger) {
       this.logger.info(
-        `SMS (dev console transport) to=${message.to} from=${this.from} segments=${ConsoleSms.segments(text)} `
+        `SMS (dev console transport) to=${Transport.redact(message.to)} from=${this.from} segments=${ConsoleSms.segments(text)} `
         + `notification=${message.notificationId} ref=${ref}`,
         { body: text, kind: message.kind }
       );

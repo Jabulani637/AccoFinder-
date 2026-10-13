@@ -31,12 +31,13 @@ class JobController {
   /** GET /jobs/:id */
   async detail(req, res, next) {
     try {
-      const { job, history, chatUrl } = await this.jobs.detail(req.user, req.params.id);
+      const { job, history, chatUrl, evidence } = await this.jobs.detail(req.user, req.params.id);
       res.render('job-detail', {
         title: `Job #${job.id} · ${job.title}`,
         job,
         history,
         chatUrl,
+        evidence,
       });
     } catch (err) {
       next(err);

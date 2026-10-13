@@ -1,15 +1,64 @@
 <%
   const app = application;
   const sent = app.isFixture;
+  /* 08-track (E7) draws four steps; three of them have a column behind them.
+     `applications.application` records created_at, status and decided_at — there is
+     no viewing, appointment or document row anywhere in the schema — so the rail is
+     received → reviewing → decision, and nothing else. A fourth dot that can never
+     light up would be a promise the database cannot keep. */
+  const decided = app.status === 'accepted' || app.status === 'declined';
+  const closed = decided || app.status === 'withdrawn';
+  const when = (value) => h.timeAgo(value) || (value ? String(value).slice(0, 10) : '');
+  const steps = [
+    { label: 'Application received', desc: 'The landlord can now see your details', state: 'done', when: when(app.createdAt) },
+    {
+      label: 'Landlord reviewing',
+      desc: app.isPending ? 'It is in the landlord\'s portal' : (decided ? 'The landlord answered' : 'Closed before an answer'),
+      state: app.isPending ? 'now' : 'done',
+      when: app.isPending ? 'now' : (decided ? when(app.decidedAt) : 'no date recorded'),
+    },
+    {
+      label: decided ? app.statusLabel : (app.status === 'withdrawn' ? 'Withdrawn by you' : 'Decision'),
+      desc: decided ? 'What the landlord sent is below' : (app.status === 'withdrawn' ? 'No decision was recorded' : 'Approve or decline'),
+      state: closed ? 'done' : 'todo',
+      when: decided ? when(app.decidedAt) : (app.status === 'withdrawn' ? 'no date recorded' : 'when the landlord answers'),
+    },
+  ];
 %>
-<main class="cf-container cf-narrow">
+<% /* 12-sent is one narrow column; 13-track is a wide pair with the place beside the
+       rail. The rail's second line is desktop-only because E7 draws the steps without
+       it. The mock's map and its "3.2 km from you" have no geocoder behind them, and
+       "Replies within a day" has no column, so the side column is the listing itself. */ %>
+<main class="cf-container <%= justApplied ? 'cf-narrow' : 'cf-container-wide' %> cf-track">
+  <div class="cf-track-grid">
   <div class="cf-card cf-success-card">
     <div class="cf-card-body">
-      <div class="cf-success-mark" aria-hidden="true">✓</div>
+      <% /* E6's green tick belongs to the moment of sending. Once the landlord has
+             answered, the same disc over a "Declined" heading would be a lie. */ %>
       <% if (justApplied) { %>
-        <h1>Application sent</h1>
-      <% } else { %>
-        <h1>Application #<%= app.id %></h1>
+        <div class="cf-success-mark" aria-hidden="true">✓</div>
+      <% } %>
+      <div class="cf-track-head">
+        <% if (justApplied) { %>
+          <h1>Application sent</h1>
+        <% } else { %>
+          <h1>Track application <span class="cf-ref">#<%= app.id %></span></h1>
+        <% } %>
+        <span class="cf-status cf-status-<%= app.status %>"><%= app.statusLabel %></span>
+      </div>
+      <% if (!justApplied) { %>
+        <ol class="cf-timeline">
+          <% steps.forEach(function (s) { %>
+            <li class="cf-tl-step is-<%= s.state %>">
+              <span class="cf-tl-dot" aria-hidden="true"></span>
+              <span class="cf-tl-text">
+                <span class="cf-tl-label"><%= s.label %></span>
+                <span class="cf-tl-desc"><%= s.desc %></span>
+              </span>
+              <span class="cf-tl-when"><%= s.when %></span>
+            </li>
+          <% }); %>
+        </ol>
       <% } %>
       <p class="muted">
         <% if (sent) { %>
@@ -24,7 +73,6 @@
 
       <dl class="cf-spec">
         <div><dt>Listing</dt><dd><a href="<%= app.listingHref %>"><%= app.listingTitle %></a></dd></div>
-        <div><dt>Status</dt><dd><span class="cf-status cf-status-<%= app.status %>"><%= app.status %></span></dd></div>
         <div><dt>Preferred move-in</dt><dd><%= app.moveInDate || 'not specified' %></dd></div>
         <div><dt>Occupants</dt><dd><%= app.occupants %></dd></div>
         <% if (app.employment) { %><div><dt>Work or study</dt><dd><%= app.employment %></dd></div><% } %>
@@ -49,7 +97,12 @@
       <% } %>
 
       <div class="row wrap">
-        <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
+        <% if (justApplied) { %>
+          <a class="cf-btn cf-btn-primary" href="/applications/<%= app.id %>">Track my application</a>
+          <a class="cf-btn" href="/applications">All my applications</a>
+        <% } else { %>
+          <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
+        <% } %>
         <% if (!sent) { %>
           <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message landlord</a>
         <% } %>
@@ -65,5 +118,21 @@
       <span class="small muted">Every decision lands in your bell first. An acceptance letter may also go out by
         email or SMS, on whichever channels the landlord set for this listing — and it stays on this page either way.</span>
     </div>
+  </div>
+
+  <% if (!justApplied && app.listing) { %>
+    <aside class="cf-card cf-track-side">
+      <div class="cf-card-body">
+        <h2 class="cf-track-place"><a href="<%= app.listingHref %>"><%= app.listingTitle %></a></h2>
+        <p class="small muted">
+          <%= app.listing.city || 'No suburb recorded' %> · <%= app.listing.priceLabel %>
+        </p>
+        <a class="cf-btn" href="<%= app.listingHref %>">Open listing</a>
+      </div>
+      <div class="cf-card-foot">
+        <span class="small muted">The listing's own page has the address, the photos and the landlord's answer times.</span>
+      </div>
+    </aside>
+  <% } %>
   </div>
 </main>

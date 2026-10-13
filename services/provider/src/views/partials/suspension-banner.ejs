@@ -1,0 +1,15 @@
+<%# R2 — a suspended provider_profile.verification is a banner on every provider surface,
+    never a 403 page: signing in, reading jobs and finishing work are not what a suspension means.
+    The first sentence is the one POST /api/jobs/:id/accept answers with (JobService.accept). %>
+<% if (typeof verification !== 'undefined' && verification === 'suspended') { %>
+  <div class="cf-card">
+    <div class="pf-callout">
+      <div class="cf-warning grow">
+        <strong>Your provider profile is suspended</strong> — contact AccoFinder support.
+        Landlords cannot assign you new work and you are out of the directory, but every job already
+        on your list stays yours: finish it, or hand it back with a reason. Only accepting a new job
+        is blocked until staff lift this.
+      </div>
+    </div>
+  </div>
+<% } %>

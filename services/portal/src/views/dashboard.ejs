@@ -8,8 +8,8 @@
     <div class="cf-card">
       <div class="cf-card-head row spread">
         <div>
-          <h1>Dashboard</h1>
-          <div class="small muted">Your rentals, review queue and applicant decisions in one place.</div>
+          <h1><%= me && me.full_name ? String(me.full_name).trim().split(/\s+/)[0] : 'Your portfolio' %></h1>
+          <div class="small muted">Your buildings, their units, and what needs a decision today.</div>
         </div>
         <a class="cf-btn cf-btn-primary" href="/listings/new">Create listing</a>
       </div>
@@ -27,6 +27,80 @@
           </div>
         </div>
       <% }); %>
+    </div>
+
+    <%
+      // Zero problems = this band is absent, not "All good" (2-screens/02 §L1).
+      const band = [];
+      if (summary.attention.stale_applications > 0) {
+        band.push({ text: `${summary.attention.stale_applications} application(s) have been waiting more than 3 days`, href: '/applications?status=pending' });
+      }
+      if (summary.attention.past_dates > 0) {
+        band.push({ text: `${summary.attention.past_dates} live unit(s) advertise a date that has passed`, href: '/listings' });
+      }
+      if (summary.attention.unassigned > 0) {
+        band.push({ text: `${summary.attention.unassigned} unit(s) have no property yet`, href: '/properties' });
+      }
+    %>
+    <% if (band.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <div class="cf-form-error">Needs attention</div>
+          <% band.forEach(function (row) { %>
+            <div class="row spread wrap">
+              <span class="small">• <%= row.text %></span>
+              <a class="cf-btn cf-btn-sm" href="<%= row.href %>">Open</a>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+
+    <% const portfolio = summary.portfolio; %>
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Properties</h2>
+        <a class="cf-btn cf-btn-sm" href="/properties">Group a unit</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!portfolio || !portfolio.properties.length) { %>
+          <div class="cf-empty">
+            <h2>No property yet</h2>
+            <p class="small muted">
+              A property is the building — the address, the gate, the yard every unit inside it shares.
+              Your listings will group under one as soon as you have it here.
+            </p>
+          </div>
+        <% } %>
+        <% (portfolio ? portfolio.properties : []).forEach(function (property) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div><strong><%= property.name %></strong> <span class="cf-chip"><%= property.kind.replace(/_/g, ' ') %></span></div>
+              <div class="small muted">
+                <%= property.address %><%= property.suburb ? ` · ${property.suburb}` : '' %> · <%= property.city %>
+              </div>
+              <div class="row wrap cf-mt-8">
+                <span class="cf-chip"><%= property.live %> of <%= property.units %> live</span>
+                <span class="cf-chip"><%= property.vacant_30 %> vacant within 30 days</span>
+                <% if (Number(property.blocked) > 0) { %><span class="cf-chip"><%= property.blocked %> blocked today</span><% } %>
+                <span class="cf-chip">next free <%= property.next_free || '—' %></span>
+                <span class="cf-chip"><%= property.applicants_waiting %> waiting</span>
+              </div>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>">Manage</a>
+          </div>
+        <% }); %>
+        <% if (portfolio && portfolio.unassigned.length) { %>
+          <hr class="cf-divider">
+          <div class="row spread wrap">
+            <div class="grow">
+              <div class="small">No property yet — <%= portfolio.unassigned.length %> unit(s)</div>
+              <div class="small muted"><%= portfolio.unassigned.map((u) => u.title).join(', ') %></div>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/properties">Group them</a>
+          </div>
+        <% } %>
+      </div>
     </div>
 
     <div class="cf-card">

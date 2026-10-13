@@ -83,7 +83,7 @@
             <td class="small muted"><%= fmt.dateTime(h.at) %></td>
             <td class="cf-row-title"><%= fmt.truncate(h.title, 50) %> <span class="muted small">#<%= h.request_id %></span></td>
             <td><span class="<%= fmt.statusClass(h.to_status) %>"><%= h.from_status.replace('_',' ') %> &rarr; <%= h.to_status.replace('_',' ') %></span></td>
-            <td class="small muted"><%= fmt.label(h.by_user_id, '—') %></td>
+            <td class="small muted"><%= fmt.label(h.actor_name, '—') %></td>
           </tr>
         <% } %>
       </tbody>

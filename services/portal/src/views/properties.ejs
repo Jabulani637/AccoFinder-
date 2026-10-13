@@ -1,0 +1,132 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Properties</h1>
+          <div class="small muted">
+            <%= totals.properties %> propert<%= totals.properties === 1 ? 'y' : 'ies' %> ·
+            <%= totals.live %> of <%= totals.units %> unit(s) live.
+            Grouping a unit changes nothing a seeker sees — it only says which building it is in.
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-primary" href="/properties/new">Add a property</a>
+          <a class="cf-btn" href="/listings/new">Create listing</a>
+        </div>
+      </div>
+    </div>
+
+    <% var problems = []; %>
+    <% if (past_advertised > 0) { problems.push(`${past_advertised} live unit(s) advertised from a date that has passed`); } %>
+    <% if (stale > 0) { problems.push(`${stale} unit(s) whose advertised date a block is standing in`); } %>
+    <% if (unassigned.length) { problems.push(`${unassigned.length} unit(s) have no property yet`); } %>
+    <% if (problems.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <div class="cf-form-error">Needs your attention</div>
+          <% problems.forEach(function (line) { %>
+            <div class="small">• <%= line %></div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (!properties.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No property yet</h2>
+        <p class="muted">
+          A property is the building itself — the gate, the yard, the address seekers see on every unit
+          inside it. Add one and every unit you post can be put inside it. Until then, each listing you
+          post lands under <em>No property yet</em> below, and you group it from there.
+        </p>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-primary" href="/properties/new">Add a property</a>
+          <a class="cf-btn" href="/listings/new">Create your first listing</a>
+        </div>
+      </div></div>
+    <% } %>
+
+    <% properties.forEach(function (property) { %>
+      <div class="cf-card" data-property-id="<%= property.id %>">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= property.name %></h2>
+            <div class="small muted">
+              <%= property.address %><%= property.suburb ? ` · ${property.suburb}` : '' %> · <%= property.city %><%= property.postal_code ? ` ${property.postal_code}` : '' %>
+            </div>
+          </div>
+          <div class="row wrap">
+            <span class="cf-chip"><%= property.kind.replace(/_/g, ' ') %></span>
+            <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>">Manage</a>
+          </div>
+        </div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <span class="cf-chip"><%= property.units %> unit(s)</span>
+            <span class="cf-chip"><%= property.live %> live</span>
+            <% if (Number(property.drafts) > 0) { %><span class="cf-chip"><%= property.drafts %> draft</span><% } %>
+            <% if (Number(property.deactivated) > 0) { %><span class="cf-chip"><%= property.deactivated %> deactivated</span><% } %>
+            <% if (Number(property.blocked) > 0) { %><span class="cf-chip"><%= property.blocked %> blocked today</span><% } %>
+            <span class="cf-chip">next free <%= property.next_free || '—' %></span>
+            <span class="cf-chip"><%= property.applicants_waiting %> applicant(s) waiting</span>
+          </div>
+          <% if (Number(property.stale_units) > 0) { %>
+            <div class="cf-form-error">
+              <%= property.stale_units %> unit(s) here advertise a day the calendar cannot keep.
+            </div>
+          <% } %>
+        </div>
+        <div class="cf-card-foot row wrap">
+          <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>">Open property</a>
+          <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>/edit">Edit</a>
+          <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (unassigned.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>No property yet (<%= unassigned.length %>)</h2></div>
+        <div class="cf-card-body">
+          <p class="small muted">
+            Pick which building each of these belongs to. Nothing is guessed from the address — these
+            are your rows, so you decide where each one sits.
+          </p>
+          <% if (!options.length) { %>
+            <p class="small">
+              There is no property to pick yet. <a href="/properties/new">Add a property</a> and this
+              list fills in.
+            </p>
+          <% } %>
+          <% unassigned.forEach(function (unit) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= unit.title %></strong></div>
+                <div class="small muted">
+                  <%= unit.city %> · <%= fmt.money(unit.rent_zar) %>/<%= unit.period %> ·
+                  <span class="cf-status cf-status-<%= unit.status %>"><%= unit.status %></span>
+                </div>
+              </div>
+              <form method="post" action="/listings/<%= unit.id %>/property" class="row wrap">
+                <select class="cf-select" name="property_id" aria-label="Property for <%= unit.title %>">
+                  <option value="">No property</option>
+                  <% options.forEach(function (option) { %>
+                    <option value="<%= option.id %>"><%= option.name %> — <%= option.city %></option>
+                  <% }); %>
+                </select>
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Group</button>
+              </form>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

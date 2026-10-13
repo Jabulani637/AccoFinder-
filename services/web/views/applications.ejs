@@ -1,6 +1,6 @@
-<main class="cf-container cf-narrow">
+<main class="cf-container cf-narrow cf-apps">
   <header class="cf-page-head">
-    <h1>My applications</h1>
+    <h1>Application history</h1>
     <p class="muted">Every listing you have applied for, newest first. Landlords answer from their portal.</p>
   </header>
 
@@ -11,16 +11,31 @@
       <a class="cf-btn cf-btn-primary" href="/">Browse live listings</a>
     </div>
   <% } else { %>
+    <% /* G2 groups the cards by the month they were sent in; created_at is a real
+           column, so the heading is a label on the rows rather than a filter. */ %>
+    <% let lastMonth = null; %>
     <div class="cf-list">
       <% applications.forEach(function (app) { %>
+        <% const when = app.createdAt ? new Date(app.createdAt) : null; %>
+        <% const month = when ? when.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : ''; %>
+        <% if (month !== lastMonth) { lastMonth = month; %>
+          <h2 class="cf-app-month"><%= month || 'Undated' %></h2>
+        <% } %>
         <article class="cf-card cf-app-row" data-application-id="<%= app.id %>">
           <div class="cf-app-main">
-            <a class="cf-app-title" href="<%= app.listingHref %>"><%= app.listingTitle %></a>
-            <div class="small muted">
-              <%= app.listing && app.listing.city ? app.listing.city : '' %>
-              <% if (app.listing) { %> · <%= app.listing.priceLabel %><% } %>
-              · applied <%= h.timeAgo(app.createdAt) || app.createdAtLabel %>
+            <div class="cf-app-head">
+              <a class="cf-app-title" href="<%= app.listingHref %>"><%= app.listingTitle %></a>
+              <span class="cf-status cf-status-<%= app.status %>"><%= app.statusLabel %></span>
             </div>
+            <div class="small muted">
+              <span class="cf-ref">#<%= app.id %></span> · applied <%= h.timeAgo(app.createdAt) || app.createdAtLabel %>
+            </div>
+            <% if (app.listing) { %>
+              <div class="cf-app-place">
+                <span class="muted"><%= app.listing.city || 'No suburb recorded' %></span>
+                <strong><%= app.listing.priceLabel %></strong>
+              </div>
+            <% } %>
             <div class="small muted cf-app-meta">
               Move-in <%= app.moveInDate || 'not specified' %> · <%= app.occupants %>
               <%= app.occupants === 1 ? 'occupant' : 'occupants' %><% if (app.monthlyIncome !== null) { %> · income <%= app.incomeLabel %> <% } %>
@@ -42,13 +57,12 @@
             <% } %>
           </div>
           <div class="cf-app-side">
-            <span class="cf-status cf-status-<%= app.status %>"><%= app.status %></span>
             <% if (app.isFixture) { %><span class="cf-chip">sample listing</span><% } %>
             <div class="row wrap cf-app-actions">
               <% if (!app.isFixture) { %>
                 <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>/conversation">Message landlord</a>
               <% } %>
-              <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Details</a>
+              <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Track</a>
               <% if (app.canWithdraw) { %>
                 <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
                   <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Withdraw</button>

@@ -7,7 +7,7 @@
   display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start;
 }
 @media (max-width: 900px) { .pf-shell { grid-template-columns: 1fr; } .pf-side { position: static !important; } }
-.pf-side { position: sticky; top: 72px; display: grid; gap: 12px; }
+.pf-side { position: sticky; top: calc(var(--cf-nav-h) + 16px); display: grid; gap: 12px; }
 .pf-main { display: grid; gap: 16px; min-width: 0; }
 .pf-nav { display: grid; gap: 2px; padding: 8px; }
 .pf-nav a {
@@ -142,3 +142,54 @@
 .pf-auth-card .cf-card { padding: 24px; }
 .pf-auth-card h1 { font-size: 22px; }
 .pf-rank { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #E7F3FF; color: var(--cf-primary); font-weight: 800; }
+
+/* ---------- provider desk deltas (Q1) ---------- */
+/* A glyph inside a sentence sits on the text baseline, not the descender. */
+.pf-inline-ic { vertical-align: -4px; }
+/* V3 "Getting in": the access line, and the maps control only when the address is live. */
+.pf-getting-in { padding: 0 16px 14px; }
+.pf-getting-in .cf-card-title { padding: 0 0 4px; }
+/* V2 change 3: emergency rows sort first in the query (JobRepo.js) — now the list says so. */
+.pf-job-is-emergency { box-shadow: inset 3px 0 0 var(--cf-red); }
+/* V2 change 1: the hand-back reason is typed, so it lives behind a closed control that
+   works without JavaScript (<details>) rather than a hidden input the code fills in. */
+.pf-decline { display: inline-flex; flex-direction: column; gap: 8px; }
+.pf-decline > summary { padding: 6px 12px; border: 1px solid var(--cf-border-control); border-radius: var(--cf-radius); font-size: 13px; font-weight: 600; cursor: pointer; list-style: none; }
+.pf-decline > summary:hover { background: var(--cf-canvas); text-decoration: none; }
+.pf-decline[open] > summary { color: var(--cf-red); border-color: var(--cf-red); }
+/* R14/R15: a heading inside one list, not a new card. It divides the two waits in the
+   "Completed" tab and labels the read-only "Handed back" rows. */
+.pf-lane-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 16px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--cf-text-2);
+  background: var(--cf-canvas);
+}
+/* Only a heading that follows a group needs the rule; the first one sits under the tabs. */
+.pf-job + .pf-lane-head { border-top: 1px solid #E4E6EB; margin-top: 6px; }
+
+/* ---------- Q2 evidence on a job (V3/P4) ---------- */
+/* A 6-up strip is what CF_MAX_JOB_PHOTOS caps at, so the grid holds the whole record on one
+   screen at 140px — a provider scanning for "did I photograph the valve" reads thumbnails. */
+.pf-evidence { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0 16px; }
+.pf-evidence-item { display: grid; gap: 6px; min-width: 0; }
+.pf-evidence-item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border: 1px solid var(--cf-border-control);
+  border-radius: var(--cf-radius);
+}
+.pf-evidence-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pf-evidence-note { padding: 0 16px 12px; font-size: 13px; color: var(--cf-text-2); }
+.pf-evidence-note.is-empty { margin: 0 16px 12px; padding: 12px; font-size: 14px; background: var(--cf-canvas); border-radius: var(--cf-radius); }
+.pf-evidence-note.is-error { color: var(--cf-red); font-weight: 600; }
+.pf-upload { display: grid; gap: 8px; padding: 0 16px 16px; }
+.pf-upload .cf-input[type="file"] { padding: 8px; }

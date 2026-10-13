@@ -306,12 +306,18 @@ class MaintenanceService {
       const edge = RequestTransition.resolve(current, values, errors);
 
       if (values.to === 'assigned') {
-        const verification = await this.requests.verificationFor(values.provider_id, tx);
-        if (verification === null) {
+        const assignee = await this.requests.assigneeFor(values.provider_id, tx);
+        if (!assignee) {
           throw HttpError.badRequest('unknown_provider', `User ${values.provider_id} has no provider profile — they cannot be assigned work`);
         }
-        if (verification === 'suspended') {
+        if (assignee.verification === 'suspended') {
           throw HttpError.forbidden(`Provider ${values.provider_id} is suspended`);
+        }
+        // R3: the desk's availability switch is a one-column write, and this is the column's
+        // consequence. Without it "Available for work" is a decoration a landlord overrides.
+        if (!assignee.available) {
+          throw new HttpError(409, 'provider_unavailable',
+            `Provider ${values.provider_id} is not taking new jobs right now — pick someone available, or ask them to switch back on.`);
         }
       }
 
@@ -451,7 +457,8 @@ class MaintenanceService {
 
     const outcome = await this.db.withTransaction(async (tx) => {
       await this.profiles.ensure(userId, tx);
-      const previous = await this.requests.verificationFor(userId, tx);
+      const assignee = await this.requests.assigneeFor(userId, tx);
+      const previous = assignee ? assignee.verification : null;
       const updated = await this.requests.setVerification(tx, userId, state.value);
       await this.#emit(tx, {
         type: 'provider.verification.changed',

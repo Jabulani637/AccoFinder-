@@ -205,7 +205,7 @@ class SmtpClient {
       await this.#cmd(socket, `QUIT${SmtpClient.EOL}`).catch(() => {});
       return { ok: true, code: body.code, error: null, provider_ref: messageId };
     } catch (err) {
-      if (this.logger) this.logger.warn(`smtp delivery to=${to} failed: ${err.message}`);
+      if (this.logger) this.logger.warn(`smtp delivery failed: ${err.message}`);
       return {
         ok: false,
         code: err && err.code ? String(err.code) : 'error',

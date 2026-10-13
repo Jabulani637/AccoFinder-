@@ -2,109 +2,201 @@
 
 <%
   const l = listing;
-  const gallery = l.photos;
+  const shots = l.photoRefs;
   const mine = myApplication;
+  const hero = shots.length ? shots[0] : null;
+  /* The hi-fi gallery is one large tile plus two stacked beside it; anything past
+     the third photo goes in the strip under it, which is also the no-JS view. */
+  const sideTiles = shots.length ? shots.slice(1, 3) : [null, null];
+  const rest = shots.slice(3);
+  const canSave = false;                     /* saving has no table behind it yet */
+  const canApplyNow = user && user.canApply && !mine && (!applyGate || applyGate.ready);
+  const tileAt = (i) => h.tileClass(`${l.tileSeed}:${i}`);
+  const house = '<svg class="cf-house" aria-hidden="true"><use href="/static/icons.svg#i-house"></use></svg>';
 %>
-<main class="cf-container cf-detail">
-  <nav class="cf-crumbs small muted" aria-label="Breadcrumb">
-    <a href="/">Home</a> ›
-    <% if (l.categorySlug) { %><a href="<%= urls.search({ cat: l.categorySlug }) %>"><%= l.categoryName %></a> › <% } %>
+<main class="cf-container cf-container-wide cf-detail">
+  <nav class="cf-crumbs" aria-label="Breadcrumb">
+    <a href="/search">Find</a> ›
     <% if (l.city) { %><a href="<%= urls.search({ city: l.city }) %>"><%= l.city %></a> › <% } %>
     <span><%= l.title %></span>
   </nav>
 
-  <div class="cf-columns-2">
+  <!-- ============ gallery: 06-listing.png, 804 + 12 + 400 at 1440 ============ -->
+  <section class="cf-gallery">
+    <figure class="cf-gallery-tile cf-gallery-hero <%= hero ? '' : tileAt(0) %>">
+      <% if (hero) { %>
+        <img id="cf-hero-photo" src="<%= hero %>" alt="<%= l.title %> — photo 1 of <%= shots.length %>">
+      <% } else { %>
+        <%- house %>
+        <figcaption class="cf-sr">No photos on this listing yet</figcaption>
+      <% } %>
+      <!-- 06-listing has no room for these over the gallery, so they are desktop-hidden;
+           D1 puts a back chevron and a heart on either corner of the phone hero. The heart
+           is disabled for the same reason the desktop "Save" button is: no saved_listings
+           table exists to write to. -->
+      <nav class="cf-hero-ctl" aria-label="Listing">
+        <a class="cf-hero-btn" href="/search" aria-label="Back to results">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-chevron-left"></use></svg>
+        </a>
+        <button type="button" class="cf-hero-btn" disabled
+                title="Saving listings needs a saved_listings table that does not exist yet."
+                aria-label="Save this listing">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-heart"></use></svg>
+        </button>
+      </nav>
+    </figure>
+    <div class="cf-gallery-side">
+      <% sideTiles.forEach(function (src, i) { %>
+        <% if (src) { %>
+          <button type="button" class="cf-gallery-tile" data-cf-full="<%= src %>"
+                  aria-label="Show photo <%= i + 2 %> of <%= shots.length %>">
+            <img src="<%= src %>" alt="" loading="lazy">
+          </button>
+        <% } else { %>
+          <div class="cf-gallery-tile <%= tileAt(i + 1) %>"><%- house %></div>
+        <% } %>
+      <% }); %>
+      <% if (rest.length) { %>
+        <a class="cf-gallery-more" href="#cf-thumbs">Show all <%= shots.length %> photos</a>
+      <% } %>
+    </div>
+  </section>
+
+  <% if (rest.length) { %>
+    <div class="cf-thumbs" id="cf-thumbs">
+      <% shots.forEach(function (src, i) { %>
+        <button type="button" class="cf-thumb <%= i === 0 ? 'selected' : '' %>" data-full="<%= src %>"
+                aria-label="Show photo <%= i + 1 %>">
+          <img src="<%= src %>" alt="" loading="lazy">
+        </button>
+      <% }); %>
+    </div>
+  <% } %>
+
+  <div class="cf-detail-grid">
     <section class="cf-detail-main">
 
-      <!-- ============ gallery ============ -->
-      <% if (gallery.length) { %>
-        <figure class="cf-gallery">
-          <img id="cf-hero-photo" class="cf-hero" src="<%= urls.photo(gallery[0].url || gallery[0].path) %>" alt="<%= l.title %> — main photo">
-          <% if (gallery.length > 1) { %>
-            <figcaption class="cf-thumbs">
-              <% gallery.forEach(function (p, i) { %>
-                <button type="button" class="cf-thumb <%= i === 0 ? 'selected' : '' %>" data-full="<%= urls.photo(p.url || p.path) %>"
-                        aria-label="Show photo <%= i + 1 %>">
-                  <img src="<%= urls.photo(p.url || p.path) %>" alt="" loading="lazy">
-                </button>
-              <% }); %>
-            </figcaption>
-          <% } %>
-        </figure>
-      <% } else { %>
-        <div class="cf-hero cf-hero-ph <%= h.tileClass(l.tileSeed) %>">
-          <span class="cf-ph-mark">⌂</span>
-          <span class="cf-ph-label">No photos on this listing yet</span>
-        </div>
-      <% } %>
-
-      <!-- ============ headline ============ -->
-      <div class="cf-card cf-detail-card">
-        <div class="cf-card-body">
-          <div class="row spread wrap">
-            <h1><%= l.title %></h1>
-            <span class="cf-price cf-price-lg"><%= l.price %> <small><%= l.priceSuffix %></small></span>
-          </div>
-          <p class="muted"><%= l.locationLabel || 'Address shared after the first message' %></p>
-          <p class="row wrap">
-            <button type="button" class="cf-btn cf-btn-sm" data-cf-share="<%= urls.listing(l.id) %>"
-                    data-title="<%= l.title %>">↗ Share with friends</button>
-          </p>
-
-          <div class="row wrap cf-capacity">
-            <% l.capacityIcons.forEach(function (icon) { %>
-              <span class="cf-chip"><%= icon.icon %> <%= icon.label %></span>
-            <% }); %>
-            <span class="cf-chip"><%= l.leaseLabel %></span>
-            <span class="cf-chip"><%= l.availableLabel %></span>
-            <% if (l.typeName) { %><span class="cf-chip"><%= l.typeName %></span><% } %>
-          </div>
-
-          <hr class="cf-divider">
-          <h2>About this place</h2>
-          <div class="cf-prose"><%- h.nl2br(l.description) %></div>
-
-          <hr class="cf-divider">
-          <h2>Amenities</h2>
-          <% if (l.amenities.length) { %>
-            <div class="row wrap">
-              <% l.amenities.forEach(function (a) { %><span class="cf-chip"><%= a.name %></span><% }); %>
-            </div>
-          <% } else if (applyGate && !applyGate.ready) { %>
-            <p class="cf-form-error">Finish your profile first — a landlord decides from the details you
-              saved, and <%= applyGate.missingLabels.length %> of <%= applyGate.percent >= 50 ? 'them are still empty' : 'them are still empty' %>.</p>
-            <ul class="cf-missing-list">
-              <% applyGate.missingLabels.forEach(function (label) { %>
-                <li><%= label %></li>
-              <% }); %>
-            </ul>
-            <p class="small muted">It is one form, and it is the same form every landlord sees. Nothing is
-              disclosed to anyone until you apply.</p>
-            <a class="cf-btn cf-btn-primary cf-btn-block" href="/profile">Fill in my profile</a>
-          <% } else { %>
-            <p class="muted small">The landlord has not ticked any amenities yet.</p>
-          <% } %>
-
-          <hr class="cf-divider">
-          <h2>Rent details</h2>
-          <dl class="cf-spec">
-            <div><dt>Rent</dt><dd><%= l.priceLabel %></dd></div>
-            <div><dt>Deposit</dt><dd><%= l.deposit %></dd></div>
-            <div><dt>Minimum lease</dt><dd><%= l.leaseLabel %></dd></div>
-            <div><dt>Available</dt><dd><%= l.availableLabel %></dd></div>
-            <div><dt>Sleeps</dt><dd><%= l.capacity %> <%= l.capacity === 1 ? 'person' : 'people' %></dd></div>
-            <% if (l.area) { %><div><dt>Floor size</dt><dd><%= l.area %></dd></div><% } %>
-          </dl>
-        </div>
-        <div class="cf-card-foot">
-          <a class="small" href="<%= urls.reportListing(l.id) %>">Report listing</a>
-          <span class="grow"></span>
-          <span class="small muted">Listed <%= h.timeAgo(l.createdAt) %></span>
-        </div>
+      <div class="cf-detail-head">
+        <h1><%= l.title %></h1>
+        <% if (l.landlord && l.landlord.isVerified) { %>
+          <span class="cf-pill cf-pill-verified" title="This landlord's identity is verified with AccoFinder.">
+            <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>Verified landlord</span>
+        <% } %>
       </div>
 
+      <p class="cf-detail-addr">
+        <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-pin"></use></svg>
+        <span><%= l.locationLabel || 'Address shared after the first message' %></span>
+        <% if (l.postedAgo) { %><span class="cf-detail-posted">Listed <%= l.postedAgo %></span><% } %>
+      </p>
+
+      <!-- D1 puts the rent on the third line of the sheet. Desktop reads it out of the
+           price card in the right column, which a phone has no room for, so the same
+           figure is repeated here as text — never the card's buttons. -->
+      <p class="cf-detail-price-sm"><%= l.price %> <span><%= l.periodLong %></span></p>
+
+      <hr class="cf-divider">
+      <ul class="cf-facts">
+        <% l.facts.forEach(function (f) { %>
+          <li><strong><%= f.strong %></strong><% if (f.weak) { %> <span><%= f.weak %></span><% } %></li>
+        <% }); %>
+      </ul>
+      <hr class="cf-divider">
+
+      <h2>Description</h2>
+      <div class="cf-prose"><%- h.nl2br(l.description) %></div>
+
+      <% if (l.hasCoordinates) { %>
+        <section class="cf-location-panel" aria-label="Where this place is, and what is around it">
+          <div class="cf-location-map" data-cf-listing-map
+               data-lat="<%= l.lat %>" data-lng="<%= l.lng %>" data-title="<%= l.title %>"
+               <% if (map.enabled) { %>data-map-token="<%= map.token %>" data-map-style="<%= map.style %>"<% } %>>
+            <div class="cf-location-map-surface" aria-hidden="true"></div>
+            <span class="cf-location-pin" data-lat="<%= l.lat %>" data-lng="<%= l.lng %>"
+                  data-title="<%= l.title %>" data-price="<%= l.price %>"
+                  data-spec="<%= l.specLine.slice(0, 2).join(' · ') %>"
+                  data-href="<%= urls.listing(l.id) %>"
+                  data-photo="<%= l.hasPhoto ? urls.photo(l.coverSrc) : '' %>"><span><%= l.price %></span></span>
+            <div class="cf-location-badge">Exact pin · address on request</div>
+            <p class="cf-map-note" data-cf-map-note hidden></p>
+          </div>
+          <div class="cf-location-copy">
+            <div class="cf-location-head">
+              <h2>Location</h2>
+              <a class="cf-btn cf-btn-sm cf-btn-outline" href="https://maps.google.com/?q=<%= encodeURIComponent(l.locationLabel || l.city || l.title) %>" target="_blank" rel="noreferrer">Open in maps</a>
+            </div>
+            <p><%= l.approximateLocationText %></p>
+
+            <div class="cf-nearby" data-cf-nearby data-listing="<%= l.id %>">
+              <% if (l.hasNearby) { %>
+                <% l.nearbyGroups.forEach(function (group) { %>
+                  <div class="cf-nearby-group">
+                    <h3><%= group.label %><% if (group.provider) { %><span class="cf-nearby-from"><%= group.provider %></span><% } %></h3>
+                    <ul class="cf-nearby-places">
+                      <% group.places.forEach(function (place) { %>
+                        <li>
+                          <span><%= place.label %></span>
+                          <strong><%= place.distance || '' %></strong>
+                        </li>
+                      <% }); %>
+                    </ul>
+                  </div>
+                <% }); %>
+                <p class="cf-nearby-note">Straight-line distances from this pin, measured <%= nearby ? 'up to ' + nearby.radius_km + ' km around it' : 'around it' %>.</p>
+              <% } else { %>
+                <p class="cf-nearby-pending" data-cf-nearby-pending>
+                  <% if (map.enabled) { %>Looking up what is around this place — universities, transport and shops.<% }
+                     else { %>No map provider is configured on this platform yet, so nothing nearby can be measured.<% } %>
+                </p>
+              <% } %>
+            </div>
+
+            <% if (map.enabled) { %>
+              <form class="cf-commute" data-cf-commute autocomplete="off">
+                <label class="cf-label" for="cf-commute-place">How far would I travel?</label>
+                <input id="cf-commute-place" class="cf-input" type="search" maxlength="120"
+                       placeholder="A campus, a workplace, a station…" data-cf-commute-input>
+                <div class="cf-place-picks" data-cf-commute-picks hidden></div>
+                <div class="cf-commute-out" data-cf-commute-out hidden></div>
+              </form>
+            <% } %>
+          </div>
+        </section>
+      <% } %>
+
+      <h2>What is included</h2>
+      <% if (l.amenities.length) { %>
+        <ul class="cf-included">
+          <% l.amenities.forEach(function (a) { %>
+            <li class="cf-include">
+              <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#<%= h.amenityIcon(a.slug) %>"></use></svg>
+              <span><%= a.name %></span>
+            </li>
+          <% }); %>
+        </ul>
+      <% } else { %>
+        <p class="muted small">The landlord has not ticked any amenities yet.</p>
+      <% } %>
+
+      <h2>Questions and comments</h2>
+      <section class="cf-qa">
+        <p class="cf-qa-empty">No public questions on this listing yet.</p>
+        <div class="cf-qa-ask">
+          <input class="cf-input" type="text" id="cf-qa-text" placeholder="Ask about parking, views, the lease…"
+                 disabled aria-describedby="cf-qa-note">
+          <button type="button" class="cf-btn cf-btn-primary" disabled>Send</button>
+        </div>
+        <p class="small muted" id="cf-qa-note">AccoFinder does not store public questions on a listing yet, so
+          nothing typed here would reach anyone. Ask in chat instead — the landlord answers there.</p>
+        <% if (user && user.canApply) { %>
+          <a class="cf-btn cf-btn-sm cf-btn-outline" href="/listing/<%= l.id %>/message">Ask in chat</a>
+        <% } else if (!user) { %>
+          <a class="cf-btn cf-btn-sm cf-btn-outline" href="<%= loginUrl %>">Log in to ask in chat</a>
+        <% } %>
+      </section>
+
       <% if (similar && similar.length) { %>
-        <h2 class="cf-side-title">More in <%= l.categoryName || 'the area' %></h2>
+        <h2 class="cf-side-title">More in <%= l.city || l.categoryName || 'the area' %></h2>
         <div class="cf-grid">
           <% similar.forEach(function (item) { %>
             <%- include('partials/listing-card', { listing: item }) %>
@@ -113,129 +205,82 @@
       <% } %>
     </section>
 
-    <!-- ============ right column: landlord + apply ============ -->
-    <aside class="cf-side cf-detail-side">
-      <div class="cf-card">
-        <div class="cf-card-head">
+    <!-- ============ price card: 400 wide, 24px padding, 52px primary buttons ==== -->
+    <aside class="cf-detail-side">
+      <div class="cf-price-card">
+        <p class="cf-price-lg"><%= l.price %> <span><%= l.periodLong %></span></p>
+        <p class="cf-price-meta">Deposit <%= l.deposit %> · <%= l.leaseShort %></p>
+
+        <% if (canApplyNow) { %>
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block cf-cta-primary" href="/listing/<%= l.id %>?apply=1"
+             data-cf-apply-open>Apply now</a>
+        <% } else if (!user) { %>
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Log in to apply</a>
+        <% } else if (mine) { %>
+          <p class="cf-applied">
+            <span>You applied</span>
+            <span class="cf-status cf-status-<%= mine.status %>"><%= mine.status %></span>
+          </p>
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/applications/<%= mine.id %>">Track my application</a>
+        <% } else if (!user.canApply) { %>
+          <p class="cf-applied"><span><%= user.isSeeker ? 'Verification still needed' : 'A seeker account is needed to apply' %></span></p>
+          <% if (user.isSeeker) { %>
+            <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/profile">Check my account</a>
+          <% } %>
+        <% } else { %>
+          <p class="cf-applied"><span>Profile not ready</span><span class="muted small"><%= applyGate.missingLabels.length %> details still needed</span></p>
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/profile">Fill in my profile</a>
+        <% } %>
+
+        <% if (user && user.canApply) { %>
+          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>/message">Message landlord</a>
+        <% } else { %>
+          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Message landlord</a>
+        <% } %>
+
+        <div class="cf-btn-pair">
+          <button type="button" class="cf-btn cf-btn-quiet cf-btn-xl" <%= canSave ? '' : 'disabled' %>
+                  title="<%= canSave ? 'Save this place' : 'Saving is not available yet' %>">Save</button>
+          <button type="button" class="cf-btn cf-btn-quiet cf-btn-xl"
+                  data-cf-share="<%= urls.listing(l.id) %>" data-title="<%= l.title %>">Share</button>
+        </div>
+
+        <hr class="cf-divider">
+
+        <div class="cf-landlord">
           <span class="cf-avatar"><%= l.landlordInitials() %></span>
-          <span>
-            <strong><%= l.landlordName() %></strong>
-            <span class="small muted block"><%= l.landlord && l.landlord.role ? l.landlord.role : 'landlord' %></span>
+          <span class="cf-landlord-who">
+            <strong><%= l.byline() %></strong>
+            <span class="small muted">Answers and viewings are arranged through AccoFinder chat.</span>
           </span>
         </div>
-        <div class="cf-card-body">
-          <p class="small muted">Responses and viewing arrangements are handled through AccoFinder chat.</p>
-          <% if (user && user.canApply) { %>
-            <a class="cf-btn cf-btn-block" href="/listing/<%= l.id %>/message">Message landlord</a>
-          <% } else if (!user) { %>
-            <a class="cf-btn cf-btn-block" href="<%= loginUrl %>">Log in to message landlord</a>
-          <% } else { %>
-            <p class="small muted">Messaging needs a verified seeker account.</p>
-          <% } %>
-        </div>
-      </div>
 
-      <div class="cf-card" id="cf-apply">
-        <div class="cf-card-head"><strong>Apply for this listing</strong></div>
-        <div class="cf-card-body">
-          <% if (!user) { %>
-            <p class="muted">Log in with your AccoFinder account to apply — one login for every AccoFinder site.</p>
-            <div class="row wrap">
-              <a class="cf-btn cf-btn-primary" href="<%= loginUrl %>">Log in to apply</a>
-              <a class="cf-btn" href="<%= registerUrl %>">Create account</a>
-            </div>
-          <% } else if (mine) { %>
-            <p class="row spread">
-              <span>Your application</span>
-              <span class="cf-status cf-status-<%= mine.status %>"><%= mine.status %></span>
-            </p>
-            <p class="small muted">Sent <%= h.timeAgo(mine.createdAt) || 'just now' %>. The landlord decides from their portal; you can withdraw while it is still pending.</p>
-            <div class="row wrap">
-              <a class="cf-btn cf-btn-primary" href="/applications/<%= mine.id %>/conversation">Message landlord</a>
-              <% if (mine.canWithdraw) { %>
-                <form method="post" action="/applications/<%= mine.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
-                  <button class="cf-btn cf-btn-danger cf-btn-sm" type="submit">Withdraw</button>
-                </form>
-              <% } %>
-            </div>
-          <% } else if (!user.canApply) { %>
-            <p class="cf-form-error">
-              <% if (!user.isSeeker) { %>
-                You are signed in as a <%= user.role %> account. Applying needs a seeker account.
-              <% } else { %>
-                Your seeker account still needs verification before you can apply.
-              <% } %>
-            </p>
-            <a class="cf-btn" href="<%= urls.loginUrl(currentUrl) %>">Go to my account</a>
-          <% } else if (applyGate && !applyGate.ready) { %>
-            <p class="cf-form-error">Finish your profile before you apply.</p>
-            <p class="small muted">A landlord reads the details you saved, not a message you type here.
-              Still needed:</p>
-            <ul class="cf-missing-list">
-              <% applyGate.missingLabels.forEach(function (label) { %>
-                <li><%= label %></li>
-              <% }); %>
-            </ul>
-            <p class="small muted">It is one form and every landlord sees the same answers. Nothing is
-              disclosed to anyone until you apply.</p>
-            <a class="cf-btn cf-btn-primary cf-btn-block" href="/profile">Fill in my profile</a>
-          <% } else { %>
-            <%
-              /* The member's saved answers are the application, so the form starts filled.
-                 applyGate.defaults is null while account cannot answer — then it is blank,
-                 and the apply that follows is refused with a reason rather than filed empty. */
-              const d = applyGate && applyGate.defaults ? applyGate.defaults : null;
-              const letter = d ? [
-                `Hello, I would like to apply for ${l.title}${l.city ? ' in ' + l.city : ''}.`,
-                d.first_name ? `I am ${d.first_name}.` : '',
-                d.employment ? `I work as ${d.employment}.` : '',
-                d.monthly_income ? `Our household income is R ${d.monthly_income} a month.` : '',
-                `We are ${d.occupants || 1} ${Number(d.occupants || 1) === 1 ? 'person' : 'people'} moving in.`,
-                'Happy to share references and arrange a viewing.',
-              ].filter(Boolean).join(' ') : '';
-            %>
-            <form id="cf-apply-form" method="post" action="/listing/<%= l.id %>/apply"
-                  data-endpoint="/api/listings/<%= l.id %>/apply" data-login="<%= loginUrl %>" data-cf-apply>
-              <label class="cf-label" for="ap-message">Message to the landlord</label>
-              <textarea id="ap-message" class="cf-textarea" name="message" maxlength="2000" required
-                        placeholder="Who you are, when you can move in, why this place suits you."><%= letter %></textarea>
-              <% if (d) { %>
-                <p class="cf-field-help">Written from your profile — change any of it. The details behind it are the ones you save on
-                  <a href="/profile">my profile</a>.</p>
-              <% } %>
-
-              <label class="cf-label" for="ap-move">Preferred move-in date</label>
-              <input id="ap-move" class="cf-input" type="date" name="move_in_date" min="<%= l.availableFrom || '' %>">
-
-              <label class="cf-label" for="ap-occupants">Occupants</label>
-              <input id="ap-occupants" class="cf-input" type="number" name="occupants" min="1" max="20"
-                     value="<%= d ? d.occupants : 1 %>" required>
-
-              <label class="cf-label" for="ap-employment">Work or study</label>
-              <input id="ap-employment" class="cf-input" type="text" name="employment" maxlength="200"
-                     value="<%= d ? d.employment : '' %>" placeholder="e.g. Contract developer at …">
-
-              <label class="cf-label" for="ap-income">Monthly income (R)</label>
-              <input id="ap-income" class="cf-input" type="number" name="monthly_income" min="0" step="100"
-                     value="<%= d ? d.monthly_income : '' %>" placeholder="Optional">
-
-              <input type="hidden" name="next" value="/applications">
-              <p class="cf-form-error" id="cf-apply-error" aria-live="polite"></p>
-              <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send application</button>
-              <p class="small muted">By applying you agree your details are shared with this landlord and our review team.</p>
-            </form>
-          <% } %>
-        </div>
-      </div>
-
-      <div class="cf-card">
-        <div class="cf-card-head"><strong>Stay safe</strong></div>
-        <div class="cf-card-body">
-          <p class="small muted">Never pay a deposit before you have viewed the place and signed a lease.
-            Report anything that looks wrong on this listing.</p>
-          <a class="small" href="<%= urls.reportListing(l.id) %>">Report this listing</a>
-        </div>
+        <a class="cf-report" href="<%= urls.reportListing(l.id) %>">Report this listing</a>
       </div>
     </aside>
   </div>
+
+  <% if (canApplyNow) { %>
+    <!-- D1's bottom bar. The card's own "Apply now" is display:none on a phone (see
+         .cf-cta-primary), so the two copies of the same action never show at once. -->
+    <div class="cf-sticky-cta">
+      <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>?apply=1"
+         data-cf-apply-open>Apply · <%= l.priceLabel %></a>
+    </div>
+  <% } %>
 </main>
+
+<% if (canApplyNow) { %>
+<dialog class="cf-apply-sheet" id="cf-apply-sheet"<%= applyOpen ? ' open' : '' %>>
+  <div class="cf-sheet-head">
+    <div>
+      <h2>Apply for <%= l.title %></h2>
+      <p class="muted small"><%= l.price %> <%= l.periodLong %><% if (l.address) { %> · <%= l.address %><% } %></p>
+    </div>
+    <a class="cf-sheet-x" href="/listing/<%= l.id %>" data-cf-apply-close aria-label="Close">
+      <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-close"></use></svg>
+    </a>
+  </div>
+  <%- include('partials/apply-form') %>
+</dialog>
+<% } %>

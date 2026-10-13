@@ -50,10 +50,27 @@ class ViewHelpers {
     return withUnit ? `R ${formatted}` : formatted;
   }
 
+  /**
+   * Every call site is a star rating. A rating is a fixed-point numeral, not a localized
+   * quantity: `toLocaleString('en-ZA')` printed the seeded desk as "4,5" because South African
+   * English uses a comma separator. `money()` keeps `en-ZA` on purpose — "R 1 850" is a
+   * correct ZAR grouping.
+   */
   decimal(value, digits = 1) {
     const n = Number(value);
     if (!Number.isFinite(n)) return '—';
-    return n.toLocaleString('en-ZA', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    return n.toFixed(digits);
+  }
+
+  /**
+   * A byte cap read by a tradesperson, not a developer. The number comes from config
+   * (`CF_MAX_PHOTO_BYTES`), so the sentence and the refusal cannot disagree (design R7).
+   */
+  megabytes(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    const mb = n / 1024 / 1024;
+    return `${this.decimal(mb, mb >= 1 ? 0 : 1)} MB`;
   }
 
   /** Star line for avg ratings: 4.3 → "★★★★☆ 4.3". */
@@ -122,6 +139,21 @@ class ViewHelpers {
   label(value, fallback = '—') {
     const s = String(value === null || value === undefined ? '' : value).trim();
     return s || fallback;
+  }
+
+  /**
+   * service_category.slug → a symbol id in shared/ui/icons.svg (2-screens/02 V4). Every id
+   * here exists in the 56-symbol sprite. `painting` has no brush glyph — delta D9 mints one —
+   * so it falls back like any unknown slug rather than pointing at a symbol that is not there.
+   */
+  tradeGlyph(slug) {
+    const map = {
+      plumbing: 'i-wrench', electrical: 'i-bolt', roofing: 'i-house', locksmith: 'i-key',
+      pest: 'i-paw', cleaning: 'i-refresh', appliance: 'i-fridge', water: 'i-drop',
+      gas: 'i-stove', hvac: 'i-snow', general: 'i-gear', gardening: 'i-garden',
+      security: 'i-shield-check',
+    };
+    return map[String(slug || '').toLowerCase()] || 'i-wrench';
   }
 
   /** Array → "Plumbing, Electrical" (pg gives real arrays for trades/service_areas). */

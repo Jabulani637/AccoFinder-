@@ -2,6 +2,7 @@
 
 const path = require('path');
 const ejs = require('ejs');
+const Money = require('../models/Money');
 
 /**
  * Template — server-side rendering with EJS + a single layout.
@@ -61,6 +62,18 @@ class Template {
     initials: (value) => Template.initials(value),
     tileClass: (seed, count) => Template.tileClass(seed, count),
     timeAgo: (value) => Template.timeAgo(value),
+    /** "R4 500" — the same ZAR formatting the models use, for views that show a raw amount. */
+    money: (amount) => Money.format(amount),
+    /** Sprite id for an amenity slug, so "What is included" reads as icons not bullets. */
+    amenityIcon: (slug) => Template.AMENITY_ICONS[String(slug || '')] || 'i-check',
+  };
+
+  /** Slugs are `listings.amenity.slug`; an unmapped one still gets a tick. */
+  static AMENITY_ICONS = {
+    wifi: 'i-wifi', parking: 'i-car', security: 'i-shield-check', water: 'i-drop',
+    stove: 'i-stove', fridge: 'i-fridge', furnished: 'i-home', pets: 'i-paw',
+    own_entrance: 'i-door', geyser: 'i-bolt', aircon: 'i-snow', balcony: 'i-home',
+    garden: 'i-garden', dsm: 'i-bolt', bakkies_share: 'i-car',
   };
 
   static esc(value) {

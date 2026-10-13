@@ -1,6 +1,7 @@
 'use strict';
 const { Controller } = require('./Controller');
 const { Http } = require('../core/Http');
+const { AvailabilityService } = require('../services/AvailabilityService');
 
 /**
  * Applications: read the applicant rows for own listings, record Accept/Decline decisions,
@@ -33,6 +34,32 @@ class ApplicationController extends Controller {
       me.id, Controller.requireId(req.params.id), req.headers.cookie,
     );
     Http.ok(res, payload);
+  }
+
+  /** GET /api/applications/:id — the row a landlord is being sent to decide (L7 and app M3). */
+  async show(req, res) {
+    const me = this.user(req);
+    const applicationId = Controller.requireId(req.params.id);
+    const application = await this.applicationService.get(me.id, applicationId);
+    const calendar = await this.availabilityService.show(me.id, application.listing_id);
+    Http.ok(res, {
+      application: this.applicationService.toApi(application),
+      // The same two facts L7 puts next to each other, computed by the same code the calendar
+      // and the seeker filter run — a phone renders this, it does not re-derive it.
+      unit: {
+        id: String(calendar.listing.id),
+        title: calendar.listing.title,
+        status: calendar.listing.status,
+        property_id: calendar.listing.property_id ? String(calendar.listing.property_id) : null,
+        available_from: calendar.listing.available_from,
+        next_free: calendar.next_free,
+        blocks: calendar.blocks,
+      },
+      move_in: AvailabilityService.moveInOnCalendar(
+        AvailabilityService.iso(application.move_in_date), calendar.blocks, calendar.today,
+      ),
+      identity_shared: String(application.disclosure_token || '') !== '',
+    });
   }
 
   /** PUT /api/applications/:id/decision + POST /applications/:id/decision (form). */

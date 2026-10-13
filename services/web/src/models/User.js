@@ -9,7 +9,10 @@
  * model so no view ever re-implements them.
  */
 class User {
-  /** @param {{id, email?, fullName?, role?, isVerified?, isSuspended?, avatarSeed?}} props */
+  /** The words a member sees for their own role slug; the DB stores the slug. */
+  static ROLE_WORD = { landlord: 'Landlord', seeker: 'Seeker', provider: 'Provider', staff: 'Staff', admin: 'Staff' };
+
+  /** @param {{id, email?, fullName?, role?, isVerified?, isSuspended?, avatarSeed?, city?}} props */
   constructor(props = {}) {
     this.id = props.id === undefined || props.id === null ? null : Number(props.id);
     this.email = props.email || '';
@@ -18,6 +21,8 @@ class User {
     this.isVerified = props.isVerified === undefined ? Boolean(props.is_verified) : Boolean(props.isVerified);
     this.isSuspended = props.isSuspended === undefined ? Boolean(props.is_suspended) : Boolean(props.isSuspended);
     this.avatarSeed = props.avatarSeed || props.avatar_seed || '';
+    /** GET /api/users/:id returns the profile city; the feed byline uses it. */
+    this.city = props.city || '';
   }
 
   /** @param {object|null} row @returns {User|null} */
@@ -31,12 +36,15 @@ class User {
       isVerified: row.is_verified,
       isSuspended: row.is_suspended,
       avatarSeed: row.avatar_seed,
+      city: row.city,
     });
   }
 
   get isSeeker() { return this.role === 'seeker'; }
   get isLandlord() { return this.role === 'landlord'; }
   get isStaff() { return this.role === 'staff' || this.role === 'admin'; }
+
+  get roleWord() { return User.ROLE_WORD[this.role] || 'Member'; }
 
   /** CONTRACTS §2: a suspended account is blocked in every service. */
   get suspended() { return this.isSuspended; }

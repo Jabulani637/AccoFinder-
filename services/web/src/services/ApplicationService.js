@@ -24,7 +24,9 @@ const EventRepository = require('../repositories/EventRepository');
  * Fixture listings (CF_FIXTURES=1) have no `listings.listing` row, so an
  * application against one is kept in an in-process store with the same
  * duplicate/withdraw semantics — it cannot write to the DB without faking rows, and
- * it shares no identity because there is no landlord row to share it with.
+ * it shares no identity because there is no landlord row to share it with. It also
+ * publishes nothing: an outbox event or a landlord notice naming a real member, for an
+ * application no one will ever assess, is worse than silence.
  */
 class ApplicationService {
   /** Listings one bulk run may name — a ceiling, not a feature flag. */
@@ -200,7 +202,7 @@ class ApplicationService {
     return { application, duplicate: false, fixtures: false };
   }
 
-  /** CF_FIXTURES=1 path: identical semantics, in-memory, no DB writes. */
+  /** CF_FIXTURES=1 path: in-memory, no DB writes, and no outbox event or notice — see the class note. */
   applyFixture({ listing, user, values }) {
     const key = ApplicationService.key(listing.id, user.id);
     if (this.fixtureStore.has(key)) {
@@ -223,7 +225,6 @@ class ApplicationService {
       isFixture: true,
     });
     this.fixtureStore.set(key, application);
-    this.publishCreated({ application, listing, user });
     if (this.logger) this.logger.info('fixture application recorded (CF_FIXTURES=1, not written to DB)', {
       listingId: listing.id, applicantId: user.id,
     });
@@ -251,7 +252,7 @@ class ApplicationService {
           applicant_name: user.fullName || '',
           listing_title: listing.title,
         },
-        link: `${this.config.portalUrl}/applications`,
+        link: `${this.config.portalUrl}/applications/${application.id}`,
       });
     }
     return event;

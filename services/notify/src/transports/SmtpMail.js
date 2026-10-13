@@ -53,7 +53,7 @@ class SmtpMail extends Transport {
     const raw = this.rawMessage(message, ref);
     const result = await this.smtpClient.deliver({ to: message.to, from: this.from, raw });
     if (!result.ok) return this.fail(result.error);
-    if (this.logger) this.logger.info(`email sent to=${message.to} notification=${message.notificationId} ref=${ref}`);
+    if (this.logger) this.logger.info(`email sent to=${Transport.redact(message.to)} notification=${message.notificationId} ref=${ref}`);
     return this.ok(ref, 'sent');
   }
 

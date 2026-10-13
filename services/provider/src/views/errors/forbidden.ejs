@@ -6,8 +6,8 @@
       with the role <code><%= fmt.label(user && user.role, 'unknown') %></code>.
       This portal only serves accounts registered as a <strong>Service provider</strong>
       (plumbers, electricians, roofers, cleaners…).</p>
-    <p class="muted">Landlords use <a href="<%= config.portalUrl %>">portal.accofinder.localhost</a>;
-      tenants raise maintenance on <a href="<%= config.webUrl %>">accofinder.localhost</a>.</p>
+    <p class="muted">Landlords use <a href="<%= config.portalUrl %>">the landlord portal</a>;
+      tenants raise maintenance on <a href="<%= config.webUrl %>">the AccoFinder site</a>.</p>
   <% } else if (reason === 'unverified') { %>
     <p>Your account still needs verifying. Confirm your phone or email with the account service,
       then come back.</p>
@@ -22,7 +22,7 @@
     <a class="cf-btn" href="<%= accountUrl %>/">Account centre</a>
   </div>
   <p class="cf-hint">Registration and verification live only on
-    <a href="<%= accountUrl %>">account.accofinder.localhost</a> — pick <strong>Service provider</strong>
+    <a href="<%= accountUrl %>">the AccoFinder account centre</a> — pick <strong>Service provider</strong>
     as the account type when you sign up.</p>
 </div>
 <%- include('../partials/plain-foot') %>

@@ -1,5 +1,4 @@
 -- AccoFinder platform schema (PostgreSQL 14+)
--- Run as superuser against database "accofinder" (see scripts/db-init.mjs).
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -28,6 +27,53 @@ CREATE TABLE IF NOT EXISTS account.profiles (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Social logins are linked to an existing local account only. This keeps identity ownership
+-- in the central account service and avoids "provider account without a local user" conflicts.
+CREATE TABLE IF NOT EXISTS account.auth_providers (
+  id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id          BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  provider         TEXT NOT NULL CHECK (provider IN ('google','microsoft','apple')),
+  provider_user_id TEXT NOT NULL,
+  email            TEXT NOT NULL DEFAULT '',
+  email_verified   BOOLEAN NOT NULL DEFAULT false,
+  access_token_enc TEXT NOT NULL DEFAULT '',
+  refresh_token_enc TEXT NOT NULL DEFAULT '',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at     TIMESTAMPTZ,
+  UNIQUE (provider, provider_user_id),
+  UNIQUE (user_id, provider)
+);
+CREATE INDEX IF NOT EXISTS auth_providers_user_idx ON account.auth_providers (user_id);
+
+-- MFA state controlled by the account service. Default channel is email; SMS remains an
+-- allowed alternate or backup. Landlord role is required to enroll in 2FA and login with it.
+CREATE TABLE IF NOT EXISTS account.user_mfa (
+  user_id            BIGINT PRIMARY KEY REFERENCES account.users(id) ON DELETE CASCADE,
+  is_enabled         BOOLEAN NOT NULL DEFAULT false,
+  required_for_roles TEXT[] NOT NULL DEFAULT '{}',
+  default_channel    TEXT NOT NULL DEFAULT 'email' CHECK (default_channel IN ('email','sms')),
+  backup_sms_enabled BOOLEAN NOT NULL DEFAULT false,
+  last_verified_at   TIMESTAMPTZ,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_mfa_roles_idx ON account.user_mfa USING GIN (required_for_roles);
+
+-- Passkeys / WebAuthn credentials prove device-bound ownership of the local account.
+CREATE TABLE IF NOT EXISTS account.passkeys (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id      BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key   TEXT NOT NULL,
+  rp_id        TEXT NOT NULL DEFAULT '',
+  counter      BIGINT NOT NULL DEFAULT 0,
+  transports   TEXT[] NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ,
+  UNIQUE (user_id, credential_id)
+);
+CREATE INDEX IF NOT EXISTS passkeys_user_idx ON account.passkeys (user_id);
+
 -- Server-side sessions only (no JWT), per Auth brief. token_hash = hex(sha256(cookie_value))
 CREATE TABLE IF NOT EXISTS account.sessions (
   token_hash TEXT PRIMARY KEY,
@@ -44,7 +90,7 @@ CREATE TABLE IF NOT EXISTS account.otp_codes (
   user_id    BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
   channel    TEXT NOT NULL CHECK (channel IN ('email','sms')),
   code       TEXT NOT NULL,
-  purpose    TEXT NOT NULL CHECK (purpose IN ('verify_phone','verify_email','reset_password')),
+  purpose    TEXT NOT NULL CHECK (purpose IN ('verify_phone','verify_email','login_2fa','reset_password')),
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -205,6 +251,10 @@ CREATE INDEX IF NOT EXISTS listing_city_idx ON listing (lower(city));
 
 -- Idempotent so an existing dev box picks this up by re-running this file.
 ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS taken_down_by BIGINT;
+-- The suburb on its own, so a seeker's card can say "Wynberg, Cape Town" without the street
+-- being revealed (the address column is withheld until the first message). A unit inherits
+-- its property's suburb and only overrides it when the unit really is on the next street.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS suburb TEXT NOT NULL DEFAULT '';
 
 -- CONTRACTS §10: the acceptance letter a landlord writes for THIS listing. `{token}`
 -- placeholders (see services/portal/src/services/AcceptanceLetter.js) are filled from the
@@ -237,6 +287,111 @@ CREATE TABLE IF NOT EXISTS status_history (
   reason      TEXT,
   by_user_id  BIGINT,
   at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- landlord P1 — the portfolio. A property is the address; a listing is one rentable unit at
+-- it. Additive and nullable: every listing that exists today keeps working with
+-- property_id IS NULL and simply shows up as "unassigned" on L1.
+CREATE TABLE IF NOT EXISTS listings.property (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  landlord_id   BIGINT NOT NULL REFERENCES account.users(id),
+  name          TEXT NOT NULL,                 -- "Klipfontein Court" — the landlord's own label
+  address       TEXT NOT NULL,                 -- street + suburb, as shown to seekers
+  suburb        TEXT NOT NULL DEFAULT '',
+  city          TEXT NOT NULL,
+  postal_code   TEXT NOT NULL DEFAULT '',
+  lat           DOUBLE PRECISION,
+  lng           DOUBLE PRECISION,
+  kind          TEXT NOT NULL DEFAULT 'house'
+                CHECK (kind IN ('house','block_of_flats','townhouse','student_accommodation',
+                                'backyard_room','guesthouse','commercial')),
+  -- gate codes, body corporate contacts, laundry rules. Never rendered to a seeker.
+  notes         TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS property_landlord_idx ON listings.property (landlord_id);
+CREATE INDEX IF NOT EXISTS property_city_idx     ON listings.property (lower(city));
+
+-- ON DELETE SET NULL, not CASCADE: deleting a property must never take a live listing — and
+-- with it a seeker's search result and an applicant's pending application — down. The portal
+-- refuses the delete outright while any unit still points here (02-data-model.md §2).
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS property_id BIGINT
+  REFERENCES listings.property(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS listing_property_idx ON listings.listing (property_id);
+
+-- Map integration. A property row is the one place an address is geocoded to a pin (the
+-- landlord does it once in the portal); a unit at that address inherits the pin instead of
+-- being geocoded again. So a seeker's "within 5 km of UCT" reads a unit's own pin when it
+-- has one and the property's when it does not — and `unit_location` is the only place that
+-- decides which, so no service can disagree about where a listing is.
+CREATE OR REPLACE VIEW listings.unit_location AS
+SELECT l.id                     AS listing_id,
+       p.id                     AS property_id,
+       COALESCE(l.lat, p.lat)   AS lat,
+       COALESCE(l.lng, p.lng)   AS lng,
+       COALESCE(NULLIF(l.address, ''), p.address) AS address,
+       COALESCE(NULLIF(l.city, ''), p.city)       AS city,
+       COALESCE(NULLIF(l.suburb, ''), p.suburb)   AS suburb,
+       p.postal_code            AS postal_code,
+       p.name                   AS property_name
+  FROM listings.listing l
+  LEFT JOIN listings.property p ON p.id = l.property_id;
+
+-- Proximity search bounds a box and reads the pins inside it. Both tables are mostly NULL
+-- pins (every listing written before the map feature, and every draft that has no address
+-- yet), so the indexes are partial: they cost space only on rows a map search can use.
+CREATE INDEX IF NOT EXISTS listing_lat_lng_idx  ON listings.listing (lat, lng)
+  WHERE lat IS NOT NULL AND lng IS NOT NULL;
+CREATE INDEX IF NOT EXISTS property_lat_lng_idx ON listings.property (lat, lng)
+  WHERE lat IS NOT NULL AND lng IS NOT NULL;
+
+-- One definition of "how many units, how many live, who is waiting" for the portal's L1 and
+-- L2 and the app's M1. Same database, so applications is reachable; payments never is.
+CREATE OR REPLACE VIEW listings.property_rollup AS
+SELECT p.id AS property_id,
+       p.name,
+       count(l.id)                                              AS units,
+       count(l.id) FILTER (WHERE l.status = 'live')             AS live,
+       count(l.id) FILTER (WHERE l.status = 'draft')            AS drafts,
+       count(l.id) FILTER (WHERE l.status = 'deactivated')      AS deactivated,
+       min(l.available_from)                                    AS earliest_available,
+       (SELECT count(*) FROM applications.application a
+          JOIN listings.listing ll ON ll.id = a.listing_id
+         WHERE ll.property_id = p.id AND a.status = 'pending')  AS applicants_waiting
+  FROM listings.property p
+  LEFT JOIN listings.listing l ON l.property_id = p.id
+ GROUP BY p.id;
+
+-- landlord P2 — the availability calendar. available_from is a promise to a seeker; a block is
+-- what the landlord actually knows. portal owns both and republishes available_from from the
+-- blocks, never the other way round (3-states/02-calendar-lanes.md §3).
+CREATE TABLE IF NOT EXISTS listings.listing_block (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id  BIGINT NOT NULL REFERENCES listings.listing(id) ON DELETE CASCADE,
+  starts_on   DATE NOT NULL,
+  ends_on     DATE NOT NULL,
+  reason      TEXT NOT NULL DEFAULT 'manual'
+              CHECK (reason IN ('occupied','renovation','owner_use','manual')),
+  note        TEXT NOT NULL DEFAULT '',
+  created_by  BIGINT NOT NULL REFERENCES account.users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (ends_on >= starts_on)
+);
+CREATE INDEX IF NOT EXISTS listing_block_listing_idx ON listings.listing_block (listing_id, starts_on);
+
+-- landlord P3 — the building's own photos. A courtyard, a gate, a shared laundry belongs to the
+-- address, not to one unit, so it lives beside — not inside — listings.listing_photo. L2 shows this
+-- set as its own `shared for this property` band (2-screens/02 §L2); a unit's cover row stays the
+-- unit's own first photo, so neither table stands in for the other.
+-- ON DELETE CASCADE: the rows follow their parent building, so a property cannot be deleted and
+-- leave orphan bytes behind.
+CREATE TABLE IF NOT EXISTS listings.property_photo (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id  BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  path         TEXT NOT NULL,
+  position     INT NOT NULL DEFAULT 0,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- ============ applications (web: seekers apply; portal: landlord decides) ============
@@ -285,7 +440,7 @@ CREATE TABLE IF NOT EXISTS seeker_preference (
 
 -- 24h cache of Google Places responses per listing (quota safety).
 CREATE TABLE IF NOT EXISTS listing_nearby_cache (
-  listing_id  BIGINT PRIMARY KEY REFERENCES listing(id),
+  listing_id  BIGINT PRIMARY KEY REFERENCES listings.listing(id),
   payload     JSONB NOT NULL,
   fetched_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -402,6 +557,18 @@ CREATE TABLE IF NOT EXISTS request_photo (
   position   INT NOT NULL DEFAULT 0
 );
 
+-- Q2 (provider desk): this table was declared and never used — no repository, no route, no view.
+-- Two columns make it a record instead of a gallery. `added_by` is who may delete the photo (R6);
+-- without it the honest UI has no caption. `created_at` is what a landlord confirms against: the
+-- job page interleaves transitions and photos by time, and "after 14:02 on the day he marked it
+-- complete" is the whole evidentiary value. Both NOT NULL because the table holds zero rows — a
+-- nullable column would be a permanent "unknown" branch in every template, and there is nothing
+-- to be kind to. `path` stays a storage key (`photos/<uuid>.jpg`), never a host or a directory,
+-- so a disk dev box and a blob deployment write rows of one shape.
+ALTER TABLE request_photo ADD COLUMN IF NOT EXISTS added_by   BIGINT NOT NULL REFERENCES account.users(id);
+ALTER TABLE request_photo ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS request_photo_request_idx ON request_photo (request_id, position);
+
 CREATE TABLE IF NOT EXISTS request_status_history (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   request_id BIGINT NOT NULL REFERENCES service_request(id) ON DELETE CASCADE,
@@ -409,6 +576,11 @@ CREATE TABLE IF NOT EXISTS request_status_history (
   note TEXT, by_user_id BIGINT,
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- R15 (provider desk): the "Handed back" lane reads history by the provider who moved the row,
+-- and every job page reads a job's timeline by request. Both are provider/at + request_id lookups
+-- on a table that so far was only ever written to.
+CREATE INDEX IF NOT EXISTS rsh_by_user_idx ON request_status_history (by_user_id, at DESC, request_id);
+CREATE INDEX IF NOT EXISTS rsh_request_idx ON request_status_history (request_id, at DESC);
 
 INSERT INTO service_category (slug,name) VALUES
  ('plumbing','Plumbing'),('electrical','Electrical'),('roofing','Roofing'),

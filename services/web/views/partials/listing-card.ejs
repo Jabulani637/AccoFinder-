@@ -4,6 +4,10 @@
   const canApply = typeof user !== 'undefined' && user && user.canApply;
   const bulkMode = (typeof bulk !== 'undefined' && bulk) && !status && canApply;
   const statusLabels = { pending: 'Applied', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
+  /* The hi-fi card (05-find) has one extra affordance on the photo — a save heart.
+     Saving has no table behind it yet, so it renders as a disabled control that says
+     so rather than as a heart that silently forgets what you pressed. */
+  const canSave = false;
 %>
 <article class="cf-card cf-listing-card" data-listing-id="<%= listing.id %>">
   <a class="cf-card-media" href="<%= href %>" aria-label="<%= listing.title %>">
@@ -15,56 +19,54 @@
         <span class="cf-ph-label"><%= listing.typeLabel %></span>
       </span>
     <% } %>
+    <button type="button" class="cf-save" <%= canSave ? '' : 'disabled' %>
+            aria-label="Save <%= listing.title %>"
+            title="<%= canSave ? 'Save this place' : 'Saving is not available yet' %>">
+      <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-heart"></use></svg>
+    </button>
   </a>
   <div class="cf-listing-info">
-    <div class="row spread">
-      <span class="cf-price"><%= listing.price %> <small><%= listing.priceSuffix %></small></span>
-      <% if (status) { %>
-        <span class="cf-status cf-status-<%= status %>"><%= status %></span>
-      <% } %>
-    </div>
     <h3 class="cf-card-title cf-truncate"><a href="<%= href %>"><%= listing.title %></a></h3>
-    <div class="muted small cf-truncate">
-      <%= listing.city || 'Location on request' %><% if (listing.address) { %> · <%= listing.address %><% } %>
+    <div class="cf-listing-sub cf-truncate">
+      <%= listing.specLine.slice(0, 2).join(' · ') %><% if (!listing.specLine.length) { %>No details yet<% } %>
     </div>
-    <div class="row wrap cf-capacity">
-      <% listing.capacityIcons.forEach(function (icon) { %>
-        <span class="cf-chip"><%= icon.icon %> <%= icon.label %></span>
-      <% }); %>
+    <!-- Area, and how far it is from wherever the seeker searched from. The suburb is the
+         furthest the page goes: the door number is the landlord's to give. -->
+    <div class="cf-listing-loc cf-truncate">
+      <% if (listing.distanceLabel) { %>
+        <span class="cf-dist" title="Straight-line distance from your search"><%= listing.distanceLabel %> away</span>
+        <% if (listing.areaLabel) { %><span aria-hidden="true">·</span><% } %>
+      <% } %>
+      <span><%= listing.areaLabel || 'Location on request' %></span>
     </div>
-    <div class="small muted cf-truncate">
-      <%= listing.typeLabel %><% if (listing.categoryName) { %> · <%= listing.categoryName %><% } %> · <%= listing.availableLabel %>
+    <div class="cf-listing-foot">
+      <span class="cf-price"><%= listing.price %> <small><%= listing.priceSuffix %></small></span>
+      <a class="cf-btn cf-btn-primary cf-btn-sm" href="<%= href %>">View</a>
     </div>
-  </div>
-
-  <div class="cf-listing-actions">
-    <% if (status) { %>
-      <a class="cf-act cf-act-applied" href="<%= urls.myApplications %>" rel="nofollow"
-         title="Your application for this listing is <%= status %>">
-        <span class="cf-act-ic" aria-hidden="true">✓</span><span class="cf-act-label"><%= statusLabels[status] || 'Applied' %></span>
-      </a>
-    <% } else if (bulkMode) { %>
-      <label class="cf-act cf-act-tick" title="Tick to apply to this place">
-        <input type="checkbox" name="listing_ids" value="<%= listing.id %>" data-cf-bulk-tick>
-        <span class="cf-act-label">Apply here</span>
-      </label>
-    <% } else if (canApply) { %>
-      <a class="cf-act cf-act-apply" href="<%= href %>#cf-apply"
-         data-cf-quick-apply data-endpoint="/api/listings/<%= listing.id %>/apply"
-         data-title="<%= listing.title %>" data-price="<%= listing.priceLabel %>"
-         data-city="<%= listing.city || '' %>" data-move-in="<%= listing.availableFrom || '' %>">
-        <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
-      </a>
-    <% } else { %>
-      <a class="cf-act cf-act-apply" href="<%= urls.loginUrl(href) %>" rel="nofollow">
-        <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
-      </a>
+    <% if (status || bulkMode || canApply) { %>
+      <div class="cf-listing-extra">
+        <% if (status) { %>
+          <a class="cf-act cf-act-applied" href="<%= urls.myApplications %>" rel="nofollow"
+             title="Your application for this listing is <%= status %>">
+            <span class="cf-act-ic" aria-hidden="true">✓</span><span class="cf-act-label"><%= statusLabels[status] || 'Applied' %></span>
+          </a>
+        <% } else if (bulkMode) { %>
+          <label class="cf-act cf-act-tick" title="Tick to apply to this place">
+            <input type="checkbox" name="listing_ids" value="<%= listing.id %>" data-cf-bulk-tick>
+            <span class="cf-act-label">Apply here</span>
+          </label>
+        <% } else if (canApply) { %>
+          <a class="cf-act cf-act-apply" href="<%= href %>#cf-apply"
+             data-cf-quick-apply data-endpoint="/api/listings/<%= listing.id %>/apply"
+             data-title="<%= listing.title %>" data-price="<%= listing.priceLabel %>"
+             data-city="<%= listing.city || '' %>" data-move-in="<%= listing.availableFrom || '' %>">
+            <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
+          </a>
+        <% } %>
+        <button type="button" class="cf-act" data-cf-share="<%= href %>" data-title="<%= listing.title %>">
+          <span class="cf-act-ic" aria-hidden="true">↗</span><span class="cf-act-label">Share</span>
+        </button>
+      </div>
     <% } %>
-    <a class="cf-act" href="<%= href %>">
-      <span class="cf-act-ic" aria-hidden="true">👁</span><span class="cf-act-label">View</span>
-    </a>
-    <button type="button" class="cf-act" data-cf-share="<%= href %>" data-title="<%= listing.title %>">
-      <span class="cf-act-ic" aria-hidden="true">↗</span><span class="cf-act-label">Share</span>
-    </button>
   </div>
 </article>

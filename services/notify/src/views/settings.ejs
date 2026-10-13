@@ -1,4 +1,4 @@
-<%- include('partials/head') %>
+﻿<%- include('partials/head') %>
 <%
   const ent = (typeof entitlement !== 'undefined' && entitlement) ? entitlement
     : { email_enabled: false, sms_enabled: false, premium_available: false, premium_reason: 'none', plan_code: null };
@@ -46,7 +46,7 @@
       <input type="checkbox" id="nf-email" <%= ent.email_enabled ? 'checked' : '' %>>
       <span class="nf-track" aria-hidden="true"></span>
       <span class="grow">
-        <span class="nf-item-title">&#9993; Email</span>
+        <span class="nf-item-title"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-mail"></use></svg> Email</span>
         <span class="small muted block">Metered at <%= fmt.cents(price.email) %> per send, billed to you.</span>
       </span>
     </label>
@@ -54,7 +54,7 @@
       <input type="checkbox" id="nf-sms" <%= ent.sms_enabled ? 'checked' : '' %>>
       <span class="nf-track" aria-hidden="true"></span>
       <span class="grow">
-        <span class="nf-item-title">&#128241; SMS</span>
+        <span class="nf-item-title"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-phone"></use></svg> SMS</span>
         <span class="small muted block">Metered at <%= fmt.cents(price.sms) %> per send, billed to you.</span>
       </span>
     </label>

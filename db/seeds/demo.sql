@@ -19,18 +19,29 @@ BEGIN
   SELECT id INTO t_bung   FROM taxonomy_type WHERE slug='bungalow';
   SELECT id INTO t_rooming FROM taxonomy_type WHERE slug='rooming-house';
 
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_apt,'Sunrise 2-bed apartment, Wynberg','Bright second-floor apartment with mountain views, secure parking and 24h gate. Close to Wynberg station and the CBD shuttle route.','12 Ravensworth Rd, Wynberg','Cape Town',4,2,1,78,8500,8500,6,'2026-10-01','live') RETURNING id INTO l1;
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_studio,'Garden studio behind family home','Private garden studio with own entrance, small kitchenette and borehole water. Perfect for a single person or student.','7 Alrobe St, Claremont','Cape Town',1,1,1,28,5200,5200,6,'2026-09-25','live') RETURNING id INTO l2;
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_th,'Townhouse near Century City','3-bedroom duplex townhouse in a small complex with pool and pets allowed. Load-shedding proof (inverter + solar).','Boland St, Cape Town','Cape Town',6,3,2,142,16500,16500,12,'2026-11-01','live') RETURNING id INTO l3;
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_hostel,'Security room, long-term hostel beds','Managed long-term rooms in a secure hostel 5 min from Grand Parade. Shared kitchen, weekly cleaning, water & electricity included.','56 Long St, CBD','Cape Town',2,1,1,16,2800,1400,3,'2026-09-20','live') RETURNING id INTO l4;
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_bung,'Freestanding bungalow, Elsburg','Quiet 2-bed bungalow on a big erf, own yard, geyser newly replaced. Month-to-month after 6 months.','119 Kerk Ave, Springs','East Rand',4,2,1,95,6800,6800,6,'2026-10-15','submitted') RETURNING id INTO l5;
-  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status)
-  VALUES (ll_id,t_rooming,'Main-room rental, Bellville','Spacious main room with en-suite bathroom in a share-house style home, 2 students max.','14 Rink Street, Bellville','Cape Town',2,1,1,30,4300,4300,6,'2026-10-01','draft') RETURNING id INTO l6;
+  -- lat/lng are the real rooftops of the seeded addresses: the Find page's map panel
+  -- plots these, so a pin on it is a place that exists at that coordinate.
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_apt,'Sunrise 2-bed apartment, Wynberg','Bright second-floor apartment with mountain views, secure parking and 24h gate. Close to Wynberg station and the CBD shuttle route.','12 Ravensworth Rd, Wynberg','Cape Town',4,2,1,78,8500,8500,6,'2026-10-01','live',-33.9886,18.4611) RETURNING id INTO l1;
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_studio,'Garden studio behind family home','Private garden studio with own entrance, small kitchenette and borehole water. Perfect for a single person or student.','7 Alrobe St, Claremont','Cape Town',1,1,1,28,5200,5200,6,'2026-09-25','live',-33.9850,18.4730) RETURNING id INTO l2;
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_th,'Townhouse near Century City','3-bedroom duplex townhouse in a small complex with pool and pets allowed. Load-shedding proof (inverter + solar).','Boland St, Cape Town','Cape Town',6,3,2,142,16500,16500,12,'2026-11-01','live',-33.9205,18.4245) RETURNING id INTO l3;
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_hostel,'Security room, long-term hostel beds','Managed long-term rooms in a secure hostel 5 min from Grand Parade. Shared kitchen, weekly cleaning, water & electricity included.','56 Long St, CBD','Cape Town',2,1,1,16,2800,1400,3,'2026-09-20','live',-33.9248,18.4240) RETURNING id INTO l4;
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_bung,'Freestanding bungalow, Elsburg','Quiet 2-bed bungalow on a big erf, own yard, geyser newly replaced. Month-to-month after 6 months.','119 Kerk Ave, Springs','East Rand',4,2,1,95,6800,6800,6,'2026-10-15','submitted',-26.2325,28.4350) RETURNING id INTO l5;
+  INSERT INTO listing (landlord_id,type_id,title,description,address,city,capacity,rooms,bathrooms,area_sqm,rent_zar,deposit_zar,min_lease_months,available_from,status,lat,lng)
+  VALUES (ll_id,t_rooming,'Main-room rental, Bellville','Spacious main room with en-suite bathroom in a share-house style home, 2 students max.','14 Rink Street, Bellville','Cape Town',2,1,1,30,4300,4300,6,'2026-10-01','draft',-33.8888,18.6444) RETURNING id INTO l6;
+
+  -- The suburb on its own: `address` keeps the street, which a seeker only learns from the
+  -- landlord after the first message, and the card prints "Wynberg, Cape Town".
+  UPDATE listing SET suburb='Wynberg'    WHERE id=l1;
+  UPDATE listing SET suburb='Claremont'  WHERE id=l2;
+  UPDATE listing SET suburb='Century City' WHERE id=l3;
+  UPDATE listing SET suburb='CBD'        WHERE id=l4;
+  UPDATE listing SET suburb='Springs'    WHERE id=l5;
+  UPDATE listing SET suburb='Bellville'  WHERE id=l6;
 
   INSERT INTO listing_amenity SELECT l1, id FROM amenity WHERE slug IN ('wifi','parking','security','stove','fridge','geyser') ON CONFLICT DO NOTHING;
   INSERT INTO listing_amenity SELECT l2, id FROM amenity WHERE slug IN ('wifi','own_entrance','garden','dsm') ON CONFLICT DO NOTHING;

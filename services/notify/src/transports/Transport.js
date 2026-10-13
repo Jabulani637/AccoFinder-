@@ -93,6 +93,24 @@ class Transport {
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+
+  /**
+   * The address a receipt is about, in a form safe to write to a log: a log line copies
+   * the member's email or phone into a file that outlives the delivery and is readable by
+   * whoever holds the machine, so it keeps just enough to match a send to a notification.
+   */
+  static redact(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const at = raw.indexOf('@');
+    if (at > 0) {
+      const local = raw.slice(0, at);
+      const head = local.length > 1 ? `${local[0]}${'*'.repeat(Math.min(6, local.length - 1))}` : '***';
+      return `${head}@${raw.slice(at + 1)}`;
+    }
+    const digits = raw.replace(/\D/g, '');
+    return digits.length <= 4 ? `${digits.slice(0, 1)}***` : `...${digits.slice(-4)}`;
+  }
 }
 
 module.exports = { Transport, ChannelMessage };

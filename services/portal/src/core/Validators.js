@@ -13,6 +13,11 @@ class Validators {
   static MODES = ['draft', 'full'];
   /** The notify engine's channel vocabulary (CONTRACTS §4 services/notify). */
   static APPROVAL_CHANNELS = ['inapp', 'email', 'sms'];
+  /** The seven `listings.property.kind` values — mirrors the CHECK constraint in schema.sql. */
+  static PROPERTY_KINDS = ['house', 'block_of_flats', 'townhouse', 'student_accommodation',
+    'backyard_room', 'guesthouse', 'commercial'];
+  /** The four `listings.listing_block.reason` values, shared with AvailabilityService.REASONS. */
+  static BLOCK_REASONS = ['occupied', 'renovation', 'owner_use', 'manual'];
 
   static LIMITS = {
     title: { min: 8, max: 120 },
@@ -29,6 +34,12 @@ class Validators {
     note: { max: 1000 },
     /** The engine caps a notification body at 2000; a letter must fit well inside that. */
     letter: { max: 1600 },
+    /** L3 — a building, not a listing (landlord design package, 2-screens/02 §L3). */
+    propertyName: { max: 60 },
+    suburb: { max: 80 },
+    notes: { max: 500 },
+    /** L5 block popover note (3-states/02 §"note textarea ≤ 200"). */
+    blockNote: { max: 200 },
   };
 
   static #text(value) {
@@ -71,6 +82,20 @@ class Validators {
     return /^\d{4}-\d{2}-\d{2}$/.test(head) ? head : Validators.#text(value);
   }
 
+  /**
+   * A property reference from a form or a JSON body. `''` / `'none'` / `'0'` / null all mean "no
+   * building yet" — the value an `Unassigned` option posts — and anything that is not a positive
+   * integer is `undefined` so the caller can refuse it. One rule, because L4's select and the app's
+   * grouping action send the same field and must not disagree about what blank means.
+   * @returns {number|null|undefined}
+   */
+  static propertyRef(value) {
+    const text = Validators.#text(value).toLowerCase();
+    if (!text || text === 'none' || text === '0') return null;
+    const n = Number(text);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  }
+
   static #range(errors, field, value, { min, max }, label) {
     if (value === null || value === undefined) return;
     if (min !== undefined && value < min) errors[field] = `${label} must be at least ${min}`;
@@ -109,6 +134,16 @@ class Validators {
     values.city = city.slice(0, L.city.max);
     if (city.length > L.city.max) errors.city = `City must be ${L.city.max} characters or fewer`;
     else if (useMode === 'full' && !city) errors.city = 'City is required';
+
+    // The building this unit belongs to (L4's property select). Sent as a key at all is the only
+    // thing that touches the column, so a JSON PUT that says nothing about the property cannot
+    // silently un-group a unit that has one.
+    if (Object.prototype.hasOwnProperty.call(src, 'property_id')
+      || Object.prototype.hasOwnProperty.call(src, 'propertyId')) {
+      const propertyId = Validators.propertyRef(src.property_id ?? src.propertyId);
+      if (propertyId === undefined) errors.property_id = 'Choose one of your own properties, or Unassigned';
+      else values.property_id = propertyId;
+    }
 
     const typeId = Validators.#int(src.type_id ?? src.typeId);
     if (typeId === undefined) errors.type_id = 'Choose a listing category and type';
@@ -247,6 +282,101 @@ class Validators {
     if (!(Number(listing.bathrooms) >= 1)) missing.push('number of bathrooms');
     if (!listing.available_from) missing.push('first available date');
     return missing;
+  }
+
+  /**
+   * POST/PUT /api/properties (L3). Deliberately its own function rather than a branch inside
+   * listing(): a building is not a listing and the address floor is the only rule they share.
+   * The pin is optional by design — a failed geocode leaves it empty and the save still happens.
+   */
+  static property(payload = {}) {
+    const L = Validators.LIMITS;
+    const errors = {};
+    const src = payload.property && typeof payload.property === 'object' ? payload.property : payload;
+    const values = {};
+
+    const name = Validators.#text(src.name);
+    if (!name) errors.name = 'A name is required — this is how you refer to the place';
+    else if (name.length > L.propertyName.max) errors.name = `Name must be ${L.propertyName.max} characters or fewer`;
+    values.name = name;
+
+    // The same street-address floor a listing has (CONTRACTS §5), so "1" cannot become a building.
+    const address = Validators.#text(src.address);
+    if (!address) errors.address = 'A street address is required';
+    else if (address.length < L.address.min) errors.address = `Address must be at least ${L.address.min} characters`;
+    else if (address.length > L.address.max) errors.address = `Address must be ${L.address.max} characters or fewer`;
+    values.address = address;
+
+    const city = Validators.#text(src.city);
+    if (!city) errors.city = 'A city is required — seekers filter on it';
+    else if (city.length < L.city.min) errors.city = `City must be at least ${L.city.min} characters`;
+    else if (city.length > L.city.max) errors.city = `City must be ${L.city.max} characters or fewer`;
+    values.city = city;
+
+    const suburb = Validators.#text(src.suburb);
+    if (suburb.length > L.suburb.max) errors.suburb = `Suburb must be ${L.suburb.max} characters or fewer`;
+    values.suburb = suburb;
+
+    const postalCode = Validators.#text(src.postal_code);
+    if (postalCode && !/^\d{4}$/.test(postalCode)) errors.postal_code = 'A South African postal code is 4 digits';
+    values.postal_code = postalCode;
+
+    const kind = Validators.#text(src.kind) || 'house';
+    if (!Validators.PROPERTY_KINDS.includes(kind)) {
+      errors.kind = `Kind must be one of: ${Validators.PROPERTY_KINDS.join(', ')}`;
+    }
+    values.kind = kind;
+
+    // Landlord-only operational notes: gate codes and body corporate contacts. Never public.
+    const notes = Validators.#text(src.notes);
+    if (notes.length > L.notes.max) errors.notes = `Notes must be ${L.notes.max} characters or fewer`;
+    values.notes = notes;
+
+    for (const [field, bound] of [['lat', 90], ['lng', 180]]) {
+      if (src[field] === undefined) continue;
+      const num = Validators.#num(src[field]);
+      if (src[field] === '' || src[field] === null) values[field] = null;
+      else if (num === undefined || Math.abs(num) > bound) errors[field] = `${field === 'lat' ? 'Latitude' : 'Longitude'} must be between -${bound} and ${bound}`;
+      else values[field] = num;
+    }
+
+    return { values, errors };
+  }
+
+  /**
+   * POST /api/listings/:id/blocks (L5). Only shape is checked here; whether the range collides
+   * with an existing block or a pending application is AvailabilityService's job, because that
+   * answer needs the database and a 409 rather than a field message.
+   */
+  static block(payload = {}) {
+    const errors = {};
+    const src = payload.block && typeof payload.block === 'object' ? payload.block : payload;
+    const values = {};
+
+    for (const field of ['starts_on', 'ends_on']) {
+      const raw = Validators.#text(src[field]);
+      if (!raw) { errors[field] = field === 'starts_on' ? 'Pick the first day' : 'Pick the last day'; continue; }
+      const iso = Validators.dateOnly(raw);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) { errors[field] = 'Use the date picker, not typed text'; continue; }
+      values[field] = iso;
+    }
+    if (values.starts_on && values.ends_on && values.ends_on < values.starts_on) {
+      errors.ends_on = 'The last day cannot be before the first day';
+    }
+
+    const reason = Validators.#text(src.reason) || 'manual';
+    if (!Validators.BLOCK_REASONS.includes(reason)) {
+      errors.reason = `Reason must be one of: ${Validators.BLOCK_REASONS.join(', ')}`;
+    }
+    values.reason = reason;
+
+    const note = Validators.#text(src.note);
+    if (note.length > Validators.LIMITS.blockNote.max) {
+      errors.note = `Note must be ${Validators.LIMITS.blockNote.max} characters or fewer`;
+    }
+    values.note = note;
+
+    return { values, errors };
   }
 }
 

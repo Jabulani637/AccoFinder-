@@ -112,6 +112,11 @@ class ApplicationService {
     return this.applications.pendingSummary(landlordId);
   }
 
+  /** L1's attention band: how many pending applications have been waiting `days` or longer. */
+  async stalePending(landlordId, days = 3) {
+    return this.applications.stalePending(landlordId, days);
+  }
+
   /**
    * @param {{decision: string, note?: string}} payload
    * @param {{id: string, role: string}} actor landlord identity
@@ -214,6 +219,15 @@ class ApplicationService {
       id: String(application.id),
       listing_id: String(application.listing_id),
       listing_title: application.listing_title,
+      /** L7's and M3's header line: which unit, in which building ('' when it is not grouped yet). */
+      unit: {
+        id: String(application.listing_id),
+        title: application.listing_title,
+        city: application.listing_city,
+        status: application.listing_status,
+        property_id: application.property_id ? String(application.property_id) : null,
+        property_name: application.property_name || '',
+      },
       applicant: {
         id: String(application.applicant_id),
         name: application.applicant_name,
@@ -222,7 +236,13 @@ class ApplicationService {
       },
       status: application.status,
       message: application.message,
-      move_in_date: application.move_in_date,
+      /**
+       * A DATE column arrives as a Date at local midnight. Left as it is, JSON.stringify
+       * renders it as a UTC instant and a consumer that reads the first ten characters gets the
+       * day before. The portal spells a calendar day `YYYY-MM-DD` everywhere else
+       * (AvailabilityService.iso), so this is that same canonical form, not a new rule.
+       */
+      move_in_date: Validators.dateOnly(application.move_in_date) || null,
       occupants: application.occupants,
       monthly_income: application.monthly_income === null ? null : Number(application.monthly_income),
       employment: application.employment,

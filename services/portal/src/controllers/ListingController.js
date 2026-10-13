@@ -4,6 +4,7 @@ const { Http } = require('../core/Http');
 const { HttpError } = require('../core/HttpError');
 const { Validators } = require('../core/Validators');
 const { Logger } = require('../core/Logger');
+const { AvailabilityService } = require('../services/AvailabilityService');
 
 /**
  * Listing CRUD + lifecycle endpoints. Each handler is mounted twice: once as an HTML form
@@ -61,9 +62,14 @@ class ListingController extends Controller {
     try {
       const submitted = { ...(req.body.listing || {}), ...req.body, id: undefined };
       const payload = { ...ListingController.formToPayload(existing), ...submitted };
-      const { listing, errors } = await this.listingService.save(me.id, payload, { mode, listingId });
-      if (listing) return this.#saved(req, res, listing, { action, mode, created: false });
-      return this.#invalid(req, res, errors, payload, existing, 'Changes could not be saved');
+      const { listing, errors, warnings = {}, review = null, requeued = null } = await this.listingService.save(me.id, payload, { mode, listingId, actor: me });
+      if (listing) return this.#saved(req, res, listing, { action, mode, created: false, requeued });
+      if (review) {
+        // Nothing is wrong with the value — it needs a second press, and the typed date has to stay
+        // on screen so that press saves what the landlord wrote rather than what the page defaults to.
+        return this.#invalid(req, res, errors, payload, existing, review.message, { warnings, review });
+      }
+      return this.#invalid(req, res, errors, payload, existing, 'Changes could not be saved', { warnings });
     } catch (err) {
       return this.fail(req, res, err, { redirect: `/listings/${listingId}/edit` });
     }
@@ -109,23 +115,37 @@ class ListingController extends Controller {
     }
   }
 
-  #saved(req, res, listing, { action, mode, created }) {
+  #saved(req, res, listing, { action, mode, created, requeued = null }) {
     const api = this.listingService.toApi(listing);
+    // A save that already put the row into the review queue has posted it as far as it can go. The
+    // landlord pressed Save & Post, and `publish` does not read `submitted` as a starting state, so
+    // the honest answer is the queue sentence — not a second transition that would fail.
+    if (action === 'post' && requeued) {
+      return this.done(req, res, {
+        message: requeued.message,
+        redirect: '/listings',
+        json: { listing: api, created, posted: false, requeued },
+      });
+    }
     if (action === 'post') return this.#posted(req, res, listing, api, created);
     if (this.wantsJson(req)) {
       return Http.ok(res, {
         listing: api,
         mode,
+        requeued,
         next: action === 'continue' ? `/listings/${listing.id}/photos` : `/listings/${listing.id}/edit`,
       }, created ? 201 : 200);
     }
     if (action === 'continue') {
       return this.done(req, res, {
-        message: 'Nearly there — add at least one photo, then post it live.',
-        redirect: `/listings/${listing.id}/photos`,
+        message: requeued ? requeued.message : 'Nearly there — add at least one photo, then post it live.',
+        redirect: requeued ? '/listings' : `/listings/${listing.id}/photos`,
       });
     }
-    return this.done(req, res, { message: created ? 'Draft created' : 'Draft saved', redirect: '/listings' });
+    return this.done(req, res, {
+      message: requeued ? requeued.message : (created ? 'Draft created' : 'Draft saved'),
+      redirect: '/listings',
+    });
   }
 
   /**
@@ -168,8 +188,14 @@ class ListingController extends Controller {
   }
 
   /** Re-render the form with per-field .cf-form-error text (HTML) or 422 details (JSON). */
-  async #invalid(req, res, errors, values, listing, message) {
-    if (this.wantsJson(req)) throw HttpError.validation(errors, message);
+  async #invalid(req, res, errors, values, listing, message, { warnings = {}, review = null } = {}) {
+    if (this.wantsJson(req)) {
+      // A caller without a form to press twice gets the refusal and the field, in one round trip.
+      if (review) {
+        throw new HttpError(409, 'available_from_needs_review', review.message, { field: review.field, confirm: 'confirm_earlier_date' });
+      }
+      throw HttpError.validation(errors, message);
+    }
     const tree = await this.taxonomyService.tree();
     return res.status(422).render('listing-form', {
       title: listing ? 'Edit listing' : 'New listing',
@@ -177,18 +203,36 @@ class ListingController extends Controller {
       listing,
       values,
       errors,
+      warnings,
+      review,
       tree,
       maxPhotos: this.config.uploads.maxPerListing,
       formAction: listing ? `/listings/${listing.id}/save` : '/listings',
       flashError: message,
       active: listing ? 'listings' : 'new',
+      ...await ListingController.formExtras(this, this.user(req).id, listing ? listing.id : null),
     });
+  }
+
+  /**
+   * What L4's property block and its availability line read: the landlord's own buildings — each
+   * one carrying the address, city and pin a unit inherits, so choosing a different building needs
+   * no round trip — and the day the calendar can free this unit. A unit that does not exist yet has
+   * no blocks to chain over, so it is free from today.
+   */
+  static async formExtras({ propertyService, availabilityService }, landlordId, listingId = null) {
+    const properties = await propertyService.selectOptions(landlordId);
+    if (!listingId) return { properties, today: AvailabilityService.today(), next_free: null };
+    const calendar = await availabilityService.show(landlordId, listingId);
+    return { properties, today: calendar.today, next_free: calendar.next_free };
   }
 
   /** 'continue' / 'post' / mode=full run strict validation; anything else saves a lenient draft. */
   static #intent(req, defaultMode = 'draft') {
     const body = req.body || {};
-    const action = String(body.action || body.submit_as || '').toLowerCase();
+    // `confirm_earlier_date` is the second press on L4's warning, and carries the action that was
+    // pressed, because one button can only submit one name/value pair.
+    const action = String(body.action || body.submit_as || body.confirm_earlier_date || '').toLowerCase();
     const strict = action === 'continue' || action === 'post';
     const mode = body.mode ? String(body.mode).toLowerCase() : (strict ? 'full' : defaultMode);
     return { mode: mode === 'full' ? 'full' : 'draft', action: action || (mode === 'full' ? 'continue' : 'draft') };
@@ -198,6 +242,9 @@ class ListingController extends Controller {
   static formToPayload(listing) {
     return {
       type_id: listing.type_id ?? '',
+      // The building the unit belongs to today, so a PUT that says nothing about grouping keeps the
+      // unit where it is rather than silently un-grouping it. '' is what `Unassigned` posts.
+      property_id: listing.property_id ?? '',
       title: listing.title,
       description: listing.description,
       address: listing.address,

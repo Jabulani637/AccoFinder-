@@ -33,6 +33,14 @@ class App {
     // http://127.0.0.1:3300 usable without the gateway) + this portal's own CSS/JS.
     this.http.use('/static', express.static(config.sharedUiDir, { maxAge: '5m', index: false }));
     this.http.use('/assets', express.static(config.publicDir, { maxAge: '5m', index: false }));
+    /**
+     * Job photos, from the directory MediaStore writes into (design R8). This root is
+     * `storage/media` and nothing else — a provider's paperwork goes to a directory outside it,
+     * so "we never publish the documents" is a fact about the layout rather than a rule to
+     * remember. Names are uuids, so the bytes never change once a browser has them.
+     */
+    this.http.use(config.uploads.publicPrefix,
+      express.static(config.storageDir, { maxAge: '7d', index: false, dotfiles: 'deny' }));
 
     this.http.use(this.auth.readToken());
     this.http.use(this.viewLocals());
@@ -58,7 +66,8 @@ class App {
     return (req, res, next) => {
       const started = Date.now();
       res.on('finish', () => {
-        if (req.path.startsWith('/static') || req.path.startsWith('/assets')) return;
+        const media = this.config.uploads.publicPrefix;
+        if (req.path.startsWith('/static') || req.path.startsWith('/assets') || req.path.startsWith(media)) return;
         this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();

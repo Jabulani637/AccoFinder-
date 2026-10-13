@@ -48,6 +48,20 @@ class HttpError extends Error {
     return new HttpError(422, 'validation_failed', message, details);
   }
 
+  /* The three refusals an upload can answer (design R7), with the same codes portal's
+     landlord already sees, so one client rule covers both portals. */
+  static tooLarge(message = 'That file is too large') {
+    return new HttpError(413, 'file_too_large', message);
+  }
+
+  static unsupported(message = 'Only jpg, png and webp images are accepted') {
+    return new HttpError(415, 'unsupported_type', message);
+  }
+
+  static unprocessable(message, details) {
+    return new HttpError(422, 'unprocessable', message, details);
+  }
+
   static identityUnavailable(message = 'Identity service unavailable') {
     return new HttpError(503, 'identity_unavailable', message);
   }

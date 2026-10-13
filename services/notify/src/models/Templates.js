@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 /**
  * Templates — the kind→copy catalog the trigger API renders from, so calling
@@ -81,18 +81,18 @@ class Templates {
   /** Channel defaults per kind (Phase 5 §4: in-app is always free, premium is opt-in). */
   static DEFAULT_CHANNELS = ['inapp'];
 
-  /** Glyphs for the bell/in-app list — the shared web bell renders `{icon,…}`. */
+  /** Sprite icon names for the bell/in-app list — the shared web bell renders `{icon,…}`. */
   static ICONS = {
-    'application.new': '&#128203;',
-    'application.decision': '&#9989;',
-    'listing.status': '&#127968;',
-    'job.assigned': '&#128295;',
-    'job.status': '&#128260;',
-    'request.approved': '&#128077;',
-    'message.new': '&#9993;',
-    'payment.received': '&#128176;',
-    'provider.verified': '&#129119;',
-    generic: '&#128276;',
+    'application.new': 'i-file',
+    'application.decision': 'i-check',
+    'listing.status': 'i-house',
+    'job.assigned': 'i-wrench',
+    'job.status': 'i-settings',
+    'request.approved': 'i-thumb',
+    'message.new': 'i-mail',
+    'payment.received': 'i-wallet',
+    'provider.verified': 'i-shield-check',
+    generic: 'i-bell',
   };
 
   static get KINDS() { return Object.keys(Templates.CATALOG); }

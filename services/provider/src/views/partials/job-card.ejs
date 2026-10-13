@@ -1,5 +1,5 @@
 <%# One assigned job. Locals: job (shaped by JobService.shape). %>
-<article class="pf-job">
+<article class="pf-job<%= job.is_emergency ? ' pf-job-is-emergency' : '' %>">
   <header class="pf-job-head">
     <div class="grow">
       <div class="row wrap">
@@ -8,7 +8,7 @@
         <span class="pf-urgency pf-urgency-<%= job.urgency %>"><%= job.urgency %></span>
       </div>
       <div class="small muted">
-        <%= fmt.label(job.category_name, 'Uncategorised') %> &middot;
+        <svg class="cf-ic cf-ic-sm pf-inline-ic" aria-hidden="true"><use href="/static/icons.svg#<%= fmt.tradeGlyph(job.category_slug) %>"></use></svg><%= fmt.label(job.category_name, 'Uncategorised') %> &middot;
         <%= fmt.label(job.listing_label) %><% if (job.listing_city) { %> &middot; <%= job.listing_city %><% } %><% if (job.listing_context === 'unavailable') { %> &middot; [property details unavailable — listings service not answering]<% } else if (job.listing_context === 'unknown_listing') { %> &middot; [no such listing at the listings service]<% } %>
       </div>
     </div>
@@ -17,10 +17,10 @@
 
   <div class="pf-job-meta">
     <div>Address: <b><%= fmt.label(job.listing_address, 'not recorded') %></b></div>
+    <div>Scheduled: <b><%= job.scheduled_for ? fmt.date(job.scheduled_for) : 'to be agreed' %></b></div>
+    <div>Quote: <b><%= job.quote_zar ? fmt.money(job.quote_zar) : 'not set' %></b></div>
     <div>Landlord: <b><%= job.landlord_name %></b></div>
     <div>Tenant: <b><%= job.tenant_name %></b></div>
-    <div>Quote: <b><%= job.quote_zar ? fmt.money(job.quote_zar) : 'not set' %></b></div>
-    <div>Scheduled: <b><%= job.scheduled_for ? fmt.date(job.scheduled_for) : 'to be agreed' %></b></div>
     <div>Assigned: <b><%= fmt.dateTime(job.assigned_at || job.created_at) %></b></div>
   </div>
 
@@ -31,11 +31,20 @@
         <button class="cf-btn cf-btn-sm cf-btn-success" type="submit">Accept &amp; start</button>
         <span class="cf-hint" data-form-status></span>
       </form>
-      <form data-api="/api/jobs/<%= job.id %>/decline-assignment" data-method="POST" data-redirect="/jobs?state=open" class="row">
-        <input type="hidden" name="reason" value="Provider unavailable for this assignment">
-        <button class="cf-btn cf-btn-sm" type="submit"
-                data-confirm="Hand this job back to the landlord? It leaves your list.">Decline</button>
-      </form>
+      <details class="pf-decline">
+        <summary>Hand back</summary>
+        <form data-api="/api/jobs/<%= job.id %>/decline-assignment" data-method="POST" data-redirect="/jobs?state=open" class="row wrap">
+          <label class="cf-label" for="decline_reason_<%= job.id %>">Why? The landlord reads this</label>
+          <input class="cf-input" id="decline_reason_<%= job.id %>" name="reason" maxlength="500"
+                 placeholder="Fully booked that week / outside my area / no correct trade">
+          <div class="cf-error-text" data-for="reason"></div>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit"
+                    data-confirm="Hand this job back to the landlord? It leaves your list.">Confirm hand-back</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </details>
     <% } %>
     <% if (job.can_complete) { %>
       <a class="cf-btn cf-btn-sm cf-btn-success" href="/jobs/<%= job.id %>#complete">Mark complete</a>

@@ -105,13 +105,17 @@ class ProviderRepo {
    * The ?state= bucket counts on GET /jobs (and the sidebar badge).
    * Keys mirror JobService.STATES: open = assigned, active = in_progress,
    * done = completed + confirmed (still mine until the landlord confirms).
+   * R14: `done` is one list but two waits, so the two COUNT FILTER shapes are published
+   * separately as well. No new column — these are the same two predicates.
    */
   async stateCounts(userId) {
     const row = await this.db.one(
       `SELECT
           COUNT(*) FILTER (WHERE status = 'assigned')                        AS open,
           COUNT(*) FILTER (WHERE status = 'in_progress')                     AS active,
-          COUNT(*) FILTER (WHERE status IN ('completed','confirmed'))        AS done
+          COUNT(*) FILTER (WHERE status IN ('completed','confirmed'))        AS done,
+          COUNT(*) FILTER (WHERE status = 'completed')                       AS waiting,
+          COUNT(*) FILTER (WHERE status = 'confirmed')                       AS closed
          FROM maintenance.service_request
         WHERE provider_id = $1`,
       [userId]
@@ -120,6 +124,8 @@ class ProviderRepo {
       open: Number(row.open),
       active: Number(row.active),
       done: Number(row.done),
+      waiting: Number(row.waiting),
+      closed: Number(row.closed),
     };
   }
 

@@ -24,13 +24,15 @@ const { HttpError } = require('../core/HttpError');
  * always happens AFTER the tx closes, so no network hop ever holds a row lock.
  */
 class JobService {
-  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null }) {
+  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null, jobPhotos = null }) {
     this.db = db;
     this.jobs = jobs;
     this.profiles = profiles;
     this.identity = identity;
     this.market = market || null;
     this.notify = notify;
+    /** Evidence strip (design V3). Null only in unit tests that never render a job page. */
+    this.jobPhotos = jobPhotos;
     this.config = config;
     this.logger = logger;
   }
@@ -111,12 +113,26 @@ class JobService {
   // -------------------------------------------------------------------- reads
 
   async counts(user) {
-    return this.profiles.stateCounts(JobService.toId(user));
+    const providerId = JobService.toId(user);
+    const [states, returned] = await Promise.all([
+      this.profiles.stateCounts(providerId),
+      this.jobs.returnedCount(providerId),
+    ]);
+    return { ...states, returned };
   }
 
   async list(user, state) {
     const bucket = Validators.jobState(state);
     const providerId = JobService.toId(user);
+    if (bucket === 'returned') {
+      // R15: history rows, not job rows — deliberately no shape(), because shape() is where the
+      // buttons come from and a handed-back job has no move left for the person who returned it.
+      const [jobs, counts] = await Promise.all([
+        this.jobs.returned({ providerId }),
+        this.counts(user),
+      ]);
+      return { state: bucket, jobs, counts };
+    }
     const [rawRows, counts] = await Promise.all([
       this.jobs.list({ providerId, statuses: JobService.STATES[bucket] }),
       this.counts(user),
@@ -134,10 +150,17 @@ class JobService {
     const [jobRow] = await this.#withListingContext([raw]);
     const history = await this.jobs.history({ providerId, jobId });
     const nameOf = await this.nameLookup([jobRow], history.map((h) => h.by_user_id));
+    const evidence = this.jobPhotos ? await this.jobPhotos.forJobPage(providerId, jobRow) : null;
     return {
       job: JobService.shape(jobRow, nameOf),
       history: history.map((h) => ({ ...h, actor_name: nameOf(h.by_user_id) })),
-      chatUrl: `${this.config.chatUrl}/?job=${jobId}&listing=${jobRow.listing_id}`,
+      // null when this launch cannot name a Messages origin the session travels on — the page then
+      // prints no control (Config.publicLink, design R12).
+      chatUrl: this.config.chatUrl
+        ? `${this.config.chatUrl}/?job=${jobId}&listing=${jobRow.listing_id}`
+        : null,
+      // The V3/P4 evidence strip: rows, the cap, whether R5's window is open, and why not.
+      evidence,
     };
   }
 
@@ -163,8 +186,14 @@ class JobService {
       this.profiles.stats(providerId),
     ]);
     const rows = await this.#withListingContext(rawRows);
-    const nameOf = await this.nameLookup(rows);
-    return { jobs: rows.map((r) => JobService.shape(r, nameOf)), history, stats };
+    // The history actors are resolved the same way the job page resolves them: the same
+    // data must not print as a name on one screen and a raw id on another (delta V6).
+    const nameOf = await this.nameLookup(rows, history.map((h) => h.by_user_id));
+    return {
+      jobs: rows.map((r) => JobService.shape(r, nameOf)),
+      history: history.map((h) => ({ ...h, actor_name: nameOf(h.by_user_id) })),
+      stats,
+    };
   }
 
   // ----------------------------------------------------------------- writes
@@ -231,6 +260,14 @@ class JobService {
    */
   async accept(user, rawId, input) {
     const jobId = JobService.jobId(rawId);
+    // R1: `suspended` on provider_profile.verification stops *taking on* new work. It does not
+    // stop completing or handing back — nobody should be forced to abandon a repair in someone's
+    // house — and it does not stop reading. Same sentence as the desk's R2 banner.
+    const profile = await this.profiles.find(JobService.toId(user));
+    if (profile && profile.verification === 'suspended') {
+      throw new HttpError(403, 'provider_suspended',
+        'Your provider profile is suspended — contact AccoFinder support.');
+    }
     const { values, errors } = Validators.accept(input || {});
     if (Object.keys(errors).length > 0) throw HttpError.validation('Check the highlighted fields', errors);
     const note = values.note

@@ -1,130 +1,425 @@
-/* AccoFinder design system — Facebook-style. Used by web/portal/staff/account/chat UIs. */
+﻿/* AccoFinder design system. Used by web/portal/staff/account/chat UIs.
+   Tokens are imported from shared/ui/tokens.css — the published file from
+   PROJECT-DESIGN/files/AccoFinder-developer-handoff/2-tokens (README: "Never hard-code a
+   value that has a token"). Every --cf-* below is an alias of an --af-* token, so this file
+   is the mapping layer, not a second source of numbers: a value typed here would be a bug.
+   The aliases are kept because portal/staff/chat/account CSS already speaks --cf-*, and
+   @import means all of them get the tokens without editing their head partials. */
+@import "./tokens.css";
+
 :root {
-  --cf-primary: #1877F2;
-  --cf-primary-hover: #166FE5;
-  --cf-canvas: #F0F2F5;
-  --cf-surface: #FFFFFF;
-  --cf-text: #1C1E21;
-  --cf-text-2: #65676B;
-  --cf-line: #CED0D4;
-  --cf-green: #31A24C;
-  --cf-red: #E41E3F;
-  --cf-amber: #B45309;
-  --cf-radius: 8px;
-  --cf-radius-lg: 12px;
-  --cf-shadow: 0 1px 2px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.06);
-  --cf-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* colour */
+  --cf-primary: var(--af-color-primary-600);
+  --cf-primary-hover: var(--af-color-primary-700);
+  --cf-primary-pressed: var(--af-color-primary-800);
+  --cf-primary-tint-2: var(--af-color-primary-200);
+  --cf-tile: var(--af-color-primary-100);
+  --cf-on-primary: var(--af-color-on-primary);
+  --cf-green: var(--af-color-success-700);
+  --cf-green-tint: var(--af-color-success-100);
+  --cf-red: var(--af-color-danger-700);
+  --cf-red-heading: var(--af-color-danger-800);
+  --cf-red-tint: var(--af-color-danger-100);
+  --cf-amber: var(--af-color-warning-700);
+  --cf-amber-tint: var(--af-color-warning-100);
+  --cf-text: var(--af-color-ink-900);
+  --cf-text-2: var(--af-color-ink-700);
+  --cf-placeholder: var(--af-color-ink-600);
+  --cf-border-control: var(--af-color-border-control);
+  --cf-line: var(--af-color-border-subtle);
+  --cf-line-faint: var(--af-color-border-faint);
+  --cf-canvas: var(--af-color-canvas);
+  --cf-surface: var(--af-color-surface);
+  --cf-disabled-bg: var(--af-color-disabled-bg);
+  --cf-disabled-fg: var(--af-color-disabled-fg);
+  --cf-focus: var(--af-color-focus-ring);
+
+  /* shape: radius.sm / control / card / sheet / pill */
+  --cf-radius-sm: var(--af-radius-sm);
+  --cf-radius: var(--af-radius-control);
+  --cf-radius-lg: var(--af-radius-card);
+  --cf-radius-xl: var(--af-radius-sheet);
+  --cf-radius-pill: var(--af-radius-pill);
+  --cf-radius-full: var(--af-radius-full);
+
+  /* size — target.min 48, button 48, small button 40 (48 area on mobile), input 48,
+     chip 36 visual, tag 24, header 56, tab bar 56, desktop nav 64, checkbox 24. */
+  --cf-btn-h: var(--af-button-height);
+  --cf-btn-h-sm: var(--af-button-height-sm);
+  --cf-input-h: var(--af-input-height);
+  --cf-chip-h: var(--af-chip-height);
+  --cf-tag-h: var(--af-tag-height);
+  --cf-target: var(--af-target-min);
+  --cf-icon: var(--af-icon-md);
+  --cf-icon-sm: var(--af-icon-sm);
+  --cf-icon-lg: var(--af-icon-lg);
+  --cf-checkbox: var(--af-checkbox);
+  --cf-header-mobile: var(--af-header-mobile);
+  --cf-tabbar-h: var(--af-tabbar);
+  --cf-avatar-md: var(--af-avatar-md);
+
+  /* elevation + motion */
+  --cf-shadow: var(--af-elevation-card);
+  --cf-shadow-raised: var(--af-elevation-raised);
+  --cf-shadow-sheet: var(--af-elevation-sheet);
+  --cf-shadow-modal: var(--af-elevation-modal);
+  --cf-motion-fast: var(--af-motion-fast);
+  --cf-motion: var(--af-motion-base);
+
+  --cf-font: var(--af-font-sans);
+
+  /* spacing scale: 0 4 8 12 16 24 32 48 64 */
+  --cf-space-1: var(--af-space-1);
+  --cf-space-2: var(--af-space-2);
+  --cf-space-3: var(--af-space-3);
+  --cf-space-4: var(--af-space-4);
+  --cf-space-5: var(--af-space-5);
+  --cf-space-6: var(--af-space-6);
+
+  /* Desktop layout, measured from PROJECT-DESIGN/.../3-high-fidelity-screens/desktop
+     at the 1440px design canvas. Every sticky rail derives its offset from
+     --cf-nav-h, so changing the bar height cannot silently misalign the rails again.
+     The container stays at the hi-fi measure (the token file publishes a grid, not a
+     max content width for this app's two- and three-column pages). */
+  --cf-nav-h: var(--af-nav-desktop);
+  --cf-gap: var(--af-space-5);
+  --cf-pad-top: var(--af-space-5);
+  --cf-container: 1152px;      /* 2-column pages: 1120 content, 160px side margins */
+  --cf-container-wide: 1248px; /* 3-column feed:  1216 content, 112px side margins */
+
+  /* Card inset: 3-components/components.css .af-card__body is padding space-4 (16). */
+  --cf-card-pad: var(--af-space-4);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
-body { font-family: var(--cf-font); background: var(--cf-canvas); color: var(--cf-text); font-size: 15px; }
+/* type.body 16/24 at every width — the delta table on spec page 32 retires the 13–14px
+   body text the 32 mobile mock-ups were drawn with. */
+body {
+  font-family: var(--cf-font);
+  background: var(--cf-canvas);
+  color: var(--cf-text);
+  font-size: var(--af-type-body-size);
+  line-height: var(--af-type-body-line);
+}
 a { color: var(--cf-primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
-h1, h2, h3 { margin: 0 0 8px; font-weight: 700; }
+/* h1 title, h2 heading, h3 subheading — the ramp on spec page 05, which scales at 1024px
+   through the token file rather than through rules here. */
+h1 { font-size: var(--af-type-title-size); line-height: var(--af-type-title-line); font-weight: 800; letter-spacing: var(--af-type-title-tracking); margin: 0 0 var(--cf-space-2); }
+h2 { font-size: var(--af-type-heading-size); line-height: var(--af-type-heading-line); font-weight: 700; margin: 0 0 var(--cf-space-2); }
+h3 { font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line); font-weight: 700; margin: 0 0 var(--cf-space-2); }
+h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line); font-weight: 700; margin: 0 0 var(--cf-space-1); }
 
-/* ---------- top navbar (facebook.com style: white bar, logo left, search center, icons right) */
+/* ---------- icons (shared/ui/icons.svg, referenced as <use href="#i-…">) ----------
+   icon.md 24 is the default (spec page 06 and the brand board's ICONS panel); icon.sm 20 is
+   for the dense slots — nav pills, chips, tabs, menu rows, bell rows — where a 24 glyph would
+   outshine its 15px label. */
+.cf-ic { width: var(--cf-icon); height: var(--cf-icon); flex: none; }
+.cf-ic-sm { width: var(--cf-icon-sm); height: var(--cf-icon-sm); }
+.cf-ic-lg { width: var(--cf-icon-lg); height: var(--cf-icon-lg); }
+.cf-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ---------- top navbar (spec page 19: 64 high, 32 side padding, 20 gap, search 340×44) */
 .cf-nav {
   position: sticky; top: 0; z-index: 50;
   display: flex; align-items: center; gap: 8px;
-  height: 56px; padding: 0 16px;
+  height: var(--cf-nav-h); padding: 0 var(--cf-space-6);
   background: var(--cf-surface);
-  box-shadow: 0 1px 4px rgba(0,0,0,.15);
+  box-shadow: var(--cf-shadow);
+  border-bottom: 1px solid var(--cf-line-faint);
 }
-.cf-nav .cf-logo { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 20px; color: var(--cf-primary); white-space: nowrap; }
+.cf-nav .cf-logo { position: relative; display: flex; align-items: center; gap: var(--cf-space-3); white-space: nowrap; }
+/* The brand link draws at 36-40; the band is what the thumb hits (spec page 2: the token spec wins). */
+.cf-nav .cf-logo::after {
+  content: ""; position: absolute; left: -6px; right: -6px; top: 50%; transform: translateY(-50%);
+  height: var(--cf-target);
+}
 .cf-nav .cf-logo-mark {
-  width: 40px; height: 40px; border-radius: 50%;
-  background: var(--cf-primary); color: #fff;
+  width: var(--cf-avatar-md); height: var(--cf-avatar-md); border-radius: var(--cf-radius-full);
+  background: var(--cf-primary); color: var(--cf-on-primary);
   display: grid; place-items: center; font-size: 20px; font-weight: 800;
 }
-.cf-nav-search { flex: 1; max-width: 420px; }
+.cf-nav .cf-logo-mark img { width: 100%; height: 100%; display: block; border-radius: inherit; }
+.cf-nav .cf-logo-word { font-weight: 800; font-size: var(--af-type-heading-size); line-height: var(--af-type-heading-line); letter-spacing: -.02em; color: var(--cf-primary); }
+/* The search pill is 44 tall with a 22 radius (half its height), exactly as 3-components
+   draws it; target.min 48 is met by the invisible band, not by the drawn box. */
+.cf-nav-search {
+  position: relative; display: flex; align-items: center;
+  width: 340px; max-width: 34vw; height: 44px; margin-left: var(--cf-space-4);
+  background: var(--cf-canvas); border-radius: 22px; padding: 0 var(--cf-space-4) 0 10px;
+}
+.cf-nav-search::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+  height: var(--cf-target);
+}
+.cf-nav-search .cf-search-ic { width: var(--cf-icon-sm); height: var(--cf-icon-sm); color: var(--cf-text-2); flex: none; }
 .cf-nav-search input {
-  width: 100%; height: 40px; border: 0; border-radius: 20px;
-  background: var(--cf-canvas); padding: 0 16px; font-size: 15px; outline: none;
+  flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: none;
+  font: inherit; font-size: var(--af-type-button-size); color: var(--cf-text); padding-left: var(--cf-space-2);
 }
-.cf-nav-links { display: flex; gap: 4px; margin: 0 auto; }
-.cf-nav-links a {
-  display: grid; place-items: center; height: 48px; min-width: 88px; padding: 0 18px;
-  border-radius: var(--cf-radius); color: var(--cf-text-2); font-weight: 600;
+.cf-nav-search input::placeholder { color: var(--cf-placeholder); }
+.cf-nav-search:focus-within { outline: 3px solid var(--cf-focus); outline-offset: 2px; }
+/* The hi-fi bar left-aligns its pills after the search box and pushes only the
+   bell + avatar to the far edge (04-home and 05-find put the active pill at the
+   same x on both screens, which a right-aligned group could not do). */
+.cf-nav-links { display: flex; gap: var(--cf-space-2); }
+.cf-nav-link {
+  display: flex; align-items: center; gap: var(--cf-space-2); position: relative;
+  height: var(--cf-target); padding: 0 18px; border-radius: var(--cf-radius);
+  color: var(--cf-text); font-weight: 600; font-size: var(--af-type-button-size);
+  line-height: var(--af-type-button-line);
 }
-.cf-nav-links a.active, .cf-nav-links a:hover { background: #E7F3FF; color: var(--cf-primary); text-decoration: none; }
-.cf-nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.cf-nav-link .cf-ic { color: var(--cf-text-2); }
+.cf-nav-link:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-nav-link.active { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-nav-link.active .cf-ic { color: var(--cf-primary); }
+.cf-nav-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--cf-radius-full);
+  background: var(--cf-red); color: var(--cf-on-primary);
+  font-size: var(--af-type-caption-size); font-weight: 700;
+  display: grid; place-items: center;
+}
+.cf-nav-actions { display: flex; align-items: center; gap: 20px; margin-left: auto; }
+/* .af-iconbtn is a 48×48 circle (spec pages 13, 19, 20) — the 44 box the mocks drew is on
+   the page-32 delta list as a change, not a keep. */
 .cf-icon-btn {
-  width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
+  width: var(--cf-target); height: var(--cf-target); border-radius: var(--cf-radius-full);
+  border: 0; cursor: pointer;
   background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative;
+  color: var(--cf-text);
 }
+.cf-icon-btn:hover { background: var(--cf-line-faint); }
 .cf-badge-dot {
   position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px;
-  border-radius: 9px; background: var(--cf-red); color: #fff; font-size: 11px; font-weight: 700;
-  display: grid; place-items: center; border: 2px solid var(--cf-surface);
+  border-radius: var(--cf-radius-full); background: var(--cf-red); color: var(--cf-on-primary);
+  font-size: var(--af-type-caption-size); font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--cf-surface); z-index: 1;
 }
 .cf-avatar {
-  width: 40px; height: 40px; border-radius: 50%; object-fit: cover; cursor: pointer;
-  background: var(--cf-primary); color: #fff; display: grid; place-items: center; font-weight: 700;
+  width: var(--cf-avatar-md); height: var(--cf-avatar-md); border-radius: var(--cf-radius-full);
+  object-fit: cover; cursor: pointer;
+  background: var(--cf-primary); color: var(--cf-on-primary);
+  display: grid; place-items: center; font-weight: 700;
+}
+/* The nav pill and the icon button now meet 48 in their own box; the avatar is the one
+   control the bar draws at 40, so it keeps the invisible band (brand guide 12: the icon may
+   be 24 but the button around it is at least 48). */
+.cf-nav .cf-avatar { position: relative; }
+.cf-nav .cf-avatar::after {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 100%; min-width: var(--cf-target); height: var(--cf-target);
 }
 .cf-menu {
-  position: absolute; right: 12px; top: 54px; min-width: 240px;
+  position: absolute; right: var(--cf-space-3); top: calc(var(--cf-nav-h) - 2px); min-width: 240px;
   background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
-  padding: 8px; display: none; z-index: 60;
+  padding: var(--cf-space-2); display: none; z-index: 60;
 }
 .cf-menu.open { display: block; }
 .cf-menu a, .cf-menu button {
   display: flex; width: 100%; gap: 10px; align-items: center; padding: 10px; border: 0;
-  background: none; border-radius: var(--cf-radius); color: var(--cf-text); font-size: 15px; cursor: pointer; text-align: left;
+  background: none; border-radius: var(--cf-radius); color: var(--cf-text); font-size: inherit; cursor: pointer; text-align: left;
 }
+.cf-menu a .cf-ic, .cf-menu button .cf-ic { color: var(--cf-text-2); }
 .cf-menu a:hover, .cf-menu button:hover { background: var(--cf-canvas); text-decoration: none; }
-.cf-menu hr { border: 0; border-top: 1px solid #E4E6EB; margin: 6px 0; }
+.cf-menu hr { border: 0; border-top: 1px solid var(--cf-line-faint); margin: 6px 0; }
+/* Below the 3-column breakpoint the pill labels give way to icons, then to a menu. */
+@media (max-width: 1100px) { .cf-nav-link span { display: none; } .cf-nav-link { padding: 0 12px; } }
+/* On a phone the bottom tab bar owns Home / Find / Account, so the icon pills are dropped
+   rather than squeezed: at 360px the bar's minimum content width is 55px wider than the
+   viewport, and a search pill that cannot shrink below its own minimum is what pushed the
+   whole document to 616px. min-width:0 lets the pill take whatever room is left.
+   header-mobile 56 replaces the desktop 64 here (spec page 20). */
+@media (max-width: 700px) {
+  .cf-nav { padding: 0 var(--cf-space-4); height: var(--cf-header-mobile); }
+  .cf-nav-search { width: auto; flex: 1 1 0; min-width: 0; max-width: none; }
+  .cf-nav .cf-logo-word { display: none; }
+  .cf-nav .cf-logo-mark { width: 36px; height: 36px; }
+  /* The bar stays, but only for the pills it cannot do without: the tab bar already
+     carries Home / Find / Account, so the rest are hidden individually. Hiding the whole
+     group used to hide Messages with them, which cut the seeker flow's Home→Messages hop
+     out of every phone screen (hi-fi B1 draws that glyph in the top bar). */
+  .cf-nav-links > a { display: none; }
+  .cf-nav-links > a[data-cf-mobile] { display: flex; }
+}
+
+/* "Small buttons keep a 48 tap area on mobile" (pattern library 01, restated on spec page 32:
+   "Small button 26–34 high → 40 high, 48 hit area on mobile"). The box stays 40; the invisible
+   band above and below it is what the thumb has to hit. */
+@media (max-width: 700px) {
+  .cf-btn-sm { position: relative; }
+  .cf-btn-sm::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%;
+    height: var(--cf-target); transform: translateY(-50%);
+  }
+}
+
+/* ---------- mobile bottom tab bar (spec page 20: bar 56, tab 90×56, label 12/16 600)
+   20px icon over a 12px label, the active tab — and only it — in primary blue. Fixed, so
+   pages get the padding. */
+.cf-tabbar { display: none; }
+@media (max-width: 700px) {
+  .cf-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    height: calc(var(--cf-tabbar-h) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--cf-surface); border-top: 1px solid var(--cf-line-faint);
+  }
+  .cf-tab {
+    display: grid; place-content: center; justify-items: center; gap: 2px;
+    min-height: var(--cf-target);
+    color: var(--cf-text-2);
+    font-size: var(--af-type-caption-size); font-weight: 600; line-height: var(--af-type-caption-line);
+  }
+  .cf-tab .cf-ic { width: var(--cf-icon-sm); height: var(--cf-icon-sm); }
+  .cf-tab:hover { text-decoration: none; }
+  .cf-tab.active { color: var(--cf-primary); }
+  .cf-tab-off { background: none; border: 0; padding: 0; font: inherit; cursor: not-allowed; color: var(--cf-disabled-fg); }
+  /* 56 (tabbar token) + the hairline the mocks draw over it. */
+  body { padding-bottom: calc(var(--cf-tabbar-h) + 1px + env(safe-area-inset-bottom)); }
+}
 
 /* ---------- layout containers */
-.cf-container { max-width: 1120px; margin: 0 auto; padding: 16px; }
-.cf-columns { display: grid; grid-template-columns: 280px 1fr 320px; gap: 16px; align-items: start; }
-.cf-columns-2 { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+.cf-container { max-width: var(--cf-container); margin: 0 auto; padding: var(--cf-pad-top) var(--cf-space-4) var(--cf-space-4); }
+.cf-container-wide { max-width: var(--cf-container-wide); }
+.cf-columns { display: grid; grid-template-columns: 288px 1fr 336px; gap: var(--cf-gap); align-items: start; }
+.cf-columns-2 { display: grid; grid-template-columns: 280px 1fr; gap: var(--cf-gap); align-items: start; }
+/* The 3-column feed needs 1216px of content to keep the feed column at the
+   designed 547px. Below that, drop the suggestions rail rather than squeeze the
+   feed. That in-between step is NOT in the design package — the hi-fi screens
+   only specify 1440 — so it is a judgement call, widen it if you disagree. */
+@media (max-width: 1240px) { .cf-columns { grid-template-columns: 288px 1fr; } .cf-columns .cf-side-right { display: none; } }
 @media (max-width: 1000px) { .cf-columns { grid-template-columns: 1fr; } .cf-columns .cf-side { display: none; } .cf-columns-2 { grid-template-columns: 1fr; } }
 
-/* ---------- cards (feed posts / listing cards) */
+/* ---------- cards (feed posts / listing cards)
+   .af-card is surface + radius.card + elevation.card, and on hover it takes
+   elevation.raised and lifts 2px (spec page 12, "CARD / Hover"). Feed-post cards keep the
+   24 inset the desktop hi-fi measures (space-5); listing-card bodies take the 16 that
+   .af-card__body publishes. */
 .cf-card { background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); overflow: hidden; }
-.cf-card + .cf-card { margin-top: 16px; }
-.cf-card-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
-.cf-card-body { padding: 0 16px 12px; }
-.cf-card-foot { border-top: 1px solid #E4E6EB; padding: 6px 16px; display: flex; gap: 8px; }
-.cf-tile { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 12px; margin-bottom: 12px; }
-.cf-side .cf-card { padding: 12px 16px; }
+.cf-card + .cf-card { margin-top: var(--cf-space-4); }
+.cf-card-head { display: flex; align-items: center; gap: 10px; padding: 20px var(--cf-space-5) var(--cf-space-2); }
+.cf-card-body { padding: 0 var(--cf-space-5) 20px; }
+.cf-card-foot { border-top: 1px solid var(--cf-line-faint); padding: 6px var(--cf-space-5); display: flex; gap: var(--cf-space-2); }
+.cf-tile { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: var(--cf-space-3); margin-bottom: var(--cf-space-3); }
+.cf-side .cf-card { padding: var(--cf-space-3) var(--cf-space-4); }
 
-/* listing grid */
-.cf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
-.cf-listing-card .cf-photo { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; background: #DDE1E7; }
-.cf-listing-card .cf-photo-ph { width: 100%; aspect-ratio: 4/3; display: grid; place-items: center; background: linear-gradient(135deg,#DAE9FF,#F0F2F5); color: var(--cf-primary); font-size: 34px; }
-.cf-listing-info { padding: 10px 12px 12px; }
-.cf-price { font-weight: 800; color: var(--cf-text); }
-.cf-price small { color: var(--cf-text-2); font-weight: 400; }
+/* listing grid — spec page 15: 16:9 media, 16 body padding, title 16/22 700, meta 14/20,
+   price 18/24 800 with a 12px /mol suffix, save button 40×40 circle at 12/12. */
+.cf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cf-space-4); }
+.cf-listing-card { position: relative; display: block; background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); overflow: hidden; color: var(--cf-text); transition: box-shadow var(--cf-motion), transform var(--cf-motion); }
+.cf-listing-card:hover, .cf-listing-card.is-hover { box-shadow: var(--cf-shadow-raised); transform: translateY(-2px); }
+.cf-listing-card:hover { text-decoration: none; }
+.cf-listing-card .cf-photo { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: var(--cf-line-faint); }
+.cf-listing-card .cf-photo-ph { width: 100%; aspect-ratio: 16/9; display: grid; place-items: center; background: var(--cf-tile); color: var(--cf-primary); font-size: 34px; }
+.cf-listing-info { padding: var(--cf-space-4); }
+.cf-listing-info .cf-card-title { font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line); font-weight: 700; margin: 0; }
+.cf-listing-info .cf-listing-sub { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); color: var(--cf-text-2); margin-top: 2px; }
+.cf-listing-info .cf-listing-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--cf-space-3); margin-top: var(--cf-space-3); }
+.cf-price { font-size: var(--af-type-price-size); line-height: var(--af-type-price-line); font-weight: 800; letter-spacing: var(--af-type-price-tracking); color: var(--cf-text); font-variant-numeric: tabular-nums; }
+.cf-listing-card .cf-price { font-size: 18px; line-height: 24px; }
+.cf-price small { color: var(--cf-text-2); font-weight: 400; font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); }
+/* The save control is 40 drawn with an 8 band around it (page 10's saved state, page 32's
+   "header icon button 32×32 → 48×48 hit area" rule applied to the card corner). */
+.cf-listing-card .cf-save,
+.cf-card__save {
+  position: absolute; top: var(--cf-space-3); right: var(--cf-space-3);
+  width: var(--cf-avatar-md); height: var(--cf-avatar-md); border: 0; border-radius: var(--cf-radius-full);
+  background: var(--cf-surface); color: var(--cf-text-2); display: grid; place-items: center; cursor: pointer;
+  box-shadow: var(--cf-shadow);
+}
+.cf-listing-card .cf-save::after, .cf-card__save::after { content: ""; position: absolute; inset: -4px; }
+.cf-listing-card.is-saved .cf-save, .cf-card__save[aria-pressed="true"] { color: var(--cf-red); }
 
-/* ---------- controls */
+/* ---------- controls (spec pages 11–12: button 48 with 24 side padding and 15/20 700 type,
+   small 40 with 16; field label 13/18 600, 8 below, input 48 with 14 side padding, hint 4
+   below, error 13/18 with an icon) ---------- */
 .cf-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  height: 40px; padding: 0 18px; border: 0; border-radius: var(--cf-radius);
-  background: var(--cf-canvas); color: var(--cf-text); font-size: 15px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--cf-space-2);
+  height: var(--cf-btn-h); padding: 0 var(--cf-space-5);
+  border: 1px solid transparent; border-radius: var(--cf-radius);
+  background: var(--cf-canvas); color: var(--cf-text);
+  font-family: var(--cf-font); font-size: var(--af-type-button-size); line-height: var(--af-type-button-line);
+  font-weight: 700; cursor: pointer; white-space: nowrap;
+  transition: background-color var(--cf-motion-fast), border-color var(--cf-motion-fast);
 }
-.cf-btn:hover { filter: brightness(.96); }
-.cf-btn-primary { background: var(--cf-primary); color: #fff; }
-.cf-btn-primary:hover { background: var(--cf-primary-hover); filter: none; }
-.cf-btn-success { background: var(--cf-green); color: #fff; }
-.cf-btn-danger { background: var(--cf-red); color: #fff; }
-.cf-btn-block { width: 100%; }
-.cf-btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
-.cf-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cf-btn:hover { background: var(--cf-line-faint); text-decoration: none; }
+.cf-btn:active { background: var(--cf-line); }
+.cf-btn-primary { background: var(--cf-primary); border-color: var(--cf-primary); color: var(--cf-on-primary); }
+.cf-btn-primary:hover { background: var(--cf-primary-hover); border-color: var(--cf-primary-hover); }
+.cf-btn-primary:active { background: var(--cf-primary-pressed); border-color: var(--cf-primary-pressed); }
+.cf-btn-success { background: var(--cf-green); border-color: var(--cf-green); color: var(--cf-on-primary); }
+.cf-btn-danger { background: var(--cf-red); border-color: var(--cf-red); color: var(--cf-on-primary); }
+.cf-btn-block { display: flex; width: 100%; }
+/* Pattern library 01: "Small 40 … keep a 48 tap area on mobile" — the box is 40, the
+   target behind it is 48 (see the 700px block above). The type stays button type: 15/20 700,
+   which is what page 13 measures on the 40-high "View" pill. */
+.cf-btn-sm { height: var(--cf-btn-h-sm); padding: 0 var(--cf-space-4); }
+/* State rules page 12: disabled is a token pair, not an opacity wash — 50% blue put white
+   label text under contrast, and the grey pill reads as "not the action" without colour.
+   The label beside a disabled control still has to say why (rule 5 of pattern library 06). */
+.cf-btn:disabled, .cf-btn[aria-disabled="true"] {
+  background: var(--cf-disabled-bg); border-color: var(--cf-disabled-bg); color: var(--cf-disabled-fg);
+  cursor: not-allowed;
+}
+.cf-btn:disabled:hover { background: var(--cf-disabled-bg); }
+/* Loading: an 18px spinner plus a verb in the -ing form, and aria-busy so the button cannot
+   be double-tapped (page 12, page 31 "Loading button"). */
+.cf-btn[aria-busy="true"] { pointer-events: none; }
+.cf-btn[aria-busy="true"]::before {
+  content: ""; width: 18px; height: 18px; flex: none;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: var(--cf-radius-full);
+  animation: cf-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-btn[aria-busy="true"]::before { animation: none; border-top-color: currentColor; opacity: .6; }
+}
 .cf-input, .cf-select, .cf-textarea {
-  width: 100%; border: 1px solid var(--cf-line); border-radius: var(--cf-radius);
-  padding: 10px 12px; font: inherit; background: var(--cf-surface); color: var(--cf-text);
+  width: 100%; border: 1px solid var(--cf-border-control); border-radius: var(--cf-radius);
+  padding: 0 14px; background: var(--cf-surface); color: var(--cf-text);
+  font-family: inherit; font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 }
-.cf-input:focus, .cf-select:focus, .cf-textarea:focus { outline: 2px solid #BBD8FE; border-color: var(--cf-primary); }
-.cf-label { display: block; font-size: 13px; color: var(--cf-text-2); margin: 12px 0 4px; font-weight: 600; }
+.cf-input, .cf-select { height: var(--cf-input-h); }
+.cf-textarea { min-height: 88px; padding: 10px 14px; resize: vertical; }
+.cf-input::placeholder, .cf-select::placeholder, .cf-textarea::placeholder { color: var(--cf-placeholder); }
+.cf-input:hover, .cf-select:hover, .cf-textarea:hover { border-color: var(--cf-text-2); }
+.cf-input:focus, .cf-select:focus, .cf-textarea:focus { outline: 3px solid var(--cf-focus); outline-offset: 2px; border-color: var(--cf-primary); }
+.cf-input:disabled, .cf-select:disabled, .cf-textarea:disabled {
+  background: var(--cf-canvas); border-color: var(--cf-line); color: var(--cf-disabled-fg); cursor: not-allowed;
+}
+/* Inline error: a 2px danger edge drawn as border + 1px ring so the 48 box does not move,
+   with the message below it (page 12 "border 2 px danger-700, icon plus message below"). */
+.cf-input[aria-invalid="true"], .cf-select[aria-invalid="true"], .cf-textarea[aria-invalid="true"],
+.cf-input.cf-input-error {
+  border-color: var(--cf-red); box-shadow: 0 0 0 1px var(--cf-red);
+}
+.cf-label {
+  display: block; font-size: var(--af-type-label-size); line-height: var(--af-type-label-line);
+  font-weight: 600; color: var(--cf-text); margin: var(--cf-space-3) 0 var(--cf-space-2);
+}
 .cf-field { margin-bottom: 4px; }
-.cf-textarea { min-height: 88px; resize: vertical; }
-.cf-form-error { color: var(--cf-red); font-size: 13px; margin-top: 6px; min-height: 18px; }
+.cf-field-error, .cf-form-error {
+  display: flex; gap: 6px; align-items: flex-start;
+  color: var(--cf-red); font-size: var(--af-type-label-size); line-height: var(--af-type-label-line);
+  margin-top: var(--cf-space-1); min-height: 18px;
+}
+.cf-field-help, .cf-hint {
+  font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line);
+  color: var(--cf-text-2); margin-top: var(--cf-space-1);
+}
+
+/* Brand guide 09 and page 31 of the handoff: "3 px focus-ring, 2 px offset, never removed".
+   The browser default ring is not that, and the old 2px light-blue halo measured 1.6:1 on
+   white. The token, not --cf-primary, so the ring stays visible in the dark theme. */
+:where(a, button, input, select, textarea, summary, [tabindex], [contenteditable]):focus-visible {
+  outline: 3px solid var(--cf-focus);
+  outline-offset: 2px;
+}
 
 /* ---------- read-only definition lists (profile cards, applicant details) */
 .cf-spec { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 8px 0 0; }
-.cf-spec > div { border-bottom: 1px solid #E4E6EB; padding: 6px 0; }
+.cf-spec > div { border-bottom: 1px solid var(--cf-line-faint); padding: 6px 0; }
 .cf-spec dt { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
 .cf-spec dd { margin: 2px 0 0; font-weight: 600; }
 
@@ -134,86 +429,400 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 700; }
 .cf-identity-group { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); margin: 16px 0 2px; }
 .cf-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .03em; }
 
-/* ---------- chips / badges / status */
+/* ---------- chips / badges / status
+   Chip (page 14): 36 tall, 14 side padding, 13/18 600, border-control edge, pill radius, and
+   a 48 hit area that is invisible (the ::before band) rather than grown into the row below.
+   Selected takes ink-900 with surface text — the redline literally draws it as
+   "✓Apartments" on #1C1E21 — so the tick from pattern library 07 rule 3 rides along. */
 .cf-chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 2px;
-  border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; cursor: pointer;
-  border: 1px solid transparent;
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  height: var(--cf-chip-h); padding: 0 14px; margin: 6px 2px;
+  border: 1px solid var(--cf-border-control); border-radius: var(--cf-radius-pill);
+  background: var(--cf-surface); color: var(--cf-text);
+  font-size: var(--af-type-label-size); line-height: var(--af-type-label-line); font-weight: 600;
+  cursor: pointer; text-decoration: none;
 }
-.cf-chip.selected { background: #E7F3FF; color: var(--cf-primary); border-color: #BBD8FE; }
-.cf-status { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; text-transform: capitalize; }
-.cf-status-draft { background: #E4E6EB; color: #444950; }
-.cf-status-submitted { background: #FFF3CD; color: var(--cf-amber); }
-.cf-status-live { background: #D7F2DF; color: var(--cf-green); }
-.cf-status-rejected { background: #FDE2E7; color: var(--cf-red); }
-.cf-status-deactivated { background: #E4E6EB; color: var(--cf-text-2); }
-.cf-status-pending { background: #FFF3CD; color: var(--cf-amber); }
-.cf-status-accepted { background: #D7F2DF; color: var(--cf-green); }
-.cf-status-declined { background: #FDE2E7; color: var(--cf-red); }
-.cf-status-withdrawn { background: #E4E6EB; color: var(--cf-text-2); }
+.cf-chip::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.cf-chip:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-chip:active { background: var(--cf-line-faint); }
+.cf-chip.selected { background: var(--cf-text); border-color: var(--cf-text); color: var(--cf-surface); }
+.cf-chip.selected::after { content: '\2713'; font-weight: 700; }
+.cf-chip:disabled, .cf-chip.off { color: var(--cf-disabled-fg); border-color: var(--cf-line); cursor: not-allowed; }
+/* Tag (page 14): 24 tall, 10 side padding, radius.sm 8, 12/16 700, tint fill with the
+   matching 700-level text. The tints are the tokens, so this is what dark mode gets. */
+.cf-status {
+  display: inline-flex; align-items: center; gap: 4px; min-height: var(--cf-tag-h);
+  padding: 0 10px; border-radius: var(--cf-radius-sm);
+  font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); font-weight: 700;
+  text-transform: capitalize; color: var(--cf-text-2); background: var(--cf-canvas);
+}
+.cf-status-draft, .cf-status-deactivated, .cf-status-withdrawn, .cf-status-expired { background: var(--cf-line-faint); color: var(--cf-text-2); }
+.cf-status-submitted, .cf-status-pending { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-live, .cf-status-accepted, .cf-status-approved, .cf-status-verified { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-rejected, .cf-status-declined { background: var(--cf-red-tint); color: var(--cf-red); }
+.cf-status-viewing-booked { background: var(--cf-tile); color: var(--cf-primary); }
+/* A banner's heading takes danger-800, which is the pair page 06 lists at 8.22:1 on the
+   error tint; 700 on 100 is only for the short label. */
+.cf-flash-error strong, .cf-banner--danger b { color: var(--cf-red-heading); }
 
-/* ---------- misc */
-.cf-empty { text-align: center; color: var(--cf-text-2); padding: 48px 16px; }
-.cf-spinner { width: 28px; height: 28px; border: 3px solid #DDE1E7; border-top-color: var(--cf-primary); border-radius: 50%; margin: 24px auto; animation: cf-spin .8s linear infinite; }
+/* ---------- empty states, loading, feedback
+   .af-empty (page 16): 32/24 padding, a 64 circle in canvas, a 17/24 700 line, a 14/20
+   supporting sentence capped at 260, and one primary action — "never just say there is
+   nothing". */
+.cf-empty {
+  padding: var(--cf-space-6) var(--cf-space-5); text-align: center; color: var(--cf-text-2);
+  display: flex; flex-direction: column; align-items: center;
+}
+.cf-empty h3, .cf-empty-title { font-size: 17px; line-height: 24px; font-weight: 700; color: var(--cf-text); margin: var(--cf-space-4) 0 0; }
+.cf-empty p { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); margin: var(--cf-space-2) 0 var(--cf-space-5); max-width: 260px; }
+.cf-empty-ic, .cf-empty__icon {
+  width: 64px; height: 64px; border-radius: var(--cf-radius-full); background: var(--cf-canvas);
+  display: grid; place-items: center; color: var(--cf-text-2);
+}
+.cf-spinner {
+  width: 28px; height: 28px; border: 3px solid var(--cf-line-faint); border-top-color: var(--cf-primary);
+  border-radius: var(--cf-radius-full); margin: var(--cf-space-5) auto; animation: cf-spin .8s linear infinite;
+}
 @keyframes cf-spin { to { transform: rotate(360deg); } }
+/* Skeleton blocks are the card's loading state (page 12). */
+.cf-skel {
+  background: linear-gradient(90deg, var(--cf-line-faint) 25%, var(--cf-canvas) 50%, var(--cf-line-faint) 75%);
+  background-size: 200% 100%; animation: cf-shimmer 1.4s linear infinite; border-radius: var(--cf-radius-sm);
+}
+@keyframes cf-shimmer { to { background-position: -200% 0; } }
+/* Pattern library 03: a toast stays five seconds and can be dismissed by hand — so the
+   dismiss control is part of the box, and the box is 48 tall to give that control its area.
+   ink-900 on surface inverts correctly in the dark theme, where a literal #fff would not. */
 .cf-toast {
-  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-  background: var(--cf-text); color: #fff; padding: 10px 18px; border-radius: 20px; font-weight: 600;
+  position: fixed; left: 50%; bottom: var(--cf-space-5); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; min-height: var(--cf-target);
+  max-width: calc(100vw - 32px);
+  background: var(--cf-text); color: var(--cf-surface); padding: 6px 6px 6px 18px;
+  border-radius: var(--cf-radius-pill); font-weight: 600;
   box-shadow: var(--cf-shadow); z-index: 100; opacity: 0; transition: opacity .2s;
 }
 .cf-toast.show { opacity: 1; }
-.cf-divider { border: 0; border-top: 1px solid #E4E6EB; margin: 12px 0; }
+.cf-toast-x {
+  flex: none; width: var(--cf-target); min-height: var(--cf-target); border: 0; cursor: pointer;
+  background: none; color: inherit; font: inherit; font-size: var(--af-type-body-size); border-radius: var(--cf-radius-pill);
+}
+/* The toast paints itself with --cf-text and labels it --cf-surface, so the two swap when
+   the theme does and a white overlay would go invisible on a dark theme's light toast.
+   currentColor is whatever the label already is, so the hover reads in both; a browser
+   without color-mix keeps the white overlay and simply shows a fainter hover. */
+.cf-toast-x:hover { background: rgba(255, 255, 255, .18); background: color-mix(in srgb, currentColor 18%, transparent); }
+/* The bottom tab bar owns the last 57px on a phone. */
+@media (max-width: 700px) { .cf-toast { bottom: 68px; } }
+.cf-divider { border: 0; border-top: 1px solid var(--cf-line-faint); margin: var(--cf-space-3) 0; }
 .muted { color: var(--cf-text-2); }
-.small { font-size: 13px; }
-.row { display: flex; align-items: center; gap: 8px; }
+/* type.supporting 14/20 — the delta table retires the 13px secondary text the mock-ups
+   used; anything smaller than this is a caption, and captions stop at 12. */
+.small { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); }
+.cf-caption { font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); }
+.row { display: flex; align-items: center; gap: var(--cf-space-2); }
 .spread { justify-content: space-between; }
 .wrap { flex-wrap: wrap; }
 .grow { flex: 1; }
+/* The space scale (pattern library 00) as classes rather than style="" attributes: our CSP
+   answers style-src 'self', so a style= in markup is blocked and does nothing at all. */
+.cf-gap-4 { gap: var(--cf-space-1); }
+.cf-gap-8 { gap: var(--cf-space-2); }
+.cf-gap-12 { gap: var(--cf-space-3); }
+.cf-gap-16 { gap: var(--cf-space-4); }
+.cf-gap-24 { gap: var(--cf-space-5); }
+.cf-mt-8 { margin-top: var(--cf-space-2); }
+.cf-mt-12 { margin-top: var(--cf-space-3); }
+.cf-mt-16 { margin-top: var(--cf-space-4); }
+.cf-strong { font-weight: 700; }
+.cf-menu-head { padding: var(--cf-space-2); }
 
 /* auth pages (account service): centered card like facebook.com/login */
-.cf-auth-wrap { min-height: calc(100vh - 56px); display: grid; place-items: center; padding: 24px; }
+.cf-auth-wrap { min-height: calc(100dvh - var(--cf-nav-h)); display: grid; place-items: center; padding: var(--cf-space-5); }
 .cf-auth-card { width: 100%; max-width: 420px; text-align: center; }
 .cf-auth-card .cf-card { padding: 20px; text-align: left; }
-.cf-auth-brand { font-size: 28px; font-weight: 800; color: var(--cf-primary); margin-bottom: 4px; }
-.cf-auth-tag { color: var(--cf-text-2); margin-bottom: 16px; }
-.cf-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cf-auth-brand { font-size: var(--af-type-display-size); line-height: var(--af-type-display-line); font-weight: 800; letter-spacing: var(--af-type-display-tracking); color: var(--cf-primary); margin-bottom: var(--cf-space-1); }
+.cf-auth-tag { color: var(--cf-text-2); margin-bottom: var(--cf-space-4); }
+/* hi-fi 01: guest browsing is a centred text link under the primary button, not a second button. */
+.cf-auth-guest { text-align: center; margin: var(--cf-space-3) 0 0; font-size: var(--af-type-button-size); }
+.cf-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cf-space-2); }
 
-/* ---------- navbar bell: one component, every surface (CONTRACTS §9) ------ */
+/* ---------- navbar bell: one component, every surface (CONTRACTS §9)
+   The bell is an icon button, so it takes the 48 target and the canvas fill page 13
+   measures — the 44 box it had was drawn before the tap rule. */
 .cf-bell { position: relative; }
 .cf-bell-btn {
-  width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
-  background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative;
+  width: var(--cf-target); height: var(--cf-target); border-radius: var(--cf-radius-full); border: 0; cursor: pointer;
+  background: var(--cf-canvas); font-size: 17px; display: grid; place-items: center; position: relative; color: var(--cf-text);
 }
+.cf-bell-btn:hover { background: var(--cf-line-faint); }
 .cf-bell-count {
   position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px;
-  border-radius: 9px; background: var(--cf-red); color: #fff; font-size: 11px; font-weight: 700;
-  display: grid; place-items: center; border: 2px solid var(--cf-surface);
+  border-radius: var(--cf-radius-full); background: var(--cf-red); color: var(--cf-on-primary);
+  font-size: var(--af-type-caption-size); font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--cf-surface); z-index: 1;
 }
 .cf-bell-menu {
-  position: absolute; right: 0; top: 48px; width: 320px; max-height: 60vh; overflow: auto;
+  position: absolute; right: 0; top: var(--cf-target); width: 320px; max-height: 60vh; overflow: auto;
   background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow);
-  padding: 8px; display: none; z-index: 70;
+  padding: var(--cf-space-2); display: none; z-index: 70;
 }
 .cf-bell-menu.open { display: block; }
 .cf-bell-item { display: flex; gap: 10px; padding: 10px; border-radius: var(--cf-radius); color: var(--cf-text); }
 .cf-bell-item:hover { background: var(--cf-canvas); text-decoration: none; }
-.cf-bell-item.unread { background: #F2F6FF; }
+.cf-bell-item.unread { background: var(--cf-tile); }
 .cf-bell-body { min-width: 0; }
-.cf-bell-title { font-weight: 700; font-size: 14px; }
-.cf-bell-snip { font-size: 13px; color: var(--cf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cf-bell-empty, .cf-bell-head { padding: 8px 10px; color: var(--cf-text-2); font-size: 13px; }
+.cf-bell-title { font-weight: 700; font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); }
+.cf-bell-snip { font-size: var(--af-type-label-size); line-height: var(--af-type-label-line); color: var(--cf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-bell-empty, .cf-bell-head { padding: var(--cf-space-2) 10px; color: var(--cf-text-2); font-size: var(--af-type-label-size); }
 .cf-bell-head { display: flex; justify-content: space-between; align-items: center; }
 
 /* Acceptance letter (§10) — the landlord's own wording, shown to both sides.
-   web.css and portal views both load this file, so the card looks identical there. */
+   web.css and portal views both load this file, so the card looks identical there.
+   The tint is success-100, the banner family page 16 draws for a confirmed outcome. */
 .cf-letter {
-  margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--cf-green);
-  background: #F4FBF7; border-radius: 0 var(--cf-radius) var(--cf-radius) 0;
+  margin: 10px 0 0; padding: 10px 12px; border-left: 5px solid var(--cf-green);
+  background: var(--cf-green-tint); border-radius: 0 var(--cf-radius) var(--cf-radius) 0;
+  color: var(--cf-text);
 }
 .cf-letter-head {
-  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 6px;
-  font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  display: flex; flex-wrap: wrap; gap: var(--cf-space-2); align-items: baseline; margin-bottom: 6px;
+  font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line);
+  font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   color: var(--cf-green);
 }
 .cf-letter-head .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }
-.cf-letter-body { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cf-letter-body { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- banner (spec page 16: 16 padding, 12 radius, 5px colour edge) and sheet/modal
+   (page 19: 24 padding, 20 radius, actions 12 apart; page 20: sheet 8/16/16 with a 40×4 grab).
+   The app's own class names are carried here so the shared layer owns the shape. */
+.cf-banner, .cf-flash {
+  display: flex; gap: var(--cf-space-3); align-items: flex-start;
+  padding: var(--cf-space-4); border-radius: 12px; border-left: 5px solid var(--cf-primary);
+  background: var(--cf-tile); color: var(--cf-text);
+}
+.cf-banner b, .cf-flash strong { display: block; font-size: var(--af-type-button-size); line-height: var(--af-type-button-line); font-weight: 700; }
+.cf-banner span, .cf-flash p { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); }
+.cf-flash-info { background: var(--cf-tile); border-color: var(--cf-primary); }
+.cf-flash-success { background: var(--cf-green-tint); border-color: var(--cf-green); }
+.cf-flash-error, .cf-banner--danger { background: var(--cf-red-tint); border-color: var(--cf-red); }
+.cf-flash-warn, .cf-banner--warning { background: var(--cf-amber-tint); border-color: var(--cf-amber); }
+.cf-modal {
+  background: var(--cf-surface); border-radius: var(--cf-radius-xl); padding: var(--cf-space-5);
+  box-shadow: var(--cf-shadow-modal); color: var(--cf-text);
+}
+.cf-modal__title { font-size: var(--af-type-heading-size); line-height: var(--af-type-heading-line); font-weight: 700; margin: 0; }
+.cf-modal__actions { display: flex; justify-content: flex-end; gap: var(--cf-space-3); margin-top: var(--cf-space-5); }
+.cf-sheet {
+  background: var(--cf-surface); border-radius: var(--cf-radius-xl) var(--cf-radius-xl) 0 0;
+  padding: var(--cf-space-2) var(--cf-space-4) var(--cf-space-4);
+  box-shadow: var(--cf-shadow-sheet); color: var(--cf-text);
+}
+.cf-sheet__grab { width: 40px; height: 4px; border-radius: 2px; background: var(--cf-line); margin: 0 auto var(--cf-space-3); }
+
+/* ---------- choice rows (spec page 13: a 24 box in a 48 row with a 12 gap) ---------- */
+.cf-choice, .cf-pf-check > label, .cf-check-row {
+  display: flex; align-items: center; gap: var(--cf-space-3);
+  min-height: var(--cf-target); font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
+  color: var(--cf-text); cursor: pointer;
+}
+.cf-choice input[type=checkbox], .cf-choice input[type=radio],
+.cf-pf-check input[type=checkbox], .cf-check-row input[type=checkbox] {
+  width: var(--cf-checkbox); height: var(--cf-checkbox); flex: none;
+  border: 2px solid var(--cf-border-control); border-radius: 6px; accent-color: var(--cf-primary);
+}
+.cf-choice input[type=radio] { border-radius: var(--cf-radius-full); }
+
+/* ---------- reduced motion (spec page 08: "every duration becomes 0 ms and spinners and
+   shimmer stop") — named one by one rather than a blanket !important, so the loading ring
+   keeps its frozen-but-visible form from the block above. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .cf-btn, .cf-card, .cf-listing-card, .cf-toast, .af-switch { transition: none; }
+  .cf-listing-card:hover, .cf-card:hover { transform: none; }
+  .cf-skel, .cf-spinner { animation: none; }
+}
+
+/* ---------- availability calendar (3-states/02-calendar-lanes.md) ----------
+   One lane per unit, one cell per day of the window the server sent. No reason is carried by fill
+   alone: the tints measure 1.13:1 against the surface, so each one also gets a pattern on a
+   1 px --cf-border-control edge (4.32:1 on white) and a word in the legend and the lane summary. */
+.cf-cal { display: flex; flex-direction: column; gap: var(--cf-space-3); color: var(--cf-text); }
+.cf-cal-head { align-items: baseline; gap: var(--cf-space-3); }
+.cf-cal-nav { gap: var(--cf-space-1); }
+.cf-cal-summary { margin: 0; }
+
+.cf-cal-scroll { overflow-x: auto; }
+.cf-cal-grid {
+  display: grid;
+  grid-template-columns: var(--cf-cal-label-w) repeat(7, minmax(var(--af-cal-cell), 1fr));
+  gap: var(--cf-space-1) 0 0 0;
+  min-width: max-content;
+}
+.cf-cal-corner, .cf-cal-label {
+  position: sticky; left: 0; z-index: 1; background: var(--cf-surface);
+  width: var(--cf-cal-label-w); padding-right: var(--cf-space-2);
+  display: flex; flex-direction: column; justify-content: center;
+}
+.cf-cal-label { height: var(--cf-lane-height); font-size: var(--af-type-label-size); line-height: 1.25; }
+.cf-cal-label .muted { font-size: var(--af-type-caption-size); }
+.cf-cal-weekday {
+  font: 400 var(--af-type-caption-size)/var(--af-type-caption-line) var(--af-font-sans);
+  color: var(--cf-text-2); text-align: center;
+}
+.cf-cal-cell {
+  height: var(--cf-lane-height); background: var(--cf-surface);
+  border-top: 1px solid var(--cf-line-faint); border-bottom: 1px solid var(--cf-line-faint);
+  border-right: 1px solid var(--cf-line-faint);
+}
+.cf-cal-cell[data-outside] { background: var(--cf-canvas); }
+.cf-cal-cell[data-past] { background: var(--cf-canvas); }
+.cf-cal-cell[data-today] { box-shadow: inset 0 0 0 2px var(--cf-primary); }
+
+/* Painted ranges. Cells abut, so the inset edge reads as one outline around the run. */
+.cf-cal-cell[data-reason] { box-shadow: inset 0 0 0 1px var(--cf-border-control); }
+.cf-cal-cell[data-reason][data-today] { box-shadow: inset 0 0 0 2px var(--cf-primary); }
+.cf-cal-cell[data-reason=occupied] {
+  background-color: var(--cf-tile);
+  background-image: repeating-linear-gradient(45deg,
+    var(--cf-primary-pressed) 0 1px, transparent 1px 5px);
+}
+.cf-cal-cell[data-reason=renovation] {
+  background-color: var(--cf-amber-tint);
+  background-image: radial-gradient(var(--cf-amber) 1px, transparent 1.6px);
+  background-size: 6px 6px;
+}
+.cf-cal-cell[data-reason=owner_use] {
+  background-color: var(--cf-green-tint);
+  background-image: repeating-linear-gradient(-45deg,
+    var(--cf-green) 0 1px, transparent 1px 7px);
+}
+.cf-cal-cell[data-reason=manual] {
+  background-color: var(--cf-disabled-bg);
+  background-image: repeating-linear-gradient(0deg,
+    var(--cf-text-2) 0 1px, transparent 1px 6px);
+}
+
+.cf-cal-legend { gap: var(--cf-space-4); align-items: center; }
+.cf-cal-legend-item { display: flex; align-items: center; gap: var(--cf-space-2);
+  font-size: var(--af-type-caption-size); color: var(--cf-text-2); }
+.cf-cal-swatch {
+  width: var(--cf-cal-swatch); height: var(--cf-cal-swatch); flex: none;
+  border: 1px solid var(--cf-border-control); background: var(--cf-surface);
+}
+.cf-cal-swatch[data-reason=occupied] { background-color: var(--cf-tile);
+  background-image: repeating-linear-gradient(45deg, var(--cf-primary-pressed) 0 1px, transparent 1px 5px); }
+.cf-cal-swatch[data-reason=renovation] { background-color: var(--cf-amber-tint);
+  background-image: radial-gradient(var(--cf-amber) 1px, transparent 1.6px); background-size: 6px 6px; }
+.cf-cal-swatch[data-reason=owner_use] { background-color: var(--cf-green-tint);
+  background-image: repeating-linear-gradient(-45deg, var(--cf-green) 0 1px, transparent 1px 7px); }
+.cf-cal-swatch[data-reason=manual] { background-color: var(--cf-disabled-bg);
+  background-image: repeating-linear-gradient(0deg, var(--cf-text-2) 0 1px, transparent 1px 6px); }
+
+/* Under the grid: every block as a sentence and a control, so no action needs the grid itself. */
+.cf-cal-lane-detail { border-top: 1px solid var(--cf-line-faint); padding-top: var(--cf-space-3); }
+.cf-cal-lane-detail h3 { margin: 0 0 var(--cf-space-2); font-size: var(--af-type-subheading-size); }
+.cf-cal-blocks, .cf-cal-unassigned { list-style: none; margin: 0 0 var(--cf-space-3); padding: 0; }
+.cf-cal-blocks > li, .cf-cal-unassigned > li {
+  min-height: var(--cf-lane-height); display: flex; align-items: center; gap: var(--cf-space-2);
+  border-bottom: 1px solid var(--cf-line-faint);
+}
+.cf-cal-chip { width: var(--cf-cal-swatch); height: var(--cf-cal-swatch); display: inline-block;
+  border: 1px solid var(--cf-border-control); vertical-align: middle; margin-right: var(--cf-space-2); }
+.cf-cal-chip[data-reason=occupied] { background-color: var(--cf-tile); }
+.cf-cal-chip[data-reason=renovation] { background-color: var(--cf-amber-tint); }
+.cf-cal-chip[data-reason=owner_use] { background-color: var(--cf-green-tint); }
+.cf-cal-chip[data-reason=manual] { background-color: var(--cf-disabled-bg); }
+.cf-cal-add { margin-top: var(--cf-space-2); }
+.cf-cal-add summary { cursor: pointer; min-height: var(--cf-target); display: flex; align-items: center;
+  font-weight: 700; font-size: var(--af-type-label-size); color: var(--cf-primary); }
+.cf-cal-add form { display: flex; flex-direction: column; gap: var(--cf-space-3); padding-top: var(--cf-space-2); }
+.cf-cal-add .cf-grid { display: grid; gap: var(--cf-space-3); grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.cf-cal-add label, .cf-cal-add > label { display: flex; flex-direction: column; gap: var(--cf-space-1);
+  font-size: var(--af-type-label-size); color: var(--cf-text-2); }
+
+/* 700 px and under is not a squeezed L5: the grid keeps its cell width and scrolls, and the lane
+   labels stay readable (spec §7). */
+@media (min-width: 700px) { .cf-cal-add form { max-width: 720px; } }
+
+/* P3 — L4's inherited block (2-screens/02 §L4). The building's address, city and pin read as facts
+   the landlord does not retype, so the panel is deliberately not an input: no pointer cursor, no
+   hover fill, and the two buttons underneath are the only things on it that go anywhere. */
+.cf-inherited {
+  display: flex; flex-direction: column; gap: var(--cf-space-2);
+  padding: var(--cf-space-3); margin: var(--cf-space-2) 0 var(--cf-space-3);
+  border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius-sm);
+  background: var(--cf-canvas);
+}
+.cf-inherited > .cf-label { color: var(--cf-text-2); }
+.cf-inherited .cf-chip { cursor: default; }
+.cf-inherited .cf-chip:hover, .cf-inherited .cf-chip:active { background: var(--cf-surface); }
+.cf-inherited .cf-chip::before { content: none; }
+
+
+
+/* ---------- L3: the landlord's pin card ---------- */
+.cf-place-search { position: relative; margin: var(--cf-space-3) 0 var(--cf-space-2); }
+.cf-property-map {
+  position: relative; min-height: 320px; margin: var(--cf-space-3) 0 var(--cf-space-2);
+  border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius-lg);
+  background: var(--cf-canvas); overflow: hidden;
+}
+.cf-property-map.has-map { cursor: crosshair; }
+.cf-map-surface { position: absolute; inset: 0; }
+.cf-map-note {
+  position: absolute; left: var(--cf-space-3); right: var(--cf-space-3); bottom: var(--cf-space-3);
+  padding: var(--cf-space-2) var(--cf-space-3); border-radius: var(--cf-radius-pill);
+  background: rgba(15, 24, 32, 0.78); color: #fff; font-size: 12px; line-height: 1.4; text-align: center;
+}
+.cf-pin-marker {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%);
+  padding: 4px 10px; border-radius: var(--cf-radius-pill);
+  background: var(--cf-primary); color: var(--cf-on-primary); font-size: 11px; font-weight: 700;
+}
+.cf-place-picks { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px);
+  padding: var(--cf-space-2); border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius);
+  background: var(--cf-surface); box-shadow: var(--cf-shadow); }
+.cf-place-picks[hidden] { display: none; }
+.cf-place-picks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cf-place-pick {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-3);
+  width: 100%; padding: var(--cf-space-2) var(--cf-space-3); border: 0; border-radius: var(--cf-radius-sm);
+  background: transparent; color: var(--cf-text); text-align: left; cursor: pointer; font: inherit;
+}
+.cf-place-pick:hover, .cf-place-pick:focus-visible { background: var(--cf-canvas); }
+.cf-place-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-place-pick small { color: var(--cf-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-place-none { margin: 0; padding: var(--cf-space-2) var(--cf-space-3); color: var(--cf-text-2); font-size: 13px; }
+
+/* ---------- branded boot cover ----------
+   The phone launch screen the manifest draws is platform artwork, so the wordmark that used to
+   sit under the mark could only be removed there (tools/build-app-icons.js). This is the same
+   brand moment inside the document: the mark on primary blue, four squares in place of a word,
+   and no text at all.
+
+   The cover times itself out in CSS rather than waiting for cf.js. A page whose script never
+   runs — a blocked bundle, an error before it — must still show its content, so the element
+   fades and goes `visibility: hidden` on its own; cf.js only deletes the node afterwards. */
+.cf-boot {
+  position: fixed; inset: 0; z-index: 110;
+  display: grid; place-content: center; justify-items: center; gap: var(--cf-space-4);
+  background: var(--cf-primary); color: var(--cf-on-primary);
+  animation: cf-boot-away 1.5s ease-in forwards;
+}
+.cf-boot-mark { width: 88px; height: 88px; }
+.cf-boot-dots { display: flex; gap: 6px; }
+.cf-boot-dots i {
+  width: 7px; height: 7px; background: currentColor;
+  animation: cf-boot-hop 1s ease-in-out infinite;
+}
+.cf-boot-dots i:nth-child(2) { animation-delay: .12s; }
+.cf-boot-dots i:nth-child(3) { animation-delay: .24s; }
+.cf-boot-dots i:nth-child(4) { animation-delay: .36s; }
+@keyframes cf-boot-away { 0%, 58% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@keyframes cf-boot-hop { 0%, 100% { opacity: .28; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  /* The cover still ends on a timer, so nothing traps the page; only the motion goes. */
+  .cf-boot { animation: cf-boot-away 1.2s ease-out forwards; }
+  .cf-boot-dots i { animation: none; opacity: .85; }
+}

@@ -9,7 +9,8 @@ const { HttpError } = require('../core/HttpError');
  */
 class ListingRepository {
   static COLUMNS = [
-    'type_id', 'title', 'description', 'address', 'city', 'lat', 'lng', 'capacity', 'rooms',
+    'type_id', 'property_id', 'title', 'description', 'address', 'city', 'lat', 'lng', 'capacity',
+    'rooms',
     'bathrooms', 'area_sqm', 'rent_zar', 'deposit_zar', 'period', 'min_lease_months',
     'available_from', 'available_to', 'status', 'reject_reason',
     'approval_letter', 'approval_channels',

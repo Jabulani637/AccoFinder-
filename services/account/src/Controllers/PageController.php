@@ -100,6 +100,11 @@ final class PageController
      * Sibling services, derived from the platform URL so the dev box and a real
      * domain both work: http://accofinder.localhost -> http://portal.accofinder.localhost.
      *
+     * A CF_PORTAL & friends override wins because that prefix trick needs a domain: on a
+     * plain address like http://192.168.0.18:3021 it would invent http://portal.192.168.0.18,
+     * which no DNS can answer. The phone preview separates its services by port instead,
+     * and the web service already reads these same keys.
+     *
      * @return array<string, string>
      */
     private function serviceUrls(): array
@@ -116,14 +121,20 @@ final class PageController
                 : $scheme . '://' . $prefix . '.' . $host . $port;
         };
 
+        $override = function (string $envKey, string $fallback): string {
+            $value = trim($this->config->string($envKey, ''));
+
+            return $value === '' ? $fallback : rtrim($value, '/');
+        };
+
         return [
             'web' => $sub(''),
-            'www' => $sub('www'),
-            'portal' => $sub('portal'),
-            'staff' => $sub('staff'),
-            'provider' => $sub('provider'),
-            'chat' => $sub('chat'),
-            'account' => $sub('account'),
+            'www' => $override('CF_WWW', $sub('www')),
+            'portal' => $override('CF_PORTAL', $sub('portal')),
+            'staff' => $override('CF_STAFF', $sub('staff')),
+            'provider' => $override('CF_PROVIDER', $sub('provider')),
+            'chat' => $override('CF_CHAT', $sub('chat')),
+            'account' => $override('CF_ACCOUNT', $sub('account')),
         ];
     }
 

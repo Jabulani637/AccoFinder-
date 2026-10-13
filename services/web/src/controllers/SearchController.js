@@ -31,9 +31,15 @@ class SearchController extends Controller {
   async results(req, res, params) {
     const search = new SearchQuery(params);
     await this.taxonomy.decorate(search);
-    const { items, pagination, fixtures } = await this.listings.paginate(search);
+    const { items, pagination, rents, fixtures } = await this.listings.paginate(search);
     await this.applications.attachStatuses(items, req.user);
     const cities = await this.listings.cities(24);
+    // The rail's two data-driven groups: the types people actually list, and the
+    // market's own rent range, so the price slider cannot offer an empty stretch.
+    const [browseTypes, rentBounds] = await Promise.all([
+      this.listings.typeCounts(6),
+      this.listings.rentBounds(),
+    ]);
 
     // "Apply to the ticked places" is offered on the same verdict the listing page uses,
     // and asked for the same people only — a public browse pays no identity round trip.
@@ -48,6 +54,9 @@ class SearchController extends Controller {
       search,
       listings: items,
       pagination,
+      rents,
+      browseTypes,
+      rentBounds,
       applyGate,
       fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       budgets: Budget.chips(),
@@ -55,7 +64,7 @@ class SearchController extends Controller {
       cities,
       searchPath: '/search',
       query: search.asParams(),
-      scripts: ['bell.js', 'feed.js', 'cards.js', 'bulk-apply.js'],
+      scripts: ['feed.js', 'cards.js', 'bulk-apply.js', 'map.js', 'find.js'],
     });
   }
 }

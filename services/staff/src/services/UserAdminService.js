@@ -5,14 +5,14 @@ const { IdentityClient } = require('../core/IdentityClient');
 /**
  * UserAdminService — staff's user management (docs/CONTRACTS.md §4 "User management").
  *
- * Reads come from UserDirectory (account HTTP first, transitional read-through when
- * the identity service has no directory endpoint). Writes are HTTP-only and go to the
+ * Reads come from UserDirectory, which is the account service's §4 internal API and
+ * nothing else. Writes are HTTP-only and go to the
  * ONE endpoint that may change an identity:
  *
  *   POST <CF_ACCOUNT>/api/internal/admin/:user_id {action, admin_id, reason}   §4
  *
- * `acco_service` has no UPDATE grant on account.users — the database refuses it
- * (42501) — so this class cannot bypass the identity service even by accident.
+ * This service holds no query against the `account` schema, so the fields a moderator
+ * can see are exactly the fields the identity service chose to publish over HTTP.
  *
  * Every attempt, successful or not, is recorded in staff.user_admin_log with the
  * outcome (`ok`) and the peer's own words, so the audit page shows what staff tried
@@ -62,7 +62,7 @@ class UserAdminService {
       rows,
       total,
       pages: Math.max(1, Math.ceil(total / opts.perPage)),
-      source: out.source === 'api' ? 'account-api' : (out.source || 'transitional-db'),
+      source: out.source,
     };
   }
 

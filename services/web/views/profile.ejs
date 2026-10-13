@@ -9,9 +9,9 @@
  */
 const tf = tenant ? tenant.formValues() : {};
 %>
-<main class="cf-container cf-narrow">
+<main class="cf-container cf-narrow cf-acct">
   <header class="cf-page-head">
-    <h1>My profile</h1>
+    <h1>Account</h1>
     <p class="muted">Who you are, what a landlord needs to see before they will rent to you, and the places you have applied for.</p>
   </header>
 
@@ -19,10 +19,10 @@ const tf = tenant ? tenant.formValues() : {};
     <section class="cf-card">
       <div class="cf-card-head"><h2>Your account</h2></div>
       <div class="cf-card-body">
-        <div class="row wrap" style="gap:12px">
-          <span class="cf-avatar" aria-hidden="true"><%= profile.initials %></span>
+        <div class="row wrap cf-gap-12">
+          <span class="cf-avatar cf-avatar-lg" aria-hidden="true"><%= profile.initials %></span>
           <div class="grow">
-            <div style="font-weight:700"><%= profile.fullName %></div>
+            <div class="cf-strong"><%= profile.fullName %></div>
             <div class="small muted"><%= profile.roleLabel %> account · member #<%= profile.id %></div>
           </div>
           <span class="cf-status cf-status-<%= profile.isVerified ? 'accepted' : 'pending' %>">
@@ -41,6 +41,40 @@ const tf = tenant ? tenant.formValues() : {};
         <span class="small muted">Email and phone change only by signing in again — we have to send a code to the new address or number before we trust it.</span>
       </div>
     </section>
+
+    <% if (applications.length) { %>
+      <% const recent = applications[0]; %>
+      <section class="cf-card">
+        <div class="cf-card-head">
+          <h2>Recent application</h2>
+          <a class="cf-recent-all" href="<%= urls.myApplications %>">All applications</a>
+        </div>
+        <div class="cf-card-body">
+          <article class="cf-recent">
+            <div class="cf-recent-top">
+              <svg class="cf-ic cf-recent-ic" aria-hidden="true"><use href="/static/icons.svg#i-file"></use></svg>
+              <div class="grow">
+                <strong class="cf-ref">Application #<%= recent.id %></strong>
+                <div class="small muted">
+                  <%= recent.listingTitle %> · <%= h.timeAgo(recent.createdAt) || recent.createdAtLabel %>
+                </div>
+              </div>
+              <span class="cf-status cf-status-<%= recent.status %>"><%= recent.statusLabel %></span>
+            </div>
+            <div class="cf-recent-mid">
+              <span class="muted"><%= recent.listing && recent.listing.city ? recent.listing.city : 'No longer listed' %></span>
+              <strong><%= recent.listing ? recent.listing.priceLabel : '—' %></strong>
+            </div>
+            <div class="cf-recent-act">
+              <% if (!recent.isFixture) { %>
+                <a class="cf-btn cf-btn-outline" href="/applications/<%= recent.id %>/conversation">Message</a>
+              <% } %>
+              <a class="cf-recent-track" href="/applications/<%= recent.id %>">Track</a>
+            </div>
+          </article>
+        </div>
+      </section>
+    <% } %>
 
     <% if (!identityEditable) { %>
       <section class="cf-card">
@@ -63,7 +97,7 @@ const tf = tenant ? tenant.formValues() : {};
         <div class="cf-card-body">
           <div class="cf-meter<%= tenant.percent >= 100 ? ' cf-meter-full' : '' %>"
                role="progressbar" aria-valuenow="<%= tenant.percent %>" aria-valuemin="0" aria-valuemax="100">
-            <span style="width:<%= tenant.percent %>%"></span>
+            <span data-cf-width="<%= tenant.percent %>%"></span>
           </div>
           <% if (tenant.missing.length) { %>
             <p class="small muted">Still needed: <%= tenant.missingLabels.join(', ') %>.</p>
@@ -102,7 +136,7 @@ const tf = tenant ? tenant.formValues() : {};
                   <div class="cf-pf-referee-head">Referee <%= row.index + 1 %></div>
                   <div class="cf-grid">
                     <% refereeFields.forEach(function (spec) { %>
-                      <% const rf = { name: 'referee_' + (row.index + 1) + '_' + spec[0], label: spec[1], max: spec[2], type: spec[0] === 'phone' ? 'tel' : 'text' }; %>
+                      <% const rf = { name: 'referee_' + (row.index + 1) + '_' + spec[0], label: spec[1], max: spec[2], type: spec[0] === 'phone' ? 'tel' : 'text', autocomplete: spec[3] }; %>
                       <%- include('partials/pf-field', { field: rf, value: tf[rf.name], error: row.index === 0 ? errors.referees : '' }) %>
                     <% }); %>
                   </div>
@@ -112,7 +146,7 @@ const tf = tenant ? tenant.formValues() : {};
 
             <div class="cf-form-error" role="alert" aria-live="polite"><%= errors.error || '' %></div>
 
-            <div class="row spread" style="margin-top:12px">
+            <div class="row spread cf-mt">
               <span class="small muted"><%= tenant.updatedAt ? `Last saved ${h.timeAgo(tenant.updatedAt)}` : 'You have not filled this in yet' %></span>
               <button class="cf-btn cf-btn-primary" type="submit">Save details</button>
             </div>
@@ -159,14 +193,16 @@ const tf = tenant ? tenant.formValues() : {};
             <label class="cf-label" for="bio-about">Summary</label>
             <div class="cf-field">
               <textarea class="cf-textarea" id="bio-about" name="about" maxlength="1000" rows="5"
+                        autocomplete="off"
                         placeholder="Profession looking for a quiet place, moving for work…"><%= values.about %></textarea>
             </div>
 
             <div class="cf-form-error" role="alert" aria-live="polite"></div>
 
-            <div class="row spread" style="margin-top:8px">
+            <div class="row spread cf-mt-8">
               <span class="small muted"><%= profile.updatedLabel ? `Last updated ${profile.updatedLabel}` : 'You have not changed these yet' %></span>
-              <button class="cf-btn cf-btn-primary" type="submit">Save</button>
+              <%/* Pattern library 01: one primary per view — the landlord-details save above owns it. */%>
+              <button class="cf-btn cf-btn-outline" type="submit">Save my profile</button>
             </div>
           </form>
         </div>
@@ -184,7 +220,7 @@ const tf = tenant ? tenant.formValues() : {};
       <div class="cf-card-body">
         <% if (!applications.length) { %>
           <p class="muted">You have not applied for anything yet. When you do, the listing and the landlord's answer appear here.</p>
-          <a class="cf-btn cf-btn-primary" href="/search">Browse rooms and flats</a>
+          <a class="cf-btn cf-btn-outline" href="/search">Browse rooms and flats</a>
         <% } else { %>
           <div class="cf-list cf-list-tight">
             <% applications.forEach(function (app) { %>
@@ -198,7 +234,7 @@ const tf = tenant ? tenant.formValues() : {};
                     · move-in <%= app.moveInDate || 'not specified' %>
                   </div>
                 </div>
-                <div class="row wrap" style="gap:8px;align-items:center">
+                <div class="row wrap">
                   <span class="cf-status cf-status-<%= app.status %>"><%= app.status %></span>
                   <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Details</a>
                 </div>
@@ -209,21 +245,63 @@ const tf = tenant ? tenant.formValues() : {};
       </div>
     </section>
 
-    <section class="cf-card">
-      <div class="cf-card-head"><h2>Next</h2></div>
-      <div class="cf-card-body">
-        <div class="row wrap">
-          <a class="cf-btn" href="<%= urls.myApplications %>">My applications</a>
-          <a class="cf-btn" href="/search">Browse rooms and flats</a>
-          <a class="cf-btn" href="<%= urls.chatUrl %>" rel="nofollow">Messages</a>
-        </div>
-        <% if (!profile.isVerified) { %>
-          <p class="small muted" style="margin-top:10px">
+    <section class="cf-card cf-rows-card">
+      <div class="cf-card-head"><h2>Your account</h2></div>
+      <div class="cf-card-body cf-rows">
+        <a class="cf-row" href="<%= urls.myApplications %>">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-file"></use></svg>
+          <span class="grow">
+            <strong>Application history</strong>
+            <em><%= applications.length %> <%= applications.length === 1 ? 'application' : 'applications' %></em>
+          </span>
+          <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+        </a>
+        <a class="cf-row" href="/search">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-find"></use></svg>
+          <span class="grow">
+            <strong>Browse rooms and flats</strong>
+            <em>What is live right now</em>
+          </span>
+          <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+        </a>
+        <a class="cf-row" href="<%= urls.chatUrl %>" rel="nofollow">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-messages"></use></svg>
+          <span class="grow">
+            <strong>Messages</strong>
+            <em>Landlords who have answered you</em>
+          </span>
+          <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+        </a>
+        <% /* Two rows the mock draws and this database cannot fill: there is no
+              saved_listings table and AccoFinder never holds a card. The rows stay so
+              the page matches the screen, and say why they do nothing. */ %>
+        <button class="cf-row is-off" type="button" aria-disabled="true"
+                title="Saving a place needs a saved_listings table that does not exist yet, so there is nothing to open.">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-heart"></use></svg>
+          <span class="grow">
+            <strong>Saved places</strong>
+            <em>Not open yet</em>
+          </span>
+          <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+        </button>
+        <button class="cf-row is-off" type="button" aria-disabled="true"
+                title="AccoFinder does not take rent or a deposit through the site, so there is no card or payout method on file.">
+          <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-card"></use></svg>
+          <span class="grow">
+            <strong>Payment methods</strong>
+            <em>Not open yet</em>
+          </span>
+          <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+        </button>
+      </div>
+      <% if (!profile.isVerified) { %>
+        <div class="cf-card-foot">
+          <span class="small muted">
             Your account still needs confirming before you can apply. Sign out and use
             <a href="<%= urls.loginUrl(currentUrl) %>">the confirmation step</a> to finish it.
-          </p>
-        <% } %>
-      </div>
+          </span>
+        </div>
+      <% } %>
     </section>
   </div>
 </main>

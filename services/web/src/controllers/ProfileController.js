@@ -49,7 +49,7 @@ class ProfileController extends Controller {
   /** One set of locals for the page, whether it is a fresh GET or a rejected POST. */
   renderProfile(req, res, { profile, values, editable, tenant, identityEditable, applications, errors = null }) {
     return this.render(req, res, 'profile', {
-      title: 'My profile — AccoFinder',
+      title: 'Account — AccoFinder',
       description: 'Who you are, what a landlord needs to see, and the places you have applied for.',
       activeNav: 'profile',
       profile,
@@ -62,7 +62,7 @@ class ProfileController extends Controller {
       identityEditable,
       applications,
       errors: errors || {},
-      scripts: ['bell.js', 'profile.js', 'tenant-profile.js'],
+      scripts: ['profile.js', 'tenant-profile.js'],
     });
   }
 

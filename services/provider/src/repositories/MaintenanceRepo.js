@@ -204,13 +204,16 @@ class MaintenanceRepo {
     );
   }
 
-  /** Assignee check inside the transition tx: null = that user has no provider row. */
-  async verificationFor(userId, target = this.db) {
+  /**
+   * Assignee check inside the transition tx: null = that user has no provider row.
+   * `available` is in here because being assignable is two columns, not one (R3).
+   */
+  async assigneeFor(userId, target = this.db) {
     const row = await target.one(
-      `SELECT verification FROM maintenance.provider_profile WHERE user_id = $1`,
+      `SELECT verification, available FROM maintenance.provider_profile WHERE user_id = $1`,
       [userId]
     );
-    return row ? row.verification : null;
+    return row || null;
   }
 }
 

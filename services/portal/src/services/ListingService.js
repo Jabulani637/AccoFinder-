@@ -22,6 +22,12 @@ class ListingService {
     approve: { from: ['submitted', 'deactivated'], to: 'live' },
     reject: { from: ['submitted'], to: 'rejected' },
     takedown: { from: ['live'], to: 'deactivated' },
+    /**
+     * L4's date field promising an *earlier* day than seekers already read. It is the one
+     * availability edit that widens what was promised, so a live unit goes back to the review queue
+     * with the landlord's own reason in the history line (3-states/02-calendar-lanes.md §3).
+     */
+    requeue: { from: ['live'], to: 'submitted' },
   };
 
   /** `to` values a staff caller may ask for, mapped to the action above. */
@@ -29,7 +35,64 @@ class ListingService {
     submitted: 'submit', live: 'approve', rejected: 'reject', deactivated: 'takedown',
   };
 
-  constructor({ db, listings, photos, taxonomy, events, identity, config }) {
+  /** The sentence on L4's first press. The typed date stays on screen; this says what a second press does. */
+  static REQUEUE_WARNING = 'This is earlier than the date seekers are reading, so posting it goes back to AccoFinder for review. Press Save again to keep this date and send it for review.';
+
+  /**
+   * 03-rules-and-permissions.md §edits, the unit's half: the fields whose change means a seeker is
+   * no longer looking at the place they shortlisted. Everything else a live edit can do — the
+   * description, the amenities, a photo, a price **down**, a later date — stays live.
+   */
+  static MATERIAL_FIELDS = {
+    rooms: 'rooms', bathrooms: 'bathrooms', capacity: 'the sleeps count', type_id: 'the property type',
+    address: 'the street address', city: 'the city',
+  };
+
+  /**
+   * The rent tolerance as a percentage. A negative or unparsable value is a misconfigured
+   * deployment (`CF_PRICE_REVIEW_PCT=abc` reaches here as NaN straight from Config), and the safe
+   * answer to that is the documented default: not "any rise at all", and never "no rule at all".
+   */
+  static priceRiseTolerance(risePct) {
+    const n = Number(risePct);
+    return Number.isFinite(n) && n >= 0 ? n : 20;
+  }
+
+  /**
+   * Which of this save's values break the rule above. Only keys the save actually writes count —
+   * `Validators.listing` leaves an unsent field out of `values`, so a JSON PUT that says nothing
+   * about the rent cannot requeue a unit for a change it did not make.
+   *
+   * @returns {Array<{field: string, label: string, from: *, to: *}>}
+   */
+  static materialChanges(existing, values, risePct = 20) {
+    const changed = [];
+    // Only a rise counts, and only past the threshold: the platform's tolerance is a deployment
+    // value (CF_PRICE_REVIEW_PCT), and a cheaper unit is never a promise broken to the seeker shown it.
+    if (values.rent_zar !== undefined) {
+      const was = Number(existing.rent_zar);
+      const now = Number(values.rent_zar);
+      const limit = was * (1 + ListingService.priceRiseTolerance(risePct) / 100);
+      if (now > limit) changed.push({ field: 'rent_zar', label: 'the rent', from: was, to: now });
+    }
+    for (const [field, label] of Object.entries(ListingService.MATERIAL_FIELDS)) {
+      if (!Object.prototype.hasOwnProperty.call(values, field)) continue;
+      const text = field === 'address' || field === 'city';
+      const same = text
+        ? ListingService.#sameText(existing[field], values[field])
+        : Number(existing[field] ?? 0) === Number(values[field] ?? 0);
+      if (!same) changed.push({ field, label, from: existing[field], to: values[field] });
+    }
+    return changed;
+  }
+
+  /** Retyping `14 klipfontein ROAD` is not a different place — the same reading PropertyService uses. */
+  static #sameText(a, b) {
+    const fold = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return fold(a) === fold(b);
+  }
+
+  constructor({ db, listings, photos, taxonomy, events, identity, config, availability = null, properties }) {
     this.db = db;
     this.listings = listings;
     this.photos = photos;
@@ -37,6 +100,12 @@ class ListingService {
     this.events = events;
     this.identity = identity;
     this.config = config;
+    // The calendar's read of a date the landlord is about to publish. Optional so a listing write
+    // with no availability layer wired still works.
+    this.availability = availability;
+    // L4's property select writes a real column, so the save asks the portfolio whether that
+    // building is this landlord's — a guessed id must not point a unit at somebody else's address.
+    this.properties = properties;
   }
 
   async list(landlordId, { status } = {}) {
@@ -57,20 +126,59 @@ class ListingService {
   /**
    * Create or update a listing.
    * @param {string} mode 'draft' (lenient) or 'full' (strict, Save & Continue / PUT)
-   * @returns {Promise<{listing: object|null, errors: object, mode: string}>}
+   * @returns {Promise<{listing: object|null, errors: object, warnings: object, review: object|null, mode: string, requeued: object|null}>}
+   * `requeued` says the save moved a live row back into the review queue, with the landlord's own
+   * sentence in `message` — the rule is §edits, and an interface must not have to guess why.
    */
-  async save(landlordId, payload, { mode = 'draft', listingId = null } = {}) {
+  async save(landlordId, payload, { mode = 'draft', listingId = null, actor = null } = {}) {
     const { values, errors } = Validators.listing(payload, mode);
     await this.taxonomy.assertType(values.type_id, errors);
+    if (values.property_id) {
+      // `bare` is the existence check that scoping by landlord_id: a building that is not yours is
+      // not offered as a choice at all, and naming its id in a body changes nothing.
+      const target = await this.properties.bare(landlordId, values.property_id);
+      if (!target) errors.property_id = 'Choose one of your own properties, or Unassigned';
+    }
     const amenitiesSent = Object.prototype.hasOwnProperty.call(values, 'amenities');
     const amenitySlugs = values.amenities || [];
     delete values.amenities;
     const { ids: amenityIds, unknown } = await this.taxonomy.resolveAmenities(amenitySlugs);
     if (unknown.length) errors.amenities = `Unknown amenity: ${unknown.join(', ')}`;
-    if (Object.keys(errors).length) return { listing: null, errors, mode };
+    if (Object.keys(errors).length) return { listing: null, errors, warnings: {}, review: null, mode };
 
-    if (listingId) await this.get(landlordId, listingId);
+    const existing = listingId ? await this.get(landlordId, listingId) : null;
     if (!listingId) values.status = 'draft';
+
+    // §edits, the unit's half: a live row whose rent, rooms, bathrooms, sleeps, type, street address
+    // or city changed is no longer the place a shortlisted seeker saw. Read from `values`, not from
+    // the raw body, so it is exactly the set of columns this save is about to write.
+    const material = existing && existing.status === 'live'
+      ? ListingService.materialChanges(existing, values, this.config.review?.priceRisePct ?? 20)
+      : [];
+
+    // L4's date field, checked against the calendar before anything is written (02-calendar-lanes
+    // §3). Two answers, deliberately different: a day one of the unit's own blocks covers is a
+    // refusal that writes nothing, and an earlier day on a live unit is a warning that needs a
+    // second press because it widens what seekers were promised.
+    const guard = listingId && this.availability && values.available_from
+      ? await this.availability.checkAdvertisedDate(landlordId, listingId, values.available_from, { status: existing.status })
+      : null;
+    if (guard && !guard.ok) {
+      return { listing: null, errors: { available_from: guard.message }, warnings: {}, review: null, mode };
+    }
+    const confirmed = (() => {
+      const raw = String(payload.confirm_earlier_date ?? '').trim().toLowerCase();
+      return !!raw && raw !== '0' && raw !== 'false';
+    })();
+    if (guard && guard.needs_review && !confirmed) {
+      return {
+        listing: null,
+        errors: {},
+        warnings: { available_from: guard.message || ListingService.REQUEUE_WARNING },
+        review: { field: 'available_from', message: ListingService.REQUEUE_WARNING },
+        mode,
+      };
+    }
 
     const saved = await this.db.tx(async (client) => {
       const row = listingId
@@ -80,8 +188,35 @@ class ListingService {
       if (amenitiesSent) await this.listings.replaceAmenities(client, row.id, amenityIds);
       return row;
     });
-    Logger.info(`listing ${mode} saved id=${saved.id} landlord=${landlordId}`);
-    return { listing: await this.get(landlordId, saved.id), errors: {}, mode };
+    // One transition per save, whatever the cause, because `requeue` reads `from: ['live']` and a
+    // second call on the row it just moved would fail. Both reasons are named in the history line
+    // staff read; the landlord gets the plainer sentence.
+    const causes = [];
+    const dateMoved = !!(guard && guard.needs_review && confirmed);
+    if (dateMoved) causes.push('Advertised date moved earlier');
+    if (material.length) {
+      causes.push(`Material change: ${material.map((m) => `${m.field} ${m.field === 'rent_zar' ? `R${m.from}` : m.from} → ${m.field === 'rent_zar' ? `R${m.to}` : m.to}`).join(', ')}`);
+    }
+    let requeued = null;
+    if (causes.length) {
+      const moved = await this.#transition(landlordId, saved.id, 'requeue', { actor, reason: causes.join(' · ') });
+      // Every cause is named in the landlord's sentence as well as in staff's history line. A save
+      // that went back for two reasons and explains only one reads as a bug to the person who
+      // pressed Save once.
+      const named = material.map((m) => m.label);
+      if (dateMoved) named.push('the earlier advertised date');
+      requeued = {
+        from: moved.from,
+        to: moved.listing.status,
+        reason: causes.join(' · '),
+        fields: named,
+        message: !material.length
+          ? 'Saved — the earlier date you promised is back with AccoFinder for review. Seekers stop seeing it until staff approve it.'
+          : `Saved — but ${named.join(' and ')} changed on a live listing, so it goes back to AccoFinder for review. Seekers stop seeing it until staff approve it.`,
+      };
+    }
+    Logger.info(`listing ${mode} saved id=${saved.id} landlord=${landlordId}${requeued ? ` requeued=${requeued.to}` : ''}`);
+    return { listing: await this.get(landlordId, saved.id), errors: {}, warnings: {}, review: null, mode, requeued };
   }
 
   /**
@@ -127,6 +262,17 @@ class ListingService {
   }
 
   /**
+   * A building's public identity changed underneath its units (L3, 03-rules §edits). A live unit is
+   * what a seeker shortlisted at *this* address, so it cannot stay live on the strength of an
+   * address that no longer describes it: each one goes back to `submitted` through the same
+   * transition L4's confirmed earlier date uses, which writes the status_history row and the
+   * platform event with the reason in the line. Nothing is copied here.
+   */
+  async requeueForPropertyChange(landlordId, listingId, { actor = null, reason, client = null }) {
+    return this.#transition(landlordId, listingId, 'requeue', { actor, reason, client });
+  }
+
+  /**
    * Staff decision (§8.3): the row is portal's, so portal moves it. `actor` is the staff
    * member, taken from X-Acting-User, and only used for the history line.
    * @param {number|string} listingId
@@ -144,11 +290,13 @@ class ListingService {
     return this.#transition(row.landlord_id, row.id, action, { actor, reason: reason || null });
   }
 
-  async #transition(landlordId, listingId, action, { actor = null, reason = null } = {}) {
+  async #transition(landlordId, listingId, action, { actor = null, reason = null, client = null } = {}) {
     const spec = ListingService.TRANSITIONS[action];
     if (!spec) throw HttpError.badRequest(`Unknown listing action ${action}`);
     const takenDownBy = action === 'takedown' ? (actor?.id ?? null) : null;
-    const result = await this.db.tx(async (client) => {
+    // `client ? step(client) : this.db.tx(step)` is the repository's own rule for a caller that is
+    // already inside a transaction (a material property edit moves its units in the same breath).
+    const step = async (client) => {
       const done = await this.listings.transition(landlordId, listingId, {
         from: spec.from, to: spec.to, reason, byUserId: actor?.id ?? null, takenDownBy,
       }, client);
@@ -166,10 +314,14 @@ class ListingService {
         actor_role: actor?.role ?? 'portal',
       }, client);
       return { ...done, event };
-    });
+    };
+    const result = client ? await step(client) : await this.db.tx(step);
     Logger.info(`listing ${listingId} ${result.from} -> ${spec.to} by ${actor?.id ?? '?'}`);
     return {
-      listing: await this.get(landlordId, listingId),
+      // A caller that passed its own client is still inside an uncommitted transaction, and a fresh
+      // read here would run on a second connection and see the row as it was before this write.
+      // `done.listing` is the row as this very statement returned it.
+      listing: client ? result.listing : await this.get(landlordId, listingId),
       from: result.from,
       to: spec.to,
       history: result.history,
@@ -198,6 +350,9 @@ class ListingService {
     return {
       id: String(listing.id),
       landlord_id: String(listing.landlord_id),
+      // The building this unit belongs to. Read from the same row the write path uses, so a client
+      // that moves a unit between buildings (L4, or the app's unit screen) can see where it is now.
+      property_id: listing.property_id === null || listing.property_id === undefined ? null : String(listing.property_id),
       status: listing.status,
       reject_reason: listing.reject_reason ?? null,
       taken_down_by: listing.taken_down_by ? String(listing.taken_down_by) : null,

@@ -15,7 +15,7 @@ use DateTimeImmutable;
 final class OtpRepository
 {
     public const CHANNELS = ['email', 'sms'];
-    public const PURPOSES = ['verify_phone', 'verify_email', 'reset_password'];
+    public const PURPOSES = ['verify_phone', 'verify_email', 'login_2fa', 'reset_password'];
 
     public function __construct(private readonly Database $db)
     {

@@ -75,7 +75,7 @@ class TwilioSms extends Transport {
     // Twilio accepts with status "queued"; the real receipt arrives on the webhook
     // (out of scope this phase — brief §5: receipts land later, read state never does).
     const providerStatus = res.body && res.body.status ? String(res.body.status) : 'queued';
-    if (this.logger) this.logger.info(`sms sent to=${message.to} from=${this.from} notification=${message.notificationId} ref=${sid} provider=${providerStatus}`);
+    if (this.logger) this.logger.info(`sms sent to=${Transport.redact(message.to)} from=${this.from} notification=${message.notificationId} ref=${sid} provider=${providerStatus}`);
     return this.ok(sid, providerStatus === 'delivered' ? 'delivered' : 'sent');
   }
 

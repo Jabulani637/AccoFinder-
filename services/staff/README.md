@@ -7,7 +7,8 @@ place a submitted listing becomes `live` or `rejected`**.
 - Owns writes to: `staff.review_log` (its own schema), plus the two shared tables a review must
   touch atomically: `listings.status_history` and `platform.events`.
 - Writes `listings.listing.status` / `reject_reason` only (never listing content).
-- Reads `account.users` / `account.sessions` / `account.profiles` **read-only** (SSO + landlord panel).
+- Reads people only over HTTP: `GET /api/internal/users[/:id]` on services/account behind `X-Internal-Token` (CONTRACTS §4).
+  There is no query against the `account` schema in this service — the identity service decides which fields a moderator may see.
 - Connects as PostgreSQL role `acco_service` (no DDL, no writes to `account`).
 
 ---
@@ -85,7 +86,7 @@ Access rules: **anonymous** → pages `302` to `CF_ACCOUNT/login?next=…`, APIs
 
 | Route | Access | What it does |
 |---|---|---|
-| `GET /` | staff/admin | Dashboard cards: submitted queue count, live count, rejected today, total listings + newest landlords (5 rows of `account.users` where `role='landlord'`) + queue preview |
+| `GET /` | staff/admin | Dashboard cards: submitted queue count, live count, rejected today, total listings + newest landlords, 5 rows from `GET /api/internal/users?role=landlord` + queue preview |
 | `GET /review` | staff/admin | Submitted queue (`listings.status='submitted'`, oldest `updated_at` first) |
 | `GET /review/:id` | staff/admin | Full snapshot: photos, description, address/city, pricing, availability, amenities, taxonomy, landlord panel, `status_history` timeline, past staff decisions/reject reasons, approve + reject forms |
 | `GET /listings` | staff/admin | Read-only browse of **all** listings: `?status=all|draft|submitted|live|rejected|deactivated`, `?q=` (title/city/address/description/landlord), `?page=` |

@@ -4,6 +4,23 @@
   'use strict';
   if (!window.CF) return;
 
+  // ---- the apply sheet ----------------------------------------------------
+  /* The page is usable without this: "Apply now" is a real link to ?apply=1 and the
+     server then renders the dialog with `open`, so the form is simply on screen.
+     With JavaScript the same state becomes a modal, and the trigger never navigates. */
+  const sheet = document.getElementById('cf-apply-sheet');
+  if (sheet && typeof sheet.showModal === 'function') {
+    CF.on('[data-cf-apply-open]', 'click', function (e) {
+      e.preventDefault();
+      sheet.showModal();
+    });
+    CF.on('[data-cf-apply-close]', 'click', function (e) {
+      e.preventDefault();
+      sheet.close();
+    });
+    if (sheet.open) { sheet.close(); sheet.showModal(); }
+  }
+
   // ---- apply for a listing ------------------------------------------------
   const applyForm = document.querySelector('[data-cf-apply]');
   if (applyForm) {

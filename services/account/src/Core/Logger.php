@@ -51,6 +51,10 @@ final class Logger
         }
         if ($this->handle !== null) {
             fwrite($this->handle, $line . PHP_EOL);
+            // Without this, a server whose stdout is redirected to a log file holds every
+            // line in a block buffer until it exits, so the file looks empty while the
+            // service is doing the thing you are trying to watch it do.
+            fflush($this->handle);
         }
     }
 

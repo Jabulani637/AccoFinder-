@@ -20,6 +20,7 @@ const checked = val === 'on' || val === '1' || val === 'true';
   <% if (f.type === 'checkbox') { %>
     <label>
       <input type="checkbox" name="<%= f.name %>" value="on"
+             <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } %>
              <% if (checked) { %>checked<% } %>
              <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>>
       <%= f.label %>
@@ -27,6 +28,7 @@ const checked = val === 'on' || val === '1' || val === 'true';
   <% } else if (f.type === 'select') { %>
     <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
     <select class="cf-select" id="<%= id %>" name="<%= f.name %>"
+            <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } %>
             <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>>
       <% f.options.forEach(function (option) { %>
         <option value="<%= option[0] %>"<% if (val === option[0]) { %> selected<% } %>><%= option[1] %></option>
@@ -38,6 +40,7 @@ const checked = val === 'on' || val === '1' || val === 'true';
     <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
     <textarea class="cf-textarea" id="<%= id %>" name="<%= f.name %>" rows="<%= f.rows || 4 %>"
               <% if (f.max) { %>maxlength="<%= f.max %>"<% } %>
+              <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } %>
               <% if (f.required) { %>required<% } %>
               <% if (err) { %>aria-invalid="true"<% } %>
               <% if (describe) { %>aria-describedby="<%= describe %>"<% } %>><%= val %></textarea>

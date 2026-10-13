@@ -1,4 +1,4 @@
-<%# Left sidebar. Optional locals: unread, total, entitlement, usage. %>
+﻿<%# Left sidebar. Optional locals: unread, total, entitlement, usage. %>
 <%
   const badge = (typeof unread !== 'undefined' && unread !== null) ? Number(unread) : null;
   const ent = (typeof entitlement !== 'undefined' && entitlement) ? entitlement : null;
@@ -9,12 +9,12 @@
 %>
 <div class="cf-card">
   <nav class="nf-nav">
-    <a href="/" class="<%= isActive('/') ? 'active' : '' %>">&#128276; Notifications
+    <a href="/" class="<%= isActive('/') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-bell"></use></svg> Notifications
       <% if (badge !== null) { %><span class="nf-count" id="nf-side-unread"><%= fmt.count(badge) %></span><% } %>
     </a>
     <% if (ownerView) { %>
-      <a href="/settings" class="<%= isActive('/settings') ? 'active' : '' %>">&#11088; Premium channels</a>
-      <a href="/usage" class="<%= isActive('/usage') ? 'active' : '' %>">&#128202; Usage &amp; cost</a>
+      <a href="/settings" class="<%= isActive('/settings') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-star"></use></svg> Premium channels</a>
+      <a href="/usage" class="<%= isActive('/usage') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-graph"></use></svg> Usage &amp; cost</a>
     <% } %>
   </nav>
 </div>
@@ -37,11 +37,11 @@
 <div class="cf-card">
   <div class="nf-side-title">Delivery channels</div>
   <div class="nf-pad">
-    <div class="nf-toggle-row"><span>&#128276; In-app</span><span class="cf-status cf-status-live">always on</span></div>
-    <div class="nf-toggle-row"><span>&#9993; Email</span>
+    <div class="nf-toggle-row"><span><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-bell"></use></svg> In-app</span><span class="cf-status cf-status-live">always on</span></div>
+    <div class="nf-toggle-row"><span><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-mail"></use></svg> Email</span>
       <span class="<%= ent.email_enabled ? 'cf-status cf-status-live' : 'cf-status cf-status-pending' %>"><%= ent.email_enabled ? 'premium on' : 'off' %></span>
     </div>
-    <div class="nf-toggle-row"><span>&#128241; SMS</span>
+    <div class="nf-toggle-row"><span><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-phone"></use></svg> SMS</span>
       <span class="<%= ent.sms_enabled ? 'cf-status cf-status-live' : 'cf-status cf-status-pending' %>"><%= ent.sms_enabled ? 'premium on' : 'off' %></span>
     </div>
     <div class="small muted">Premium access: <code><%= fmt.label(ent.premium_reason) %></code></div>

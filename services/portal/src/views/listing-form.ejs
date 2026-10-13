@@ -3,11 +3,24 @@
 <%
   const has = (name) => values && values[name] !== undefined && values[name] !== null && values[name] !== '';
   const val = (name, fallback) => (has(name) ? values[name] : (fallback === undefined ? '' : fallback));
+  const warnings = locals.warnings || {};
+  const review = locals.review || null;
   const selectedAmenities = (values && Array.isArray(values.amenities)) ? values.amenities.map(String) : [];
   const chosenChannels = (values && Array.isArray(values.approval_channels)) ? values.approval_channels.map(String) : ['inapp'];
   const selectedType = val('type_id');
   const chosenCategory = (tree.categories.find((c) => c.types.some((t) => String(t.id) === String(selectedType))) || {}).slug || val('category_id');
   const listingId = listing ? listing.id : null;
+  // L4's property block. The options carry the building's own address, city and pin, so choosing a
+  // different building updates the chips underneath it without a round trip.
+  const propertyOptions = locals.properties || [];
+  const chosenPropertyId = String(values && values.property_id ? values.property_id : '');
+  const inherited = propertyOptions.find(function (option) { return String(option.id) === chosenPropertyId; }) || null;
+  const today = locals.today || null;
+  const nextFree = locals.next_free || null;
+  const pinOf = function (row) {
+    return row && row.lat !== null && row.lat !== undefined && row.lng !== null && row.lng !== undefined
+      ? `${Number(row.lat).toFixed(5)}, ${Number(row.lng).toFixed(5)}` : null;
+  };
 %>
 <div class="cf-container cf-columns-2">
   <%- include('partials/sidebar') %>
@@ -20,53 +33,7 @@
           <h1><%= heading %></h1>
           <div class="small muted">
             Step 1: category &amp; type · Step 2: the details · Step 3: photos · Step 4: submit for review.
-            <hr class="cf-divider">
-          <h2>Acceptance letter</h2>
-          <p class="small muted">
-            The letter a seeker receives when you accept their application for this listing — by in-app
-            notification, email or SMS, as a copy on their AccoFinder application page. Write it in your
-            own words, or leave it empty and AccoFinder sends its standard wording.
-          </p>
-          <div class="cf-field">
-            <label class="cf-label" for="approval_letter">Your letter</label>
-            <textarea class="cf-textarea" id="approval_letter" name="approval_letter" maxlength="1600" rows="9"
-                      placeholder="Good news, {applicant_name} — your room in {listing_title} is yours from {move_in_date}.&#10;&#10;Please message me here to arrange the paperwork and the deposit.&#10;&#10;{landlord_name}"><%= val('approval_letter') %></textarea>
-            <div class="small muted">
-              Fill in these where you want this listing's or this applicant's details:
-              <code>{applicant_name}</code> <code>{listing_title}</code> <code>{city}</code>
-              <code>{rent}</code> <code>{move_in_date}</code> <code>{occupants}</code>
-              <code>{landlord_name}</code> <code>{decided_on}</code> <code>{next_steps}</code>
-              (your note when you click Accept). Anything else you type is sent as it is.
-              Put the news in the first line — the notification bell shows that one line, while email,
-              SMS and the application page carry the whole letter.
-            </div>
-            <div class="cf-form-error"><%= errors.approval_letter || '' %></div>
-          </div>
-          <div class="cf-field">
-            <span class="cf-label">Deliver it by</span>
-            <div class="row wrap">
-              <input type="hidden" name="approval_channels" value="">
-              <label class="cf-chip selected">
-                <input type="checkbox" name="approval_channels" value="inapp" checked disabled>
-                In-app notification
-              </label>
-              <% [['email', 'Email'], ['sms', 'SMS']].forEach(function (option) { %>
-                <label class="cf-chip <%= chosenChannels.includes(option[0]) ? 'selected' : '' %>">
-                  <input type="checkbox" name="approval_channels" value="<%= option[0] %>"
-                         <%= chosenChannels.includes(option[0]) ? 'checked' : '' %>>
-                  <%= option[1] %>
-                </label>
-              <% }); %>
-            </div>
-            <div class="small muted">
-              In-app is always on — it is where a member re-reads the letter later. Email and SMS go out
-              when your plan covers them and the member has not muted that kind, and each send counts
-              against your monthly allowance.
-            </div>
-            <div class="cf-form-error"><%= errors.approval_channels || '' %></div>
-          </div>
-
-          <% if (listing) { %>Listing #<%= listingId %> · <%- include('partials/status', { status: listing.status }) %><% } %>
+            <% if (listing) { %>Listing #<%= listingId %> · <%- include('partials/status', { status: listing.status }) %><% } %>
           </div>
         </div>
         <a class="cf-btn cf-btn-sm" href="/listings">Back to listings</a>
@@ -80,6 +47,63 @@
             <div class="cf-form-error"><%= flashError %></div>
           <% } %>
 
+          <h2>Which property is it in?</h2>
+          <div data-portal="property-block">
+            <% if (!propertyOptions.length) { %>
+              <input type="hidden" name="property_id" value="">
+              <p class="small muted">
+                A property is the building its units belong to — the address you write once instead of
+                six times. You have none yet, so this unit will be unassigned. Add the building and it
+                appears here as a choice.
+              </p>
+              <a class="cf-btn cf-btn-sm cf-btn-primary" href="/properties/new">Add a property</a>
+            <% } else { %>
+              <div class="cf-field">
+                <label class="cf-label" for="property_id">Property</label>
+                <select class="cf-select" id="property_id" name="property_id">
+                  <option value="">Unassigned — no property yet</option>
+                  <% propertyOptions.forEach(function (option) { %>
+                    <option value="<%= option.id %>"
+                            data-name="<%= option.name %>"
+                            data-address="<%= option.address %>"
+                            data-city="<%= option.city %>"
+                            data-lat="<%= option.lat === null || option.lat === undefined ? '' : option.lat %>"
+                            data-lng="<%= option.lng === null || option.lng === undefined ? '' : option.lng %>"
+                            <%= String(option.id) === chosenPropertyId ? 'selected' : '' %>><%= option.name %> · <%= option.city %></option>
+                  <% }); %>
+                </select>
+                <div class="cf-form-error"><%= errors.property_id || '' %></div>
+              </div>
+              <div class="cf-inherited" data-portal="inherited">
+                <span class="cf-label">From the property</span>
+                <div class="row wrap">
+                  <span class="cf-chip" data-inherited="address"><%= inherited ? inherited.address : 'No building chosen' %></span>
+                  <span class="cf-chip" data-inherited="city"><%= inherited ? inherited.city : 'no city yet' %></span>
+                  <span class="cf-chip" data-inherited="pin"><%= inherited && pinOf(inherited) ? `pin ${pinOf(inherited)}` : 'no map pin' %></span>
+                </div>
+                <div class="small muted" data-inherited="own-note" <%= inherited ? '' : 'hidden' %>>
+                  This is what the building says. A seeker reads this unit’s own street address and city
+                  further down, so if the two disagree, the unit is the one to fix — editing the
+                  building sends its live units back to AccoFinder for review rather than rewriting
+                  them.
+                </div>
+                <div class="small muted" data-inherited="pick-note" <%= inherited ? 'hidden' : '' %>>
+                  Choosing a building fills in its address, city and pin here, and this unit is saved as
+                  part of it.
+                </div>
+                <div class="row wrap" data-inherited="links" <%= inherited ? '' : 'hidden' %>>
+                  <a class="cf-btn cf-btn-sm"
+                     href="<%= inherited ? `/properties/${inherited.id}/edit` : '/properties' %>"
+                     data-inherited="edit">Edit the property</a>
+                  <a class="cf-btn cf-btn-sm"
+                     href="<%= inherited ? `/availability?property_id=${inherited.id}` : '/availability' %>"
+                     data-inherited="calendar">Calendar for this building</a>
+                </div>
+              </div>
+            <% } %>
+          </div>
+
+          <hr class="cf-divider">
           <h2>What kind of place is it?</h2>
           <div class="row wrap">
             <div class="cf-field grow">
@@ -191,8 +215,20 @@
           <div class="row wrap">
             <div class="cf-field grow">
               <label class="cf-label" for="available_from">Available from</label>
-              <input class="cf-input" id="available_from" name="available_from" type="date" value="<%= val('available_from') %>">
+              <input class="cf-input" id="available_from" name="available_from" type="date"
+                     min="<%= today %>" value="<%= val('available_from') %>">
               <div class="cf-form-error"><%= errors.available_from || '' %></div>
+              <% if (warnings.available_from) { %>
+                <div class="cf-hint"><%= warnings.available_from %></div>
+              <% } %>
+              <% if (nextFree) { %>
+                <div class="small muted">
+                  The calendar can free this unit from <%= nextFree %> for the date on record.<%
+                    if (nextFree === today) { %> It is free now.<% } %>
+                  Occupied ranges are drawn in
+                  <a href="/availability<%= listing && listing.property_id ? `?property_id=${listing.property_id}` : '' %>">the calendar</a>.
+                </div>
+              <% } %>
             </div>
             <div class="cf-field grow">
               <label class="cf-label" for="available_to">Available until (optional)</label>
@@ -270,6 +306,14 @@
           <% } %>
 
           <hr class="cf-divider">
+          <% if (review) { %>
+            <div class="cf-hint">
+              <p class="small"><%= review.message %></p>
+              <button class="cf-btn cf-btn-primary" type="submit" name="confirm_earlier_date" value="post">
+                Save this date and send it for review
+              </button>
+            </div>
+          <% } %>
           <div class="row wrap">
             <button class="cf-btn" type="submit" name="action" value="draft">Save draft</button>
             <button class="cf-btn" type="submit" name="action" value="continue">Save &amp; Continue</button>

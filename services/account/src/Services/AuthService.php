@@ -11,11 +11,14 @@ use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
 use AccoFinder\Core\ValidationException;
 use AccoFinder\Models\User;
+use AccoFinder\Repositories\AuthProviderRepository;
 use AccoFinder\Repositories\DuplicateUserException;
 use AccoFinder\Repositories\OtpRepository;
+use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
+use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 
 /**
@@ -39,6 +42,9 @@ final class AuthService
         private readonly OtpRepository $otps,
         private readonly PasswordResetRepository $resets,
         private readonly ProfileRepository $profiles,
+        private readonly AuthProviderRepository $providers,
+        private readonly UserMfaRepository $mfa,
+        private readonly PasskeyRepository $passkeys,
         private readonly MailerInterface $mailer,
         private readonly SmsInterface $sms,
         private readonly Logger $logger,
@@ -157,12 +163,74 @@ final class AuthService
         return rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.localhost'), '/') . '/verify';
     }
 
-    // ------------------------------------------------------------------- login
+    /** @return list<string> */
+    private function allowedSocialProviders(): array
+    {
+        // Empty by default: an environment that forgets the key must refuse social sign-in
+        // rather than silently open google/microsoft/apple.
+        $raw = $this->config->string('CF_SOCIAL_LOGIN_PROVIDERS', '');
+        $values = array_map('trim', explode(',', $raw));
+
+        return array_values(array_unique(array_filter($values, static fn (string $value): bool => $value !== '')));
+    }
+
+    /** @return list<string> */
+    private function requiredMfaRoles(): array
+    {
+        $raw = $this->config->string('CF_MFA_REQUIRED_ROLES', 'landlord');
+        $values = array_map('trim', explode(',', $raw));
+
+        return array_values(array_unique(array_filter($values, static fn (string $value): bool => $value !== '')));
+    }
+
+    private function requiresMfa(User $user): bool
+    {
+        $row = $this->mfa->get($user->id);
+        if ($row !== null && !empty($row['required_for_roles'])) {
+            $requiredRoles = is_array($row['required_for_roles']) ? $row['required_for_roles'] : [];
+
+            return in_array($user->role, $requiredRoles, true) || in_array($user->role, $this->requiredMfaRoles(), true);
+        }
+
+        return in_array($user->role, $this->requiredMfaRoles(), true);
+    }
+
+    /** @return array{enabled: bool, required: bool, default_channel: string, backup_sms_enabled: bool, last_verified_at: ?string} */
+    private function mfaState(User $user): array
+    {
+        $row = $this->mfa->get($user->id);
+        $defaultChannel = strtolower((string) ($this->config->string('CF_MFA_DEFAULT_CHANNEL', 'email')));
+        if ($defaultChannel !== 'email' && $defaultChannel !== 'sms') {
+            $defaultChannel = 'email';
+        }
+
+        if ($row === null) {
+            return [
+                'enabled' => false,
+                'required' => $this->requiresMfa($user),
+                'default_channel' => $defaultChannel,
+                'backup_sms_enabled' => $this->config->bool('CF_MFA_SMS_ENABLED', true),
+                'last_verified_at' => null,
+            ];
+        }
+
+        return [
+            'enabled' => (bool) ($row['is_enabled'] ?? false),
+            'required' => $this->requiresMfa($user),
+            'default_channel' => in_array(strtolower((string) ($row['default_channel'] ?? $defaultChannel)), ['email', 'sms'], true)
+                ? strtolower((string) ($row['default_channel'] ?? $defaultChannel))
+                : $defaultChannel,
+            'backup_sms_enabled' => (bool) ($row['backup_sms_enabled'] ?? $this->config->bool('CF_MFA_SMS_ENABLED', true)),
+            'last_verified_at' => $row['last_verified_at'] ?? null,
+        ];
+    }
 
     /**
-     * Verifies credentials and mints a server-side session (no JWT).
+     * Verifies credentials and creates a server-side session once all required
+     * ownership checks have passed. Landlord accounts may be sent a 2FA challenge
+     * instead of a session when MFA is required.
      *
-     * @return array{user: array<string, mixed>, token: string, cookie: array<string, scalar|null>}
+     * @return array{user: array<string, mixed>, token?: string, cookie?: array<string, scalar|null>, challenge_required?: bool, mfa?: array<string, mixed>}
      */
     public function login(string $email, string $password, string $userAgent = '', string $requestHost = ''): array
     {
@@ -182,20 +250,288 @@ final class AuthService
             throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
         }
         if ($user->isVerified === false && $this->config->bool('CF_REQUIRE_VERIFIED_LOGIN', false)) {
-            // only enforced when registration is configured to demand verification
             $this->logger->warn('login blocked, unverified user_id=' . $user->id);
             throw new HttpException(403, 'account_unverified', 'Confirm your email or phone first.');
         }
 
-        [$rawToken, $cookie] = array_values($this->mintSession($user, $userAgent, $requestHost));
+        return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'password');
+    }
+
+    /**
+     * Local-account-first social login: a provider row can only attach to an existing
+     * local user, never create a provider-only account.
+     */
+    public function loginWithProvider(string $provider, array $profile, string $userAgent = '', string $requestHost = ''): array
+    {
+        $provider = strtolower(trim($provider));
+        if (!in_array($provider, $this->allowedSocialProviders(), true)) {
+            throw new HttpException(422, 'provider_not_allowed', 'This identity provider is not enabled for AccoFinder.');
+        }
+
+        $providerUserId = trim((string) ($profile['provider_user_id'] ?? $profile['sub'] ?? ''));
+        if ($providerUserId === '') {
+            throw new ValidationException(['provider_user_id' => 'Missing provider user id.']);
+        }
+
+        $linked = $this->providers->findByProviderUserId($provider, $providerUserId);
+        if ($linked !== null) {
+            $user = $this->users->findById((int) ($linked['user_id'] ?? 0));
+            if ($user === null) {
+                throw new HttpException(404, 'local_account_missing', 'The local account for this social sign-in was removed.');
+            }
+
+            $this->providers->upsert($user->id, [
+                'provider' => $provider,
+                'provider_user_id' => $providerUserId,
+                'email' => (string) ($profile['email'] ?? ''),
+                'email_verified' => (bool) ($profile['email_verified'] ?? false),
+                'access_token_enc' => (string) ($profile['access_token_enc'] ?? ''),
+                'refresh_token_enc' => (string) ($profile['refresh_token_enc'] ?? ''),
+            ]);
+
+            return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'social:' . $provider);
+        }
+
+        $email = strtolower(trim((string) ($profile['email'] ?? '')));
+        if ($email !== '') {
+            $user = $this->users->findByEmail($email);
+            if ($user !== null) {
+                $this->providers->upsert($user->id, [
+                    'provider' => $provider,
+                    'provider_user_id' => $providerUserId,
+                    'email' => $email,
+                    'email_verified' => (bool) ($profile['email_verified'] ?? false),
+                    'access_token_enc' => (string) ($profile['access_token_enc'] ?? ''),
+                    'refresh_token_enc' => (string) ($profile['refresh_token_enc'] ?? ''),
+                ]);
+
+                return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'social:' . $provider);
+            }
+        }
+
+        throw new HttpException(409, 'local_account_required', 'Create a local AccoFinder account first, then connect this ' . strtoupper($provider) . ' sign-in to it.');
+    }
+
+    /** Issues a one-time code for login verification and sends it via the configured default channel. */
+    public function requestMfaChallenge(User $user, ?string $channel = null): array
+    {
+        $state = $this->mfaState($user);
+        $selected = $channel === null ? $state['default_channel'] : strtolower((string) $channel);
+        if ($selected !== 'email' && $selected !== 'sms') {
+            $selected = $state['default_channel'];
+        }
+        if ($selected === 'sms' && !$state['backup_sms_enabled'] && !$this->config->bool('CF_MFA_SMS_ENABLED', true)) {
+            $selected = 'email';
+        }
+
+        return $this->issueLoginMfaChallenge($user, $selected);
+    }
+
+    /** Verifies a login_2fa code and then mints the session. */
+    public function verifyMfaChallenge(User $user, ?string $code, ?string $channel = null): array
+    {
+        $code = is_string($code) ? trim($code) : '';
+        if (preg_match('/^\d{6}$/', $code) !== 1) {
+            throw new ValidationException(['code' => 'Enter the 6-digit code from your email or SMS.']);
+        }
+
+        $otp = $this->otps->findActiveMatch($user->id, 'login_2fa', $code);
+        if ($otp === null) {
+            throw new HttpException(400, 'invalid_mfa_code', 'That verification code is wrong or has expired.');
+        }
+
+        $this->otps->consume((int) $otp['id']);
+        $this->otps->cancelAll($user->id, 'login_2fa');
+        $this->mfa->markVerified($user->id, strtolower((string) ($channel ?? (string) ($otp['channel'] ?? 'email'))));
+
+        [$rawToken, $cookie] = array_values($this->mintSession($user, '', ''));
         $this->users->touchLastLogin($user->id);
-        $this->logger->info('login ok user_id=' . $user->id);
+        $this->logger->info('mfa verified user_id=' . $user->id . ' channel=' . ($channel ?? (string) ($otp['channel'] ?? 'email')));
 
         return [
             'user' => $user->toSessionArray(),
             'token' => $rawToken,
             'cookie' => $cookie,
         ];
+    }
+
+    /** Sends a login_2fa code using the chosen channel and returns the payload for the client. */
+    private function issueLoginMfaChallenge(User $user, string $channel): array
+    {
+        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
+        $chosen = in_array($channel, ['email', 'sms'], true) ? $channel : 'email';
+        $code = SessionToken::numericCode(6);
+        $this->otps->create($user->id, $chosen, 'login_2fa', $code, $ttl);
+
+        if ($chosen === 'sms') {
+            $this->sms->send(
+                (string) $user->phone,
+                'AccoFinder verification code: ' . $code . ' (valid ' . (int) ($ttl / 60) . ' minutes)',
+                ['purpose' => 'login_2fa', 'user_id' => $user->id],
+            );
+        } else {
+            $this->mailer->send(
+                $user->email,
+                'Your AccoFinder sign-in code',
+                'Your sign-in code is ' . $code . '. It is valid for ' . (int) ($ttl / 60) . ' minutes.',
+                ['purpose' => 'login_2fa', 'user_id' => $user->id],
+            );
+        }
+
+        $payload = ['channel' => $chosen, 'expires_in' => $ttl];
+        if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
+            $payload['dev_code'] = $code;
+        }
+
+        return $payload;
+    }
+
+    /** Creates or updates the provider link for a user. Local accounts are the identity root of truth. */
+    public function linkSocialProvider(User $user, string $provider, array $profile): array
+    {
+        $provider = strtolower(trim($provider));
+        if (!in_array($provider, $this->allowedSocialProviders(), true)) {
+            throw new HttpException(422, 'provider_not_allowed', 'This identity provider is not enabled for AccoFinder.');
+        }
+
+        $providerUserId = trim((string) ($profile['provider_user_id'] ?? $profile['sub'] ?? ''));
+        if ($providerUserId === '') {
+            throw new ValidationException(['provider_user_id' => 'Missing provider user id.']);
+        }
+
+        $existing = $this->providers->findByProviderUserId($provider, $providerUserId);
+        if ($existing !== null && (int) ($existing['user_id'] ?? 0) !== $user->id) {
+            throw new HttpException(409, 'provider_already_linked', 'That social account is already linked to another user.');
+        }
+
+        $this->providers->upsert($user->id, [
+            'provider' => $provider,
+            'provider_user_id' => $providerUserId,
+            'email' => (string) ($profile['email'] ?? ''),
+            'email_verified' => (bool) ($profile['email_verified'] ?? false),
+            'access_token_enc' => (string) ($profile['access_token_enc'] ?? ''),
+            'refresh_token_enc' => (string) ($profile['refresh_token_enc'] ?? ''),
+        ]);
+
+        return ['ok' => true, 'provider' => $provider, 'user_id' => $user->id];
+    }
+
+    /**
+     * After a successful password or provider login, apply the same ownership and
+     * MFA rules before minting the cf_session cookie.
+     *
+     * @return array{user: array<string, mixed>, token?: string, cookie?: array<string, scalar|null>, challenge_required?: bool, mfa?: array<string, mixed>}
+     */
+    private function finalizeAuthenticatedLogin(User $user, string $userAgent = '', string $requestHost = '', string $authMethod = 'password'): array
+    {
+        if ($user->isSuspended) {
+            $this->logger->warn('login blocked, suspended user_id=' . $user->id . ' method=' . $authMethod);
+            throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
+        }
+        if ($user->isVerified === false && $this->config->bool('CF_REQUIRE_VERIFIED_LOGIN', false)) {
+            $this->logger->warn('login blocked, unverified user_id=' . $user->id . ' method=' . $authMethod);
+            throw new HttpException(403, 'account_unverified', 'Confirm your email or phone first.');
+        }
+
+        $mfa = $this->mfaState($user);
+        if ($mfa['required']) {
+            $challenge = $this->issueLoginMfaChallenge($user, $mfa['default_channel']);
+            $this->logger->info('login challenge required user_id=' . $user->id . ' method=' . $authMethod . ' role=' . $user->role . ' channel=' . $challenge['channel']);
+
+            return [
+                'user' => $user->toSessionArray(),
+                'challenge_required' => true,
+                'mfa' => $challenge,
+            ];
+        }
+
+        [$rawToken, $cookie] = array_values($this->mintSession($user, $userAgent, $requestHost));
+        $this->users->touchLastLogin($user->id);
+        $this->logger->info('login ok user_id=' . $user->id . ' method=' . $authMethod);
+
+        return [
+            'user' => $user->toSessionArray(),
+            'token' => $rawToken,
+            'cookie' => $cookie,
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listSocialProviders(User $user): array
+    {
+        return $this->providers->listForUser($user->id);
+    }
+
+    /** Enables MFA for the user and stores their preferred/default channel. */
+    public function enableMfa(User $user, ?string $channel = null, bool $backupSms = false): array
+    {
+        $state = $this->mfaState($user);
+        $defaultChannel = strtolower((string) ($channel ?? $state['default_channel']));
+        if (!in_array($defaultChannel, ['email', 'sms'], true)) {
+            $defaultChannel = 'email';
+        }
+
+        $this->mfa->upsert($user->id, [
+            'is_enabled' => true,
+            'required_for_roles' => array_values(array_unique(array_merge($this->requiredMfaRoles(), $user->hasRole('landlord') ? ['landlord'] : [], $state['required'] ? [$user->role] : []))),
+            'default_channel' => $defaultChannel,
+            'backup_sms_enabled' => $backupSms || $this->config->bool('CF_MFA_SMS_ENABLED', true),
+            'last_verified_at' => null,
+        ]);
+
+        return $this->mfaState($user);
+    }
+
+    /** Registers a passkey bound to a local account. */
+    public function registerPasskey(User $user, string $credentialId, string $publicKey, string $rpId = '', array $transports = []): array
+    {
+        if ($this->config->bool('CF_PASSKEYS_ENABLED', true) === false) {
+            throw new HttpException(403, 'passkeys_disabled', 'Passkeys are not enabled for this deployment.');
+        }
+        if (trim($credentialId) === '' || trim($publicKey) === '') {
+            throw new ValidationException(['credential_id' => 'A passkey credential must include an id and a public key.']);
+        }
+
+        return $this->passkeys->add($user->id, trim($credentialId), trim($publicKey), trim($rpId), $transports);
+    }
+
+    /**
+     * Verifies a registered passkey and establishes the session for that local account.
+     * This keeps passkeys tied to a real local user instead of creating provider-only identities.
+     */
+    public function verifyPasskeyLogin(string $credentialId, string $publicKey = '', string $userAgent = '', string $requestHost = ''): array
+    {
+        if ($this->config->bool('CF_PASSKEYS_ENABLED', true) === false) {
+            throw new HttpException(403, 'passkeys_disabled', 'Passkeys are not enabled for this deployment.');
+        }
+
+        $credentialId = trim($credentialId);
+        if ($credentialId === '') {
+            throw new ValidationException(['credential_id' => 'A passkey credential id is required.']);
+        }
+
+        $row = $this->passkeys->findByCredentialId($credentialId);
+        if ($row === null) {
+            throw new HttpException(401, 'passkey_not_found', 'This passkey is not registered for any local account.');
+        }
+
+        $user = $this->users->findById((int) ($row['user_id'] ?? 0));
+        if ($user === null) {
+            throw new HttpException(404, 'local_account_missing', 'The local account for this passkey is no longer available.');
+        }
+
+        $storedKey = trim((string) ($row['public_key'] ?? ''));
+        if ($storedKey !== '' && trim($publicKey) !== '' && $storedKey !== trim($publicKey)) {
+            throw new HttpException(401, 'passkey_mismatch', 'This passkey does not match the registered device key.');
+        }
+
+        return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'passkey');
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listPasskeys(User $user): array
+    {
+        return $this->passkeys->listForUser($user->id);
     }
 
     /**

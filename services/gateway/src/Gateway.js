@@ -45,7 +45,7 @@ class Gateway {
       res.writeHead(up.statusCode, { ...up.headers, 'x-acco-service': target.name });
       up.pipe(res);
     });
-    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${target.name} is not running (port ${target.port}). Start it with scripts\\dev-up.ps1`); });
+    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${target.name} is not running (port ${target.port}). Start the services it needs with tools\\phone-preview.cmd`); });
     req.pipe(upstream);
   }
 

@@ -247,10 +247,8 @@ class IdentityClient {
         full_name: String(card.full_name || ''),
         role: String(card.role || ''),
         avatar_seed: card.avatar_seed ? String(card.avatar_seed) : '',
-        // If the account service ever starts returning contact fields under the
-        // internal token, they flow through here and ContactRepo remembers them.
-        email: card.email ? String(card.email) : '',
-        phone: card.phone ? String(card.phone) : '',
+        // No contact fields: this card belongs to whoever a notification is *about*, and the
+        // engine addresses people only from their own session or a caller's `to.email`.
       };
       this.breaker.recordSuccess();
       this.#put(key, value);

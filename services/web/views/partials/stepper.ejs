@@ -1,0 +1,26 @@
+﻿<%
+  /* Apply wizard rail — hi-fi 08/09/10/12 draws five steps (Shortlist, Details,
+     Documents, Holding fee, Sent). The product finishes Shortlist, Details and Sent
+     for real; Documents and Holding fee are shown as "todo" placeholders because
+     `applications.application` carries no document, fee or payment column yet.
+     A step is marked done only when the page it stands for has really been passed. */
+  const STEPS = (typeof wizardSteps !== 'undefined' && Array.isArray(wizardSteps) && wizardSteps.length)
+    ? wizardSteps
+    : ['Shortlist', 'Details', 'Documents', 'Holding fee', 'Sent'];
+  const current = (typeof wizardStep !== 'undefined' ? Number(wizardStep) : 0) || 1;
+%>
+<nav class="cf-stepper" aria-label="Application progress">
+  <ol>
+    <% STEPS.forEach(function (label, i) {
+      const n = i + 1;
+      const state = n < current ? 'done' : (n === current ? 'active' : 'todo');
+    %>
+      <li class="cf-step cf-step-<%= state %>">
+        <span class="cf-step-dot" aria-hidden="true">
+          <% if (state === 'done') { %><svg class="cf-ic"><use href="/static/icons.svg#i-check"></use></svg><% } else { %><%= n %><% } %>
+        </span>
+        <span class="cf-step-label"><%= label %></span>
+      </li>
+    <% }); %>
+  </ol>
+</nav>

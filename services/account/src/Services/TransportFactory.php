@@ -9,15 +9,14 @@ use AccoFinder\Core\Logger;
 use Throwable;
 
 /**
- * The outbound-transport seam. CONTRACTS.md §6 forbids sending real messages
- * while the platform is being built, so ConsoleMailer/ConsoleSms stay the
- * default; setting CF_MAIL_TRANSPORT or CF_SMS_TRANSPORT to "twilio" (plus the
- * credentials) switches that channel to Twilio's Messages API without touching
- * AuthService, which only ever sees MailerInterface / SmsInterface.
+ * The outbound-transport seam. ConsoleMailer/ConsoleSms stay the default, so a
+ * checkout sends nothing anywhere; CF_MAIL_TRANSPORT and CF_SMS_TRANSPORT each
+ * switch one channel to a real provider without touching AuthService, which only
+ * ever sees MailerInterface / SmsInterface.
  *
  * Twilio's Messages API carries SMS and email through the same endpoint, which
  * is why one client class serves both adapters: the address is prefixed ("+" /
- * "mailto:") and the From is a Twilio number or a verified sender.
+ * "mailto:"). Brevo is email only — asking it for SMS degrades to the console.
  */
 final class TransportFactory
 {
@@ -58,6 +57,27 @@ final class TransportFactory
      */
     private static function build(string $wanted, string $channel, string $fromKey, Config $config, Logger $logger, ?TwilioMessages &$client): MailerInterface|SmsInterface
     {
+        if ($wanted === 'brevo') {
+            if ($channel !== 'mail') {
+                $logger->warn('brevo has no sms lane here — falling back to console');
+
+                return new ConsoleSms($logger);
+            }
+
+            $key = $config->string('CF_BREVO_API_KEY', '');
+            $from = $config->string('CF_BREVO_FROM_EMAIL', '');
+
+            if ($key === '' || $from === '') {
+                // Same rule as Twilio: an incomplete provider degrades to the console
+                // rather than failing the request that only wanted a code.
+                $logger->warn('brevo mail transport requested without CF_BREVO_API_KEY or CF_BREVO_FROM_EMAIL — falling back to console');
+
+                return new ConsoleMailer($logger);
+            }
+
+            return new BrevoMailer($key, $from, $config->string('CF_BREVO_FROM_NAME', 'AccoFinder'), $logger);
+        }
+
         if ($wanted !== 'twilio') {
             return $channel === 'mail' ? new ConsoleMailer($logger) : new ConsoleSms($logger);
         }

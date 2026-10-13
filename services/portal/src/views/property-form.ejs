@@ -1,0 +1,181 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const has = (name) => values && values[name] !== undefined && values[name] !== null && values[name] !== '';
+  const val = (name, fallback) => (has(name) ? values[name] : (fallback === undefined ? '' : fallback));
+  const pin = (name) => (has(name) ? Number(values[name]).toFixed(6) : '');
+  const liveUnits = property ? Number(property.live || 0) : 0;
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head">
+        <h1><%= heading %></h1>
+        <div class="small muted">
+          A property is the building itself — the gate, the yard, the address. The units you post inside
+          it inherit this. Address and city are what a seeker reads, so they are the two fields that
+          carry weight.
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <% if (typeof flashError !== 'undefined' && flashError) { %>
+          <div class="cf-form-error"><%= flashError %></div>
+        <% } %>
+
+        <form method="post" action="<%= formAction %>" accept-charset="utf-8" novalidate>
+          <h2>Where it is</h2>
+          <div class="cf-field">
+            <label class="cf-label" for="address">Street address</label>
+            <input class="cf-input" id="address" name="address" maxlength="300" required
+                   value="<%= val('address') %>" placeholder="12 Kotze Street">
+            <div class="small muted">The exact street address you would give a seeker at the gate.</div>
+            <div class="cf-form-error"><%= errors.address || '' %></div>
+          </div>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="suburb">Suburb</label>
+              <input class="cf-input" id="suburb" name="suburb" maxlength="80" value="<%= val('suburb') %>"
+                     placeholder="Observatory">
+              <div class="small muted">Optional. When set, it joins the address line a seeker sees.</div>
+              <div class="cf-form-error"><%= errors.suburb || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="city">City</label>
+              <input class="cf-input" id="city" name="city" maxlength="80" list="cf-property-cities" required
+                     value="<%= val('city') %>" placeholder="Cape Town">
+              <datalist id="cf-property-cities">
+                <% cities.forEach(function (city) { %><option value="<%= city %>"></option><% }); %>
+              </datalist>
+              <div class="small muted">
+                Type any city. The list below the box is the cities your own listings already use, so a
+                seeker's filter keeps matching.
+              </div>
+              <div class="cf-form-error"><%= errors.city || '' %></div>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="postal_code">Postal code</label>
+              <input class="cf-input" id="postal_code" name="postal_code" maxlength="4" inputmode="numeric"
+                     value="<%= val('postal_code') %>" placeholder="7925">
+              <div class="cf-form-error"><%= errors.postal_code || '' %></div>
+            </div>
+          </div>
+          <div class="cf-field">
+            <span class="cf-label">Map pin</span>
+            <% if (has('lat') && has('lng')) { %>
+              <div class="cf-hint" data-cf-pin-readout><%= pin('lat') %>, <%= pin('lng') %></div>
+              <input type="hidden" name="lat" value="<%= pin('lat') %>" data-cf-pin-lat>
+              <input type="hidden" name="lng" value="<%= pin('lng') %>" data-cf-pin-lng>
+            <% } else { %>
+              <div class="cf-hint" data-cf-pin-readout>No pin on this property yet.</div>
+              <input type="hidden" name="lat" value="" data-cf-pin-lat>
+              <input type="hidden" name="lng" value="" data-cf-pin-lng>
+            <% } %>
+
+            <div class="cf-place-search">
+              <label class="cf-label" for="cf-place-box">Find the place</label>
+              <input class="cf-input" id="cf-place-box" type="search" autocomplete="off" maxlength="120"
+                     placeholder="A suburb, a street, a campus…" data-cf-place-input>
+              <div class="cf-place-picks" data-cf-place-picks hidden></div>
+              <div class="cf-hint">
+                Type a place and pick it, or click the map, and the two numbers above are filled in.
+                Neither saves anything — press Save when the pin is where the front door is.
+              </div>
+            </div>
+
+            <div class="cf-property-map" data-cf-property-map
+              <% if (typeof map !== 'undefined' && map && map.token) { %>
+                data-map-token="<%= map.token %>" data-map-style="<%= map.style %>"
+              <% } %>
+              data-lat="<%= has('lat') && has('lng') ? pin('lat') : '' %>"
+              data-lng="<%= has('lat') && has('lng') ? pin('lng') : '' %>">
+              <div class="cf-map-note" data-cf-map-note>
+                <% if (typeof map !== 'undefined' && map && map.token) { %>
+                  Click anywhere to drop the pin.
+                <% } else { %>
+                  This build has no map to draw on, so click-to-pin is off: “Use this address”
+                  below still places the pin from the address you typed.
+                <% } %>
+              </div>
+              <span class="cf-pin-marker" data-cf-pin-marker hidden></span>
+            </div>
+
+            <div class="row wrap">
+              <button type="submit" name="action" value="geocode" class="cf-btn cf-btn-sm"
+                      formaction="<%= property ? `/properties/${property.id}/geocode` : '/properties/geocode' %>">
+                Use this address
+              </button>
+              <button type="button" class="cf-btn cf-btn-sm" data-cf-clear-pin
+                      <%= has('lat') && has('lng') ? '' : 'hidden' %>>Clear pin</button>
+              <span class="small muted">
+                Looks the street address above up on a map and fills the two numbers in. It saves
+                nothing on its own — press Save when the pin looks right.
+              </span>
+            </div>
+            <% if (typeof pinNote !== 'undefined' && pinNote) { %>
+              <div class="<%= pinNote.ok ? 'cf-hint' : 'cf-form-error' %>"><%= pinNote.text %></div>
+            <% } %>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>What you call it</h2>
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="name">Name</label>
+              <input class="cf-input" id="name" name="name" maxlength="60" required
+                     value="<%= val('name') %>" placeholder="How you refer to this place">
+              <div class="cf-form-error"><%= errors.name || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="kind">Kind of building</label>
+              <select class="cf-select" id="kind" name="kind">
+                <% kinds.forEach(function (kind) { %>
+                  <option value="<%= kind %>" <%= val('kind') === kind ? 'selected' : '' %>><%= kind.replace(/_/g, ' ') %></option>
+                <% }); %>
+              </select>
+              <div class="small muted">Only you see this. It groups your own portfolio, not a seeker's search.</div>
+              <div class="cf-form-error"><%= errors.kind || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>Notes</h2>
+          <div class="cf-field">
+            <label class="cf-label" for="notes">Only you and AccoFinder staff see this</label>
+            <textarea class="cf-textarea" id="notes" name="notes" maxlength="500" rows="5"
+                      placeholder="Gate code, body corporate contact, which doorbell is yours…"><%= val('notes') %></textarea>
+            <div class="small muted">
+              Never shown to a seeker. If a seeker needs to know it, put it in the unit's own description.
+            </div>
+            <div class="cf-form-error"><%= errors.notes || '' %></div>
+          </div>
+
+          <% if (liveUnits > 0) { %>
+            <div class="cf-form-error">
+              Changing the address or the city sends <%= liveUnits %> live unit<%= liveUnits === 1 ? '' : 's' %>
+              in this building back to AccoFinder for review, because that is the address seekers are
+              reading. Renaming it, or fixing the notes, changes nothing a seeker sees.
+            </div>
+          <% } %>
+
+          <div class="row wrap">
+            <button type="submit" class="cf-btn cf-btn-primary">Save</button>
+            <% if (!property) { %>
+              <button type="submit" name="action" value="unit" class="cf-btn cf-btn-primary">
+                Save and add the first unit
+              </button>
+            <% } %>
+            <a class="cf-btn" href="<%= property ? `/properties/${property.id}` : '/properties' %>">Cancel</a>
+          </div>
+        </form>
+      </div>
+      <div class="cf-card-foot row wrap">
+        <a class="cf-btn cf-btn-sm" href="/properties">All properties</a>
+        <% if (property) { %><a class="cf-btn cf-btn-sm" href="/listings/new?property_id=<%= property.id %>">Add a unit</a><% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

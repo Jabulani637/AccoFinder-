@@ -28,11 +28,11 @@ class ApplicationController extends Controller {
     const applications = await this.applications.listForUser(user.id);
 
     return this.render(req, res, 'applications', {
-      title: 'My applications — AccoFinder',
+      title: 'Application history — AccoFinder',
       description: 'Every listing you have applied for and where each one stands.',
       activeNav: 'applications',
       applications,
-      scripts: ['bell.js', 'forms.js'],
+      scripts: ['forms.js'],
     });
   }
 
@@ -58,12 +58,12 @@ class ApplicationController extends Controller {
     const justApplied = req.query.new === '1';
 
     return this.render(req, res, 'apply-success', {
-      title: justApplied ? 'Application sent — AccoFinder' : `Application #${application.id} — AccoFinder`,
+      title: justApplied ? 'Application sent — AccoFinder' : `Track application — AccoFinder`,
       activeNav: 'applications',
       application,
       justApplied,
       chatUrl: this.config.chatPublicUrl,
-      scripts: ['bell.js', 'forms.js'],
+      scripts: ['forms.js'],
     });
   }
 

@@ -48,6 +48,37 @@ class JobRepo {
     );
   }
 
+  /**
+   * R15 — jobs I handed back (assigned → approved). The hand-back clears the row's provider_id,
+   * so it is unreachable from every other read here; the history is the only record that I was
+   * ever given it. Read-only by construction: this list links to nothing.
+   */
+  async returned({ providerId, limit = 100 }) {
+    return this.db.all(
+      `SELECT h.request_id, h.at AS returned_at, h.note AS reason,
+              r.title, r.listing_id, r.urgency, r.status,
+              c.name AS category_name, c.slug AS category_slug
+         FROM maintenance.request_status_history h
+         JOIN maintenance.service_request r ON r.id = h.request_id
+         LEFT JOIN maintenance.service_category c ON c.id = r.category_id
+        WHERE h.by_user_id = $1 AND h.from_status = 'assigned' AND h.to_status = 'approved'
+        ORDER BY h.at DESC
+        LIMIT $2`,
+      [providerId, Math.min(Number(limit) || 100, 200)]
+    );
+  }
+
+  /** The tab number behind the returned lane — the same predicate as `returned()`. */
+  async returnedCount(providerId) {
+    const row = await this.db.one(
+      `SELECT COUNT(*)::int AS n
+         FROM maintenance.request_status_history
+        WHERE by_user_id = $1 AND from_status = 'assigned' AND to_status = 'approved'`,
+      [providerId]
+    );
+    return Number((row && row.n) || 0);
+  }
+
   async findOwned({ providerId, jobId, target = this.db }) {
     return target.one(
       `SELECT ${JOB_COLUMNS}

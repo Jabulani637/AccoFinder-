@@ -4,6 +4,15 @@
     <%- include('partials/head') %>
   </head>
   <body class="<%= typeof bodyClass !== 'undefined' && bodyClass ? bodyClass : 'cf-page' %>">
+    <%/* The branded cover for a cold start — see RequestLocals.bootSplash. Drawn before the nav
+        so the first thing on screen is the mark, and removed by its own CSS animation so a page
+        whose script never runs is still readable. */%>
+    <% if (typeof bootSplash !== 'undefined' && bootSplash) { %>
+      <div class="cf-boot" data-cf-boot aria-hidden="true">
+        <img class="cf-boot-mark" src="/static/logos/accofinder-mark-on-dark.svg" alt="" width="88" height="88">
+        <span class="cf-boot-dots"><i></i><i></i><i></i><i></i></span>
+      </div>
+    <% } %>
     <%- include('partials/nav') %>
     <% if (typeof identityUnavailable !== 'undefined' && identityUnavailable) { %>
       <div class="cf-container cf-fixtures-note">
@@ -17,16 +26,7 @@
 
     <%- body %>
 
-    <footer class="cf-site-foot">
-      <div class="cf-container">
-        <span class="muted small">AccoFinder — rooms, flats and houses for long-term rent in South Africa.</span>
-        <span class="cf-foot-links">
-          <a href="/search/latest">Latest listings</a>
-          <a href="/location">Location</a>
-          <a href="<%= urls.portalUrl %>" rel="nofollow">Landlord portal</a>
-        </span>
-      </div>
-    </footer>
+    <%- include('partials/tabbar') %>
 
     <script src="/static/navbar.js"></script>
     <script src="/assets/js/cf.js" defer></script>

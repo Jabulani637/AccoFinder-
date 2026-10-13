@@ -6,7 +6,7 @@
  * It used to tail `platform.events` and keep its own half-remembered read set, which
  * meant the same event could be unread here and read on notify.accofinder.localhost.
  * The engine owns both the rows and the read state now, so this class only asks it for
- * one member's feed and re-shapes the answer into what public/js/bell.js renders. It
+ * one member's feed and re-shapes the answer into what /static/navbar.js renders. It
  * holds no SQL: a dead engine empties the bell, it never errors a page.
  */
 class NotificationService {
@@ -61,7 +61,7 @@ class NotificationService {
     if (raw.startsWith('/')) return `${config.publicUrl}${raw}`;
     const allowed = [
       config.publicUrl, config.portalUrl, config.chatPublicUrl,
-      config.staffUrl, config.accountUrl, config.providerUrl,
+      config.staffUrl, config.accountUrl, config.providerUrl, config.paymentsUrl,
     ];
     try {
       const u = new URL(raw);

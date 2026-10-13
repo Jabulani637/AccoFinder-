@@ -1,46 +1,75 @@
 <%- include('partials/fixtures-note') %>
 
-<main class="cf-container">
+<%
+/**
+ * Home — hi-fi desktop/04-home.png. Three columns: Area / Browse by type / Rent per
+ * month on the left, the composer and the listing feed in the centre, and the verify
+ * prompt, people, applications and recent searches on the right.
+ *
+ * The centre composer keeps its real job — reporting a maintenance issue — rather
+ * than the design's "Ask the community" placeholder: services/web has no /community
+ * route and no posts table, and the composer is the only entry point that feature
+ * has.
+ */
+  const SPRITE = '/static/icons.svg';
+  const icon = (name, cls) => `<svg class="cf-ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="${SPRITE}#${name}"></use></svg>`;
+  const TYPE_ICONS = [
+    [/room|share|flatmate|bed/i, 'i-bed'],
+    [/apartment|flat|section|unit/i, 'i-find'],
+    [/house|cottage|townhouse|stand/i, 'i-home'],
+    [/student|college|university/i, 'i-book'],
+    [/garage|parking|storage/i, 'i-car'],
+    [/farm|cropping|rural/i, 'i-garden'],
+  ];
+  const typeIcon = (name) => (TYPE_ICONS.find(([re]) => re.test(name)) || [null, 'i-list'])[1];
+  const activeCity = query && query.city ? String(query.city) : '';
+%>
+
+<main class="cf-container cf-container-wide">
+  <% /* B1 opens with the member's first name; 04-home has no greeting line, so this
+         one only shows on a phone. The location pill B1 draws under it is the Area
+         card's own select, moved to the top of the column rather than copied. */ %>
+  <% const firstName = user && user.fullName ? String(user.fullName).trim().split(/\s+/)[0] : ''; %>
+  <p class="cf-hi"><%= firstName ? `Hi ${firstName}` : 'Find a room, flat or house to rent' %></p>
   <div class="cf-columns">
 
-    <!-- ============ left rail: search, categories, budget ============ -->
+    <!-- ============ left rail: area, type, budget ============ -->
     <aside class="cf-side cf-side-left">
       <div class="cf-card">
+        <div class="cf-card-head"><strong>Area</strong></div>
         <div class="cf-card-body">
-          <form class="cf-searchbox" method="get" action="/search" role="search">
-            <label class="cf-label" for="q">Search AccoFinder</label>
-            <input id="q" class="cf-input" type="search" name="q" placeholder="Flat in Observatory, security studio…"
-                   maxlength="120" value="<%= typeof search !== 'undefined' && search && search.term ? search.term : '' %>">
-            <label class="cf-label" for="city">City</label>
-            <input id="city" class="cf-input" list="cf-cities" name="city" placeholder="Any city" maxlength="80"
-                   value="<%= typeof search !== 'undefined' && search && search.city ? search.city : '' %>">
-            <datalist id="cf-cities">
-              <% (typeof cities !== 'undefined' && cities ? cities : []).forEach(function (c) { %>
-                <option value="<%= c.city %>"></option>
+          <form class="cf-area" method="get" action="/search">
+            <span class="cf-area-icon"><%- icon('i-pin', 'cf-ic-sm') %></span>
+            <label class="cf-sr" for="cf-area-city">Choose an area</label>
+            <select id="cf-area-city" class="cf-area-select" name="city" data-cf-submit>
+              <option value="">Anywhere in South Africa</option>
+              <% cities.forEach(function (c) { %>
+                <option value="<%= c.city %>"<%= c.city === activeCity ? ' selected' : '' %>><%= c.city %></option>
               <% }); %>
-            </datalist>
-            <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Search rentals</button>
+            </select>
+            <span class="cf-area-chevron"><%- icon('i-chevron-down', 'cf-ic-sm') %></span>
+            <noscript><button class="cf-btn cf-btn-sm" type="submit">Show places</button></noscript>
           </form>
         </div>
       </div>
 
       <div class="cf-card">
-        <div class="cf-card-head"><strong>Browse by category</strong></div>
-        <div class="cf-card-body">
-          <% if (featuredCategories && featuredCategories.length) { %>
-            <ul class="cf-cat-list">
-              <% featuredCategories.forEach(function (cat) { %>
+        <div class="cf-card-head"><strong>Browse by type</strong></div>
+        <div class="cf-card-body cf-card-body-tight">
+          <% if (browseTypes.length) { %>
+            <ul class="cf-type-list">
+              <% browseTypes.forEach(function (t) { %>
                 <li>
-                  <a href="<%= urls.search({ cat: cat.slug }) %>">
-                    <span class="cf-cat-name"><%= cat.name %></span>
-                    <span class="small muted"><%= cat.types.length %> types</span>
+                  <a href="<%= urls.search({ type: t.slug }) %>">
+                    <span class="cf-type-icon"><%- icon(typeIcon(t.name)) %></span>
+                    <span class="cf-type-name"><%= t.name %></span>
+                    <span class="cf-type-count"><%= t.listings %> <span class="cf-type-unit"><%= Number(t.listings) === 1 ? 'place' : 'places' %></span></span>
                   </a>
                 </li>
               <% }); %>
             </ul>
-            <a class="small" href="/search">All listings &amp; filters ›</a>
           <% } else { %>
-            <p class="muted small">The category list loads once the taxonomy seed is applied (scripts\\db-init.ps1).</p>
+            <p class="muted small">Type counts appear once live listings are tagged with a property type.</p>
           <% } %>
         </div>
       </div>
@@ -48,55 +77,105 @@
       <div class="cf-card">
         <div class="cf-card-head"><strong>Rent per month</strong></div>
         <div class="cf-card-body">
-          <div class="row wrap">
+          <div class="cf-chip-row">
             <% budgets.forEach(function (b) { %>
-              <a class="cf-chip" href="<%= urls.search({ min: b.min, max: b.max }) %>"><%= b.label %></a>
+              <a class="cf-chip<%= budgetSlug === b.slug ? ' selected' : '' %>"
+                 href="<%= urls.search(b.hrefParams) %>"><%= b.label %></a>
             <% }); %>
           </div>
-          <a class="small" href="<%= urls.search({}) %>">Clear budget ›</a>
+          <% if (budgetSlug) { %><a class="small" href="<%= urls.search({}) %>">Clear budget ›</a><% } %>
         </div>
       </div>
     </aside>
 
-    <!-- ============ centre: the feed ============ -->
+    <!-- ============ centre: composer + feed ============ -->
     <section class="cf-feed" aria-label="Latest listings">
       <%- include('partials/issue-composer') %>
 
-      <% if (user && user.isSeeker && !user.isVerified) { %>
-        <div class="cf-card">
-          <div class="cf-card-body">
-            <h2>Verify your account</h2>
-            <p class="muted">You can browse and chat once your seeker account is verified. Finish verification in your account.</p>
-            <a class="cf-btn cf-btn-primary" href="<%= urls.loginUrl(currentUrl) %>">Go to account</a>
-          </div>
-        </div>
-      <% } %>
-
-      <h1 class="cf-feed-title">Live rentals<% if (user && user.isSeeker) { %> for you<% } %></h1>
-
       <% if (!listings.length) { %>
         <div class="cf-card cf-empty">
-          <h2>No live listings yet</h2>
+          <h1>Live rentals</h1>
           <p>Landlords publish through the portal and our staff team approves each listing before it appears here.</p>
           <a class="cf-btn cf-btn-primary" href="<%= urls.portalUrl %>" rel="nofollow">List a property</a>
         </div>
       <% } else { %>
-        <div class="cf-grid cf-feed-grid">
+        <h1 class="cf-sr">Live rentals<% if (user && user.isSeeker) { %> for you<% } %></h1>
+        <div class="cf-post-feed">
           <% listings.forEach(function (item) { %>
-            <%- include('partials/listing-card', { listing: item }) %>
+            <%- include('partials/feed-post', { listing: item }) %>
           <% }); %>
         </div>
         <%- include('partials/pagination') %>
       <% } %>
     </section>
 
-    <!-- ============ right rail: CTA + stubs ============ -->
+    <!-- ============ right rail: verify, people, applications, searches ============ -->
     <aside class="cf-side cf-side-right">
+      <% if (!user) { %>
+        <div class="cf-card cf-verify">
+          <div class="cf-verify-head">
+            <span class="cf-verify-icon"><%- icon('i-shield-check') %></span>
+            <div>
+              <strong>Verify your account to apply</strong>
+              <p class="small">Takes under a minute.</p>
+            </div>
+          </div>
+          <a class="cf-btn cf-btn-primary" href="<%= urls.registerUrl(currentUrl) %>">Create an account</a>
+        </div>
+      <% } else if (user.isSeeker && !user.isVerified) { %>
+        <div class="cf-card cf-verify">
+          <div class="cf-verify-head">
+            <span class="cf-verify-icon"><%- icon('i-shield-check') %></span>
+            <div>
+              <strong>Verify your account to apply</strong>
+              <p class="small">Takes under a minute.</p>
+            </div>
+          </div>
+          <a class="cf-btn cf-btn-primary" href="<%= urls.loginUrl(currentUrl) %>">Verify now</a>
+        </div>
+      <% } %>
+
+      <% if (suggestedPeople.length) { %>
+        <div class="cf-card">
+          <div class="cf-card-head"><strong>People you may know</strong></div>
+          <div class="cf-card-body cf-card-body-tight">
+            <ul class="cf-people">
+              <% suggestedPeople.forEach(function (p) { %>
+                <li>
+                  <span class="cf-avatar cf-avatar-tile <%= h.tileClass(p.seed) %>" aria-hidden="true"><%= h.initials(p.name) %></span>
+                  <span class="cf-people-who">
+                    <strong class="cf-truncate"><%= p.name %></strong>
+                    <span class="small muted"><%= p.roleWord %><%= p.city ? ' · ' + h.esc(p.city) : '' %></span>
+                  </span>
+                  <button type="button" class="cf-btn cf-btn-outline cf-btn-sm" disabled
+                          title="Following people needs a follows table that does not exist yet.">Follow</button>
+                </li>
+              <% }); %>
+            </ul>
+          </div>
+        </div>
+      <% } %>
+
       <div class="cf-card">
-        <div class="cf-card-body">
-          <h2 class="cf-side-title">Find flatmates</h2>
-          <p class="muted small">Match with someone who shares your budget, city and lifestyle before you both apply for a share.</p>
-          <span class="cf-soon">Coming soon</span>
+        <div class="cf-card-head"><strong>Your applications</strong></div>
+        <div class="cf-card-body cf-card-body-tight">
+          <% if (myApplications.length) { %>
+            <ul class="cf-app-rows">
+              <% myApplications.forEach(function (app) { %>
+                <li>
+                  <a href="<%= urls.myApplications %>/<%= app.id %>">
+                    <span class="cf-truncate"><%= app.listingTitle %></span>
+                    <span class="small muted"><%= app.agoLabel %></span>
+                  </a>
+                  <span class="cf-pill cf-pill-<%= app.status %>"><%= app.statusLabel %></span>
+                </li>
+              <% }); %>
+            </ul>
+          <% } else if (user) { %>
+            <p class="small muted">Nothing applied for yet. Open a listing and press Apply.</p>
+          <% } else { %>
+            <p class="small muted">Sign in to track the places you have applied for.</p>
+          <% } %>
         </div>
       </div>
 

@@ -2,25 +2,144 @@
 
 <%
   const s = search;
-  const commonTypes = [
-    ['apartment', 'Apartment'], ['flat', 'Flat'], ['studio', 'Studio'],
-    ['townhouse', 'Townhouse'], ['rooming-house', 'Room'], ['co-living-space', 'Share'],
-  ];
+  /* The rail's type list is the market's own: only types with live stock, by volume.
+     A type the visitor already filtered on stays listed even if it now shows zero,
+     otherwise ticking it would look like a filter that cannot be unticked. */
+  const typeRows = (browseTypes || []).slice();
+  for (const slug of s.types) {
+    if (!typeRows.some((t) => t.slug === slug)) {
+      typeRows.push({ slug, name: slug.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), listings: 0 });
+    }
+  }
+  const bounds = rentBounds || { min: null, max: null };
+  const slider = bounds.min !== null && bounds.max !== null && bounds.max > bounds.min
+    ? { lo: Math.floor(bounds.min / 100) * 100, hi: Math.ceil(bounds.max / 100) * 100 }
+    : null;
+  const minRent = slider ? (s.min === null ? slider.lo : Math.max(slider.lo, Math.min(s.min, slider.hi))) : s.min;
+  const maxRent = slider ? (s.max === null ? slider.hi : Math.max(slider.lo, Math.min(s.max, slider.hi))) : s.max;
+  /* The three sorts the backend actually implements. The hi-fi rail also draws
+     "Relevance" and "Closest to me"; neither has a ranking or a geocoder behind it
+     yet, so they are left out rather than rendered as radios that quietly do nothing. */
+  const sorts = [['recent', 'Newest first'], ['price_asc', 'Price, low to high'], ['price_desc', 'Price, high to low']];
+  const bedroomOpts = [['', 'Any'], ['1', '1'], ['2', '2'], ['3', '3+']];
+  const pinned = listings.filter((l) => l.lat !== null && l.lng !== null);
 %>
-<main class="cf-container">
-  <div class="cf-columns-2">
+<main class="cf-container cf-container-wide">
+  <div class="cf-find" data-cf-find>
 
-    <!-- ============ filter sidebar ============ -->
-    <aside class="cf-side cf-side-left">
-      <div class="cf-card">
-        <div class="cf-card-head"><strong>Filter listings</strong></div>
-        <div class="cf-card-body">
-          <form method="get" action="/search" class="cf-filters">
+    <!-- ============ filter rail (hi-fi 05, column 1) ============ -->
+    <aside class="cf-find-rail" id="cf-filters">
+      <form class="cf-card cf-filter-card" method="get" action="/search" data-cf-filter-form>
+        <div class="cf-filter-head">
+          <strong>Filters</strong>
+          <a class="cf-filter-clear" href="/search">Clear all</a>
+        </div>
+
+        <fieldset class="cf-filter-group">
+          <legend>Sort by</legend>
+          <% sorts.forEach(function (opt) { %>
+            <label class="cf-choice">
+              <input type="radio" name="sort" value="<%= opt[0] %>" <%= s.sort === opt[0] ? 'checked' : '' %>>
+              <span><%= opt[1] %></span>
+            </label>
+          <% }); %>
+        </fieldset>
+
+        <fieldset class="cf-filter-group">
+          <legend>Property type</legend>
+          <% if (!typeRows.length) { %>
+            <p class="cf-filter-none">No property types are listed yet.</p>
+          <% } %>
+          <% typeRows.forEach(function (t) { %>
+            <label class="cf-choice">
+              <input type="checkbox" name="type" value="<%= t.slug %>" <%= s.types.includes(t.slug) ? 'checked' : '' %>>
+              <span><%= t.name %></span>
+              <em class="cf-choice-count"><%= t.listings %></em>
+            </label>
+          <% }); %>
+        </fieldset>
+
+        <fieldset class="cf-filter-group">
+          <legend>Price per month</legend>
+          <% if (slider) { %>
+            <div class="cf-range" data-cf-range="<%= slider.lo %>-<%= slider.hi %>">
+              <span class="cf-range-rail" aria-hidden="true"><span class="cf-range-fill" data-cf-range-fill></span></span>
+              <label class="cf-sr" for="f-min">Lowest rent</label>
+              <input id="f-min" class="cf-range-input" type="range" name="min" data-cf-range-min
+                     min="<%= slider.lo %>" max="<%= slider.hi %>" step="100" value="<%= minRent %>">
+              <label class="cf-sr" for="f-max">Highest rent</label>
+              <input id="f-max" class="cf-range-input" type="range" name="max" data-cf-range-max
+                     min="<%= slider.lo %>" max="<%= slider.hi %>" step="100" value="<%= maxRent %>">
+            </div>
+            <p class="cf-range-ends">
+              <span data-cf-range-lo><%= h.money(minRent) %></span>
+              <span data-cf-range-hi><%= h.money(maxRent) %></span>
+            </p>
+            <p class="cf-filter-note">The whole market here runs <%= h.money(bounds.min) %> to <%= h.money(bounds.max) %> a month.</p>
+          <% } else { %>
+            <div class="row cf-range-num">
+              <label class="cf-sr" for="f-min">Lowest rent</label>
+              <input id="f-min" class="cf-input" type="number" name="min" min="0" step="100"
+                     placeholder="e.g. 3000" value="<%= s.min === null ? '' : s.min %>">
+              <label class="cf-sr" for="f-max">Highest rent</label>
+              <input id="f-max" class="cf-input" type="number" name="max" min="0" step="100"
+                     placeholder="e.g. 9000" value="<%= s.max === null ? '' : s.max %>">
+            </div>
+          <% } %>
+        </fieldset>
+
+        <fieldset class="cf-filter-group">
+          <legend>Bedrooms</legend>
+          <div class="cf-seg">
+            <% bedroomOpts.forEach(function (opt) { %>
+              <label class="cf-seg-item">
+                <input type="radio" name="rooms" value="<%= opt[0] %>"
+                       <%= String(s.rooms === null ? '' : s.rooms) === opt[0] ? 'checked' : '' %>>
+                <span><%= opt[1] %></span>
+              </label>
+            <% }); %>
+          </div>
+        </fieldset>
+
+        <fieldset class="cf-filter-group">
+          <legend>Near a place</legend>
+          <label class="cf-label" for="f-place">University, suburb, transport or an address</label>
+          <input id="f-place" class="cf-input" type="search" name="place" maxlength="120"
+                 autocomplete="off" placeholder="e.g. University of Cape Town"
+                 value="<%= s.place %>" data-cf-place>
+          <div class="cf-place-picks" data-cf-place-picks hidden></div>
+          <!-- The pin, not the name, is what narrows the search. JavaScript sets it when a
+               place is picked or the map is dragged; a submitted form without one is simply
+               a search with no proximity filter, which is the honest reading of a blank box. -->
+          <input type="hidden" name="near" value="<%= s.near ? s.near.lat + ',' + s.near.lng : '' %>" data-cf-near>
+
+          <label class="cf-label" for="f-radius">Within</label>
+          <select id="f-radius" class="cf-select" name="radius">
+            <% [1, 3, 5, 10, 20, 40].forEach(function (r) { %>
+              <option value="<%= r %>" <%= String(s.radius) === String(r) ? 'selected' : '' %>><%= r %> km</option>
+            <% }); %>
+          </select>
+
+          <% if (s.near) { %>
+            <p class="cf-filter-note">
+              Distances are measured from <%= s.place || 'the pin you dropped' %>.
+              <a href="<%= urls.search(s.asParams({ near: '', place: '', page: 1 })) %>">Search the whole area again</a>
+            </p>
+          <% } else { %>
+            <p class="cf-filter-note">Pick a place to see how far each listing is from it.</p>
+          <% } %>
+        </fieldset>
+
+        <!-- Keyword, suburb, category and lease are real filters with no room in the
+             hi-fi rail, so they live under a disclosure instead of being dropped. -->
+        <details class="cf-filter-more">
+          <summary>More filters</summary>
+          <div class="cf-filter-more-body">
             <label class="cf-label" for="f-q">Keyword</label>
             <input id="f-q" class="cf-input" type="search" name="q" maxlength="120"
-                   placeholder="title, description or address" value="<%= s.term %>">
+                   placeholder="e.g. parking, furnished, quiet" value="<%= s.term %>">
 
-            <label class="cf-label" for="f-city">City</label>
+            <label class="cf-label" for="f-city">Suburb or city</label>
             <input id="f-city" class="cf-input" list="cf-cities" name="city" maxlength="80"
                    placeholder="e.g. Cape Town" value="<%= s.city %>">
             <datalist id="cf-cities">
@@ -37,16 +156,6 @@
               <% }); %>
             </select>
 
-            <label class="cf-label" for="f-min">Rent from (R)</label>
-            <div class="row">
-              <input id="f-min" class="cf-input" type="number" name="min" min="0" step="100"
-                     placeholder="0" value="<%= s.min === null ? '' : s.min %>">
-              <span class="muted">–</span>
-              <label class="cf-label" for="f-max" hidden>Rent up to (R)</label>
-              <input id="f-max" class="cf-input" type="number" name="max" min="0" step="100"
-                     placeholder="Any" value="<%= s.max === null ? '' : s.max %>">
-            </div>
-
             <label class="cf-label" for="f-lease">Longest lease you will sign</label>
             <select id="f-lease" class="cf-select" name="lease">
               <option value="">Any lease</option>
@@ -55,59 +164,69 @@
               <% }); %>
             </select>
 
-            <label class="cf-label" for="f-sort">Sort by</label>
-            <select id="f-sort" class="cf-select" name="sort">
-              <option value="recent" <%= s.sort === 'recent' ? 'selected' : '' %>>Newest first</option>
-              <option value="price_asc" <%= s.sort === 'price_asc' ? 'selected' : '' %>>Rent: low to high</option>
-              <option value="price_desc" <%= s.sort === 'price_desc' ? 'selected' : '' %>>Rent: high to low</option>
-            </select>
+            <label class="cf-label" for="f-capacity">Sleeps at least</label>
+            <input id="f-capacity" class="cf-input" type="number" name="capacity" min="1" max="20"
+                   placeholder="e.g. 2" value="<%= s.capacity === null ? '' : s.capacity %>">
 
-            <input type="hidden" name="type" value="<%= s.type %>">
-            <div class="row cf-filter-actions">
-              <button class="cf-btn cf-btn-primary" type="submit">Apply filters</button>
-              <a class="cf-btn" href="/search">Reset</a>
+            <label class="cf-label" for="f-available">Free on</label>
+            <input id="f-available" class="cf-input" type="date" name="available"
+                   value="<%= s.available || '' %>">
+            <p class="cf-hint">A place has to be promised by that day and have nothing in the way on it —
+              a landlord's renovation, owner use or occupied block hides it, even if the advert says
+              earlier.</p>
+
+            <p class="cf-label cf-mt">Budget</p>
+            <div class="row wrap">
+              <% budgets.forEach(function (b) { %>
+                <a class="cf-chip <%= budgetSlug === b.slug ? 'selected' : '' %>"
+                   href="<%= urls.search(s.asParams({ min: b.min, max: b.max === null ? '' : b.max, page: 1 })) %>"><%= b.label %></a>
+              <% }); %>
             </div>
-          </form>
-
-          <hr class="cf-divider">
-          <div class="small muted">Property type</div>
-          <div class="row wrap">
-            <% commonTypes.forEach(function (t) { %>
-              <a class="cf-chip <%= s.type === t[0] ? 'selected' : '' %>"
-                 href="<%= urls.search(s.asParams({ type: s.type === t[0] ? '' : t[0], page: 1 })) %>"><%= t[1] %></a>
-            <% }); %>
           </div>
+        </details>
 
-          <div class="small muted cf-mt">Budget</div>
-          <div class="row wrap">
-            <% budgets.forEach(function (b) { %>
-              <a class="cf-chip <%= budgetSlug === b.slug ? 'selected' : '' %>"
-                 href="<%= urls.search(s.asParams({ min: b.min, max: b.max === null ? '' : b.max, page: 1 })) %>"><%= b.label %></a>
-            <% }); %>
+        <!-- A GET form only carries the fields it contains, so a filter change always
+             returns to the first page rather than stranding you on page 4 of nothing. -->
+        <input type="hidden" name="page" value="1">
+
+        <button class="cf-btn cf-btn-primary cf-btn-block cf-filter-go" type="submit">Show results</button>
+      </form>
+    </aside>
+
+    <!-- ============ results (hi-fi 05, column 2) ============ -->
+    <section class="cf-find-main" id="cf-results" aria-label="Search results">
+      <div class="cf-results-head">
+        <div>
+          <h1><%= s.heading %></h1>
+          <p class="muted">
+            <%= pagination.total %> <%= pagination.total === 1 ? 'place' : 'places' %><% if (rents && rents.min !== null) { %>
+              · from <%= h.money(rents.min) %><% } %><% if (pagination.pageCount > 1) { %>
+              · page <%= pagination.page %> of <%= pagination.pageCount %><% } %>
+          </p>
+        </div>
+        <div class="cf-find-tools">
+          <!-- C1 draws a Filters pill beside the result count. On a phone the rail it
+               belongs to has no column of its own, so it moves below the results and
+               this is the jump to it. Hidden on desktop, where the rail is always in view. -->
+          <a class="cf-find-filters" href="#cf-filters">
+            <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-filter"></use></svg>Filters
+          </a>
+          <div class="cf-view-toggle" role="group" aria-label="Choose how to browse">
+            <a class="cf-view-btn is-on" href="#cf-results" data-cf-view="list">List</a>
+            <a class="cf-view-btn" href="#cf-map" data-cf-view="map">Map</a>
           </div>
         </div>
       </div>
-    </aside>
 
-    <!-- ============ results ============ -->
-    <section class="cf-results" aria-label="Search results">
-      <div class="cf-results-head">
-        <h1><%= s.describe() %></h1>
-        <p class="muted">
-          <% if (s.categoryName) { %><%= s.categoryName %> · <% } %>
-          <%= pagination.total %> <%= pagination.total === 1 ? 'live listing' : 'live listings' %>
-          <% if (pagination.total > 1) { %> · page <%= pagination.page %> of <%= pagination.pageCount %><% } %>
-        </p>
-        <% if (applyGate && !applyGate.ready) { %>
-          <p class="small"><a href="/profile">Finish your profile</a> to apply straight from these results —
-            <% if (applyGate.missingLabels.length) { %>still needed: <%= applyGate.missingLabels.join(', ') %>.<% } %></p>
-        <% } %>
-      </div>
+      <% if (applyGate && !applyGate.ready) { %>
+        <p class="small cf-apply-hint"><a href="/profile">Finish your profile</a> to apply straight from these results —
+          <% if (applyGate.missingLabels.length) { %>still needed: <%= applyGate.missingLabels.join(', ') %>.<% } %></p>
+      <% } %>
 
       <% if (!listings.length) { %>
         <div class="cf-card cf-empty">
           <h2>Nothing matched</h2>
-          <p>Try widening the rent range, dropping the city, or searching the whole marketplace.</p>
+          <p>Try widening the rent range, dropping the suburb, or searching the whole marketplace.</p>
           <a class="cf-btn cf-btn-primary" href="/search">Clear all filters</a>
         </div>
       <% } else if (applyGate && applyGate.ready) { %>
@@ -126,7 +245,7 @@
           ].filter(Boolean).join(' ');
         %>
         <form method="post" action="/bulk-apply" data-cf-bulk class="cf-bulk">
-          <div class="cf-grid">
+          <div class="cf-find-grid">
             <% listings.forEach(function (item) { %>
               <%- include('partials/listing-card', { listing: item, bulk: true }) %>
             <% }); %>
@@ -172,7 +291,7 @@
         </form>
         <%- include('partials/pagination') %>
       <% } else { %>
-        <div class="cf-grid">
+        <div class="cf-find-grid">
           <% listings.forEach(function (item) { %>
             <%- include('partials/listing-card', { listing: item }) %>
           <% }); %>
@@ -180,5 +299,50 @@
         <%- include('partials/pagination') %>
       <% } %>
     </section>
+
+    <!-- ============ map (hi-fi 05, column 3) ============ -->
+    <aside class="cf-find-map" id="cf-map" aria-label="Map of these listings">
+      <div class="cf-map" data-cf-map
+           <% if (map.enabled) { %>data-map-token="<%= map.token %>" data-map-style="<%= map.style %>"<% } %>
+           <% if (s.near) { %>data-map-center="<%= s.near.lat %>,<%= s.near.lng %>"<% } %>>
+        <% if (pinned.length) { %>
+          <div class="cf-map-pins" data-cf-map-pins>
+            <% pinned.forEach(function (item, i) { %>
+              <a class="cf-map-pin <%= i === 0 ? 'is-focus' : '' %>"
+                 href="<%= urls.listing(item.id) %>"
+                 data-lat="<%= item.lat %>" data-lng="<%= item.lng %>"
+                 data-title="<%= item.title %>" data-price="<%= item.price %>"
+                 data-spec="<%= item.specLine.slice(0, 2).join(' · ') %>"
+                 data-photo="<%= item.hasPhoto ? urls.photo(item.coverSrc) : '' %>"
+                 <% if (item.distanceLabel) { %>data-km="<%= item.distanceKm %>" data-dist="<%= item.distanceLabel %>"<% } %>
+                 data-href="<%= urls.listing(item.id) %>"><%= item.price %></a>
+            <% }); %>
+          </div>
+          <div class="cf-map-card" data-cf-map-card>
+            <a class="cf-map-card-tile" href="<%= urls.listing(pinned[0].id) %>" data-cf-map-tile>
+              <span class="cf-photo-ph <%= h.tileClass(pinned[0].tileSeed) %>"><span class="cf-ph-mark">⌂</span></span>
+            </a>
+            <div class="cf-map-card-body">
+              <strong class="cf-truncate" data-cf-map-title><%= pinned[0].title %></strong>
+              <span class="small muted cf-truncate" data-cf-map-meta>
+                <%= pinned[0].price %><% if (pinned[0].specLine.length) { %> · <%= pinned[0].specLine.slice(0, 2).join(' · ') %><% } %>
+              </span>
+            </div>
+          </div>
+          <% if (map.enabled) { %>
+            <p class="cf-map-note" data-cf-map-note>
+              Drag and zoom the map, then use
+              <button type="button" class="cf-linkbtn" data-cf-map-search>This area</button>
+              to search what is inside it.
+            </p>
+          <% } %>
+        <% } else if (listings.length) { %>
+          <p class="cf-map-empty">These places have no coordinates on their listing yet, so there is nothing to plot.
+            The landlord adds them from the portal when they publish.</p>
+        <% } else { %>
+          <p class="cf-map-empty">No places to plot with these filters.</p>
+        <% } %>
+      </div>
+    </aside>
   </div>
 </main>

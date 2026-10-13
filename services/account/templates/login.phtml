@@ -36,6 +36,11 @@
 
                         <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
 
+                        <?php /* Pattern library 06 rule 1: guest browsing is offered on the sign-in screen
+                                 itself, in hi-fi 01 drawn as a text link under Log in — a link, not a second
+                                 button, because page 01 reserves buttons for things that change data. */ ?>
+                        <p class="cf-auth-guest"><a href="<?= e($platformUrl ?? ($fallbackUrl ?? '/')) ?>">Browse as a guest</a></p>
+
                         <hr class="cf-divider">
                         <div class="row spread">
                             <span class="small muted">New here?</span>

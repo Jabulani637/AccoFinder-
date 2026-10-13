@@ -28,6 +28,10 @@ class UserRepository {
       role: user.role,
       avatar_seed: user.avatarSeed,
       created_at: user.createdAt || null,
+      // The byline on a feed post is "Landlord · Observatory", so the profile city
+      // has to survive the User → row → User round trip ListingService.hydrate does.
+      city: user.city || '',
+      is_verified: user.isVerified,
     };
   }
 

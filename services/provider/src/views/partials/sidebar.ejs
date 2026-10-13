@@ -1,4 +1,4 @@
-<%# Left sidebar — business-manager style. Optional locals: counts, verification, summary. %>
+﻿<%# Left sidebar — business-manager style. Optional locals: counts, verification, summary. %>
 <%
   const navCounts = (typeof counts !== 'undefined' && counts) ? counts : null;
   const pill = (typeof verification !== 'undefined' && verification) ? verification
@@ -7,13 +7,13 @@
 %>
 <div class="cf-card">
   <nav class="pf-nav">
-    <a href="/" class="<%= isActive('/') ? 'active' : '' %>">&#128202; Job desk</a>
-    <a href="/jobs" class="<%= isActive('/jobs') ? 'active' : '' %>">&#128295; My jobs
+    <a href="/" class="<%= isActive('/') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-graph"></use></svg> Job desk</a>
+    <a href="/jobs" class="<%= isActive('/jobs') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-wrench"></use></svg> My jobs
       <% if (navCounts) { %><span class="pf-count"><%= fmt.count(Number(navCounts.open) + Number(navCounts.active)) %></span><% } %>
     </a>
-    <a href="/profile" class="<%= isActive('/profile') ? 'active' : '' %>">&#127970; Business profile</a>
-    <a href="/directory" class="<%= isActive('/directory') ? 'active' : '' %>">&#128269; Provider directory</a>
-    <a href="/ratings" class="<%= isActive('/ratings') ? 'active' : '' %>">&#11088; Ratings</a>
+    <a href="/profile" class="<%= isActive('/profile') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-briefcase"></use></svg> Business profile</a>
+    <a href="/directory" class="<%= isActive('/directory') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-search"></use></svg> Provider directory</a>
+    <a href="/ratings" class="<%= isActive('/ratings') ? 'active' : '' %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-star"></use></svg> Ratings</a>
   </nav>
 </div>
 
@@ -37,6 +37,8 @@
   <div class="pf-pad">
     <div class="small muted">Job conversations live in AccoFinder Messages — open a job and use
       “Message landlord about this job”. This portal creates nothing in chat.</div>
-    <div><a class="cf-btn cf-btn-sm" href="<%= config.chatUrl %>" rel="noopener">Open Messages</a></div>
+    <% if (config.chatUrl) { %>
+      <div><a class="cf-btn cf-btn-sm" href="<%= config.chatUrl %>" rel="noopener">Open Messages</a></div>
+    <% } %>
   </div>
 </div>

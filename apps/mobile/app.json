@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "AccoFinder",
+    "slug": "accofinder",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "accofinder",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F0F2F5",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.accofinder.mobile",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoads": false
+        }
+      }
+    },
+    "android": {
+      "package": "com.accofinder.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B5FD1",
+        "foregroundImage": "./assets/icon.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0B5FD1",
+          "dark": {
+            "backgroundColor": "#08429A"
+          }
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "./plugins/withNativeIconAssets"
+    ]
+  }
+}

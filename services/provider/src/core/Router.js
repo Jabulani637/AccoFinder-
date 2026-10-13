@@ -10,6 +10,8 @@
  *   JSON API:   /api/jobs…, /api/mine/…, /api/directory, /api/notifications  → 401 / 403 JSON
  *   writes:     POST /api/jobs/:id/<transition>, POST /api/notifications/read,
  *               PUT /api/mine/…     → X-Requested-With
+ *   evidence:   GET|POST /api/jobs/:id/photos, DELETE /api/jobs/:id/photos/:photoId
+ *               → multipart writes, R5 window + R6 owner + R7 caps (services/JobPhotoService)
  *   machines:   /internal/requests…, /internal/provider-profiles…/,
  *               /api/events                                 → X-Internal-Token (§8.2)
  */
@@ -53,7 +55,7 @@ class Router {
   }
 
   register() {
-    const { session, dashboard, jobs, profile, directory, ratings, notifications, internal } = this.c;
+    const { session, dashboard, jobs, photos, profile, directory, ratings, notifications, internal } = this.c;
     const h = Router.wrap;
     const i = () => this.internalGuard();
 
@@ -90,6 +92,11 @@ class Router {
     this.http.post('/api/jobs/:id(\\d+)/accept', this.writeGuard(), h(jobs.accept));
     this.http.post('/api/jobs/:id(\\d+)/complete', this.writeGuard(), h(jobs.complete));
     this.http.post('/api/jobs/:id(\\d+)/decline-assignment', this.writeGuard(), h(jobs.decline));
+
+    // --- evidence on a job (design R5/R6/R7) — multipart, field `photos` ------
+    this.http.get('/api/jobs/:id(\\d+)/photos', this.apiGuard(), h(photos.apiList));
+    this.http.post('/api/jobs/:id(\\d+)/photos', this.writeGuard(), h(photos.apiAdd));
+    this.http.delete('/api/jobs/:id(\\d+)/photos/:photoId(\\d+)', this.writeGuard(), h(photos.apiRemove));
 
     // --- internal domain API, CONTRACTS §8.2 (we own `acco_maintenance`) -----
     this.http.get('/internal/requests', i(), h(internal.requests));

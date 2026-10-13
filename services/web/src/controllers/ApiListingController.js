@@ -32,9 +32,9 @@ class ApiListingController extends Controller {
       listings: items.map((l) => this.#payload(l)),
       pagination: pagination.toJSON(),
       filters: {
-        cat: search.cat || null, type: search.type || null, q: search.term || null,
+        cat: search.cat || null, type: search.types.join(',') || null, q: search.term || null,
         city: search.city || null, min: search.min, max: search.max,
-        lease: search.lease, capacity: search.capacity, sort: search.sort,
+        lease: search.lease, capacity: search.capacity, rooms: search.rooms, sort: search.sort,
       },
       source: fixtures ? 'fixtures' : 'database',
     });

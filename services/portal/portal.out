@@ -1,0 +1,28 @@
+[portal] INFO pg pool ready acco_service@127.0.0.1:5433/accofinder
+[portal] INFO database reachable (schema listings/applications owned elsewhere)
+[portal] INFO photos backend {"backend":"disk","url_base":"http://portal.accofinder.localhost/media"}, uploads staged in C:\Users\hp\Desktop\ACCOFINDER\services\portal\tmp\uploads
+[portal] INFO listening on http://portal.accofinder.localhost:3100 (env development)
+[portal] INFO GET /properties/new 302 17ms anon
+[portal] DEBUG GET /api/addresses/search?q=Observatory -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=Observatory 401 5ms anon
+[portal] DEBUG GET /api/addresses/search?q=Observatory -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=Observatory 401 2ms anon
+[portal] INFO GET /properties/new 302 12ms anon
+[portal] INFO GET /properties/new 302 15ms anon
+[portal] DEBUG GET /api/addresses/search?q=Observatory -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=Observatory 401 17ms anon
+[portal] INFO GET /properties/new 302 3ms anon
+[portal] DEBUG GET /api/addresses/search?q=Observatory -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=Observatory 401 6ms anon
+[portal] DEBUG GET /api/addresses/search -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search 401 9ms anon
+[portal] INFO GET /assets/property-map.js 200 144ms anon
+[portal] INFO GET /static/accofinder.css 200 7ms anon
+[portal] INFO GET /properties/new 302 30ms anon
+[portal] DEBUG GET /api/addresses/search?q=Observatory -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=Observatory 401 15ms anon
+[portal] INFO GET / 302 25ms anon
+[portal] INFO GET /assets/property-map.js 200 84ms anon
+[portal] INFO GET /properties/new 302 6ms anon
+[portal] DEBUG GET /api/addresses/search?q=claremont -> 401 unauthenticated
+[portal] WARN GET /api/addresses/search?q=claremont 401 19ms anon

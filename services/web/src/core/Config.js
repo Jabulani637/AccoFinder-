@@ -39,12 +39,24 @@ class Config {
     // /internal API.
     CF_PROVIDER: 'http://provider.accofinder.localhost',
     CF_PROVIDER_INTERNAL: 'http://127.0.0.1:3300',
+    // Billing lives on its own host, and its receipts are the destination of a payment
+    // notification — so the bell has to know that origin exists to follow one.
+    CF_PAYMENTS: 'http://pay.accofinder.localhost',
     // Notification engine (CONTRACTS §6): the only way this service can tell a user
     // anything — it holds no notification table of its own. CF_NOTIFY is the loopback
     // origin we POST to; CF_NOTIFY_PUBLIC is the gateway host a member's browser opens.
     CF_NOTIFY: 'http://127.0.0.1:3400',
     CF_NOTIFY_PUBLIC: 'http://notify.accofinder.localhost',
+    // The map service (CONTRACTS §7): loopback origin of geocoding, place search and
+    // routing. A seeker's browser never sees a vendor token — it asks www, www asks this.
+    CF_MAPS_INTERNAL: 'http://127.0.0.1:3600',
+    CF_MAPS_TIMEOUT_MS: '4000',
     CF_PUBLIC_URL: 'http://accofinder.localhost',
+    CF_MAPBOX_ACCESS_TOKEN: '',
+    // The branded look the brief asks Mapbox for. A Studio style URL, so an operator can
+    // change the map's appearance without a deploy; the default is Mapbox's own outdoor
+    // style, which reads as a map of a place rather than a map of a road network.
+    CF_MAPBOX_STYLE: 'mapbox://styles/mapbox/outdoors-v12',
     CF_SESSION_CACHE_MS: '60000',
     CF_IDENTITY_GRACE_MS: '300000',
     CF_HTTP_TIMEOUT_MS: '2000',
@@ -61,6 +73,8 @@ class Config {
       ...Config.parseFile(path.join(rootDir, '.env')),
       ...Config.prune(env),
     };
+    /** Set by Kernel.start() once it has counted live rows: a flag that cannot apply is off. */
+    this.fixturesSuppressed = false;
   }
 
   /** Parses a `KEY=value` file; silently tolerates a missing file. */
@@ -144,6 +158,8 @@ class Config {
   get providerUrl() { return this.url('CF_PROVIDER'); }
   /** Server-side origin of services/provider's §8.2 internal API (CONTRACTS §8). */
   get providerInternalUrl() { return this.url('CF_PROVIDER_INTERNAL') || this.url('CF_PROVIDER'); }
+  /** The billing site's own origin — where a payment notification's receipt lives. */
+  get paymentsUrl() { return this.url('CF_PAYMENTS'); }
   get chatApiUrl() { return this.url('CF_CHAT'); }
   /** Server-side origin of the notification engine (CONTRACTS §6, §8). */
   get notifyUrl() { return this.url('CF_NOTIFY'); }
@@ -151,15 +167,41 @@ class Config {
   get notifyPublicUrl() { return this.url('CF_NOTIFY_PUBLIC'); }
   /** §9: a bell poll gets a longer budget than a trigger sent inside a user's request. */
   get notifyBellTimeoutMs() { return this.getInt('CF_NOTIFY_BELL_TIMEOUT_MS', 4000); }
+  /** Server-side origin of the map service (CONTRACTS §7). Loopback only; the browser never calls it. */
+  get mapsInternalUrl() { return this.url('CF_MAPS_INTERNAL'); }
+  /**
+   * A map lookup crosses the internet to a vendor before it answers, so it gets more than
+   * the 2 s a page may wait for its own data. A slow pin is worth waiting for; a dead map
+   * service is not, and its breaker opens after `CF_BREAKER_THRESHOLD` of these.
+   */
+  get mapsTimeoutMs() { return this.getInt('CF_MAPS_TIMEOUT_MS', 4000); }
+  /**
+   * The amenity sweep is fetched after the map has painted, so it may take longer than a
+   * page's own budget — but not for ever, because the panel says "no answer" rather than
+   * spinning. §9.1.2: a slow feature is capped, never the page.
+   */
+  get mapsSweepTimeoutMs() { return this.getInt('CF_MAPS_SWEEP_TIMEOUT_MS', 12000); }
   get chatPublicUrl() { return this.url('CF_CHAT_PUBLIC'); }
+  get mapboxAccessToken() { return this.get('CF_MAPBOX_ACCESS_TOKEN', ''); }
+  /**
+   * The style a seeker's browser draws. A `pk.` token is the public-scope kind: Mapbox
+   * intends a page to hold it, and it is the only map credential this service ever puts in
+   * HTML. The geocoding and routing keys stay in services/maps, behind the internal token.
+   */
+  get mapboxStyle() { return this.get('CF_MAPBOX_STYLE'); }
+  /** False means the map mount renders its server-built panel instead of fetching a library. */
+  get hasBrowserMap() { return this.mapboxAccessToken.startsWith('pk.'); }
   /**
    * Fixtures stand in for a listings table that has no rows yet, so a developer
    * can see the marketplace. A fixture is a property no landlord owns, and
    * ApplicationService answers an application to one from memory — so on a
    * production host the flag must not be able to put those pages in front of a
-   * member, whatever the copied .env says.
+   * member, whatever the copied .env says. Kernel.start() sets `fixturesSuppressed` for
+   * the other half of the same rule: real rows already in the database.
    */
-  get fixturesEnabled() { return !this.isProduction && this.getBool('CF_FIXTURES', false); }
+  get fixturesEnabled() {
+    return !this.isProduction && !this.fixturesSuppressed && this.getBool('CF_FIXTURES', false);
+  }
 
   /** pg Pool constructor options. */
   get db() {

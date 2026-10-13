@@ -3,6 +3,7 @@
 const Controller = require('./Controller');
 const Budget = require('../models/Budget');
 const HttpError = require('../core/HttpError');
+const MapsController = require('./MapsController');
 const RoleGate = require('../middleware/RoleGate');
 
 /**
@@ -15,12 +16,13 @@ const RoleGate = require('../middleware/RoleGate');
  * and re-checked here so the rule cannot be bypassed by a new route.
  */
 class ListingController extends Controller {
-  /** @param {{listingService, applicationService, conversationService}} deps */
+  /** @param {{listingService, applicationService, conversationService, nearbyCache}} deps */
   constructor(deps) {
     super(deps);
     this.listings = deps.listingService;
     this.applications = deps.applicationService;
     this.conversations = deps.conversationService;
+    this.nearbyCache = deps.nearbyCache || null;
   }
 
   static id(req) {
@@ -29,15 +31,15 @@ class ListingController extends Controller {
     return id;
   }
 
-  async index(req, res) {
+  /** Everything the detail page and the Details step both need, gathered once. */
+  async detailData(req) {
     const id = ListingController.id(req);
     const { listing, fixtures } = await this.listings.findViewable(id);
 
-    const [myApplication, similar] = await Promise.all([
-      req.user ? this.applications.forListing(id, req.user.id).catch(() => null) : null,
-      this.listings.similar(listing, { limit: 4 }),
-    ]);
-
+    const myApplication = req.user
+      ? await this.applications.forListing(id, req.user.id).catch(() => null)
+      : null;
+    const similar = await this.listings.similar(listing, { limit: 4 });
     await this.applications.attachStatuses(similar, req.user);
 
     // The card asks the question apply() enforces, so a seeker with an empty profile
@@ -47,18 +49,67 @@ class ListingController extends Controller {
       ? await this.applications.gateFor(req.user, this.cookieHeader(req))
       : null;
 
+    // The sheet only earns an `open` state when it genuinely holds a submittable form.
+    const canApplyNow = Boolean(req.user && req.user.canApply && !myApplication
+      && (!applyGate || applyGate.ready));
+
+    /* Amenities come from the day's stored sweep, never from a vendor call inside a page
+       render: five buckets is twenty geocoder queries at one per second, which is a loading
+       spinner a seeker would never accept. With no stored row the panel is filled by the
+       browser through /api/maps/listings/:id/nearby, which writes it for the next visitor. */
+    let nearby = null;
+    if (listing.hasCoordinates && this.nearbyCache) {
+      const hit = await this.nearbyCache.read(listing.id);
+      if (hit && MapsController.sameSweep(hit.payload, {
+        centre: listing.mapCoordinates,
+        buckets: MapsController.DEFAULT_BUCKETS, radius_km: MapsController.NEARBY_RADIUS_KM,
+      })) nearby = hit.payload;
+    }
+    if (nearby) listing.nearby = nearby.nearby || [];
+
+    return {
+      listing,
+      nearby,
+      similar,
+      myApplication,
+      applyGate,
+      canApplyNow,
+      fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
+      budgets: Budget.chips(),
+    };
+  }
+
+  async index(req, res) {
+    const data = await this.detailData(req);
+    const listing = data.listing;
+
     return this.render(req, res, 'listing', {
+      ...data,
       title: `${listing.title} — ${listing.city || 'AccoFinder'}`,
       description: `${listing.priceLabel} · ${listing.typeLabel} in ${listing.city || 'South Africa'}. ${listing.description.slice(0, 140)}`,
       canonical: `${this.config.publicUrl}/listing/${listing.id}`,
       activeNav: 'find',
-      listing,
-      similar,
-      myApplication,
-      applyGate,
-      fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
-      budgets: Budget.chips(),
-      scripts: ['bell.js', 'forms.js', 'gallery.js', 'cards.js'],
+      // ?apply=1 renders the sheet already open, so "Apply now" works with JavaScript off.
+      applyOpen: req.query.apply !== undefined && data.canApplyNow,
+      scripts: ['forms.js', 'gallery.js', 'cards.js', 'map.js', 'listing-map.js'],
+    });
+  }
+
+  /** GET /listing/:id/apply — the Details step on its own page (hi-fi 08). */
+  async applyPage(req, res) {
+    const data = await this.detailData(req);
+    // No form, no page: without a submittable application there is nothing to step
+    // through, so the listing's own call-to-action says what is actually missing.
+    if (!data.canApplyNow) return res.redirect(302, `/listing/${data.listing.id}`);
+    const listing = data.listing;
+
+    return this.render(req, res, 'apply', {
+      ...data,
+      title: `Apply for ${listing.title} — AccoFinder`,
+      description: `Send your details to the landlord of ${listing.title}.`,
+      canonical: '',
+      activeNav: 'find',
+      scripts: ['forms.js'],
     });
   }
 
@@ -184,7 +235,7 @@ class ListingController extends Controller {
       listing,
       listingId: id,
       staffUrl: this.config.staffUrl,
-      scripts: ['bell.js', 'forms.js'],
+      scripts: ['forms.js'],
     });
   }
 

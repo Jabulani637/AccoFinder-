@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const express = require('express');
 const path = require('path');
@@ -102,6 +102,21 @@ class WebApp {
     // /api/health to need neither auth nor the database.
     app.get('/api/health', this.h(this.controllers.pages.health.bind(this.controllers.pages)));
 
+    // PWA layer, also BEFORE the session: a manifest and a worker describe the app, not a
+    // member, so a phone can install it before anybody signs in. /sw.js has to be served from
+    // the root — a worker only ever controls its own directory and below, so the file that
+    // lives in shared/ui next to the CSS is copied to / by this route. `no-cache` on all three
+    // because a stale worker is the one thing a phone never forgives.
+    app.get('/manifest.webmanifest', (req, res) => res
+      .type('application/manifest+json').set('Cache-Control', 'no-cache')
+      .sendFile(path.join(this.config.sharedUiDir, 'manifest.webmanifest')));
+    app.get('/sw.js', (req, res) => res
+      .type('application/javascript').set('Cache-Control', 'no-cache')
+      .sendFile(path.join(this.config.sharedUiDir, 'sw.js')));
+    app.get('/offline', (req, res) => res
+      .type('html').set('Cache-Control', 'no-cache')
+      .sendFile(path.join(this.config.sharedUiDir, 'offline.html')));
+
     app.use(this.sessionAuth.middleware());
     app.use('/api', this.apiGuard.middleware());
     app.use(this.locals.middleware());
@@ -129,9 +144,15 @@ class WebApp {
     const notifications = this.bound(c.notifications);
     const profile = this.bound(c.profile);
     const pages = this.bound(c.pages);
+    const maps = this.bound(c.maps);
 
     const verified = this.gate.requireVerifiedSeeker();
     const loggedIn = this.gate.requireUser();
+    /**
+     * Every map route spends the platform's vendor quota, so a caller gets a fixed
+     * allowance per minute before a socket to the map service is opened.
+     */
+    const mapBudget = this.mapBudget ? this.mapBudget.middleware() : (req, res, next) => next();
 
     // ---- identity / infrastructure -----------------------------------------
     app.get('/api/me', this.h(auth.me));
@@ -158,12 +179,21 @@ class WebApp {
     app.get('/api/tenant-profile', loggedIn, this.h(profile.showTenantApi));
     app.post('/api/tenant-profile', loggedIn, this.h(profile.updateTenantApi));
 
+    // ---- map proxy (CONTRACTS §7) ------------------------------------------
+    // The browser asks www, www asks the map service: no vendor token and no internal
+    // secret ever reaches a page, and the listing's pin comes from the database rather
+    // than from coordinates a caller could type into a URL.
+    app.get('/api/maps/places', mapBudget, this.h(maps.places));
+    app.get('/api/maps/listings/:id/nearby', mapBudget, this.h(maps.nearby));
+    app.get('/api/maps/listings/:id/route', mapBudget, this.h(maps.route));
+
     // ---- pages --------------------------------------------------------------
     app.get('/', this.h(home.index));
     app.get('/search', this.h(search.index));
     app.get('/search/latest', this.h(search.latest));
     app.get('/listing/:id', this.h(listing.index));
     app.post('/listing/:id/apply', verified, this.h(listing.applyForm));
+    app.get('/listing/:id/apply', verified, this.h(listing.applyPage));
     app.post('/bulk-apply', verified, this.h(listing.bulkApplyForm));
     app.post('/issues', loggedIn, this.h(issues.createForm));
     app.get('/listing/:id/report', this.h(listing.report));
@@ -177,6 +207,7 @@ class WebApp {
     app.post('/profile', loggedIn, this.h(profile.updateForm));
     app.post('/tenant-profile', loggedIn, this.h(profile.updateTenantForm));
     app.get('/location', this.h(pages.location));
+    app.get('/community', this.h(pages.community));
     app.get('/messages', (req, res) => res.redirect(302, this.config.chatPublicUrl));
     app.get('/messages/:conversationId', (req, res) => {
       const id = req.params.conversationId.replace(/[^0-9]/g, '');

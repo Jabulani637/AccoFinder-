@@ -1,0 +1,43 @@
+﻿<%
+  /* Details — hi-fi 08. The step the applicant is really in: the same form the listing
+     sheet holds, on its own page, so the flow works with JavaScript switched off. */
+  const l = listing;
+  const dueOnApproval = (l.depositZar || 0) + (l.rentZar || 0);
+%>
+<main class="cf-container cf-container-wide">
+  <div class="cf-wizard">
+    <%- include('partials/stepper', { wizardStep: 2 }) %>
+    <div class="cf-wizard-grid">
+      <section class="cf-wizard-card">
+        <h1>Your details</h1>
+        <p class="cf-wizard-sub">Step 2 of 5. Tell <%= l.byline() %> when you want to move in and who with.</p>
+        <%- include('partials/apply-form', { applyBack: `/listing/${l.id}` }) %>
+      </section>
+
+      <aside class="cf-summary-card">
+        <h2>Your application</h2>
+        <div class="cf-summary-head">
+          <span class="cf-summary-tile <%= h.tileClass(l.tileSeed) %>" aria-hidden="true">
+            <svg class="cf-ic"><use href="/static/icons.svg#i-home"></use></svg>
+          </span>
+          <span class="cf-summary-who">
+            <strong><%= l.title %></strong>
+            <span class="small muted"><%= l.address || l.city %></span>
+            <span class="small muted"><%= l.leaseShort %></span>
+          </span>
+        </div>
+        <dl class="cf-fee">
+          <div class="cf-fee-row"><dt>Monthly rent</dt><dd><%= l.price %></dd></div>
+          <div class="cf-fee-row"><dt>Deposit</dt><dd><%= l.deposit %></dd></div>
+          <% if (dueOnApproval) { %>
+            <div class="cf-fee-row cf-fee-total"><dt>Due on approval</dt><dd><%= h.money(dueOnApproval) %></dd></div>
+          <% } %>
+        </dl>
+        <p class="cf-info-tile">
+          <strong>Sending this costs nothing.</strong>
+          AccoFinder takes no application fee — the rent and deposit above are agreed with the landlord directly.
+        </p>
+      </aside>
+    </div>
+  </div>
+</main>

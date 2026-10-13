@@ -6,9 +6,10 @@ const { HttpError } = require('./HttpError');
 /**
  * IdentityClient — every contact with the account service (docs/CONTRACTS.md §1 + §4).
  *
- * Identity is HTTP or nothing: this portal holds no query against the `account`
- * schema, because that read grant is being revoked at integration (task #8) to make
- * the rule structural. Calls made here:
+ * Identity is HTTP or nothing: this portal holds no query against the `account` schema.
+ * Identity reads go through the two §4 internal endpoints below, so the account service
+ * decides which fields a back office may see and the token decides who may ask — a staff
+ * deployment cannot read a column it was never given. Calls made here:
  *
  *   GET  /api/session/validate     X-Internal-Token + X-Session-Token  → {user} | 401
  *   GET  /api/internal/users?q=&role=&verified=&suspended=&page=          → {users,total} (§4)
@@ -150,7 +151,7 @@ class IdentityClient {
     return user;
   }
 
-  /** Display card for one user id — never throws (degrades to null). */
+  /** §4 staff record for one user id — never throws (degrades to null). */
   async user(id) {
     if (id === null || id === undefined || id === '') return null;
     const key = `u:${id}`;
@@ -160,21 +161,8 @@ class IdentityClient {
     try {
       const { status, data } = await this.http.get(`/api/internal/users/${encodeURIComponent(String(id))}`, this.headers());
       if (status >= 400) return null;
-      const card = data && data.user;
-      if (!card || card.id === undefined || card.id === null) return null;
-      const value = {
-        id: String(card.id),
-        full_name: String(card.full_name || ''),
-        role: String(card.role || ''),
-        email: String(card.email || ''),
-        phone: String(card.phone || ''),
-        city: String(card.city || ''),
-        about: String(card.about || ''),
-        created_at: card.created_at || null,
-        avatar_seed: String(card.avatar_seed || ''),
-        is_verified: card.is_verified === undefined ? null : IdentityClient.flag(card.is_verified),
-        is_suspended: card.is_suspended === undefined ? null : IdentityClient.flag(card.is_suspended),
-      };
+      const value = IdentityClient.staffRecord(data && data.user);
+      if (!value) return null;
       this.#put(key, value);
       return value;
     } catch (err) {
@@ -205,8 +193,8 @@ class IdentityClient {
   // ------------------------------------------------------- §4 user directory
 
   /**
-   * GET /api/users?q=&role=&verified=&suspended=&page= — the read side of staff's
-   * user management.
+   * GET /api/internal/users?q=&role=&verified=&suspended=&page= — the read side of
+   * staff's user management.
    * @returns {Promise<{users:Array, total:number, source:'api'}|null>}
    *          null when the endpoint does not exist yet (404/405), so the caller can
    *          report where the row came from instead of silently showing nothing.
@@ -226,24 +214,40 @@ class IdentityClient {
     });
     if (status === 404 || status === 405) {
       this.directoryMissingUntil = Date.now() + 300000;
-      this.logger.warn('account has no GET /api/users directory (CONTRACTS §4 staff management) — remembering for 5 min');
+      this.logger.warn('account has no GET /api/internal/users directory (CONTRACTS §4 staff management) — remembering for 5 min');
       return null;
     }
     if (status >= 400) {
-      throw HttpError.badGateway(`Identity service replied ${status} for GET /api/users`, { status });
+      throw HttpError.badGateway(`Identity service replied ${status} for GET /api/internal/users`, { status });
     }
     const rows = (data && (data.users || data.results)) || [];
     return {
-      users: rows.map((row) => IdentityClient.directoryRow(row)).filter(Boolean),
+      users: rows.map((row) => IdentityClient.staffRecord(row)).filter(Boolean),
       total: Number((data && data.total) || rows.length) || rows.length,
       source: 'api',
     };
   }
 
-  static directoryRow(raw) {
-    const base = IdentityClient.sessionUser(raw);
-    if (!base) return null;
-    return { ...base, created_at: raw.created_at || null, phone: String(raw.phone || '') };
+  /**
+   * The §4 staff record, mapped once so a directory row and a single lookup always agree.
+   * Exactly the fields CONTRACTS §4 lists — the account service publishes no profile text
+   * here, and this portal has no query of its own to fill a gap in.
+   */
+  static staffRecord(raw) {
+    if (!raw || raw.id === undefined || raw.id === null) return null;
+    return {
+      id: String(raw.id),
+      email: String(raw.email || ''),
+      phone: String(raw.phone || ''),
+      full_name: String(raw.full_name || ''),
+      role: String(raw.role || ''),
+      is_verified: IdentityClient.flag(raw.is_verified),
+      is_suspended: IdentityClient.flag(raw.is_suspended),
+      avatar_seed: String(raw.avatar_seed || ''),
+      created_at: raw.created_at || null,
+      last_login_at: raw.last_login_at || null,
+      source: 'account-api',
+    };
   }
 
   // --------------------------------------------------- §4 admin write actions

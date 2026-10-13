@@ -5,7 +5,11 @@
     ['open', 'Awaiting accept', counts && counts.open],
     ['active', 'On the job', counts && counts.active],
     ['done', 'Completed', counts && counts.done],
+    ['returned', 'Handed back', counts && counts.returned],
   ];
+  // R14: one list, one sort, two waits. The tab total stays what the list can fill.
+  const waiting = jobs.filter((j) => j.status === 'completed');
+  const closed = jobs.filter((j) => j.status === 'confirmed');
 %>
 
 <div class="cf-page-head">
@@ -33,12 +37,52 @@
     <div class="cf-empty">
       <% if (state === 'open') { %>Nothing waiting for you — new assignments appear here first.<% }
          else if (state === 'active') { %>No job is in progress. Accept one from the “Awaiting accept” tab.<% }
+         else if (state === 'returned') { %>Nothing handed back. A job you hand back stays listed here, so the record of what you were given does not disappear.<% }
          else { %>Nothing completed yet. Jobs you mark complete move here until the landlord confirms.<% } %>
     </div>
   <% } %>
 
-  <% for (const job of jobs) { %>
-    <%- include('partials/job-card', { job }) %>
+  <% if (state === 'returned') { %>
+    <%# R15: read by history, not by ownership — the hand-back cleared provider_id, so these
+        rows cannot be opened. The list links to nothing, and says so once. %>
+    <% if (jobs.length) { %>
+      <div class="pf-lane-head">Read-only — a job you handed back is the landlord's to place</div>
+    <% } %>
+    <% for (const row of jobs) { %>
+      <div class="pf-job">
+        <header class="pf-job-head">
+          <div class="grow">
+            <div class="row wrap">
+              <span class="pf-job-title"><%= fmt.truncate(row.title, 90) %></span>
+              <% if (row.urgency === 'emergency') { %><span class="pf-urgency pf-urgency-emergency">emergency</span><% } %>
+            </div>
+            <div class="small muted">
+              <svg class="cf-ic cf-ic-sm pf-inline-ic" aria-hidden="true"><use href="/static/icons.svg#<%= fmt.tradeGlyph(row.category_slug) %>"></use></svg><%= fmt.label(row.category_name, 'Uncategorised') %> &middot;
+              Listing #<%= row.listing_id %>
+            </div>
+          </div>
+          <div class="cf-num small muted">Handed back <%= fmt.date(row.returned_at) %></div>
+        </header>
+        <div class="pf-job-meta">
+          <%# The stored note carries its transition ("Declined assignment: …") because the landlord's
+              timeline reads it cold. This column is already labelled "Your reason", so it shows the
+              words the provider typed. %>
+          <div>Your reason: <b><%= fmt.label(String(row.reason || '').replace(/^Declined assignment:\s*/, '') || '—', '—') %></b></div>
+          <div>If the landlord gives it back to you, it returns to “Awaiting accept” as a new assignment.</div>
+        </div>
+      </div>
+    <% } %>
+  <% } else if (state === 'done') { %>
+    <% if (waiting.length) { %>
+      <div class="pf-lane-head">Waiting on the landlord &middot; <%= fmt.count(waiting.length) %></div>
+      <% for (const job of waiting) { %><%- include('partials/job-card', { job }) %><% } %>
+    <% } %>
+    <% if (closed.length) { %>
+      <div class="pf-lane-head">Closed &middot; <%= fmt.count(closed.length) %></div>
+      <% for (const job of closed) { %><%- include('partials/job-card', { job }) %><% } %>
+    <% } %>
+  <% } else { %>
+    <% for (const job of jobs) { %><%- include('partials/job-card', { job }) %><% } %>
   <% } %>
 </div>
 

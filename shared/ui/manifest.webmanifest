@@ -1,0 +1,36 @@
+{
+  "name": "AccoFinder — rooms and flats to rent",
+  "short_name": "AccoFinder",
+  "description": "Search long-term rentals, apply to a place in one form, and follow every application.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F0F2F5",
+  "theme_color": "#0B5FD1",
+  "lang": "en",
+  "dir": "ltr",
+  "icons": [
+    { "src": "/static/app-icons/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/app-icons/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/app-icons/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/static/app-icons/app-icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Find a place",
+      "short_name": "Find",
+      "description": "Search rentals by city, type and monthly rent",
+      "url": "/search",
+      "icons": [{ "src": "/static/app-icons/app-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "My applications",
+      "short_name": "Applications",
+      "description": "Every place you have applied to and where each one stands",
+      "url": "/applications",
+      "icons": [{ "src": "/static/app-icons/app-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "categories": ["house", "lifestyle"]
+}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AccoFinder colours v1.0. Put in res/values/colors.xml (light) and res/values-night/colors.xml (dark). -->
+<resources>
+    <color name="af_primary_600">#FF0B5FD1</color> <!-- rgb(11, 95, 209) -->
+    <color name="af_primary_700">#FF0A55BA</color> <!-- rgb(10, 85, 186) -->
+    <color name="af_primary_800">#FF08429A</color> <!-- rgb(8, 66, 154) -->
+    <color name="af_primary_200">#FFCFE3FB</color> <!-- rgb(207, 227, 251) -->
+    <color name="af_primary_100">#FFE7F3FF</color> <!-- rgb(231, 243, 255) -->
+    <color name="af_on_primary">#FFFFFFFF</color> <!-- rgb(255, 255, 255) -->
+    <color name="af_success_700">#FF1E7B34</color> <!-- rgb(30, 123, 52) -->
+    <color name="af_success_100">#FFE6F4EA</color> <!-- rgb(230, 244, 234) -->
+    <color name="af_danger_700">#FFC0102F</color> <!-- rgb(192, 16, 47) -->
+    <color name="af_danger_800">#FF8C0A21</color> <!-- rgb(140, 10, 33) -->
+    <color name="af_danger_100">#FFFDE8EC</color> <!-- rgb(253, 232, 236) -->
+    <color name="af_warning_700">#FFB45309</color> <!-- rgb(180, 83, 9) -->
+    <color name="af_warning_100">#FFFFF4DB</color> <!-- rgb(255, 244, 219) -->
+    <color name="af_ink_900">#FF1C1E21</color> <!-- rgb(28, 30, 33) -->
+    <color name="af_ink_700">#FF4B4D52</color> <!-- rgb(75, 77, 82) -->
+    <color name="af_ink_600">#FF65676B</color> <!-- rgb(101, 103, 107) -->
+    <color name="af_border_control">#FF767A80</color> <!-- rgb(118, 122, 128) -->
+    <color name="af_border_subtle">#FFCED0D4</color> <!-- rgb(206, 208, 212) -->
+    <color name="af_border_faint">#FFE4E6EB</color> <!-- rgb(228, 230, 235) -->
+    <color name="af_canvas">#FFF0F2F5</color> <!-- rgb(240, 242, 245) -->
+    <color name="af_surface">#FFFFFFFF</color> <!-- rgb(255, 255, 255) -->
+    <color name="af_disabled_bg">#FFE4E6EB</color> <!-- rgb(228, 230, 235) -->
+    <color name="af_disabled_fg">#FF767A80</color> <!-- rgb(118, 122, 128) -->
+    <color name="af_focus_ring">#FF0B5FD1</color> <!-- rgb(11, 95, 209) -->
+</resources>

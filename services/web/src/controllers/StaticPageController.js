@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const Controller = require('./Controller');
 
@@ -28,7 +28,20 @@ class StaticPageController extends Controller {
       activeNav: 'find',
       wsUrl: `${this.config.chatPublicUrl.replace(/^http/, 'ws')}/ws`,
       chatUrl: this.config.chatPublicUrl,
-      scripts: ['bell.js', 'location.js'],
+      scripts: ['location.js'],
+    });
+  }
+
+  /**
+   * GET /community — Phase-1 placeholder. The seeker community (neighbourhood Q&A,
+   * local tips, share-a-flat listings) is a planned surface; the navbar already
+   * links here so the page must render with a meaningful empty state rather than 404.
+   */
+  async community(req, res) {
+    return this.render(req, res, 'community', {
+      title: 'Community — AccoFinder',
+      description: 'Neighbourhood Q&A and local tips are coming soon.',
+      activeNav: 'community',
     });
   }
 

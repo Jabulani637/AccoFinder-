@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const Proximity = require('../core/Proximity');
+
 /**
  * FixtureLoader — renders the marketplace when the `listings` table has no live
  * rows yet (the portal/staff teams own listing creation, and services/web is
@@ -68,13 +70,15 @@ class FixtureLoader {
 
   /**
    * In-memory equivalent of ListingRepository.paginate(), sharing its semantics:
-   * exact category/type/city match, substring q, rent range, lease, capacity.
+   * exact category/type/city match, substring q, rent range, lease, capacity, rooms.
    * @param {import('../models/SearchQuery')} query
    */
   filter(query) {
     let rows = this.live();
     if (query.cat) rows = rows.filter((r) => String(r.category_slug) === query.cat);
-    if (query.type) rows = rows.filter((r) => String(r.type_slug) === query.type);
+    if (query.types && query.types.length) {
+      rows = rows.filter((r) => query.types.includes(String(r.type_slug)));
+    } else if (query.type) rows = rows.filter((r) => String(r.type_slug) === query.type);
     if (query.city) rows = rows.filter((r) => String(r.city || '').toLowerCase() === query.city.toLowerCase());
     if (query.term) {
       const needle = query.term.toLowerCase();
@@ -84,9 +88,20 @@ class FixtureLoader {
     if (query.max !== null) rows = rows.filter((r) => Number(r.rent_zar) <= query.max);
     if (query.lease !== null) rows = rows.filter((r) => Number(r.min_lease_months ?? 0) <= query.lease);
     if (query.capacity !== null) rows = rows.filter((r) => Number(r.capacity ?? 0) >= query.capacity);
+    if (query.rooms !== null) rows = rows.filter((r) => Number(r.rooms ?? 0) >= query.rooms);
+
+    if (query.near) {
+      rows = rows
+        .map((r) => {
+          const km = Proximity.haversineKm(query.near, { lat: Number(r.lat), lng: Number(r.lng) });
+          return km === null || km > query.radius ? null : { ...r, distance_km: Math.round(km * 100) / 100 };
+        })
+        .filter(Boolean);
+    }
 
     const sorted = [...rows];
-    if (query.sort === 'price_asc') sorted.sort((a, b) => Number(a.rent_zar) - Number(b.rent_zar));
+    if (query.sortsByDistance) sorted.sort((a, b) => Number(a.distance_km) - Number(b.distance_km) || Number(b.id) - Number(a.id));
+    else if (query.sort === 'price_asc') sorted.sort((a, b) => Number(a.rent_zar) - Number(b.rent_zar));
     else if (query.sort === 'price_desc') sorted.sort((a, b) => Number(b.rent_zar) - Number(a.rent_zar));
     else sorted.sort((a, b) => Number(b.id) - Number(a.id));
 

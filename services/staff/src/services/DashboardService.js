@@ -74,8 +74,9 @@ class DashboardService {
 
     const listing = counts.value || emptyCounts;
     const age = listing.submitted ? await this.oldestWait() : null;
-    const directory = this.directory.snapshot();
-    const userSource = recent.error ? 'unavailable' : (directory.counts.legacy && !directory.counts.api ? 'transitional-db' : 'account-api');
+    // One possible origin, and the panel says so plainly: people come from the account
+    // service over HTTP, so there is no "which database did this row come from" to report.
+    const userSource = recent.error ? 'unavailable' : 'account-api';
 
     return {
       listings: {

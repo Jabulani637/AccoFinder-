@@ -1,4 +1,7 @@
 <script src="/static/navbar.js"></script>
 <script src="/assets/portal.js"></script>
+<% (typeof scripts !== 'undefined' && scripts || []).forEach(function (file) { %>
+  <script src="/assets/<%= file %>" defer></script>
+<% }); %>
 </body>
 </html>

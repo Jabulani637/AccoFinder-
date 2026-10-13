@@ -10,7 +10,6 @@ const { App } = require('./core/App');
 const { Router } = require('./core/Router');
 
 const { LegacyMarketSource } = require('./legacy/LegacyMarketSource');
-const { LegacyUserSource } = require('./legacy/LegacyUserSource');
 const { MarketGateway } = require('./gateways/MarketGateway');
 const { ProviderGateway } = require('./gateways/ProviderGateway');
 const { UserDirectory } = require('./gateways/UserDirectory');
@@ -45,9 +44,10 @@ const { AuditController } = require('./controllers/AuditController');
  * This file only wires objects together; it holds no business rules and no SQL.
  * The two databases in play are deliberate (ARCHITECTURE §3, CONTRACTS §8):
  *   acco_staff   — owned here (staff.review_log, staff.user_admin_log, staff.events)
- *   accoffinder  — the shared pre-v2 database, opened ONLY through legacy/ bridges,
- *                  and only while the owning services have not shipped §8.1/§4 reads
- *                  (CF_MARKET_SOURCE / CF_USER_SOURCE = api closes them completely).
+ *   accoffinder  — the shared pre-v2 database, opened ONLY through the listings bridge,
+ *                  and only while portal has not shipped its §8.1 read
+ *                  (CF_MARKET_SOURCE=api closes it). People are never read from here:
+ *                  identity comes over HTTP from the account service (§4).
  */
 class StaffPortal {
   constructor(overrides = {}) {
@@ -63,20 +63,19 @@ class StaffPortal {
     this.media = new MediaUrl(this.config.mediaBaseUrl);
 
     // --- transitional bridges (README §Transitional sources) ----------------
+    // Listings only. Identity has no bridge: the account service is the only place a
+    // user row may be read from, so this process never queries the `account` schema.
     this.legacyDb = null;
     let legacyMarket = null;
-    let legacyUsers = null;
-    const needsLegacy = this.config.marketSource !== 'api' || this.config.userSource !== 'api';
-    if (needsLegacy) {
+    if (this.config.marketSource !== 'api') {
       this.legacyDb = new Db(this.config.legacyDb, this.logger, 'legacy-accofinder');
-      if (this.config.marketSource !== 'api') legacyMarket = new LegacyMarketSource({ db: this.legacyDb, logger: this.logger });
-      if (this.config.userSource !== 'api') legacyUsers = new LegacyUserSource({ db: this.legacyDb, logger: this.logger });
+      legacyMarket = new LegacyMarketSource({ db: this.legacyDb, logger: this.logger });
     }
 
     // --- gateways to the owners of each domain ------------------------------
     this.market = new MarketGateway({ config: this.config, logger: this.logger, legacy: legacyMarket });
     this.providers = new ProviderGateway({ config: this.config, logger: this.logger });
-    this.directory = new UserDirectory({ identity: this.identity, config: this.config, logger: this.logger, legacy: legacyUsers });
+    this.directory = new UserDirectory({ identity: this.identity });
     /** §6: staff never notifies a user directly — the engine owns every bell and email. */
     this.notify = new NotifyClient({ config: this.config, logger: this.logger });
 

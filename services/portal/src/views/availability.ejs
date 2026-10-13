@@ -1,0 +1,77 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <% if (!options.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No properties to put a calendar on</h2>
+        <p class="muted">
+          A calendar belongs to a building and its units. Group the units you already have under a
+          property first, then mark the dates here.
+        </p>
+        <a class="cf-btn cf-btn-primary" href="/properties">Go to Properties</a>
+      </div></div>
+    <% } %>
+
+    <% if (options.length && !propertyId) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>Pick a property</h2>
+        <p class="muted">Blocks belong to a unit, never to a whole building — so the calendar opens on one property at a time.</p>
+      </div></div>
+    <% } %>
+
+    <% if (propertyId && lanes) { %>
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <form method="get" action="/availability" class="row wrap">
+            <label class="grow">Property
+              <select name="property_id" class="cf-select">
+                <% options.forEach(function (o) { %>
+                  <option value="<%= o.id %>" <%= String(o.id) === String(propertyId) ? 'selected' : '' %>><%= o.name %></option>
+                <% }); %>
+              </select>
+            </label>
+            <button class="cf-btn" type="submit">Show</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <%- include('partials/calendar-lanes', {
+            grid: grid,
+            lanes: lanes,
+            property: property,
+            reasons: reasons,
+            navPrefix: `property_id=${propertyId}`,
+            unassignedCount: unassigned.length,
+          }) %>
+        </div>
+      </div>
+
+      <% if (unassigned.length) { %>
+        <div class="cf-card">
+          <div class="cf-card-head"><h2>No property yet (<%= unassigned.length %>)</h2></div>
+          <div class="cf-card-body">
+            <p class="small muted">
+              These units are not on the calendar above, because a calendar is read per building.
+              Group them on the Properties page and they appear here with their own lanes.
+            </p>
+            <ul class="cf-cal-unassigned">
+              <% unassigned.forEach(function (unit) { %>
+                <li class="row spread wrap">
+                  <span class="grow"><%= unit.title %> <span class="muted small">· free <%= unit.next_free || 'no date yet' %></span></span>
+                  <a class="cf-btn cf-btn-sm" href="/properties">Group it</a>
+                </li>
+              <% }); %>
+            </ul>
+          </div>
+        </div>
+      <% } %>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

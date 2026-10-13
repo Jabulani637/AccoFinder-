@@ -72,7 +72,7 @@ class InboxService {
   /**
    * `GET /api/mine/inbox?after_id=&limit=&unread=` — the JSON the bell consumes:
    * `{items:[{id,icon,title,body,href,ago}], unread}` (same shape the main site's
-   * public/js/bell.js already renders), plus the cursor fields a pulling client needs.
+   * /static/navbar.js already renders), plus the cursor fields a pulling client needs.
    */
   async inbox(user, query = {}) {
     const recipientUserId = InboxService.toId(user);

@@ -1,0 +1,156 @@
+/* AccoFinder design tokens v1.0. Generated from tokens.json. */
+:root{
+  --af-color-primary-600: #0B5FD1; /* rgb(11, 95, 209) · Actions, links, focus ring, active tab */
+  --af-color-primary-700: #0A55BA; /* rgb(10, 85, 186) · Hover (light) / hover (dark) */
+  --af-color-primary-800: #08429A; /* rgb(8, 66, 154) · Pressed */
+  --af-color-primary-200: #CFE3FB; /* rgb(207, 227, 251) · Pressed tint, borders on tint */
+  --af-color-primary-100: #E7F3FF; /* rgb(231, 243, 255) · Selected state, icon tiles, banner */
+  --af-color-on-primary: #FFFFFF; /* rgb(255, 255, 255) · Text and icons on primary-600 */
+  --af-color-success-700: #1E7B34; /* rgb(30, 123, 52) · Verified, approved, success fill and text */
+  --af-color-success-100: #E6F4EA; /* rgb(230, 244, 234) · Success tint */
+  --af-color-danger-700: #C0102F; /* rgb(192, 16, 47) · Errors, declined, destructive */
+  --af-color-danger-800: #8C0A21; /* rgb(140, 10, 33) · Error heading on tint */
+  --af-color-danger-100: #FDE8EC; /* rgb(253, 232, 236) · Error tint */
+  --af-color-warning-700: #B45309; /* rgb(180, 83, 9) · Pending, waiting */
+  --af-color-warning-100: #FFF4DB; /* rgb(255, 244, 219) · Warning tint */
+  --af-color-ink-900: #1C1E21; /* rgb(28, 30, 33) · Headings, body text */
+  --af-color-ink-700: #4B4D52; /* rgb(75, 77, 82) · Supporting text, hints */
+  --af-color-ink-600: #65676B; /* rgb(101, 103, 107) · Placeholder text (min on white 5.67:1) */
+  --af-color-border-control: #767A80; /* rgb(118, 122, 128) · Inputs, checkbox, radio, chip edges (3:1 min) */
+  --af-color-border-subtle: #CED0D4; /* rgb(206, 208, 212) · Dividers, decorative card edges */
+  --af-color-border-faint: #E4E6EB; /* rgb(228, 230, 235) · Row separators, skeleton fill */
+  --af-color-canvas: #F0F2F5; /* rgb(240, 242, 245) · Page background, filled inputs */
+  --af-color-surface: #FFFFFF; /* rgb(255, 255, 255) · Cards, sheets, bars */
+  --af-color-disabled-bg: #E4E6EB; /* rgb(228, 230, 235) · Disabled button fill */
+  --af-color-disabled-fg: #767A80; /* rgb(118, 122, 128) · Disabled text and icons */
+  --af-color-focus-ring: #0B5FD1; /* rgb(11, 95, 209) · 3 px focus outline, 2 px offset */
+
+  --af-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --af-space-0: 0px;
+  --af-space-1: 4px;
+  --af-space-2: 8px;
+  --af-space-3: 12px;
+  --af-space-4: 16px;
+  --af-space-5: 24px;
+  --af-space-6: 32px;
+  --af-space-7: 48px;
+  --af-space-8: 64px;
+  --af-radius-sm: 8px;
+  --af-radius-control: 10px;
+  --af-radius-card: 16px;
+  --af-radius-sheet: 20px;
+  --af-radius-pill: 24px;
+  --af-radius-full: 9999px;
+  --af-elevation-card: 0 1px 2px rgba(0,0,0,.08), 0 6px 20px rgba(0,0,0,.04);
+  --af-elevation-raised: 0 2px 4px rgba(0,0,0,.10), 0 10px 28px rgba(0,0,0,.10);
+  --af-elevation-sheet: 0 -4px 12px rgba(0,0,0,.08);
+  --af-elevation-modal: 0 20px 60px rgba(0,0,0,.35);
+  --af-motion-fast: 100ms linear;
+  --af-motion-base: 200ms ease-out;
+  --af-motion-sheet-in: 250ms cubic-bezier(.2,0,0,1);
+  --af-motion-sheet-out: 180ms ease-in;
+  --af-motion-success: 350ms ease-out;
+  --af-target-min: 48px;
+  --af-button-height: 48px;
+  --af-button-height-sm: 40px;
+  --af-input-height: 48px;
+  --af-chip-height: 36px;
+  --af-tag-height: 24px;
+  --af-header-mobile: 56px;
+  --af-tabbar: 56px;
+  --af-nav-desktop: 64px;
+  --af-icon-sm: 20px;
+  --af-icon-md: 24px;
+  --af-icon-lg: 32px;
+  --af-avatar-sm: 32px;
+  --af-avatar-md: 40px;
+  --af-avatar-lg: 56px;
+  --af-avatar-xl: 72px;
+  --af-checkbox: 24px;
+  --af-switch-w: 48px;
+  --af-switch-h: 28px;
+  --af-type-display-size: 28px; --af-type-display-line: 34px; --af-type-display-weight: 800; --af-type-display-tracking: -0.5px;
+  --af-type-title-size: 24px; --af-type-title-line: 30px; --af-type-title-weight: 800; --af-type-title-tracking: -0.3px;
+  --af-type-heading-size: 20px; --af-type-heading-line: 26px; --af-type-heading-weight: 700; --af-type-heading-tracking: 0px;
+  --af-type-subheading-size: 16px; --af-type-subheading-line: 22px; --af-type-subheading-weight: 700; --af-type-subheading-tracking: 0px;
+  --af-type-body-size: 16px; --af-type-body-line: 24px; --af-type-body-weight: 400; --af-type-body-tracking: 0px;
+  --af-type-supporting-size: 14px; --af-type-supporting-line: 20px; --af-type-supporting-weight: 400; --af-type-supporting-tracking: 0px;
+  --af-type-label-size: 13px; --af-type-label-line: 18px; --af-type-label-weight: 600; --af-type-label-tracking: 0px;
+  --af-type-caption-size: 12px; --af-type-caption-line: 16px; --af-type-caption-weight: 400; --af-type-caption-tracking: 0px;
+  --af-type-button-size: 15px; --af-type-button-line: 20px; --af-type-button-weight: 700; --af-type-button-tracking: 0px;
+  --af-type-price-size: 24px; --af-type-price-line: 28px; --af-type-price-weight: 800; --af-type-price-tracking: -0.3px;
+}
+@media (min-width: 1024px){:root{
+  --af-type-display-size: 40px; --af-type-display-line: 46px;
+  --af-type-title-size: 28px; --af-type-title-line: 34px;
+  --af-type-heading-size: 22px; --af-type-heading-line: 28px;
+  --af-type-subheading-size: 18px; --af-type-subheading-line: 24px;
+  --af-type-price-size: 28px; --af-type-price-line: 32px;
+}}
+
+/* Dark theme: follows the device, or force with data-theme="dark" */
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --af-color-primary-600: #5AA2FF;
+  --af-color-primary-700: #7AB5FF;
+  --af-color-primary-800: #9CC8FF;
+  --af-color-primary-200: #3B5C85;
+  --af-color-primary-100: #263951;
+  --af-color-on-primary: #0B0B0B;
+  --af-color-success-700: #66D18A;
+  --af-color-success-100: #1F3B2A;
+  --af-color-danger-700: #FF8A9B;
+  --af-color-danger-800: #FFB3BE;
+  --af-color-danger-100: #4A1D26;
+  --af-color-warning-700: #F6B26B;
+  --af-color-warning-100: #4A3515;
+  --af-color-ink-900: #E4E6EB;
+  --af-color-ink-700: #B0B3B8;
+  --af-color-ink-600: #9A9DA3;
+  --af-color-border-control: #8A8D91;
+  --af-color-border-subtle: #3E4042;
+  --af-color-border-faint: #3A3B3C;
+  --af-color-canvas: #18191A;
+  --af-color-surface: #242526;
+  --af-color-disabled-bg: #3A3B3C;
+  --af-color-disabled-fg: #8A8D91;
+  --af-color-focus-ring: #5AA2FF;
+}}
+:root[data-theme="dark"]{
+  --af-color-primary-600: #5AA2FF;
+  --af-color-primary-700: #7AB5FF;
+  --af-color-primary-800: #9CC8FF;
+  --af-color-primary-200: #3B5C85;
+  --af-color-primary-100: #263951;
+  --af-color-on-primary: #0B0B0B;
+  --af-color-success-700: #66D18A;
+  --af-color-success-100: #1F3B2A;
+  --af-color-danger-700: #FF8A9B;
+  --af-color-danger-800: #FFB3BE;
+  --af-color-danger-100: #4A1D26;
+  --af-color-warning-700: #F6B26B;
+  --af-color-warning-100: #4A3515;
+  --af-color-ink-900: #E4E6EB;
+  --af-color-ink-700: #B0B3B8;
+  --af-color-ink-600: #9A9DA3;
+  --af-color-border-control: #8A8D91;
+  --af-color-border-subtle: #3E4042;
+  --af-color-border-faint: #3A3B3C;
+  --af-color-canvas: #18191A;
+  --af-color-surface: #242526;
+  --af-color-disabled-bg: #3A3B3C;
+  --af-color-disabled-fg: #8A8D91;
+  --af-color-focus-ring: #5AA2FF;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce){:root{--af-motion-fast:0ms;--af-motion-base:0ms;--af-motion-sheet-in:0ms;--af-motion-sheet-out:0ms;--af-motion-success:0ms}}
+.af-type-display{font:800 var(--af-type-display-size)/var(--af-type-display-line) var(--af-font-sans);letter-spacing:var(--af-type-display-tracking)}
+.af-type-title{font:800 var(--af-type-title-size)/var(--af-type-title-line) var(--af-font-sans);letter-spacing:var(--af-type-title-tracking)}
+.af-type-heading{font:700 var(--af-type-heading-size)/var(--af-type-heading-line) var(--af-font-sans);letter-spacing:var(--af-type-heading-tracking)}
+.af-type-subheading{font:700 var(--af-type-subheading-size)/var(--af-type-subheading-line) var(--af-font-sans);letter-spacing:var(--af-type-subheading-tracking)}
+.af-type-body{font:400 var(--af-type-body-size)/var(--af-type-body-line) var(--af-font-sans);letter-spacing:var(--af-type-body-tracking)}
+.af-type-supporting{font:400 var(--af-type-supporting-size)/var(--af-type-supporting-line) var(--af-font-sans);letter-spacing:var(--af-type-supporting-tracking)}
+.af-type-label{font:600 var(--af-type-label-size)/var(--af-type-label-line) var(--af-font-sans);letter-spacing:var(--af-type-label-tracking)}
+.af-type-caption{font:400 var(--af-type-caption-size)/var(--af-type-caption-line) var(--af-font-sans);letter-spacing:var(--af-type-caption-tracking)}
+.af-type-button{font:700 var(--af-type-button-size)/var(--af-type-button-line) var(--af-font-sans);letter-spacing:var(--af-type-button-tracking)}
+.af-type-price{font:800 var(--af-type-price-size)/var(--af-type-price-line) var(--af-font-sans);letter-spacing:var(--af-type-price-tracking)}

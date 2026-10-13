@@ -8,6 +8,8 @@
       "description": "Sunny private bedroom in a calm 3-person share, 8 minutes walk from the UCT shuttle stop. Clean shared kitchen and bathroom, Wi-Fi and borehole water included, month-to-month after an initial 6-month lease. Ideal for a postgraduate student or a young professional.\n\nViewings on Saturdays.",
       "address": "22 Avonmont Road, Observatory",
       "city": "Cape Town",
+      "suburb": "Observatory",
+      "postal_code": "7925",
       "lat": -33.9366,
       "lng": 18.4745,
       "capacity": 1,
@@ -28,15 +30,38 @@
       "type_slug": "co-living-space",
       "type_name": "Co-Living Space",
       "amenities": [
-        { "slug": "wifi", "name": "Wi-Fi" },
-        { "slug": "water", "name": "Borehole water" },
-        { "slug": "stove", "name": "Stove/oven" },
-        { "slug": "fridge", "name": "Fridge" },
-        { "slug": "geyser", "name": "Geyser/hot water" },
-        { "slug": "bakkies_share", "name": "Share transport nearby" }
+        {
+          "slug": "wifi",
+          "name": "Wi-Fi"
+        },
+        {
+          "slug": "water",
+          "name": "Borehole water"
+        },
+        {
+          "slug": "stove",
+          "name": "Stove/oven"
+        },
+        {
+          "slug": "fridge",
+          "name": "Fridge"
+        },
+        {
+          "slug": "geyser",
+          "name": "Geyser/hot water"
+        },
+        {
+          "slug": "bakkies_share",
+          "name": "Share transport nearby"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 900, "full_name": "Nomsa Dlamini", "role": "landlord", "avatar_seed": "fix-900" }
+      "landlord": {
+        "id": 900,
+        "full_name": "Nomsa Dlamini",
+        "role": "landlord",
+        "avatar_seed": "fix-900"
+      }
     },
     {
       "id": 9002,
@@ -45,6 +70,8 @@
       "description": "Self-contained studio on the ground floor of a small managed block with gated access and a shared courtyard. Own entrance, fitted kitchenette, geyser included in the rent. Water and sanitation included; electricity is a prepaid sub-meter.",
       "address": "14 5th Street, Sandton",
       "city": "Johannesburg",
+      "suburb": "Sandton",
+      "postal_code": "2196",
       "lat": -26.1076,
       "lng": 28.0567,
       "capacity": 1,
@@ -65,15 +92,38 @@
       "type_slug": "studio",
       "type_name": "Studio",
       "amenities": [
-        { "slug": "security", "name": "Gated security" },
-        { "slug": "own_entrance", "name": "Own entrance" },
-        { "slug": "wifi", "name": "Wi-Fi" },
-        { "slug": "stove", "name": "Stove/oven" },
-        { "slug": "fridge", "name": "Fridge" },
-        { "slug": "garden", "name": "Garden" }
+        {
+          "slug": "security",
+          "name": "Gated security"
+        },
+        {
+          "slug": "own_entrance",
+          "name": "Own entrance"
+        },
+        {
+          "slug": "wifi",
+          "name": "Wi-Fi"
+        },
+        {
+          "slug": "stove",
+          "name": "Stove/oven"
+        },
+        {
+          "slug": "fridge",
+          "name": "Fridge"
+        },
+        {
+          "slug": "garden",
+          "name": "Garden"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 901, "full_name": "Pieter van Zyl", "role": "landlord", "avatar_seed": "fix-901" }
+      "landlord": {
+        "id": 901,
+        "full_name": "Pieter van Zyl",
+        "role": "landlord",
+        "avatar_seed": "fix-901"
+      }
     },
     {
       "id": 9003,
@@ -82,6 +132,8 @@
       "description": "Tidy two-bedroom first-floor apartment in a lock-up-and-go complex with 24-hour access control, a swimming pool and one covered plus one open parking bay. Open-plan living area facing the lagoon, built-in Braai outside the kitchen.\n\nNo pets. Available from the 1st.",
       "address": "7 Summerland Green, Umhlanga Rocks",
       "city": "Durban",
+      "suburb": "Umhlanga Rocks",
+      "postal_code": "4319",
       "lat": -29.7203,
       "lng": 31.0799,
       "capacity": 3,
@@ -102,15 +154,38 @@
       "type_slug": "apartment",
       "type_name": "Apartment",
       "amenities": [
-        { "slug": "security", "name": "Gated security" },
-        { "slug": "parking", "name": "Parking" },
-        { "slug": "aircon", "name": "Air conditioning" },
-        { "slug": "dsm", "name": "DSM/TV" },
-        { "slug": "balcony", "name": "Balcony" },
-        { "slug": "wifi", "name": "Wi-Fi" }
+        {
+          "slug": "security",
+          "name": "Gated security"
+        },
+        {
+          "slug": "parking",
+          "name": "Parking"
+        },
+        {
+          "slug": "aircon",
+          "name": "Air conditioning"
+        },
+        {
+          "slug": "dsm",
+          "name": "DSM/TV"
+        },
+        {
+          "slug": "balcony",
+          "name": "Balcony"
+        },
+        {
+          "slug": "wifi",
+          "name": "Wi-Fi"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 902, "full_name": "Aisha Ebrahim", "role": "landlord", "avatar_seed": "fix-902" }
+      "landlord": {
+        "id": 902,
+        "full_name": "Aisha Ebrahim",
+        "role": "landlord",
+        "avatar_seed": "fix-902"
+      }
     },
     {
       "id": 9004,
@@ -119,6 +194,8 @@
       "description": "Cheap, clean single room in a licensed rooming house two blocks from the Main Road gates. Shared bathrooms on each floor, communal study room, coin laundry and a secure bike cage. Month-to-month with a two-week notice period.",
       "address": "88 Lower De Villiers Road, Gardens",
       "city": "Cape Town",
+      "suburb": "Gardens",
+      "postal_code": "8001",
       "lat": -33.9297,
       "lng": 18.4235,
       "capacity": 1,
@@ -139,13 +216,30 @@
       "type_slug": "rooming-house",
       "type_name": "Rooming House",
       "amenities": [
-        { "slug": "wifi", "name": "Wi-Fi" },
-        { "slug": "water", "name": "Borehole water" },
-        { "slug": "stove", "name": "Stove/oven" },
-        { "slug": "geyser", "name": "Geyser/hot water" }
+        {
+          "slug": "wifi",
+          "name": "Wi-Fi"
+        },
+        {
+          "slug": "water",
+          "name": "Borehole water"
+        },
+        {
+          "slug": "stove",
+          "name": "Stove/oven"
+        },
+        {
+          "slug": "geyser",
+          "name": "Geyser/hot water"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 903, "full_name": "GR Properties (Kelvin)", "role": "landlord", "avatar_seed": "fix-903" }
+      "landlord": {
+        "id": 903,
+        "full_name": "GR Properties (Kelvin)",
+        "role": "landlord",
+        "avatar_seed": "fix-903"
+      }
     },
     {
       "id": 9005,
@@ -154,6 +248,8 @@
       "description": "Three-bedroom, two-bathroom townhouse in a small gated cluster. Open-plan living, enclosed garden with a shade net, staff quarter, prepaid electricity and two bays under carport. Walking distance to Brooklyn Mall and the Groenkloof trail entrance.",
       "address": "3 Booyens Street, Brooklyn",
       "city": "Pretoria",
+      "suburb": "Brooklyn",
+      "postal_code": "0180",
       "lat": -25.7318,
       "lng": 28.2844,
       "capacity": 5,
@@ -174,15 +270,38 @@
       "type_slug": "townhouse",
       "type_name": "Townhouse",
       "amenities": [
-        { "slug": "security", "name": "Gated security" },
-        { "slug": "parking", "name": "Parking" },
-        { "slug": "garden", "name": "Garden" },
-        { "slug": "pets", "name": "Pet friendly" },
-        { "slug": "fridge", "name": "Fridge" },
-        { "slug": "stove", "name": "Stove/oven" }
+        {
+          "slug": "security",
+          "name": "Gated security"
+        },
+        {
+          "slug": "parking",
+          "name": "Parking"
+        },
+        {
+          "slug": "garden",
+          "name": "Garden"
+        },
+        {
+          "slug": "pets",
+          "name": "Pet friendly"
+        },
+        {
+          "slug": "fridge",
+          "name": "Fridge"
+        },
+        {
+          "slug": "stove",
+          "name": "Stove/oven"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 904, "full_name": "Mandla Khumalo", "role": "landlord", "avatar_seed": "fix-904" }
+      "landlord": {
+        "id": 904,
+        "full_name": "Mandla Khumalo",
+        "role": "landlord",
+        "avatar_seed": "fix-904"
+      }
     },
     {
       "id": 9006,
@@ -191,8 +310,10 @@
       "description": "One-bedroom first-floor flat, fully furnished, with Wi-Fi, water and refuse included in the rent. Secure yard parking, own entrance and a small balcony overlooking the street. Perfect for a single professional who wants to move in with a suitcase.",
       "address": "22 Bird Street, Central",
       "city": "Gqeberha",
+      "suburb": "Central",
+      "postal_code": "6001",
       "lat": -33.9576,
-      "lng": 25.6000,
+      "lng": 25.6,
       "capacity": 2,
       "rooms": 1,
       "bathrooms": 1,
@@ -211,14 +332,34 @@
       "type_slug": "flat",
       "type_name": "Flat",
       "amenities": [
-        { "slug": "furnished", "name": "Furnished" },
-        { "slug": "wifi", "name": "Wi-Fi" },
-        { "slug": "own_entrance", "name": "Own entrance" },
-        { "slug": "parking", "name": "Parking" },
-        { "slug": "balcony", "name": "Balcony" }
+        {
+          "slug": "furnished",
+          "name": "Furnished"
+        },
+        {
+          "slug": "wifi",
+          "name": "Wi-Fi"
+        },
+        {
+          "slug": "own_entrance",
+          "name": "Own entrance"
+        },
+        {
+          "slug": "parking",
+          "name": "Parking"
+        },
+        {
+          "slug": "balcony",
+          "name": "Balcony"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 905, "full_name": "Retha Steyn", "role": "landlord", "avatar_seed": "fix-905" }
+      "landlord": {
+        "id": 905,
+        "full_name": "Retha Steyn",
+        "role": "landlord",
+        "avatar_seed": "fix-905"
+      }
     },
     {
       "id": 9007,
@@ -227,6 +368,8 @@
       "description": "Double-volume loft with a mezzanine bedroom, industrial kitchen and a 65 m² open plan below. Building has a lift, 24-hour concierge and a roof terrace with a table for eight. Short-lease applicants considered on a higher deposit.",
       "address": "40 Buitengracht Street, De Waterkant",
       "city": "Cape Town",
+      "suburb": "De Waterkant",
+      "postal_code": "8001",
       "lat": -33.9182,
       "lng": 18.4137,
       "capacity": 2,
@@ -247,14 +390,34 @@
       "type_slug": "loft",
       "type_name": "Loft",
       "amenities": [
-        { "slug": "security", "name": "Gated security" },
-        { "slug": "aircon", "name": "Air conditioning" },
-        { "slug": "dsm", "name": "DSM/TV" },
-        { "slug": "furnished", "name": "Furnished" },
-        { "slug": "parking", "name": "Parking" }
+        {
+          "slug": "security",
+          "name": "Gated security"
+        },
+        {
+          "slug": "aircon",
+          "name": "Air conditioning"
+        },
+        {
+          "slug": "dsm",
+          "name": "DSM/TV"
+        },
+        {
+          "slug": "furnished",
+          "name": "Furnished"
+        },
+        {
+          "slug": "parking",
+          "name": "Parking"
+        }
       ],
       "photos": [],
-      "landlord": { "id": 906, "full_name": "Zanele Mthembu", "role": "landlord", "avatar_seed": "fix-906" }
+      "landlord": {
+        "id": 906,
+        "full_name": "Zanele Mthembu",
+        "role": "landlord",
+        "avatar_seed": "fix-906"
+      }
     }
   ]
 }

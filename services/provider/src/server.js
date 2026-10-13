@@ -12,17 +12,23 @@ const { Router } = require('./core/Router');
 
 const { ProviderRepo } = require('./repositories/ProviderRepo');
 const { JobRepo } = require('./repositories/JobRepo');
+const { JobPhotoRepo } = require('./repositories/JobPhotoRepo');
 const { DirectoryRepo } = require('./repositories/DirectoryRepo');
 const { MaintenanceRepo } = require('./repositories/MaintenanceRepo');
 const { EventRepo } = require('./repositories/EventRepo');
 
+const { MediaStore } = require('./core/MediaStore');
+const { Photos } = require('./core/Photos');
+
 const { ProfileService } = require('./services/ProfileService');
 const { JobService } = require('./services/JobService');
+const { JobPhotoService } = require('./services/JobPhotoService');
 const { MaintenanceService } = require('./services/MaintenanceService');
 
 const { SessionController } = require('./controllers/SessionController');
 const { DashboardController } = require('./controllers/DashboardController');
 const { JobController } = require('./controllers/JobController');
+const { JobPhotoController } = require('./controllers/JobPhotoController');
 const { ProfileController } = require('./controllers/ProfileController');
 const { DirectoryController } = require('./controllers/DirectoryController');
 const { RatingsController } = require('./controllers/RatingsController');
@@ -53,10 +59,15 @@ class ProviderPortal {
     this.repos = {
       profiles: new ProviderRepo(this.db),
       jobs: new JobRepo(this.db),
+      jobPhotos: new JobPhotoRepo(this.db),
       directory: new DirectoryRepo(this.db),
       maintenance: new MaintenanceRepo(this.db),
       events: new EventRepo(this.db),
     };
+
+    /** Completion-photo bytes: staged outside the published tree, then written under storage/media. */
+    this.store = new MediaStore(this.config);
+    this.photos = new Photos(this.config, this.store, this.logger);
 
     this.auth = new ProviderAuth({
       config: this.config,
@@ -68,34 +79,42 @@ class ProviderPortal {
     // The §8.2 machine surface: shared-secret callers only, no cookie involved.
     this.internalAuth = new InternalAuth({ config: this.config, logger: this.logger });
 
-    this.services = {
-      profile: new ProfileService({
-        profiles: this.repos.profiles,
-        directory: this.repos.directory,
-        identity: this.identity,
-        logger: this.logger,
-      }),
-      jobs: new JobService({
-        db: this.db,
-        jobs: this.repos.jobs,
-        profiles: this.repos.profiles,
-        identity: this.identity,
-        market: this.market,
-        notify: this.notify,
-        config: this.config,
-        logger: this.logger,
-      }),
-      maintenance: new MaintenanceService({
-        db: this.db,
-        requests: this.repos.maintenance,
-        profiles: this.repos.profiles,
-        directory: this.repos.directory,
-        events: this.repos.events,
-        identity: this.identity,
-        market: this.market,
-        logger: this.logger,
-      }),
-    };
+    this.services = {};
+    this.services.profile = new ProfileService({
+      profiles: this.repos.profiles,
+      directory: this.repos.directory,
+      identity: this.identity,
+      logger: this.logger,
+    });
+    // Built before the jobs service, which embeds the evidence strip in a job page.
+    this.services.jobPhotos = new JobPhotoService({
+      config: this.config,
+      photos: this.photos,
+      jobPhotos: this.repos.jobPhotos,
+      identity: this.identity,
+      logger: this.logger,
+    });
+    this.services.jobs = new JobService({
+      db: this.db,
+      jobs: this.repos.jobs,
+      profiles: this.repos.profiles,
+      identity: this.identity,
+      market: this.market,
+      notify: this.notify,
+      config: this.config,
+      logger: this.logger,
+      jobPhotos: this.services.jobPhotos,
+    });
+    this.services.maintenance = new MaintenanceService({
+      db: this.db,
+      requests: this.repos.maintenance,
+      profiles: this.repos.profiles,
+      directory: this.repos.directory,
+      events: this.repos.events,
+      identity: this.identity,
+      market: this.market,
+      logger: this.logger,
+    });
 
     this.controllers = {
       session: new SessionController({
@@ -104,6 +123,9 @@ class ProviderPortal {
       }),
       dashboard: new DashboardController({ profile: this.services.profile, jobs: this.services.jobs }),
       jobs: new JobController({ jobs: this.services.jobs }),
+      photos: new JobPhotoController({
+        jobPhotos: this.services.jobPhotos, photos: this.photos, config: this.config,
+      }),
       profile: new ProfileController({ profile: this.services.profile, jobs: this.services.jobs }),
       directory: new DirectoryController({ profile: this.services.profile }),
       ratings: new RatingsController({ jobs: this.services.jobs }),

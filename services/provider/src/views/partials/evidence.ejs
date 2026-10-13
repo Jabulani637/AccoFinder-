@@ -1,0 +1,44 @@
+<%/* V3 / P4 Evidence — completion photos on a job (design R5/R6/R7).
+     The server decides the three things this card can get wrong and the template only repeats them:
+     whether the window is open (R5), who may delete each row (R6), and the caps, which come from
+     config rather than from a number typed into HTML (R7). Every sentence the card can print arrives
+     already written (`count_label`, `add_label`, `note`), so the desk page, the JSON API and the app
+     cannot drift into three versions of one rule — and client/provider.js can redraw the card from a
+     photo response without inventing a rule of its own. */%>
+<div class="cf-card" id="evidence" data-evidence-job="<%= job.id %>">
+  <div class="cf-card-head">
+    <h2>Evidence</h2>
+    <span class="muted small" data-evidence-count><%= evidence.count_label %></span>
+  </div>
+
+  <ul class="pf-evidence" data-evidence-strip>
+    <% for (const photo of evidence.photos) { %>
+      <li class="pf-evidence-item" data-photo-id="<%= photo.id %>">
+        <a href="<%= photo.url %>" target="_blank" rel="noopener noreferrer">
+          <img src="<%= photo.url %>" alt="Photo added <%= photo.added_at_label %> by <%= photo.added_by_name %>" loading="lazy">
+        </a>
+        <div class="pf-evidence-meta">
+          <span class="small muted"><%= photo.added_at_label %></span>
+          <span class="small muted"><%= photo.added_by_name %></span>
+          <% if (photo.can_delete) { %>
+            <button class="cf-btn cf-btn-sm cf-btn-danger" type="button" data-photo-delete="<%= photo.delete_url %>">Delete</button>
+          <% } %>
+        </div>
+      </li>
+    <% } %>
+  </ul>
+
+  <p class="pf-evidence-note<%= evidence.photos.length ? '' : ' is-empty' %>" data-evidence-note<%= evidence.note ? '' : ' hidden' %>><%= evidence.note %></p>
+
+  <% if (evidence.window_open && evidence.remaining > 0) { %>
+    <form class="pf-upload" data-upload="/api/jobs/<%= job.id %>/photos" enctype="multipart/form-data" method="post">
+      <label class="cf-label" for="photos" data-evidence-label><%= evidence.add_label %></label>
+      <input class="cf-input" id="photos" name="photos" type="file"
+             accept="image/jpeg,image/png,image/webp" multiple required>
+      <div class="cf-form-actions">
+        <button class="cf-btn cf-btn-primary" type="submit">Upload</button>
+        <span class="cf-hint" data-form-status></span>
+      </div>
+    </form>
+  <% } %>
+</div>

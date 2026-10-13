@@ -39,6 +39,37 @@ class RequestLocals {
       res.locals.query = req.query || {};
       res.locals.fixturesActive = Boolean(res.locals.fixturesActive);
       res.locals.appName = 'AccoFinder';
+      /**
+       * Whether this response is an entry into the site and should open under the branded
+       * cover. A click inside the site already has a page behind it, and covering that reads as
+       * the site getting slower. Full-page navigations carry a same-host Referer; a cold start,
+       * a deep link or a handoff from another app does not.
+       */
+      let fromThisSite = false;
+      const referer = req.headers.referer;
+      if (referer) {
+        // The gateway rewrites `Host` to the upstream socket address and moves the public
+        // hostname to X-Forwarded-Host, and this service sets no `trust proxy`, so comparing
+        // the referrer against `req.headers.host` would call every in-site click an entry.
+        const publicHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+          .split(',')[0].trim().toLowerCase();
+        try {
+          fromThisSite = new URL(referer).host.toLowerCase() === publicHost;
+        } catch {
+          fromThisSite = false;
+        }
+      }
+      res.locals.bootSplash = !fromThisSite;
+      /**
+       * What a page needs to draw a map: the public-scope token and the branded style.
+       * `enabled` is false without a `pk.` token, and the mount then keeps the panel it was
+       * given server-side — so a view never has to know whether the platform has a map.
+       */
+      res.locals.map = {
+        enabled: this.config.hasBrowserMap,
+        token: this.config.hasBrowserMap ? this.config.mapboxAccessToken : '',
+        style: this.config.mapboxStyle,
+      };
       res.locals.loginUrl = this.config.loginUrl(req.originalUrl || '/');
       res.locals.registerUrl = this.config.registerUrl(req.originalUrl || '/');
       next();

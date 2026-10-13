@@ -178,11 +178,66 @@
     }
   }
 
+  /**
+   * L4's property block: the chips under the select are the chosen building's own address, city and
+   * pin, carried on each <option> by the server, so picking a different building updates what the
+   * landlord reads without a round trip. Without JS the chips show the stored building and the save
+   * still re-renders them — the enhancement never changes what is written.
+   */
+  class PropertyInheritance {
+    constructor(root) {
+      this.select = root.querySelector('select[name="property_id"]');
+      this.block = root.querySelector('[data-portal="inherited"]');
+      if (!this.select || !this.block) return;
+      this.chips = {
+        address: this.block.querySelector('[data-inherited="address"]'),
+        city: this.block.querySelector('[data-inherited="city"]'),
+        pin: this.block.querySelector('[data-inherited="pin"]'),
+      };
+      this.links = this.block.querySelector('[data-inherited="links"]');
+      this.edit = this.block.querySelector('[data-inherited="edit"]');
+      this.calendar = this.block.querySelector('[data-inherited="calendar"]');
+      this.ownNote = this.block.querySelector('[data-inherited="own-note"]');
+      this.pickNote = this.block.querySelector('[data-inherited="pick-note"]');
+    }
+
+    start() {
+      if (!this.select || !this.block || !this.chips) return;
+      this.select.addEventListener('change', () => this.show());
+    }
+
+    show() {
+      const option = this.select.selectedOptions && this.select.selectedOptions[0];
+      const id = option ? option.value : '';
+      if (!id) {
+        this.chips.address.textContent = 'No building chosen';
+        this.chips.city.textContent = 'no city yet';
+        this.chips.pin.textContent = 'no map pin';
+        if (this.links) this.links.hidden = true;
+        if (this.ownNote) this.ownNote.hidden = true;
+        if (this.pickNote) this.pickNote.hidden = false;
+        return;
+      }
+      const pin = option.dataset.lat && option.dataset.lng
+        ? `pin ${Number(option.dataset.lat).toFixed(5)}, ${Number(option.dataset.lng).toFixed(5)}`
+        : 'no map pin';
+      this.chips.address.textContent = option.dataset.address || 'no address recorded';
+      this.chips.city.textContent = option.dataset.city || 'no city recorded';
+      this.chips.pin.textContent = pin;
+      if (this.links) this.links.hidden = false;
+      if (this.ownNote) this.ownNote.hidden = false;
+      if (this.pickNote) this.pickNote.hidden = true;
+      if (this.edit) this.edit.setAttribute('href', `/properties/${id}/edit`);
+      if (this.calendar) this.calendar.setAttribute('href', `/availability?property_id=${id}`);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     const form = document.querySelector('[data-portal="listing-form"]');
     if (form) {
       new TaxonomyPicker(form).start();
       new AmenityChips(form);
+      new PropertyInheritance(form).start();
     }
     document.querySelectorAll('[data-portal="uploader"]').forEach((node) => new Uploader(node).start());
     document.querySelectorAll('[data-portal="decision"]').forEach((node) => new Decisions(node).start());

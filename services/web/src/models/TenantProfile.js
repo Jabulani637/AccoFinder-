@@ -11,8 +11,14 @@
  * `validate()` mirrors account's rules for the things a browser can check cheaply.
  * It is not the authority — account re-checks everything, including the South
  * African ID checksum, which needs the Luhn pass the identity service owns.
+ *
+ * Every control names an `autocomplete` token (pattern library 02). Where a browser
+ * really has a value — name, phone, email, the address parts, date of birth, employer
+ * — it gets the standard token so autofill can offer it. Where the answer is something
+ * only this applicant knows (occupation, bank, a referee's relationship, years known) it
+ * gets `off`, which is a token too: better to say "do not guess here" in the markup than
+ * to leave the field bare and let autofill put a birthday into "Monthly income".
  */
-
 const SECTIONS = [
   {
     key: 'identity',
@@ -21,15 +27,15 @@ const SECTIONS = [
     fields: [
       { name: 'first_name', label: 'First name', max: 60, required: true, autocomplete: 'given-name' },
       { name: 'last_name', label: 'Surname', max: 60, required: true, autocomplete: 'family-name' },
-      { name: 'id_type', label: 'Type of identification', type: 'select', options: [
+      { name: 'id_type', label: 'Type of identification', type: 'select', autocomplete: 'off', options: [
         ['sa_id', 'South African ID number'], ['passport', 'Passport'],
         ['refugee_permit', 'Refugee permit'], ['none', 'I do not want to give one yet'],
       ] },
       { name: 'id_number', label: 'ID number', secret: true,
         hint: '13 digits for a South African ID. Stored encrypted; leave blank to keep the number already saved.' },
-      { name: 'date_of_birth', label: 'Date of birth', type: 'date', hint: 'Filled in from your ID number if you leave it blank.' },
-      { name: 'nationality', label: 'Nationality', max: 60 },
-      { name: 'gender', label: 'Gender', type: 'select', options: [
+      { name: 'date_of_birth', label: 'Date of birth', type: 'date', autocomplete: 'bday', hint: 'Filled in from your ID number if you leave it blank.' },
+      { name: 'nationality', label: 'Nationality', max: 60, autocomplete: 'off' },
+      { name: 'gender', label: 'Gender', type: 'select', autocomplete: 'off', options: [
         ['', 'Prefer not to say'], ['female', 'Female'], ['male', 'Male'], ['other', 'Other'],
       ] },
     ],
@@ -40,15 +46,15 @@ const SECTIONS = [
     help: 'Your current address. Landlords check it against the utilities bill they ask for.',
     fields: [
       { name: 'street', label: 'Street and number', max: 160, required: true, autocomplete: 'street-address' },
-      { name: 'suburb', label: 'Suburb', max: 60, required: true },
+      { name: 'suburb', label: 'Suburb', max: 60, required: true, autocomplete: 'address-level3' },
       { name: 'city', label: 'City or town', max: 60, required: true, autocomplete: 'address-level2' },
-      { name: 'province', label: 'Province', type: 'select', options: [
+      { name: 'province', label: 'Province', type: 'select', autocomplete: 'address-level1', options: [
         ['', 'Choose one'], ['Eastern Cape', 'Eastern Cape'], ['Free State', 'Free State'],
         ['Gauteng', 'Gauteng'], ['KwaZulu-Natal', 'KwaZulu-Natal'], ['Limpopo', 'Limpopo'],
         ['Mpumalanga', 'Mpumalanga'], ['North West', 'North West'],
         ['Northern Cape', 'Northern Cape'], ['Western Cape', 'Western Cape'],
       ] },
-      { name: 'postal_code', label: 'Postal code', max: 16, required: true },
+      { name: 'postal_code', label: 'Postal code', max: 16, required: true, autocomplete: 'postal-code' },
       { name: 'country', label: 'Country', max: 60, required: true, autocomplete: 'country-name' },
     ],
   },
@@ -57,19 +63,19 @@ const SECTIONS = [
     title: 'How you pay',
     help: 'The affordability test. Your employer may be phoned to confirm it.',
     fields: [
-      { name: 'employment_status', label: 'Employment', type: 'select', options: [
+      { name: 'employment_status', label: 'Employment', type: 'select', autocomplete: 'off', options: [
         ['', 'Choose one'], ['employed', 'Employed'], ['self_employed', 'Self-employed'],
         ['part_time', 'Part-time'], ['student', 'Student'], ['retired', 'Retired'],
         ['unemployed', 'Between jobs'], ['other', 'Other'],
       ] },
-      { name: 'occupation', label: 'Occupation', max: 80 },
-      { name: 'employer_name', label: 'Employer', max: 120 },
-      { name: 'employer_phone', label: 'Employer phone', max: 32, type: 'tel' },
-      { name: 'monthly_income', label: 'Monthly income (R)', type: 'number', step: 'any', hint: 'Before deductions, for you and your co-tenants together.' },
-      { name: 'bank_name', label: 'Bank', max: 80, required: true, hint: 'e.g. Capitec, FNB, Standard Bank' },
+      { name: 'occupation', label: 'Occupation', max: 80, autocomplete: 'off' },
+      { name: 'employer_name', label: 'Employer', max: 120, autocomplete: 'organization' },
+      { name: 'employer_phone', label: 'Employer phone', max: 32, type: 'tel', autocomplete: 'tel' },
+      { name: 'monthly_income', label: 'Monthly income (R)', type: 'number', step: 'any', autocomplete: 'off', hint: 'Before deductions, for you and your co-tenants together.' },
+      { name: 'bank_name', label: 'Bank', max: 80, required: true, autocomplete: 'off', hint: 'e.g. Capitec, FNB, Standard Bank' },
       { name: 'bank_account', label: 'Account number', secret: true,
         hint: 'Stored encrypted. Leave blank to keep the number already saved.' },
-      { name: 'bank_branch_code', label: 'Branch code', max: 20, hint: 'Optional — 6 digits. Your bank can find it from the account number.' },
+      { name: 'bank_branch_code', label: 'Branch code', max: 20, autocomplete: 'off', hint: 'Optional — 6 digits. Your bank can find it from the account number.' },
     ],
   },
   {
@@ -77,13 +83,13 @@ const SECTIONS = [
     title: 'Who and what you bring',
     help: 'Answer honestly — these are the things a landlord most often evicts over.',
     fields: [
-      { name: 'occupants', label: 'People moving in', type: 'number', min: 0, max: 20 },
-      { name: 'has_vehicle', label: 'I have a vehicle', type: 'checkbox' },
-      { name: 'vehicle_desc', label: 'Vehicle and licence disc', max: 80, hint: 'e.g. White Toyota Corolla, CA 123456' },
-      { name: 'has_pets', label: 'I have pets', type: 'checkbox' },
-      { name: 'pet_desc', label: 'Pets', max: 120, hint: 'Breed and size, if any' },
-      { name: 'smokes', label: 'I smoke', type: 'checkbox' },
-      { name: 'likes', label: 'What you like, how you live', type: 'textarea', max: 500, rows: 4,
+      { name: 'occupants', label: 'People moving in', type: 'number', min: 0, max: 20, autocomplete: 'off' },
+      { name: 'has_vehicle', label: 'I have a vehicle', type: 'checkbox', autocomplete: 'off' },
+      { name: 'vehicle_desc', label: 'Vehicle and licence disc', max: 80, autocomplete: 'off', hint: 'e.g. White Toyota Corolla, CA 123456' },
+      { name: 'has_pets', label: 'I have pets', type: 'checkbox', autocomplete: 'off' },
+      { name: 'pet_desc', label: 'Pets', max: 120, autocomplete: 'off', hint: 'Breed and size, if any' },
+      { name: 'smokes', label: 'I smoke', type: 'checkbox', autocomplete: 'off' },
+      { name: 'likes', label: 'What you like, how you live', type: 'textarea', max: 500, rows: 4, autocomplete: 'off',
         hint: 'Optional. A landlord reads this with your application — working from home, a garden, quiet hours, pets you help walk.' },
     ],
   },
@@ -92,11 +98,11 @@ const SECTIONS = [
     title: 'Next of kin',
     help: 'Someone we can call if we cannot reach you. Ask them first.',
     fields: [
-      { name: 'kin_name', label: 'Full name', listLabel: 'Next-of-kin name', max: 120, required: true },
-      { name: 'kin_relation', label: 'Relationship', listLabel: 'Next-of-kin relationship', max: 40, required: true, hint: 'Mother, sister, uncle…' },
-      { name: 'kin_phone', label: 'Phone', listLabel: 'Next-of-kin phone', max: 32, type: 'tel', required: true },
-      { name: 'kin_email', label: 'Email', max: 160, type: 'email' },
-      { name: 'kin_address', label: 'Address', max: 200 },
+      { name: 'kin_name', label: 'Full name', listLabel: 'Next-of-kin name', max: 120, required: true, autocomplete: 'name' },
+      { name: 'kin_relation', label: 'Relationship', listLabel: 'Next-of-kin relationship', max: 40, required: true, autocomplete: 'off', hint: 'Mother, sister, uncle…' },
+      { name: 'kin_phone', label: 'Phone', listLabel: 'Next-of-kin phone', max: 32, type: 'tel', required: true, autocomplete: 'tel' },
+      { name: 'kin_email', label: 'Email', max: 160, type: 'email', autocomplete: 'email' },
+      { name: 'kin_address', label: 'Address', max: 200, autocomplete: 'street-address' },
     ],
   },
 ];
@@ -104,7 +110,7 @@ const SECTIONS = [
 /** Three referee rows on the page; the JSON API will take up to six. */
 const REFEREE_ROWS = 3;
 const REFEREE_FIELDS = [
-  ['name', 'Name', 120], ['relation', 'Who they are', 40], ['phone', 'Phone', 32], ['years', 'Years known', 2],
+  ['name', 'Name', 120, 'name'], ['relation', 'Who they are', 40, 'off'], ['phone', 'Phone', 32, 'tel'], ['years', 'Years known', 2, 'off'],
 ];
 
 /** Readiness slugs account reports that are not one of this form's fields. */

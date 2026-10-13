@@ -104,7 +104,7 @@ class NotifyClient {
         kind: String(kind),
         title: String(title || 'Payment update').slice(0, 120),
         body: String(body || '').slice(0, 500),
-        link: String(link || '/'),
+        link: this.absoluteLink(link),
         channels: ['inapp'],
         owner_user_id: Number(recipientUserId),
       });
@@ -118,6 +118,18 @@ class NotifyClient {
       this.lastProblem = err.cause || err.message;
       return { ok: false, problem: `notify is not reachable (${this.lastProblem})` };
     }
+  }
+
+  /**
+   * A notice's link is a page on payments' own site — the receipt, the plan page — so it
+   * leaves with the origin that serves it. Left relative, both the engine's email and the
+   * website's bell read it against accofinder.localhost, where `/invoices/17` is no page.
+   */
+  absoluteLink(link) {
+    const raw = String(link || '/').trim();
+    if (!raw || /^https?:\/\//i.test(raw)) return raw;
+    const base = String(this.config.publicUrl || '').replace(/\/+$/, '');
+    return base ? `${base}${raw.startsWith('/') ? '' : '/'}${raw}` : raw;
   }
 
   state() {

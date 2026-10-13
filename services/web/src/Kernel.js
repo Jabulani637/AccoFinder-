@@ -9,8 +9,10 @@ const SessionAuth = require('./core/SessionAuth');
 const HttpClient = require('./core/HttpClient');
 const { CircuitBreaker } = require('./core/CircuitBreaker');
 const NotifyClient = require('./core/NotifyClient');
+const MapsClient = require('./core/MapsClient');
 const UrlBuilder = require('./core/UrlBuilder');
 const FlashStore = require('./core/FlashStore');
+const RequestBudget = require('./middleware/RequestBudget');
 
 const ListingRepository = require('./repositories/ListingRepository');
 const ApplicationRepository = require('./repositories/ApplicationRepository');
@@ -18,6 +20,7 @@ const UserRepository = require('./repositories/UserRepository');
 const EventRepository = require('./repositories/EventRepository');
 const TaxonomyRepository = require('./repositories/TaxonomyRepository');
 const ChatRepository = require('./repositories/ChatRepository');
+const NearbyCache = require('./repositories/NearbyCache');
 
 const FixtureLoader = require('./services/FixtureLoader');
 const TaxonomyService = require('./services/TaxonomyService');
@@ -37,6 +40,7 @@ const AuthController = require('./controllers/AuthController');
 const IssueController = require('./controllers/IssueController');
 const NotificationController = require('./controllers/NotificationController');
 const ProfileController = require('./controllers/ProfileController');
+const MapsController = require('./controllers/MapsController');
 const StaticPageController = require('./controllers/StaticPageController');
 
 const WebApp = require('./WebApp');
@@ -86,6 +90,16 @@ class Kernel {
     // CONTRACTS §6: a landlord hears about a new applicant from the engine, never from a
     // row we write ourselves.
     this.notify = new NotifyClient({ config: this.config, logger: this.logger });
+    // CONTRACTS §7: maps are a peer service, called over loopback with the internal token.
+    // A page never holds a vendor token, and a dead map service costs a pin, not a search.
+    this.maps = new MapsClient({ config: this.config, logger: this.logger });
+    /** `/api/maps/*` is a metered vendor behind a public route: a caller gets a minute's worth. */
+    this.mapBudget = new RequestBudget({
+      name: 'maps',
+      requests: this.config.getInt('CF_MAPS_BUDGET_PER_MIN', 30),
+      windowMs: 60000,
+      logger: this.logger,
+    });
 
     // ---- repositories (SQL only, plus the identity-API reader for user cards)
     this.listingRepo = new ListingRepository({ db: this.db, logger: this.logger });
@@ -94,6 +108,12 @@ class Kernel {
     this.eventRepo = new EventRepository({ db: this.db, logger: this.logger });
     this.taxonomyRepo = new TaxonomyRepository({ db: this.db, logger: this.logger });
     this.chatRepo = new ChatRepository({ db: this.db, logger: this.logger });
+    // Amenities are a five-bucket sweep at a geocoder's one request per second, so the
+    // answer is kept for a day: the second seeker on a listing reads a row, not a vendor.
+    this.nearbyCache = new NearbyCache({
+      db: this.db, logger: this.logger,
+      ttlMs: this.config.getInt('CF_NEARBY_TTL_HOURS', 24) * 60 * 60 * 1000,
+    });
 
     // ---- services (business rules)
     this.fixtureLoader = new FixtureLoader({
@@ -131,7 +151,7 @@ class Kernel {
       }),
       listing: new ListingController({
         ...shared, listingService: this.listingService, applicationService: this.applicationService,
-        conversationService: this.conversationService,
+        conversationService: this.conversationService, nearbyCache: this.nearbyCache,
       }),
       application: new ApplicationController({
         ...shared, applicationService: this.applicationService, conversationService: this.conversationService,
@@ -146,6 +166,9 @@ class Kernel {
       profile: new ProfileController({
         ...shared, profileService: this.profileService, applicationService: this.applicationService,
       }),
+      maps: new MapsController({
+        ...shared, mapsClient: this.maps, listingService: this.listingService, nearbyCache: this.nearbyCache,
+      }),
       pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, peers: () => this.peerStatus() }),
     };
 
@@ -153,6 +176,7 @@ class Kernel {
     this.web = new WebApp({
       config: this.config, logger: this.logger, template: this.template, urls: this.urls,
       flashes: this.flashes, sessionAuth: this.sessionAuth, controllers: this.controllers,
+      mapBudget: this.mapBudget,
     });
   }
 
@@ -178,6 +202,7 @@ class Kernel {
       out[name] = breaker.state === 'closed' ? 'ok' : `${breaker.state} (${breaker.lastProblem})`;
     }
     Object.assign(out, this.notify.peerStatus());
+    Object.assign(out, this.maps.peerStatus());
     return out;
   }
 
@@ -193,8 +218,17 @@ class Kernel {
       env: this.config.env, db: dbState, live_listings_in_db: dbLive,
     });
     if (this.config.fixturesEnabled) {
-      this.logger.warn(`CF_FIXTURES=1 — fixtures/listings.json feeds the site when the database has no live rows (now ${dbLive})`,
-        this.fixtureLoader.describe());
+      // The flag stands in for a listings table that has no rows yet. Once the database has
+      // real rows, a fixture page would be a demo row in front of a member, and an application
+      // against it could only ever be kept in memory — so the flag stops here, whatever .env says.
+      if (dbLive > 0) {
+        this.config.fixturesSuppressed = true;
+        this.fixtureLoader.enabled = false;
+        this.logger.warn(`CF_FIXTURES=1 ignored — the database already has ${dbLive} live listing(s), so every page is served from the database`);
+      } else {
+        this.logger.warn('CF_FIXTURES=1 — fixtures/listings.json feeds the site while the database has no live rows',
+          this.fixtureLoader.describe());
+      }
     } else if (!dbLive) {
       this.logger.warn('no live listings in the database; set CF_FIXTURES=1 to render fixtures/listings.json instead');
     }

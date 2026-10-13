@@ -14,7 +14,10 @@ class ApplicationRepository {
            a.monthly_income, a.employment, a.decision_note, a.decision_letter, a.disclosure_token,
            a.created_at, a.decided_at,
            l.title AS listing_title, l.city AS listing_city, l.status AS listing_status,
-           l.rent_zar AS listing_rent, l.approval_letter, l.approval_channels
+           l.rent_zar AS listing_rent, l.period AS listing_period,
+           l.approval_letter, l.approval_channels,
+           l.property_id,
+           (SELECT p.name FROM listings.property p WHERE p.id = l.property_id) AS property_name
     FROM applications.application a
     JOIN listings.listing l ON l.id = a.listing_id
     WHERE l.landlord_id = $1`;
@@ -52,6 +55,21 @@ class ApplicationRepository {
     const out = { pending: 0, accepted: 0, declined: 0, withdrawn: 0, total: 0 };
     for (const row of rows) { out[row.status] = row.n; out.total += row.n; }
     return out;
+  }
+
+  /**
+   * Pending applications nobody has touched for `days` or more — L1's attention band. A separate
+   * count rather than a filter on `forLandlord`, because the band has to be a true number and the
+   * list it points at is capped.
+   */
+  async stalePending(landlordId, days = 3) {
+    const row = await this.db.one(`
+      SELECT count(*)::int AS n
+        FROM applications.application a
+        JOIN listings.listing l ON l.id = a.listing_id
+       WHERE l.landlord_id = $1 AND a.status = 'pending'
+         AND a.created_at < now() - make_interval(days => $2::int)`, [landlordId, days]);
+    return row ? Number(row.n) : 0;
   }
 
   /**

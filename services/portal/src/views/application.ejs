@@ -1,0 +1,172 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+/*
+  L7 — one application, reviewed on its own page.
+
+  Everything here comes from applications.application and this landlord's own calendar. The
+  applicant's rental details are the one block that does not, and they stay behind the
+  disclosure token the applicant chose to hand over (?identity=<this id> only).
+*/
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayLabel = (iso) => (iso ? `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : '—');
+  const initial = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+  const asked = application.move_in_date ? dayLabel(fmt.date(application.move_in_date)) : '';
+  const calendarUrl = application.property_id
+    ? `/availability?property_id=${application.property_id}`
+    : '/availability';
+  const REASONS = {
+    unavailable: 'We could not reach the account service to read their profile just now. Nothing was lost — the message and dates above are unaffected, and you can decide on those alone.',
+    expired: 'This applicant has withdrawn their rental details. They can share them again from their own profile; the message and dates above stay yours either way.',
+    not_shared: 'No rental details were sent with this application. The message, move-in date and occupant count above are what they gave us.',
+  };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread wrap">
+        <div class="row grow">
+          <div class="cf-avatar"><%= initial(application.applicant_name) %></div>
+          <div class="grow">
+            <h1><%= application.applicant_name %></h1>
+            <div class="small muted">
+              for <strong><%= unit.title %></strong><% if (application.property_name && !String(unit.title || '').includes(application.property_name)) { %> · <%= application.property_name %><% } %> ·
+              <%= application.listing_city %> · <%= fmt.money(application.listing_rent) %>/<%= application.listing_period || 'month' %>
+            </div>
+            <div class="small muted">Applied <%= fmt.datetime(application.created_at) %> (<%= fmt.ago(application.created_at) %>)</div>
+          </div>
+        </div>
+        <div class="row wrap">
+          <%- include('partials/status', { status: application.status }) %>
+          <a class="cf-btn cf-btn-sm" href="/applications">All applications</a>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= application.listing_id %>/edit">Edit this unit</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <dl class="cf-spec">
+          <div><dt>Move-in date</dt><dd><%= application.move_in_date ? dayLabel(fmt.date(application.move_in_date)) : '—' %></dd></div>
+          <div><dt>Occupants</dt><dd><%= Number(application.occupants) || 0 %></dd></div>
+          <div><dt>Stated income</dt><dd><%= application.monthly_income === null ? '—' : `${fmt.money(application.monthly_income)}/mo` %></dd></div>
+          <div><dt>Employment</dt><dd><%= application.employment || 'not stated' %></dd></div>
+          <div><dt>Unit advertised free from</dt><dd><%= dayLabel(unit.available_from) %></dd></div>
+        </dl>
+
+        <div class="cf-letter">
+          <div class="cf-letter-head">Their message</div>
+          <div class="cf-letter-body"><%= application.message || 'The applicant left no message.' %></div>
+        </div>
+
+        <% if (move_in.status === 'blocked') { %>
+          <div class="cf-banner cf-banner--warning">
+            <div>
+              <b>Move-in date vs calendar</b>
+              <span>
+                Your calendar has this unit <%= move_in.reason %> until <%= dayLabel(move_in.until) %>, so
+                <%= asked %> is not free. It is free again from <%= dayLabel(move_in.next_free) %>.
+                <a href="<%= calendarUrl %>">Open the calendar</a>
+              </span>
+            </div>
+          </div>
+        <% } else if (move_in.status === 'free') { %>
+          <div class="cf-banner cf-flash-success">
+            <div>
+              <b>Move-in date vs calendar</b>
+              <span>
+                <%= asked %> is free on your calendar for this unit, which is advertised from
+                <%= dayLabel(unit.available_from) %>.
+                <a href="<%= calendarUrl %>">Open the calendar</a>
+              </span>
+            </div>
+          </div>
+        <% } else if (move_in.status === 'passed') { %>
+          <div class="cf-banner">
+            <div>
+              <b>Move-in date vs calendar</b>
+              <span>
+                They asked for <%= asked %>, which has already gone. Nothing on your calendar is standing in the way —
+                this unit is free from <%= dayLabel(next_free) %> — so the date needs agreeing with them before you accept.
+              </span>
+            </div>
+          </div>
+        <% } else { %>
+          <div class="cf-banner">
+            <div>
+              <b>Move-in date vs calendar</b>
+              <span>The applicant did not give a move-in date, so there is nothing to check against your calendar for this unit.</span>
+            </div>
+          </div>
+        <% } %>
+
+        <% if (application.disclosure_token) { %>
+          <% if (identity && identity.available) { %>
+            <%- include('partials/applicant-identity', { identity, hideUrl: `/applications/${application.id}` }) %>
+          <% } else if (identity) { %>
+            <div class="cf-banner cf-banner--warning">
+              <div>
+                <b>Rental details</b>
+                <span><%= REASONS[identity.reason] || REASONS.not_shared %></span>
+              </div>
+            </div>
+            <% if (identity.reason === 'unavailable') { %>
+              <a class="cf-btn cf-btn-sm" href="/applications/<%= application.id %>?identity=<%= application.id %>">Retry</a>
+            <% } %>
+          <% } else { %>
+            <div class="row wrap">
+              <a class="cf-btn cf-btn-sm" href="/applications/<%= application.id %>?identity=<%= application.id %>">Show rental details</a>
+            </div>
+            <div class="small muted">
+              The applicant handed these over for this unit when they applied. Their ID number, income and bank details
+              appear only inside that panel, and only when you open it.
+            </div>
+          <% } %>
+        <% } else { %>
+          <div class="small muted">This applicant did not share their rental details with you when they applied.</div>
+        <% } %>
+
+        <% if (application.decision_letter) { %>
+          <div class="cf-letter">
+            <div class="cf-letter-head">Letter sent to <%= application.applicant_name %></div>
+            <div class="cf-letter-body"><%= application.decision_letter %></div>
+          </div>
+        <% } %>
+        <% if (application.decision_note) { %>
+          <div class="small muted">Your note to them: <%= application.decision_note %></div>
+        <% } %>
+        <% if (application.decided_at) { %>
+          <div class="small muted">Decided <%= fmt.datetime(application.decided_at) %>.</div>
+        <% } %>
+
+        <% if (application.status === 'pending') { %>
+          <hr class="cf-divider">
+          <form method="post" action="/applications/<%= application.id %>/decision" data-portal="decision" class="row wrap">
+            <label class="cf-label" for="note">Note to the applicant (optional, kept on the record)</label>
+            <div class="grow">
+              <textarea class="cf-textarea" id="note" name="note" maxlength="1000"
+                        placeholder="e.g. Lease starts 1 December, viewing Saturday 10:00."></textarea>
+            </div>
+            <div class="row wrap">
+              <button class="cf-btn cf-btn-success" type="submit" name="decision" value="accept">Accept</button>
+              <button class="cf-btn cf-btn-danger" type="submit" name="decision" value="decline">Decline</button>
+            </div>
+          </form>
+          <div class="small muted">
+            Accepting sends <% if (application.approval_letter) { %><strong>your own acceptance letter</strong><% } else { %>AccoFinder&rsquo;s standard letter<% } %>, and the copy that goes out is stored on this record.
+          </div>
+        <% } else if (application.status === 'accepted') { %>
+          <hr class="cf-divider">
+          <form method="post" action="/applications/<%= application.id %>/chat">
+            <button class="cf-btn cf-btn-primary" type="submit">Chat with applicant</button>
+          </form>
+        <% } else if (application.status === 'withdrawn') { %>
+          <div class="small muted">The applicant withdrew.</div>
+        <% } else { %>
+          <div class="small muted">This decision is final — an application can only be decided once.</div>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

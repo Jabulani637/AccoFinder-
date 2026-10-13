@@ -4,6 +4,7 @@ const cookieParser = require('cookie-parser');
 const { Logger } = require('./Logger');
 const { Http } = require('./Http');
 const { HttpError } = require('./HttpError');
+const { Validators } = require('./Validators');
 
 /**
  * Framework wrapper: builds the Express app (views + escaping helpers, static mounts,
@@ -44,7 +45,10 @@ class App {
       date(value) {
         if (!value) return '—';
         const d = value instanceof Date ? value : new Date(value);
-        return Number.isNaN(d.getTime()) ? String(value) : d.toISOString().slice(0, 10);
+        if (Number.isNaN(d.getTime())) return String(value);
+        // Validators.dateOnly, not toISOString: pg hands a DATE back as a Date at local midnight,
+        // so a UTC read reports the day before for anyone east of Greenwich.
+        return Validators.dateOnly(d);
       },
       datetime(value) {
         if (!value) return '—';

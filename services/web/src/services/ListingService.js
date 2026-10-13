@@ -27,20 +27,22 @@ class ListingService {
   get fixturesActive() { return this.fixtures.enabled; }
 
   /**
-   * Filtered, paginated marketplace page.
+   * Filtered, paginated marketplace page. `rents` is the cheapest/dearest rent in the
+   * whole filtered set (not just this page), which is what the Find heading quotes.
    * @param {SearchQuery} search
-   * @returns {Promise<{items: Listing[], pagination: import('../core/Pagination'), fixtures: boolean}>}
+   * @returns {Promise<{items: Listing[], pagination: import('../core/Pagination'), rents: {min:number|null,max:number|null}, fixtures: boolean}>}
    */
   async paginate(search) {
     const query = search instanceof SearchQuery ? search : new SearchQuery(search);
     let liveDb = true;
 
     try {
-      const { rows, total } = await this.listingRepo.paginate(query);
+      const { rows, total, minRent, maxRent } = await this.listingRepo.paginate(query);
       if (total > 0 || !this.fixturesActive) {
         return {
           items: await this.hydrate(rows),
           pagination: query.pagination(total),
+          rents: { min: minRent ?? null, max: maxRent ?? null },
           fixtures: false,
         };
       }
@@ -51,15 +53,20 @@ class ListingService {
     }
 
     if (!this.fixturesActive) {
-      return { items: [], pagination: query.pagination(0), fixtures: false };
+      return { items: [], pagination: query.pagination(0), rents: { min: null, max: null }, fixtures: false };
     }
 
     // Fixtures honour the same filters, so /search keeps working while paginating.
     query.limit = query.perPage;
     const { rows, total } = this.fixtures.filter(query);
+    const rents = rows.reduce((acc, r) => ({
+      min: acc.min === null || Number(r.rent_zar) < acc.min ? Number(r.rent_zar) : acc.min,
+      max: acc.max === null || Number(r.rent_zar) > acc.max ? Number(r.rent_zar) : acc.max,
+    }), { min: null, max: null });
     return {
       items: await this.hydrate(rows, { forceFixture: true }),
       pagination: query.pagination(total),
+      rents,
       fixtures: !liveDb,
     };
   }
@@ -142,9 +149,39 @@ class ListingService {
     return dbCount || this.fixtures.live().length;
   }
 
-  /** Cities with stock, for the search sidebar datalist. */
-  async cities(limit = 24) {
+  /**
+   * Live stock per property type, for the home rail's "Browse by type" rows.
+   * @returns {Promise<Array<{slug:string,name:string,listings:number}>>}
+   */
+  async typeCounts(limit = 8) {
     try {
+      return await this.listingRepo.liveTypeCounts(limit);
+    } catch (err) {
+      if (this.logger) this.logger.warn('type counts failed', { message: err.message });
+      return [];
+    }
+  }
+
+  /**
+   * The live market's own rent range, which sets the Find rail's price slider.
+   * Falls back to the fixture rows when the database is not the source of truth.
+   * @returns {Promise<{min:number|null,max:number|null}>}
+   */
+  async rentBounds() {
+    try {
+      const bounds = await this.listingRepo.liveRentBounds();
+      if (bounds.min !== null || !this.fixturesActive) return bounds;
+    } catch (err) {
+      if (this.logger) this.logger.warn('rent bounds failed', { message: err.message });
+    }
+    const rents = this.fixtures.live()
+      .map((r) => Number(r.rent_zar)).filter((n) => Number.isFinite(n) && n > 0);
+    return rents.length
+      ? { min: Math.min(...rents), max: Math.max(...rents) }
+      : { min: null, max: null };
+  }
+
+  /** Cities with stock, for the search sidebar datalist. */  async cities(limit = 24) {    try {
       const rows = await this.listingRepo.liveCities(limit);
       if (rows.length || !this.fixturesActive) return rows;
       const tally = new Map();

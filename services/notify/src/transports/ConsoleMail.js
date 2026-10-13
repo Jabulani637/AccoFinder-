@@ -19,7 +19,7 @@ class ConsoleMail extends Transport {
   async send(message) {
     const ref = `console-${crypto.randomUUID()}`;
     if (this.logger) {
-      this.logger.info(`EMAIL (dev console transport) to=${message.to} notification=${message.notificationId} ref=${ref}`, this.rawMessage(message, ref));
+      this.logger.info(`EMAIL (dev console transport) to=${Transport.redact(message.to)} notification=${message.notificationId} ref=${ref}`, this.rawMessage(message, ref));
     }
     return this.ok(ref, 'sent');
   }

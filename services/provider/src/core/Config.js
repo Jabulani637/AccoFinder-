@@ -25,6 +25,13 @@ class Config {
     this.port = this.int('CF_PORT', 3300);
     this.viewsDir = path.join(this.rootDir, 'src', 'views');
     this.publicDir = path.join(this.rootDir, 'public');
+    /**
+     * Job-photo bytes (design R7/R8). `media` is the ONLY directory this portal serves
+     * statically, so a later document store must not live inside it — the portal's habit of
+     * mounting its whole storage dir is right for listing photos and wrong for an ID book.
+     */
+    this.storageDir = path.join(this.rootDir, 'storage', 'media');
+    this.stagingDir = path.join(this.rootDir, 'tmp', 'uploads');
     this.sharedUiDir = Config.existingDir([
       path.join(this.repoRoot, 'shared', 'ui'),
     ]);
@@ -85,11 +92,40 @@ class Config {
 
     // Chat + sibling portals (links only — no server-side writes happen here)
     this.chatApiUrl = this.str('CF_CHAT', 'http://127.0.0.1:4000').replace(/\/+$/, '');
-    this.chatUrl = this.str('CF_CHAT_PUBLIC', Config.publicOrigin('chat', this.cookieDomain));
+    this.chatUrl = this.publicLink('CF_CHAT_PUBLIC', 'chat');
     this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain));
     this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain));
     /** This portal as a member sees it — where a bell row with a relative link lands. */
     this.selfUrl = this.str('CF_PROVIDER_PUBLIC', Config.publicOrigin('provider', this.cookieDomain));
+
+    /**
+     * Completion evidence on a job (design R7): caps read from here, never from a template,
+     * so the desk and the app refuse at the same number. `dbPrefix` is the first path segment
+     * of a storage key — the same string in `request_photo.path`, on disk, and in a blob name.
+     */
+    this.uploads = {
+      maxPerJob: this.int('CF_MAX_JOB_PHOTOS', 6),
+      maxBytes: this.int('CF_MAX_PHOTO_BYTES', 5 * 1024 * 1024),
+      field: 'photos',
+      dbPrefix: 'job-photos',
+      /** The mount point the bytes read back from: /media/job-photos/&lt;uuid&gt;.jpg. */
+      publicPrefix: '/media',
+      stagingDir: this.stagingDir,
+      storeRoot: this.storageDir,
+    };
+    /** Absolute origin for an <img src> — selfUrl plus the mount, per §8.1's "absolute so peers can render it". */
+    this.uploads.publicBase = `${this.selfUrl.replace(/\/+$/, '')}${this.uploads.publicPrefix}`;
+
+    /**
+     * Where photo bytes live. Unlike portal, this portal is disk-only for now: it publishes its
+     * own photos at `${selfUrl}/media/job-photos`, so no storage origin is needed. A deployment that
+     * asks for blob gets a boot error naming the key, rather than bytes landing on a disk that
+     * an Azure instance will not keep.
+     */
+    this.mediaBackend = this.str('CF_MEDIA_BACKEND', 'disk').toLowerCase();
+    if (this.mediaBackend !== 'disk') {
+      throw new Error(`CF_MEDIA_BACKEND "${this.mediaBackend}" is not supported by services/provider — this portal stores job photos on disk and serves them itself`);
+    }
 
     // Notification engine (CONTRACTS §6): the only way this service can tell a user
     // anything — it holds no notification table of its own.
@@ -132,6 +168,22 @@ class Config {
   static publicOrigin(sub, domain) {
     const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
     return `http://${sub ? `${sub}.` : ''}${bare}`;
+  }
+
+  /**
+   * A browser-facing sibling origin, or null when this launch cannot name one.
+   *
+   * The test is functional, not cosmetic: a link is only useful if the shared session cookie
+   * travels on it, and that cookie belongs to `cookieDomain`. Under the LAN preview the domain is an
+   * IP address, so an env file's `http://chat.accofinder.localhost` would open a host carrying no
+   * session at all — the desk prints no control rather than a dead one (design R12, R13).
+   */
+  publicLink(key, sub) {
+    const value = String(this.str(key, '') || Config.publicOrigin(sub, this.cookieDomain)).replace(/\/+$/, '');
+    const host = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0].split(':')[0].toLowerCase();
+    const bare = String(this.cookieDomain || '').replace(/^\.+/, '').toLowerCase();
+    if (!bare || !host) return value;
+    return host === bare || host.endsWith('.' + bare) ? value : null;
   }
 
   str(key, fallback = '') {

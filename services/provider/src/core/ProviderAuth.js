@@ -90,7 +90,9 @@ class ProviderAuth {
     return {
       role: 'This portal is for service provider accounts',
       suspended: 'Your provider account is suspended — contact AccoFinder support',
-      unverified: 'Verify your account first at account.accofinder.localhost',
+      // R13: this 403 is shown to a human, so the address it names is the configured one, and
+      // it is the account verification (is_verified) — not provider_profile.verification.
+      unverified: `Verify your AccoFinder account first at ${this.config.accountUrl}`,
     }[reason] || 'Not allowed';
   }
 
@@ -112,6 +114,10 @@ class ProviderAuth {
           });
         }
         await this.ensureProfile(user.id);
+        // R2: a suspension is a state on every provider surface, not a 403 page, so the profile
+        // column travels with the render. `denialFor` above stays the account-flag check only.
+        const mine = await this.profiles.find(user.id);
+        res.locals.verification = (mine && mine.verification) || 'unverified';
         next();
       } catch (err) {
         next(err);

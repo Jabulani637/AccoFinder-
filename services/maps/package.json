@@ -1,0 +1,17 @@
+{
+  "name": "@accofinder/maps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AccoFinder map service (127.0.0.1:3600) — geocoding, places and routes behind one internal API",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "check": "node --check src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {}
+}

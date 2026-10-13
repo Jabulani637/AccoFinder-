@@ -13,11 +13,12 @@ const fs = require('fs');
  *   portal   :3100  listing queue + status transitions      (§8.1, §8.3)
  *   provider :3300  provider verification + request view    (§8.2)
  *
- * Two source modes exist because the v2 split is still landing in the neighbouring
- * services (task #13). `auto` calls the owner's internal HTTP API first and only
- * falls back to the transitional read-through when that endpoint does not exist
- * yet (404/405); a timeout or a 5xx degrades honestly instead. See
- * README §"Transitional sources".
+ * One source mode remains, because the listing domain is still landing in the
+ * neighbouring service (task #13). `auto` calls the owner's internal HTTP API first and
+ * only falls back to the transitional read-through when that endpoint does not exist
+ * yet (404/405); a timeout or a 5xx degrades honestly instead. People have no such mode:
+ * userSource is fixed to 'api', so a mis-set .env cannot put a database query back on the
+ * identity path. See README §"Transitional sources".
  */
 class Config {
   /** rootDir defaults to services/staff */
@@ -94,7 +95,11 @@ class Config {
 
     // ---- data sources (see the class doc; 'api' | 'db' | 'auto') -------------
     this.marketSource = this.sourceMode('CF_MARKET_SOURCE');
-    this.userSource = this.sourceMode('CF_USER_SOURCE');
+    /**
+     * Not a knob: staff reads people only through the account service's §4 internal API.
+     * Reported by /healthz and the diagnostics page so an operator can see the rule held.
+     */
+    this.userSource = 'api';
     /** Legacy shared database the transitional sources read. */
     this.legacyDb = {
       host: this.db.host,

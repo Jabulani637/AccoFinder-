@@ -1,0 +1,98 @@
+<%
+/**
+ * Feed post (hi-fi 04-home) — a live listing as the centre column of the home feed.
+ * The compact grid card in listing-card.ejs belongs to Find (hi-fi 05); this is the
+ * Facebook-post shape the home screen asks for: byline, media, title over price,
+ * address, fact row, copy, action row, footer bar.
+ *
+ * Like / comments / Saved are drawn but inert: no table behind them exists yet
+ * (see DESIGN-ALIGNMENT-AUDIT "absent surfaces"), and a count we cannot read from
+ * the database is a number we would have to invent.
+ */
+  const href = urls.listing(listing.id);
+  const canApply = typeof user !== 'undefined' && user && user.canApply;
+  const status = listing.applicationStatus || null;
+  const byline = listing.byline();
+  const landlord = listing.landlord;
+  const initials = landlord ? landlord.initials : (user ? user.initials : 'A');
+  const applyHref = canApply ? `${href}#cf-apply` : urls.loginUrl(href);
+%>
+<article class="cf-card cf-post" data-listing-id="<%= listing.id %>">
+  <header class="cf-post-head">
+    <span class="cf-avatar cf-avatar-tile <%= h.tileClass(listing.tileSeed) %>" aria-hidden="true"><%= initials %></span>
+    <div class="cf-post-who">
+      <strong class="cf-post-byline"><%= byline %></strong>
+      <span class="cf-post-meta">
+        <% if (listing.postedAgo) { %><%= listing.postedAgo %> · <% } %><%= listing.typeLabel %>
+      </span>
+    </div>
+    <% if (landlord && landlord.isVerified) { %>
+      <span class="cf-pill cf-pill-verified"><svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>Verified</span>
+    <% } %>
+  </header>
+
+  <a class="cf-post-media" href="<%= href %>" aria-label="<%= listing.title %>">
+    <% if (listing.hasPhoto) { %>
+      <img class="cf-photo" src="<%= urls.photo(listing.coverSrc) %>" alt="Photo of <%= listing.title %>" loading="lazy">
+    <% } else { %>
+      <span class="cf-photo-ph <%= h.tileClass(listing.tileSeed) %>">
+        <svg class="cf-house" viewBox="0 0 120 96" aria-hidden="true">
+          <path class="cf-house-roof" d="M60 6 112 44H8Z"/>
+          <rect class="cf-house-body" x="22" y="44" width="76" height="46" rx="2"/>
+          <rect class="cf-house-win" x="33" y="55" width="17" height="15" rx="2"/>
+          <rect class="cf-house-win" x="70" y="55" width="17" height="15" rx="2"/>
+          <rect class="cf-house-door" x="52" y="62" width="16" height="28" rx="2"/>
+        </svg>
+      </span>
+    <% } %>
+  </a>
+
+  <div class="cf-post-body">
+    <div class="cf-post-title-row">
+      <h2 class="cf-post-title cf-truncate"><a href="<%= href %>"><%= listing.title %></a></h2>
+      <div class="cf-post-price">
+        <span class="cf-post-price-num"><%= listing.price %></span>
+        <span class="cf-post-price-per"><%= listing.periodLong %></span>
+      </div>
+    </div>
+
+    <div class="cf-post-addr">
+      <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-pin"></use></svg>
+      <span class="cf-truncate"><%= listing.locationLabel || 'Location on request' %></span>
+    </div>
+
+    <div class="cf-post-specs">
+      <% listing.specLine.forEach(function (bit) { %><span><%= bit %></span><% }); %>
+    </div>
+
+    <% if (listing.description) { %>
+      <p class="cf-post-desc"><%= listing.description %></p>
+    <% } %>
+
+    <div class="cf-post-actions">
+      <% if (status) { %>
+        <a class="cf-btn cf-btn-quiet" href="<%= urls.myApplications %>" rel="nofollow">
+          <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>Applied
+        </a>
+      <% } else { %>
+        <a class="cf-btn" href="<%= href %>">View</a>
+        <a class="cf-btn cf-btn-primary" href="<%= applyHref %>" rel="nofollow">Apply</a>
+      <% } %>
+      <button type="button" class="cf-btn cf-btn-quiet" data-cf-share="<%= href %>" data-title="<%= listing.title %>">
+        <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-share"></use></svg>Share
+      </button>
+      <button type="button" class="cf-btn cf-btn-quiet" disabled
+              title="Saving listings needs a saved_listings table that does not exist yet.">Saved</button>
+    </div>
+  </div>
+
+  <footer class="cf-post-foot">
+    <button type="button" class="cf-post-foot-act" disabled
+            title="Likes are not recorded yet, so there is nothing to count.">
+      <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-thumb"></use></svg>Like
+    </button>
+    <a class="cf-post-foot-act" href="/listing/<%= listing.id %>/message" rel="nofollow">
+      <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-messages"></use></svg>Message
+    </a>
+  </footer>
+</article>

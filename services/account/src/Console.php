@@ -18,8 +18,11 @@ use AccoFinder\Core\Database;
  *   php src/Console.php help             this text
  *
  * seed-admins is what the other teams rely on: staff/admin logins plus a demo
- * landlord and seeker, all @accofinder.local, all verified, all with a phone
- * number so the OTP endpoints can be exercised.
+ * landlord, seeker and service provider, all @accofinder.local, all verified, all
+ * with a phone number so the OTP endpoints can be exercised. Verified matters for
+ * the provider: services/provider refuses sign-in for an account the platform has
+ * not verified (src/core/ProviderAuth.js:55-61), so an unverified fixture could
+ * never reach the desk it is a fixture for.
  */
 final class Console
 {
@@ -56,6 +59,16 @@ final class Console
             'role' => 'seeker',
             'phone' => '+27820000001',
             'city' => 'Mthatha',
+        ],
+        // Cape Town, because the work this account is a fixture for is at Klipfontein
+        // Court (db/seeds/landlord.sql) and its own service areas must cover it.
+        [
+            'email' => 'provider@accofinder.local',
+            'password' => 'Provider1234!',
+            'full_name' => 'Demo Provider',
+            'role' => 'provider',
+            'phone' => '+27820000005',
+            'city' => 'Cape Town',
         ],
     ];
 
@@ -143,7 +156,7 @@ final class Console
         $this->out(<<<TXT
             accofinder account service console
 
-              php src/Console.php seed-admins      idempotently create staff/admin + demo landlord/seeker
+              php src/Console.php seed-admins      idempotently create staff/admin + demo landlord/seeker/provider
               php src/Console.php routes           print the HTTP route table
               php src/Console.php purge-sessions   delete expired rows in account.sessions
               php src/Console.php help             this text

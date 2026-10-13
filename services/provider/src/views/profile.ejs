@@ -53,7 +53,7 @@
     <label class="cf-label">Trades you do * <span class="muted small">(tap to pick)</span></label>
     <div class="pf-chips" data-chips data-chips-target="input[name='trades']">
       <% for (const t of trades) { %>
-        <button type="button" class="cf-chip <%= t.selected ? 'selected' : '' %>" data-value="<%= t.id %>"><%= t.name %></button>
+        <button type="button" class="cf-chip <%= t.selected ? 'selected' : '' %>" data-value="<%= t.id %>"><svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#<%= fmt.tradeGlyph(t.slug) %>"></use></svg><%= t.name %></button>
       <% } %>
     </div>
     <input type="hidden" name="trades" value="<%= selectedTrades.join(',') %>">
@@ -82,7 +82,8 @@
       <span class="pf-track"></span>
       <span data-switch-label><%= profile.available ? 'Available for work' : 'Not taking jobs right now' %></span>
     </label>
-    <div class="cf-hint">Saved immediately — it does not wait for the button below.</div>
+    <div class="cf-hint">Saved immediately — it does not wait for the button below. Landlords cannot
+      assign new jobs while this is off; jobs you already hold stay with you.</div>
 
     <div class="cf-form-actions">
       <button class="cf-btn cf-btn-primary" type="submit">Save profile</button>

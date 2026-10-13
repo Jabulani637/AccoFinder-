@@ -9,6 +9,8 @@ const { Cookies } = require('./core/Cookies');
 const { Flash } = require('./core/Flash');
 const { Photos } = require('./core/Photos');
 const { buildMediaStore } = require('./core/MediaStore');
+const { PropertyGeocode } = require('./core/PropertyGeocode');
+const { MapsClient } = require('./core/MapsClient');
 const { Http } = require('./core/Http');
 const { HttpClient } = require('./core/HttpClient');
 const { CircuitBreaker } = require('./core/CircuitBreaker');
@@ -23,12 +25,18 @@ const { ListingRepository } = require('./repositories/ListingRepository');
 const { PhotoRepository } = require('./repositories/PhotoRepository');
 const { ApplicationRepository } = require('./repositories/ApplicationRepository');
 const { EventRepository } = require('./repositories/EventRepository');
+const { PropertyRepository } = require('./repositories/PropertyRepository');
+const { PropertyPhotoRepository } = require('./repositories/PropertyPhotoRepository');
+const { BlockRepository } = require('./repositories/BlockRepository');
 
 const { TaxonomyService } = require('./services/TaxonomyService');
 const { ListingService } = require('./services/ListingService');
 const { PhotoService } = require('./services/PhotoService');
 const { ChatService } = require('./services/ChatService');
 const { ApplicationService } = require('./services/ApplicationService');
+const { AvailabilityService } = require('./services/AvailabilityService');
+const { PropertyService } = require('./services/PropertyService');
+const { PropertyPhotoService } = require('./services/PropertyPhotoService');
 const { DashboardService } = require('./services/DashboardService');
 const { MaintenanceService } = require('./services/MaintenanceService');
 
@@ -36,6 +44,9 @@ const { PageController } = require('./controllers/PageController');
 const { ListingController } = require('./controllers/ListingController');
 const { PhotoController } = require('./controllers/PhotoController');
 const { ApplicationController } = require('./controllers/ApplicationController');
+const { PropertyController } = require('./controllers/PropertyController');
+const { PropertyPhotoController } = require('./controllers/PropertyPhotoController');
+const { AvailabilityController } = require('./controllers/AvailabilityController');
 const { MaintenanceController } = require('./controllers/MaintenanceController');
 const { SessionController } = require('./controllers/SessionController');
 const { NotificationController } = require('./controllers/NotificationController');
@@ -65,6 +76,9 @@ class Portal {
       photos: new PhotoRepository(this.db),
       applications: new ApplicationRepository(this.db),
       events: new EventRepository(this.db),
+      properties: new PropertyRepository(this.db),
+      propertyPhotos: new PropertyPhotoRepository(this.db),
+      blocks: new BlockRepository(this.db),
     };
     this.repos = repos;
 
@@ -81,6 +95,8 @@ class Portal {
     });
     /** §6: every user-facing moment in this service is delivered by the notify engine. */
     this.notify = new NotifyClient({ config: this.config });
+    /** CONTRACTS §7: the only way this service reaches a map, and the only way a browser reaches one. */
+    this.maps = new MapsClient({ config: this.config });
     /** §8: identity is an HTTP read — this service has no grant on the account schema. */
     this.identity = new IdentityClient({ config: this.config });
     this.services = {
@@ -89,6 +105,13 @@ class Portal {
       maintenance: new MaintenanceService({ config: this.config, http: providerHttp, notify: this.notify }),
       events: repos.events,
     };
+    this.services.availability = new AvailabilityService({
+      db: this.db,
+      blocks: repos.blocks,
+      listings: repos.listings,
+      properties: repos.properties,
+      identity: this.identity,
+    });
     this.services.listing = new ListingService({
       db: this.db,
       listings: repos.listings,
@@ -97,6 +120,12 @@ class Portal {
       events: repos.events,
       identity: this.identity,
       config: this.config,
+      // L4's date field is checked against the calendar before it is written, so the listing save
+      // needs the one place that knows what "free" means.
+      availability: this.services.availability,
+      // ...and L4's property select writes listings.property_id, so the same save asks the
+      // portfolio whose building it is.
+      properties: repos.properties,
     });
     this.services.photo = new PhotoService({
       config: this.config,
@@ -113,10 +142,30 @@ class Portal {
       notify: this.notify,
       config: this.config,
     });
+    this.services.property = new PropertyService({
+      properties: repos.properties,
+      availability: this.services.availability,
+      photos: this.photosCore,
+      // A material edit to a building sends its live units back for review, and that transition
+      // belongs to ListingService — the only path that writes status history and the platform event.
+      db: this.db,
+      listingService: this.services.listing,
+      // Deleting the building cascades its photo rows away; the rows are only half of a photo.
+      propertyPhotos: repos.propertyPhotos,
+    });
+    // The building's own gallery: same cap, same media pipeline, one parent table swapped for the
+    // other — so the two photo lanes cannot drift into two different rules for one landlord.
+    this.services.propertyPhotos = new PropertyPhotoService({
+      config: this.config,
+      photos: this.photosCore,
+      propertyPhotos: repos.propertyPhotos,
+      properties: repos.properties,
+    });
     this.services.dashboard = new DashboardService({
       listings: repos.listings,
       applications: this.services.application,
       events: repos.events,
+      propertyService: this.services.property,
     });
 
     this.auth = new SessionAuth({ config: this.config, cookies: this.cookies, identity: this.identity });
@@ -128,6 +177,8 @@ class Portal {
         listingService: this.services.listing,
         photoService: this.services.photo,
         applicationService: this.services.application,
+        availabilityService: this.services.availability,
+        propertyService: this.services.property,
         taxonomyService: this.services.taxonomy,
         LISTING_STATUSES: ['draft', 'submitted', 'live', 'rejected', 'deactivated'],
       }),
@@ -136,6 +187,10 @@ class Portal {
         listingService: this.services.listing,
         photoService: this.services.photo,
         taxonomyService: this.services.taxonomy,
+        // L4 re-renders with its property block and its next-free line intact after a refused save,
+        // so the controller reads both the portfolio and the calendar.
+        propertyService: this.services.property,
+        availabilityService: this.services.availability,
       }),
       photos: new PhotoController({
         config: this.config,
@@ -146,6 +201,29 @@ class Portal {
       applications: new ApplicationController({
         applicationService: this.services.application,
         listingService: this.services.listing,
+        availabilityService: this.services.availability,
+      }),
+      properties: new PropertyController({
+        config: this.config,
+        propertyService: this.services.property,
+        // L3's `Use this address`. A read-only lookup that writes nothing, so it hangs off the
+        // controller rather than the service that owns the row. The shared map service goes first
+        // when it is running; the free direct lookup is its fallback.
+        geocoder: new PropertyGeocode(this.config, { maps: this.maps }),
+        // L3's typeahead and map: a browser asks this service, and only this service asks the map.
+        maps: this.maps,
+        // L2's `shared for this property` band is a block on the page, so the page reads the gallery
+        // (3-states/01 §L2) — no second photo screen.
+        propertyPhotoService: this.services.propertyPhotos,
+      }),
+      propertyPhotos: new PropertyPhotoController({
+        config: this.config,
+        photos: this.photosCore,
+        propertyPhotoService: this.services.propertyPhotos,
+      }),
+      availability: new AvailabilityController({
+        propertyService: this.services.property,
+        availabilityService: this.services.availability,
       }),
       maintenance: new MaintenanceController({ maintenance: this.services.maintenance }),
       session: new SessionController({
@@ -274,11 +352,18 @@ class Portal {
 
     // ---- pages -------------------------------------------------------------------------------
     pages('/', c.pages, 'dashboard');
+    pages('/properties', c.properties, 'index');
+    // Before /properties/:id: that route would otherwise swallow /properties/new as a property id.
+    pages('/properties/new', c.properties, 'form');
+    pages('/properties/:id', c.properties, 'show');
+    pages('/properties/:id/edit', c.properties, 'editForm');
+    pages('/availability', c.availability, 'index');
     pages('/listings', c.pages, 'listings');
     pages('/listings/new', c.pages, 'newListing');
     pages('/listings/:id/edit', c.pages, 'editListing');
     pages('/listings/:id/photos', c.pages, 'photos');
     pages('/applications', c.pages, 'applications');
+    pages('/applications/:id', c.pages, 'application');
 
     // ---- maintenance desk (§5 loop: approve -> assign -> confirm) ---------------------------
     pages('/maintenance', c.maintenance, 'index');
@@ -295,11 +380,41 @@ class Portal {
     form('/listings/:id/reactivate', c.listings, 'reactivate');
     form('/listings/:id/photos', c.photos, 'upload');
     form('/photos/:id/delete', c.photos, 'destroy');
+    form('/properties/:id/photos', c.propertyPhotos, 'upload');
+    form('/property-photos/:id/delete', c.propertyPhotos, 'destroy');
     form('/applications/:id/decision', c.applications, 'decide');
     form('/applications/:id/chat', c.applications, 'chat');
+    form('/properties', c.properties, 'create');
+    form('/properties/geocode', c.properties, 'geocode');
+    form('/properties/:id/geocode', c.properties, 'geocode');
+    form('/properties/:id/save', c.properties, 'update');
+    form('/properties/:id/delete', c.properties, 'remove');
+    form('/listings/:id/property', c.properties, 'setParent');
+    form('/listings/:id/blocks', c.availability, 'saveBlock');
+    form('/blocks/:id/remove', c.availability, 'removeBlock');
+    form('/listings/:id/availability/publish', c.availability, 'publish');
 
     // ---- JSON API (CONTRACTS §4, X-Requested-With: fetch guarded) ----------------------------
     api('/api/taxonomy', c.listings, 'taxonomy');
+    api('/api/dashboard', c.pages, 'apiDashboard');
+    api('/api/properties', c.properties, 'apiIndex');
+    api('/api/properties', c.properties, 'create', 'post');
+    // Before /api/properties/:id, the same reason /properties/new is (delta §20): "geocode" is not a
+    // property id, and a route order that lets a param route see it turns the button into a 400.
+    api('/api/properties/geocode', c.properties, 'geocode', 'post');
+    // L3's address typeahead. A signed-in landlord only; the map service meters the vendor spend.
+    api('/api/addresses/search', c.properties, 'addressSearch');
+    api('/api/properties/:id', c.properties, 'apiShow');
+    api('/api/properties/:id', c.properties, 'update', 'put');
+    api('/api/properties/:id', c.properties, 'remove', 'delete');
+    api('/api/properties/:id/availability', c.availability, 'apiProperty');
+    api('/api/properties/:id/photos', c.propertyPhotos, 'list');
+    api('/api/properties/:id/photos', c.propertyPhotos, 'upload', 'post');
+    api('/api/listings/:id/availability', c.availability, 'apiListing');
+    api('/api/listings/:id/blocks', c.availability, 'saveBlock', 'post');
+    api('/api/listings/:id/availability/publish', c.availability, 'publish', 'post');
+    api('/api/blocks/:id', c.availability, 'removeBlock', 'delete');
+    api('/api/listings/:id/property', c.properties, 'setParent', 'put');
     api('/api/listings/mine', c.listings, 'mine');
     api('/api/listings/:id/applications', c.applications, 'forListing');
     api('/api/listings/:id/photos', c.photos, 'list');
@@ -311,9 +426,11 @@ class Portal {
     api('/api/listings/:id/reactivate', c.listings, 'reactivate', 'post');
     api('/api/listings/:id/photos', c.photos, 'upload', 'post');
     api('/api/applications', c.applications, 'mine');
+    api('/api/applications/:id', c.applications, 'show');
     api('/api/applications/:id/identity', c.applications, 'identity');
     api('/api/applications/:id/decision', c.applications, 'decide', 'put');
     api('/api/photos/:id', c.photos, 'destroy', 'delete');
+    api('/api/property-photos/:id', c.propertyPhotos, 'destroy', 'delete');
 
     // ---- internal domain API (CONTRACTS §8.1/§8.3): token guard, never a cookie --------------
     /** Other services read and move listings through here — no listings SQL lives outside portal. */

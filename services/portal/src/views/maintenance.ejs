@@ -99,8 +99,10 @@
                   <label class="cf-label" for="provider-<%= request.id %>">Send which provider?</label>
                   <select class="cf-select" id="provider-<%= request.id %>" name="provider_id" required>
                     <% providers.forEach(function (option) { %>
+                      <%# R3: the assign guard answers 409 provider_unavailable, so say it here too
+                          rather than letting the landlord discover it by pressing Assign. %>
                       <option value="<%= option.user_id %>">
-                        <%= option.display_name %> — <%= option.trade_names.join(', ') || 'any trade' %><% if (option.avg_rating) { %> · <%= option.avg_rating %>/5 (<%= option.rated_jobs %>)<% } %><% if (option.verification && option.verification !== 'verified') { %> · <%= option.verification %><% } %>
+                        <%= option.display_name %> — <%= option.trade_names.join(', ') || 'any trade' %><% if (option.avg_rating) { %> · <%= option.avg_rating %>/5 (<%= option.rated_jobs %>)<% } %><% if (option.verification && option.verification !== 'verified') { %> · <%= option.verification %><% } %><% if (option.available === false) { %> · not taking jobs right now<% } %>
                       </option>
                     <% }); %>
                   </select>

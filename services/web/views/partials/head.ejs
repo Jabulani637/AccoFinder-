@@ -8,6 +8,21 @@
 <meta property="og:type" content="website">
 <link rel="canonical" href="<%= canonical %>">
 <% } %>
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<%/* The brand mark is design-system art, so it is read from shared/ui/app-icons the same way
+     the manifest reads its PNGs. /assets/favicon.svg pointed at a placeholder that is gone. */%>
+<link rel="icon" href="/static/app-icons/favicon.svg" type="image/svg+xml">
+<%/* PWA layer. The manifest and the worker are served from the site root by services/web
+     (WebApp.build), because a worker only controls the directory it is read from and below. */%>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/app-icons/app-icon-180.png">
+<%/* theme-color is a literal because a browser cannot read a CSS custom property. Both values
+     are the published tokens: --af-color-primary-600, and the dark theme's --af-color-canvas. */%>
+<meta name="theme-color" content="#0B5FD1">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191A">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="AccoFinder">
 <link rel="stylesheet" href="/static/accofinder.css">
 <link rel="stylesheet" href="/assets/web.css">

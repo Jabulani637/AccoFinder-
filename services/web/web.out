@@ -1,0 +1,17 @@
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+[web] INFO GET /api/listings/3/nearby?radius=10 → 404 {"code":"not_found"}
+[web] INFO GET /api/listings/3/route?mode=driving&to=-33.9248,18.4240 → 404 {"code":"not_found"}
+[web] INFO GET /api/listings/3/nearby?radius=10 → 404 {"code":"not_found"}
+[web] INFO GET /api/listings/3/nearby?radius=10 → 404 {"code":"not_found"}
+[web] INFO GET /api/maps/listings/3/route?to=-33.9288,18.4285&modes=walking,driving → 422 {"code":"route_destination_needed"}
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+[web] INFO GET /accommodation → 404 {"code":"not_found"}
+[web] INFO GET /accommodation → 404 {"code":"not_found"}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\FixtureLoader.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\accepts\\index.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\pg\\lib\\type-overrides.js'
+Restarting 'src/server.js'

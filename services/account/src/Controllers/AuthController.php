@@ -35,7 +35,7 @@ final class AuthController
         return Response::json($payload, 201);
     }
 
-    /** POST /api/login {email, password} → 200 {user} + Set-Cookie cf_session */
+    /** POST /api/login {email, password} → 200 {user} + Set-Cookie cf_session or 200 {challenge_required} */
     public function login(Request $request): Response
     {
         $password = $request->input('password', '');
@@ -47,7 +47,123 @@ final class AuthController
             $request->host(),
         );
 
+        if (isset($result['challenge_required']) && $result['challenge_required'] === true) {
+            return Response::json($result);
+        }
+
         return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
+    }
+
+    /** POST /api/auth/provider/login {provider, provider_user_id, email?, email_verified?, access_token_enc?, refresh_token_enc?} */
+    public function providerLogin(Request $request): Response
+    {
+        $result = $this->auth->loginWithProvider(
+            (string) ($request->input('provider') ?? ''),
+            $request->all(),
+            $request->userAgent(),
+            $request->host(),
+        );
+
+        if (isset($result['challenge_required']) && $result['challenge_required'] === true) {
+            return Response::json($result);
+        }
+
+        return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
+    }
+
+    /** POST /api/auth/provider/link {provider, provider_user_id, email?, email_verified?, access_token_enc?, refresh_token_enc?} */
+    public function linkProvider(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first to link a social account.');
+        }
+
+        return Response::json($this->auth->linkSocialProvider($user, (string) ($request->input('provider') ?? ''), $request->all()));
+    }
+
+    /** GET /api/auth/providers → list linked social accounts */
+    public function providers(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first.');
+        }
+
+        return Response::json(['providers' => $this->auth->listSocialProviders($user)]);
+    }
+
+    /** POST /api/mfa/request {channel?} → {channel, expires_in[, dev_code]} */
+    public function mfaRequest(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first to continue with MFA.');
+        }
+
+        return Response::json($this->auth->requestMfaChallenge($user, $request->stringInput('channel')));
+    }
+
+    /** POST /api/mfa/verify {code, channel?} → {user} + Set-Cookie cf_session */
+    public function mfaVerify(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first to finish MFA.');
+        }
+
+        $result = $this->auth->verifyMfaChallenge(
+            $user,
+            $request->input('code'),
+            $request->stringInput('channel'),
+        );
+
+        return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
+    }
+
+    /** POST /api/passkeys/register {credential_id, public_key, rp_id?, transports?} */
+    public function passkeyRegister(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first to register a passkey.');
+        }
+
+        return Response::json($this->auth->registerPasskey(
+            $user,
+            (string) ($request->input('credential_id') ?? ''),
+            (string) ($request->input('public_key') ?? ''),
+            (string) ($request->input('rp_id') ?? ''),
+            is_array($request->input('transports')) ? array_values($request->input('transports')) : [],
+        ));
+    }
+
+    /** POST /api/passkeys/verify {credential_id, public_key?} → {user} + Set-Cookie cf_session */
+    public function passkeyVerify(Request $request): Response
+    {
+        $result = $this->auth->verifyPasskeyLogin(
+            (string) ($request->input('credential_id') ?? ''),
+            (string) ($request->input('public_key') ?? ''),
+            $request->userAgent(),
+            $request->host(),
+        );
+
+        if (isset($result['challenge_required']) && $result['challenge_required'] === true) {
+            return Response::json($result);
+        }
+
+        return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
+    }
+
+    /** GET /api/passkeys → list passkeys for the current user */
+    public function passkeys(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first.');
+        }
+
+        return Response::json(['passkeys' => $this->auth->listPasskeys($user)]);
     }
 
     /** POST /api/logout → 200 {ok} + expired cf_session */

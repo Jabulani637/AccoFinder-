@@ -1,0 +1,155 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= property.name %></h1>
+          <div class="small muted">
+            <%= property.address %><%= property.suburb ? ` · ${property.suburb}` : '' %> ·
+            <%= property.city %><%= property.postal_code ? ` ${property.postal_code}` : '' %>
+          </div>
+        </div>
+        <span class="cf-chip"><%= property.kind.replace(/_/g, ' ') %></span>
+      </div>
+      <div class="cf-card-body">
+        <div class="row wrap">
+          <span class="cf-chip"><%= property.units %> unit(s)</span>
+          <span class="cf-chip"><%= property.live %> live</span>
+          <% if (Number(property.drafts) > 0) { %><span class="cf-chip"><%= property.drafts %> draft</span><% } %>
+          <% if (Number(property.deactivated) > 0) { %><span class="cf-chip"><%= property.deactivated %> deactivated</span><% } %>
+          <span class="cf-chip"><%= property.applicants_waiting %> applicant(s) waiting</span>
+          <span class="cf-chip">earliest advertised <%= fmt.date(property.earliest_available) %></span>
+        </div>
+        <% if (property.lat !== null && property.lng !== null) { %>
+          <div class="small muted">Map pin <%= Number(property.lat).toFixed(5) %>, <%= Number(property.lng).toFixed(5) %></div>
+        <% } else { %>
+          <div class="small muted">No map pin on this property yet.</div>
+        <% } %>
+        <% if (property.notes) { %>
+          <hr class="cf-divider">
+          <div class="small muted">Notes — only you and AccoFinder staff see this, never a seeker.</div>
+          <div class="cf-hint"><%= property.notes %></div>
+        <% } %>
+      </div>
+      <div class="cf-card-foot row wrap">
+        <a class="cf-btn cf-btn-sm cf-btn-primary" href="/listings/new?property_id=<%= property.id %>">Add a unit</a>
+        <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>/edit">Edit property</a>
+        <a class="cf-btn cf-btn-sm" href="/listings">All listings</a>
+        <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
+        <% if (!units.length) { %>
+          <form method="post" action="/properties/<%= property.id %>/delete" class="row wrap">
+            <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Delete property</button>
+          </form>
+        <% } else { %>
+          <span class="small muted">
+            Cannot delete: <%= units.length %> unit<%= units.length === 1 ? '' : 's' %> still
+            <%= units.length === 1 ? 'points' : 'point' %> here. Edit each one to move it to another
+            property, or delete it, and this button appears.
+          </span>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (!units.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No units here yet</h2>
+        <p class="muted">
+          The address and the notes above are the property. A unit is a door a seeker can apply to —
+          create one and it appears here.
+        </p>
+        <a class="cf-btn cf-btn-primary" href="/listings/new?property_id=<%= property.id %>">Create a unit</a>
+      </div></div>
+    <% } %>
+
+    <% units.forEach(function (unit) { %>
+      <div class="cf-card" data-listing-id="<%= unit.id %>">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= unit.title %></h2>
+            <div class="small muted">
+              <%= unit.address || unit.city %>
+              <% if (unit.type_name) { %> · <%= unit.type_name %><% } %>
+            </div>
+          </div>
+          <div class="cf-price"><%= fmt.money(unit.rent_zar) %><small>/ <%= unit.period %></small></div>
+        </div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <%- include('partials/status', { status: unit.status }) %>
+            <span class="cf-chip">advertised from <%= unit.available_from || '—' %></span>
+            <span class="cf-chip">next free <%= unit.next_free || '—' %></span>
+            <% if (unit.availability && unit.availability.blocked_today) { %>
+              <span class="cf-chip">occupied today</span>
+            <% } %>
+            <span class="cf-chip"><%= unit.applicants_waiting %> applicant(s) waiting</span>
+          </div>
+          <% if (unit.stale_from) { %>
+            <div class="cf-form-error">
+              This unit advertises <%= unit.available_from %>, but the calendar cannot free it until
+              <%= unit.stale_from %>. Seekers are reading a date that is not real yet.
+            </div>
+          <% } %>
+        </div>
+        <div class="cf-card-foot row wrap">
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= unit.id %>/edit">Edit</a>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= unit.id %>/photos">Photos</a>
+          <a class="cf-btn cf-btn-sm" href="/applications?listing=<%= unit.id %>">Applications</a>
+        </div>
+      </div>
+    <% }); %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Shared for this property</h2>
+        <span class="small muted"><%= photos.length %> of <%= maxPhotos %> used</span>
+      </div>
+      <div class="cf-card-body">
+        <p class="small muted">
+          The yard, the gate, the laundry — what every unit at this address shares. These stay on the
+          building; a seeker reading one unit sees that unit's own photos first.
+        </p>
+        <form method="post" action="/properties/<%= property.id %>/photos" enctype="multipart/form-data"
+              data-portal="uploader"
+              data-endpoint="/api/properties/<%= property.id %>/photos"
+              data-remaining="<%= remaining %>"
+              data-max="<%= maxPhotos %>">
+          <label class="cf-label" for="property_photos">Choose images (you can pick several)</label>
+          <input class="cf-input" id="property_photos" name="photos" type="file"
+                 accept="image/jpeg,image/png,image/webp" multiple <%= remaining === 0 ? 'disabled' : '' %>>
+          <div class="cf-form-error" data-portal="upload-error"></div>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-primary" type="submit" <%= remaining === 0 ? 'disabled' : '' %>>Upload</button>
+            <span class="small muted" data-portal="upload-status"><%= remaining === 0 ? 'Photo limit reached — delete one to add another.' : `${remaining} slot(s) left · jpg, png, webp · 5 MB each` %></span>
+          </div>
+        </form>
+
+        <% if (!photos.length) { %>
+          <div class="cf-empty">No shared photos yet.</div>
+        <% } else { %>
+          <div class="cf-grid">
+            <% photos.forEach(function (photo, index) { %>
+              <div class="cf-card cf-listing-card" data-photo-id="<%= photo.id %>">
+                <img class="cf-photo" src="<%= photo.url %>" alt="Shared photo <%= index + 1 %> for <%= property.name %>">
+                <div class="cf-listing-info row spread">
+                  <div>
+                    <div class="small muted">#<%= photo.position + 1 %> · <%= fmt.datetime(photo.created_at) %></div>
+                    <div class="small"><%= photo.filename %></div>
+                  </div>
+                  <form method="post" action="/property-photos/<%= photo.id %>/delete" data-portal="confirm" data-confirm="Delete this photo from the property?">
+                    <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Delete</button>
+                  </form>
+                </div>
+              </div>
+            <% }); %>
+          </div>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

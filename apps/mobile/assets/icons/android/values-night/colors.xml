@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AccoFinder colours v1.0. Put in res/values/colors.xml (light) and res/values-night/colors.xml (dark). -->
+<resources>
+    <color name="af_primary_600">#FF5AA2FF</color> <!-- rgb(90, 162, 255) -->
+    <color name="af_primary_700">#FF7AB5FF</color> <!-- rgb(122, 181, 255) -->
+    <color name="af_primary_800">#FF9CC8FF</color> <!-- rgb(156, 200, 255) -->
+    <color name="af_primary_200">#FF3B5C85</color> <!-- rgb(59, 92, 133) -->
+    <color name="af_primary_100">#FF263951</color> <!-- rgb(38, 57, 81) -->
+    <color name="af_on_primary">#FF0B0B0B</color> <!-- rgb(11, 11, 11) -->
+    <color name="af_success_700">#FF66D18A</color> <!-- rgb(102, 209, 138) -->
+    <color name="af_success_100">#FF1F3B2A</color> <!-- rgb(31, 59, 42) -->
+    <color name="af_danger_700">#FFFF8A9B</color> <!-- rgb(255, 138, 155) -->
+    <color name="af_danger_800">#FFFFB3BE</color> <!-- rgb(255, 179, 190) -->
+    <color name="af_danger_100">#FF4A1D26</color> <!-- rgb(74, 29, 38) -->
+    <color name="af_warning_700">#FFF6B26B</color> <!-- rgb(246, 178, 107) -->
+    <color name="af_warning_100">#FF4A3515</color> <!-- rgb(74, 53, 21) -->
+    <color name="af_ink_900">#FFE4E6EB</color> <!-- rgb(228, 230, 235) -->
+    <color name="af_ink_700">#FFB0B3B8</color> <!-- rgb(176, 179, 184) -->
+    <color name="af_ink_600">#FF9A9DA3</color> <!-- rgb(154, 157, 163) -->
+    <color name="af_border_control">#FF8A8D91</color> <!-- rgb(138, 141, 145) -->
+    <color name="af_border_subtle">#FF3E4042</color> <!-- rgb(62, 64, 66) -->
+    <color name="af_border_faint">#FF3A3B3C</color> <!-- rgb(58, 59, 60) -->
+    <color name="af_canvas">#FF18191A</color> <!-- rgb(24, 25, 26) -->
+    <color name="af_surface">#FF242526</color> <!-- rgb(36, 37, 38) -->
+    <color name="af_disabled_bg">#FF3A3B3C</color> <!-- rgb(58, 59, 60) -->
+    <color name="af_disabled_fg">#FF8A8D91</color> <!-- rgb(138, 141, 145) -->
+    <color name="af_focus_ring">#FF5AA2FF</color> <!-- rgb(90, 162, 255) -->
+</resources>

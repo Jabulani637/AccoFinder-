@@ -2,6 +2,7 @@
 
 const Money = require('./Money');
 const Listing = require('./Listing');
+const RelativeTime = require('./RelativeTime');
 
 /**
  * Application — a seeker's submission for one listing (`applications.application`).
@@ -84,12 +85,22 @@ class Application {
     return { ok: Object.keys(errors).length === 0, errors, values };
   }
 
-  get statusLabel() { return this.status; }
+  /**
+   * The word a member reads on a status pill. The stored value is `accepted`;
+   * hi-fi 04 and 13 both say "Approved", and the applicant's outcome is an
+   * approval, not an acceptance — so the two vocabularies are mapped here rather
+   * than in every view.
+   */
+  static STATUS_WORDS = { pending: 'Pending', accepted: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn' };
+
+  get statusLabel() { return Application.STATUS_WORDS[this.status] || this.status; }
   get isPending() { return this.status === 'pending'; }
   get isOpen() { return this.status === 'pending'; }
   get canWithdraw() { return this.status === 'pending'; }
   get incomeLabel() { return this.monthlyIncome === null ? '—' : Money.format(this.monthlyIncome); }
   get createdAtLabel() { return this.createdAt ? new Date(this.createdAt).toISOString().slice(0, 10) : ''; }
+  /** "Sent yesterday" / "Sent 3 days ago" — the rail row's second line. */
+  get agoLabel() { return RelativeTime.sent(this.createdAt); }
 
   get listingTitle() { return this.listing ? this.listing.title : 'Listing removed'; }
   get listingHref() { return this.listingId ? `/listing/${this.listingId}` : '/search'; }

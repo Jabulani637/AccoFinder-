@@ -203,7 +203,7 @@ class Validators {
   /** /jobs?state=… → one of the three provider buckets. */
   static jobState(value) {
     const s = String(value || 'open').trim().toLowerCase();
-    return ['open', 'active', 'done'].includes(s) ? s : 'open';
+    return ['open', 'active', 'done', 'returned'].includes(s) ? s : 'open';
   }
 }
 

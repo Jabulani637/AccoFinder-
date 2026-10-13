@@ -11,11 +11,14 @@ use AccoFinder\Controllers\PageController;
 use AccoFinder\Controllers\ProfileController;
 use AccoFinder\Controllers\TenantProfileController;
 use AccoFinder\Controllers\UserController;
+use AccoFinder\Repositories\AuthProviderRepository;
 use AccoFinder\Repositories\OtpRepository;
+use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\TenantProfileRepository;
+use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use AccoFinder\Services\AuthService;
 use AccoFinder\Services\TenantProfileService;
@@ -59,6 +62,9 @@ final class App
             new OtpRepository($db),
             new PasswordResetRepository($db),
             $profiles,
+            new AuthProviderRepository($db),
+            new UserMfaRepository($db),
+            new PasskeyRepository($db),
             $transports->mailer,
             $transports->sms,
             $logger,
@@ -105,6 +111,14 @@ final class App
         $this->router->post('/api/login', [$api, 'login']);
         $this->router->post('/api/logout', [$api, 'logout']);
         $this->router->get('/api/me', [$api, 'me']);
+        $this->router->post('/api/auth/provider/login', [$api, 'providerLogin']);
+        $this->router->post('/api/auth/provider/link', [$api, 'linkProvider']);
+        $this->router->get('/api/auth/providers', [$api, 'providers']);
+        $this->router->post('/api/mfa/request', [$api, 'mfaRequest']);
+        $this->router->post('/api/mfa/verify', [$api, 'mfaVerify']);
+        $this->router->post('/api/passkeys/register', [$api, 'passkeyRegister']);
+        $this->router->post('/api/passkeys/verify', [$api, 'passkeyVerify']);
+        $this->router->get('/api/passkeys', [$api, 'passkeys']);
         // a member's own record, cookie-authenticated like /api/me
         $this->router->get('/api/profile', [$profile, 'show']);
         $this->router->post('/api/profile', [$profile, 'update']);

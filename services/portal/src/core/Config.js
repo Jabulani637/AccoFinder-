@@ -160,6 +160,50 @@ class Config {
       timeoutMs: Number(pick('CF_IDENTITY_TIMEOUT_MS', this.httpTimeoutMs)),
       role: 'landlord',
     };
+
+    /**
+     * L3's `Use this address` (2-screens/02 §L3): one forward lookup of the address a landlord just
+     * typed, through whatever geocoder this deployment points at. No API key by design — what the
+     * free lookup services ask for instead is an identifying User-Agent, and that is sent honestly.
+     * An empty url means this build does not look addresses up: L3 says so in the pin field and the
+     * Save still works, because the pin is optional (3-states/01 §Error — geocode).
+     */
+    this.geocode = {
+      url: String(pick('CF_GEOCODE_URL', 'https://nominatim.openstreetmap.org/search')).trim().replace(/\/+$/, ''),
+      userAgent: String(pick('CF_GEOCODE_USER_AGENT', 'AccoFinder-portal/1.0 (landlord address lookup)')).trim(),
+      /** Not §9.1.2's 2 s: a landlord is waiting on a lookup of the address they are reading. */
+      timeoutMs: Number(pick('CF_GEOCODE_TIMEOUT_MS', 4000)),
+    };
+
+    /**
+     * The shared map service (CONTRACTS §7). When it is configured, L3's pin comes from there and
+     * gets Mapbox-first failover, metering and caching for free; the direct `geocode` above stays
+     * as the fallback for a build that runs without the service. Loopback, so it is allowed the
+     * landlord's full waiting budget.
+     */
+    this.maps = {
+      internalUrl: String(pick('CF_MAPS_INTERNAL_URL', 'http://127.0.0.1:3600')).trim().replace(/\/+$/, ''),
+      timeoutMs: Number(pick('CF_MAPS_TIMEOUT_MS', 5000)),
+    };
+
+    /**
+     * Only the *public* pin token is read here, and only so the landlord's own map can draw
+     * itself. A `pk.` token is the scope Mapbox intends for a browser; anything else (an `sk.`
+     * secret) is dropped, because a token in a page is a token anyone can copy and spend.
+     */
+    this.mapbox = {
+      accessToken: String(pick('CF_MAPBOX_ACCESS_TOKEN', '')).trim(),
+      style: String(pick('CF_MAPBOX_STYLE', 'mapbox://styles/mapbox/outdoors-v12')).trim(),
+    };
+    this.mapbox.forBrowser = this.mapbox.accessToken.startsWith('pk.');
+
+    /**
+     * 03-rules-and-permissions.md §edits: a rent rise larger than this on a `live` unit is no longer
+     * the place a shortlisted seeker saw, so the edit goes back to `submitted`. The design names it
+     * as a config value rather than a constant in a controller, because the platform's review
+     * tolerance is a deployment decision — and a price **drop** never trips it, in either direction.
+     */
+    this.review = { priceRisePct: Number(pick('CF_PRICE_REVIEW_PCT', 20)) };
   }
 }
 

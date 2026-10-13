@@ -21,12 +21,10 @@
       <div><dt>Email</dt><dd><%= u.email || '—' %></dd></div>
       <div><dt>Phone</dt><dd><%= u.phone || 'not supplied' %></dd></div>
       <div><dt>Role</dt><dd><%= u.role %></dd></div>
-      <div><dt>City</dt><dd><%= u.city || '—' %></dd></div>
       <div><dt>Email/phone verified</dt><dd><%= u.is_verified === null ? 'unknown' : (u.is_verified ? 'yes' : 'no') %></dd></div>
       <div><dt>Suspended</dt><dd><%= u.is_suspended === null ? 'unknown' : (u.is_suspended ? 'yes' : 'no') %></dd></div>
       <% if (u.last_login_at) { %><div><dt>Last sign-in</dt><dd><%= fmt.dateTime(u.last_login_at) %></dd></div><% } %>
     </dl>
-    <% if (u.about) { %><p class="cf-block-text"><%= u.about %></p><% } %>
   </div>
 </div>
 

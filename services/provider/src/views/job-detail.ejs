@@ -8,14 +8,16 @@
       <span class="pf-urgency pf-urgency-<%= job.urgency %>"><%= job.urgency %></span>
     </div>
     <p class="muted small">
-      <%= fmt.label(job.category_name, 'Uncategorised') %> &middot;
+      <svg class="cf-ic cf-ic-sm pf-inline-ic" aria-hidden="true"><use href="/static/icons.svg#<%= fmt.tradeGlyph(job.category_slug) %>"></use></svg><%= fmt.label(job.category_name, 'Uncategorised') %> &middot;
       raised <%= fmt.ago(job.created_at) %> &middot;
       assigned <%= job.assigned_at ? fmt.dateTime(job.assigned_at) : '—' %>
     </p>
   </div>
   <div class="row">
     <a class="cf-btn cf-btn-sm" href="/jobs?state=<%= job.status === 'assigned' ? 'open' : (job.status === 'in_progress' ? 'active' : 'done') %>">&larr; Job list</a>
-    <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= chatUrl %>" rel="noopener">Message landlord about this job</a>
+    <% if (chatUrl) { %>
+      <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= chatUrl %>" rel="noopener">Message landlord about this job</a>
+    <% } %>
   </div>
 </div>
 
@@ -40,6 +42,15 @@
   <% const listingNote = fmt.listingCaveat(job); if (listingNote) { %>
     <div class="pf-callout"><div class="cf-warning grow"><%= listingNote %></div></div>
   <% } %>
+  <div class="pf-getting-in">
+    <div class="cf-card-title">Getting in</div>
+    <p class="small muted">No access instructions on this job<% if (chatUrl) { %> — message the landlord<% } %>.</p>
+    <% if (job.listing_context === 'live' && job.listing_address) { %>
+      <a class="cf-btn cf-btn-sm" rel="noopener noreferrer"
+         href="https://maps.google.com/?q=<%= encodeURIComponent(job.listing_address) %>">Open in maps</a>
+      <span class="cf-hint">An address search, not a pin: the listings service shares no coordinates.</span>
+    <% } %>
+  </div>
   <% if (job.completion_notes) { %>
     <div class="cf-card-title">Your completion notes</div>
     <div class="cf-block-text"><%= job.completion_notes %></div>
@@ -116,8 +127,9 @@
     <% if (job.awaiting_confirmation) { %>
       <div class="pf-action-box">
         <h3>Waiting on the landlord</h3>
-        <p class="cf-hint">completed &rarr; confirmed is the landlord's move (portal.accofinder.localhost):
-          they confirm the work and leave a 1–5 rating, which is what builds your directory rank.</p>
+        <p class="cf-hint">completed &rarr; confirmed is the landlord's move (<%= config.portalUrl %>
+          &rarr; Maintenance): they confirm the work and leave a 1–5 rating, which is what builds your
+          directory rank.</p>
       </div>
     <% } %>
 
@@ -130,6 +142,8 @@
     <% } %>
   </div>
 </div>
+
+<%- include('partials/evidence') %>
 
 <div class="cf-card">
   <div class="cf-card-head"><h2>Status history</h2></div>

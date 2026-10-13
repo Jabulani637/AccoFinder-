@@ -95,6 +95,7 @@
                 </div>
                 <div class="row">
                   <%- include('partials/status', { status: app.status }) %>
+                  <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Review</a>
                   <% if (app.disclosure_token && !shown(app)) { %>
                     <a class="cf-btn cf-btn-sm" href="<%= qs({ identity: app.id }) %>">Rental details</a>
                   <% } %>

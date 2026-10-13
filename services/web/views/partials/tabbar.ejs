@@ -1,0 +1,35 @@
+<%/*
+  The mobile bottom bar (hi-fi B1/C1/G1). Four tabs at 90px each across 360px, icon over a
+  12px label, active tab in --cf-primary, the rest in --cf-text-2, hairline on top.
+
+  Two of the mock's tabs cannot be links yet:
+  · Community has no route in services/web at all (task #9 builds its feed first), so it is a
+    disabled control that says why rather than a 404.
+  · The listing and apply screens draw a full-width "Apply" button in this slot instead of a
+    tab bar, so tabBarFor() returns false there and the page keeps its sticky call-to-action.
+*/
+const TABS = [
+  { href: '/', icon: 'i-home', label: 'Home' },
+  { href: '/search', icon: 'i-find', label: 'Find' },
+  { href: null, icon: 'i-community', label: 'Community', off: 'Community is not open yet.' },
+  { href: '/profile', icon: 'i-person', label: 'Account' },
+];
+const here = typeof currentPath !== 'undefined' ? currentPath : '';
+const onListingFlow = /^\/listing\/[^/]+(\/apply)?$/.test(here);
+if (!onListingFlow) { %>
+<nav class="cf-tabbar" aria-label="Main">
+  <% for (const t of TABS) { const active = t.href && (t.href === '/' ? here === '/' : here.startsWith(t.href)); %>
+  <% if (!t.href) { %>
+    <button type="button" class="cf-tab cf-tab-off" disabled title="<%= t.off %>">
+      <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#<%= t.icon %>"></use></svg>
+      <span><%= t.label %></span>
+    </button>
+  <% } else { %>
+    <a class="cf-tab<%= active ? ' active' : '' %>" href="<%= t.href %>"<%= active ? ' aria-current="page"' : '' %>>
+      <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#<%= t.icon %>"></use></svg>
+      <span><%= t.label %></span>
+    </a>
+  <% } %>
+  <% } %>
+</nav>
+<% } %>

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text appearances. Roboto is the Android system font. -->
+<resources>
+    <style name="TextAppearance.AccoFinder.Display" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_display_size</item>
+        <item name="android:lineHeight">@dimen/af_type_display_line</item>
+        <item name="android:textFontWeight">800</item>
+        <item name="android:letterSpacing">-0.018</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Title" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_title_size</item>
+        <item name="android:lineHeight">@dimen/af_type_title_line</item>
+        <item name="android:textFontWeight">800</item>
+        <item name="android:letterSpacing">-0.012</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Heading" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_heading_size</item>
+        <item name="android:lineHeight">@dimen/af_type_heading_line</item>
+        <item name="android:textFontWeight">700</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Subheading" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_subheading_size</item>
+        <item name="android:lineHeight">@dimen/af_type_subheading_line</item>
+        <item name="android:textFontWeight">700</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Body" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_body_size</item>
+        <item name="android:lineHeight">@dimen/af_type_body_line</item>
+        <item name="android:textFontWeight">400</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Supporting" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_supporting_size</item>
+        <item name="android:lineHeight">@dimen/af_type_supporting_line</item>
+        <item name="android:textFontWeight">400</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Label" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_label_size</item>
+        <item name="android:lineHeight">@dimen/af_type_label_line</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Caption" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_caption_size</item>
+        <item name="android:lineHeight">@dimen/af_type_caption_line</item>
+        <item name="android:textFontWeight">400</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Button" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_button_size</item>
+        <item name="android:lineHeight">@dimen/af_type_button_line</item>
+        <item name="android:textFontWeight">700</item>
+        <item name="android:letterSpacing">0.0</item>
+    </style>
+    <style name="TextAppearance.AccoFinder.Price" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/af_type_price_size</item>
+        <item name="android:lineHeight">@dimen/af_type_price_line</item>
+        <item name="android:textFontWeight">800</item>
+        <item name="android:letterSpacing">-0.012</item>
+    </style>
+</resources>

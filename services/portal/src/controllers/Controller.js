@@ -21,7 +21,13 @@ class Controller {
 
   /** Success: JSON body for API calls, flash + redirect for form posts. */
   done(req, res, { json, status = 200, message = null, type = 'success', redirect = null } = {}) {
-    if (this.wantsJson(req)) return Http.ok(res, json ?? { ok: true }, status);
+    if (this.wantsJson(req)) {
+      // A browser reads this sentence in its flash strip; a phone has only this body. Without it
+      // every interface would write its own account of what the write did — and drift.
+      const carries = json && typeof json === 'object' && !Array.isArray(json);
+      const body = carries && message && json.message === undefined ? { ...json, message } : (json ?? { ok: true });
+      return Http.ok(res, body, status);
+    }
     if (message) req.flash(message, type);
     return res.redirect(redirect || Http.back(req, res, '/'));
   }

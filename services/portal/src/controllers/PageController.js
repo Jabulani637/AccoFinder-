@@ -2,6 +2,7 @@
 const { Controller } = require('./Controller');
 const { HttpError } = require('../core/HttpError');
 const { ListingController } = require('./ListingController');
+const { AvailabilityService } = require('../services/AvailabilityService');
 
 /**
  * Server-rendered pages (FB Business-Manager layout: navbar + left sidebar + card content).
@@ -13,6 +14,27 @@ class PageController extends Controller {
     const me = this.user(req);
     const summary = await this.dashboardService.summary(me.id);
     res.render('dashboard', { title: 'Dashboard', summary, active: 'dashboard' });
+  }
+
+  /**
+   * GET /api/dashboard — the same attention numbers L1's band renders, without the HTML.
+   * "Waiting more than 3 days" is a platform rule counted in DashboardService; a phone that
+   * subtracted dates itself would be a second implementation, and the two would drift.
+   */
+  async apiDashboard(req, res) {
+    const me = this.user(req);
+    const s = await this.dashboardService.summary(me.id);
+    this.done(req, res, {
+      json: {
+        statuses: s.statuses,
+        applications: s.applications,
+        attention: s.attention,
+        cards: s.cards.map(({ key, label, value, hint }) => ({ key, label, value, hint })),
+        portfolio: s.portfolio
+          ? { totals: s.portfolio.totals, waiting: s.portfolio.waiting, stale: s.portfolio.stale }
+          : null,
+      },
+    });
   }
 
   /** GET /listings — own listings with status pill, price, city and lifecycle actions. */
@@ -30,19 +52,30 @@ class PageController extends Controller {
     });
   }
 
-  /** GET /listings/new — two-step category -> type picker + amenity chips. */
+  /**
+   * GET /listings/new — two-step category -> type picker + amenity chips.
+   *
+   * `?property_id=` arrives from L2's `Add a unit` and L3's `Save and add the first unit`, and the
+   * building is only preselected if it is one of this landlord's own — a guessed id opens the form
+   * unassigned rather than erroring on a page that has not been filled in yet.
+   */
   async newListing(req, res) {
+    const me = this.user(req);
     const tree = await this.taxonomyService.tree();
+    const extras = await ListingController.formExtras(this, me.id);
+    const asked = Controller.id(req.query.property_id);
+    const chosen = asked && extras.properties.some((p) => Controller.sameId(p.id, asked)) ? asked : null;
     res.render('listing-form', {
       title: 'New listing',
       heading: 'Create a listing',
       listing: null,
-      values: { amenities: [], period: 'month' },
+      values: { amenities: [], period: 'month', property_id: chosen ? String(chosen) : '' },
       errors: {},
       formAction: '/listings',
       tree,
       maxPhotos: this.config.uploads.maxPerListing,
       active: 'new',
+      ...extras,
     });
   }
 
@@ -52,9 +85,10 @@ class PageController extends Controller {
     const listingId = Controller.requireId(req.params.id);
     const listing = await this.listingService.get(me.id, listingId);
     const slugs = await this.taxonomyService.slugsForListing(listingId);
-    const [tree, photos] = await Promise.all([
+    const [tree, photos, extras] = await Promise.all([
       this.taxonomyService.tree(),
       this.photoService.listForListing(me.id, listingId),
+      ListingController.formExtras(this, me.id, listingId),
     ]);
     res.render('listing-form', {
       title: `Edit — ${listing.title}`,
@@ -67,6 +101,7 @@ class PageController extends Controller {
       photos,
       maxPhotos: this.config.uploads.maxPerListing,
       active: 'listings',
+      ...extras,
     });
   }
 
@@ -116,6 +151,38 @@ class PageController extends Controller {
       status: status || 'all',
       listingFilter: listingId ? String(listingId) : 'all',
       applicationStatuses: ['pending', 'accepted', 'declined', 'withdrawn'],
+      active: 'applications',
+    });
+  }
+
+  /**
+   * GET /applications/:id — L7, the one application on its own page.
+   *
+   * Two things the list cannot show at once and this page exists for: which unit and building the
+   * applicant chose, and what this landlord's own calendar says about the day they asked to move
+   * in. The rental details stay behind the applicant's disclosure token exactly as they were on the
+   * list — `?identity=<this id>` only, and nothing here adds a field.
+   */
+  async application(req, res) {
+    const me = this.user(req);
+    const applicationId = Controller.requireId(req.params.id);
+    const application = await this.applicationService.get(me.id, applicationId);
+    const calendar = await this.availabilityService.show(me.id, application.listing_id);
+    // A grant for a different application is ignored rather than revealed on this page.
+    const reveal = Controller.id(req.query.identity) === applicationId;
+    const identity = reveal
+      ? await this.applicationService.identityFor(me.id, applicationId, req.headers.cookie)
+      : null;
+    res.render('application', {
+      title: `Application — ${application.applicant_name}`,
+      application,
+      unit: calendar.listing,
+      today: calendar.today,
+      next_free: calendar.next_free,
+      move_in: AvailabilityService.moveInOnCalendar(
+        AvailabilityService.iso(application.move_in_date), calendar.blocks, calendar.today,
+      ),
+      identity,
       active: 'applications',
     });
   }

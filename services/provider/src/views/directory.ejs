@@ -34,6 +34,9 @@
           <%= me.rated_jobs > 0 ? fmt.stars(me.avg_rating) : 'not rated yet' %> &middot;
           <%= fmt.count(me.confirmed_jobs) %> confirmed jobs
         </div>
+        <div class="cf-hint">This position follows one fixed rule: verification band first
+          (verified, then pending, then unverified), then average rating on confirmed jobs, then the
+          confirmed-job count. Nothing else moves it.</div>
       </div>
       <a class="cf-btn cf-btn-sm" href="/profile">Improve profile</a>
     </div>

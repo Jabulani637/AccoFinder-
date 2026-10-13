@@ -1,0 +1,69 @@
+<%
+  /* The apply form, shared by the sheet on the listing page (hi-fi 07) and the full
+     Details page (hi-fi 08). Both post to the same endpoint, so the no-JavaScript
+     path and the fetch() path stay one code path.
+     The mock's four option rows (Friday viewing, housemate, pet, references) are not
+     rendered: `applications.application` has no column for any of them, so a tickbox
+     would promise a booking, a deposit change or a reference share that nothing
+     records. The two that DO have columns — who is moving in and when — are the real
+     fields below.
+     Pattern library 02 asks for an autofill token on every field. None of these five is a
+     value a browser holds (a covering letter, a move-in date, an occupant count), so each
+     says off rather than leaving it bare for autofill to guess into. The personal data
+     behind them lives on /profile, which carries the real tokens. */
+  const l = listing;
+  const d = applyGate && applyGate.defaults ? applyGate.defaults : null;
+  const letter = d ? [
+    `Hello, I would like to apply for ${l.title}${l.city ? ' in ' + l.city : ''}.`,
+    d.first_name ? `I am ${d.first_name}.` : '',
+    d.employment ? `I work as ${d.employment}.` : '',
+    d.monthly_income ? `Our household income is R ${d.monthly_income} a month.` : '',
+    `We are ${d.occupants || 1} ${Number(d.occupants || 1) === 1 ? 'person' : 'people'} moving in.`,
+    'Happy to share references and arrange a viewing.',
+  ].filter(Boolean).join(' ') : '';
+%>
+<form class="cf-apply-form" method="post" action="/listing/<%= l.id %>/apply"
+      data-endpoint="/api/listings/<%= l.id %>/apply" data-login="<%= typeof loginUrl !== 'undefined' ? loginUrl : '/' %>" data-cf-apply>
+  <label class="cf-label" for="ap-message">Anything the landlord should know?</label>
+  <textarea id="ap-message" class="cf-textarea" name="message" maxlength="2000" required autocomplete="off"
+            placeholder="e.g. I am a contract developer moving for work in November. Two adults, no car. Available to view any afternoon."><%= letter %></textarea>
+  <% if (d) { %>
+    <p class="cf-field-help">Written from your profile — change any of it. The details behind it are the ones you save on
+      <a href="/profile">my profile</a>.</p>
+  <% } %>
+
+  <div class="cf-sheet-cols">
+    <div>
+      <label class="cf-label" for="ap-move">Moving in</label>
+      <input id="ap-move" class="cf-input" type="date" name="move_in_date" autocomplete="off" min="<%= l.availableFrom || '' %>">
+    </div>
+    <div>
+      <label class="cf-label" for="ap-occupants">Occupants</label>
+      <input id="ap-occupants" class="cf-input" type="number" name="occupants" autocomplete="off" min="1" max="20"
+             value="<%= d ? d.occupants : 1 %>" required>
+    </div>
+  </div>
+
+  <label class="cf-label" for="ap-employment">Work or study</label>
+  <input id="ap-employment" class="cf-input" type="text" name="employment" maxlength="200" autocomplete="off"
+         value="<%= d ? d.employment : '' %>" placeholder="e.g. Contract developer at …">
+
+  <label class="cf-label" for="ap-income">Monthly income (R)</label>
+  <input id="ap-income" class="cf-input" type="number" name="monthly_income" autocomplete="off" min="0" step="100"
+         value="<%= d ? d.monthly_income : '' %>" placeholder="e.g. 12500">
+  <p class="cf-field-help">Optional. Leave it blank if you would rather not say.</p>
+
+  <input type="hidden" name="next" value="/applications">
+  <p class="cf-form-error" id="cf-apply-error" aria-live="polite"></p>
+  <div class="cf-sheet-foot">
+    <span class="small muted">Nothing is shared with the landlord until you send this.</span>
+    <div class="cf-sheet-actions">
+      <% if (typeof applyBack !== 'undefined' && applyBack) { %>
+        <a class="cf-btn cf-btn-outline" href="<%= applyBack %>">Back</a>
+      <% } else { %>
+        <a class="cf-sheet-more" href="/listing/<%= l.id %>/apply">Fill in on a full page</a>
+      <% } %>
+      <button class="cf-btn cf-btn-primary" type="submit">Send application</button>
+    </div>
+  </div>
+</form>

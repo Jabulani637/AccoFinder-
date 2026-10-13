@@ -1,16 +1,4 @@
-/* AccoFinder shared navbar. Every page includes:
-   <div id="cf-nav" data-app="web|portal|staff|…" data-role="seeker|landlord|…"
-        data-portal-url="http://portal.accofinder.localhost" …></div>
-   <script src="/static/navbar.js"></script>
-   Renders FB-style bar + wires account SSO (/api/me on same-origin proxied via each service's
-   /api/me route which proxies account.accofinder.localhost).
-
-   The bar a member sees is (app, role), not app alone: a property owner on www has no
-   business clicking through an applications list they never filed. `data-role` is printed
-   server-side so the first paint is already the right shell (no flash of a stranger's nav),
-   and /api/me re-paints if the cookie disagrees with it. Links that leave the host are
-   absolute from the `data-*-url` attributes — the bar never guesses a subdomain. */
-(function () {
+﻿(function () {
   const mount = document.getElementById('cf-nav');
   if (!mount) return;
   const app = mount.dataset.app || 'web';
@@ -31,18 +19,37 @@
   }
 
   /**
+   * Icon per nav label, from the shared sprite (`/static/icons.svg`). The bar is built
+   * here rather than in each portal's markup, so a label with no entry here would render
+   * as a bare word — `i-person` is the fallback, not an error.
+   */
+  const ICONS = {
+    Home: 'i-home', Find: 'i-find', Search: 'i-find', Community: 'i-community',
+    Messages: 'i-messages', Applications: 'i-applications', Notifications: 'i-bell',
+    Profile: 'i-person', Portal: 'i-door', Dashboard: 'i-graph', 'Review queue': 'i-list',
+    'All listings': 'i-list', Maintenance: 'i-wrench', Jobs: 'i-briefcase',
+    'My jobs': 'i-briefcase', Market: 'i-community', 'Find work': 'i-community',
+    'My profile': 'i-person', Users: 'i-person', Inbox: 'i-mail', Billing: 'i-wallet',
+    Settings: 'i-gear', Usage: 'i-graph', Providers: 'i-community', Listings: 'i-list',
+  };
+  const SPRITE = '/static/icons.svg';
+  const icon = (label) => `<svg class="cf-ic" aria-hidden="true"><use href="${SPRITE}#${ICONS[label] || 'i-person'}"></use></svg>`;
+
+  /**
    * A link is `[href, label]`; an `{owner}/path` prefix means "that service's origin",
    * and a link whose origin was never supplied is dropped rather than pointed at a
    * same-origin path that does not exist.
    */
   const LINKS = {
     web: {
-      seeker: [['/', 'Home'], ['/search', 'Search'], ['/messages', 'Messages'], ['/applications', 'Applications'], ['/profile', 'Profile']],
-      landlord: [['/', 'Home'], ['/search', 'Search'], ['{notify}/', 'Notifications'], ['{portal}/', 'Portal']],
-      provider: [['/', 'Home'], ['/search', 'Search'], ['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications'], ['{provider}/', 'Portal']],
-      staff: [['/', 'Home'], ['/search', 'Search'], ['{staff}/', 'Portal']],
+      // No /community route exists in services/web yet, so the Community pill the hi-fi
+      // screens draw is left out rather than linked to a 404.
+      seeker: [['/', 'Home'], ['/search', 'Find'], ['/community', 'Community'], ['/messages', 'Messages'], ['/applications', 'Applications']],
+      landlord: [['/', 'Home'], ['/search', 'Find'], ['{notify}/', 'Notifications'], ['{portal}/', 'Portal']],
+      provider: [['/', 'Home'], ['/search', 'Find'], ['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications'], ['{provider}/', 'Portal']],
+      staff: [['/', 'Home'], ['/search', 'Find'], ['{staff}/', 'Portal']],
       // Anonymous browsing: the marketplace is open, the member surfaces are behind sign-in.
-      '*': [['/', 'Find'], ['/search', 'Search'], ['/applications', 'Applications'], ['/messages', 'Messages'], ['/profile', 'Profile']],
+      '*': [['/', 'Home'], ['/search', 'Find'], ['/applications', 'Applications']],
     },
     portal: { '*': [['/', 'Dashboard'], ['/listings', 'Listings'], ['/applications', 'Applications'], ['/maintenance', 'Maintenance'], ['/providers', 'Providers']] },
     staff: { '*': [['/', 'Dashboard'], ['/review', 'Review queue'], ['/listings', 'All listings'], ['/maintenance', 'Maintenance'], ['/users', 'Users']] },
@@ -56,8 +63,15 @@
   };
   /** Apps with a page at /profile — the avatar menu offers it only where it exists. */
   const PROFILE_PATH = { web: '/profile' };
-  /** Only www has a messages route of its own; elsewhere the icon would 404. */
-  const MESSAGES_PATH = { web: '/messages' };
+  /**
+   * Pills that stay in the top bar on a phone. Below 700px the bottom tab bar owns Home,
+   * Find and Account, so those pills are dropped there; Messages is not — hi-fi B1 draws it
+   * as the chat glyph in the top bar and the four-tab bar has no slot for it.
+   */
+  const MOBILE_LINKS = ['Messages'];
+  /** The search pill only renders where a search page exists (services/web). */
+  const SEARCH_PATH = { web: '/search' };
+  const SEARCH_PLACEHOLDER = 'Search places, people, suburbs';
   /** The same words the sign-up form asks with (CONTRACTS §2); the slug stays internal. */
   const ROLE_WORD = {
     seeker: 'A tenant', landlord: 'A property owner', provider: 'A service provider',
@@ -98,7 +112,7 @@
   const BELL_MS = 20000;
   const bellMarkup = `
         <div class="cf-bell">
-          <button type="button" class="cf-bell-btn" id="cf-bell-btn" aria-label="Notifications" aria-haspopup="true">&#128276;</button>
+          <button type="button" class="cf-bell-btn" id="cf-bell-btn" aria-label="Notifications" aria-haspopup="true">${icon('Notifications')}</button>
           <div class="cf-bell-menu" id="cf-bell-menu" role="menu"></div>
         </div>`;
 
@@ -108,23 +122,28 @@
     mount.className = 'cf-nav';
     mount.innerHTML = `
       <a class="cf-logo" href="/">
-        <span class="cf-logo-mark">a</span><span>accofinder</span>
+        <span class="cf-logo-mark">A</span><span class="cf-logo-word">AccoFinder</span>
       </a>
+      ${SEARCH_PATH[app] ? `
+      <form class="cf-nav-search" method="get" action="${SEARCH_PATH[app]}" role="search">
+        ${icon('Search').replace('cf-ic', 'cf-ic cf-search-ic')}
+        <label class="cf-sr" for="cf-nav-q">Search AccoFinder</label>
+        <input id="cf-nav-q" type="search" name="q" placeholder="${SEARCH_PLACEHOLDER}" maxlength="120" autocomplete="off">
+      </form>` : ''}
       <nav class="cf-nav-links">${links
-        .map(({ url, label }) => `<a href="${esc(url)}" class="${isActive(url) ? 'active' : ''}">${esc(label)}</a>`).join('')}</nav>
+        .map(({ url, label }) => `<a class="cf-nav-link${isActive(url) ? ' active' : ''}" href="${esc(url)}"${label === 'Messages' ? ' data-nav-count="messages"' : ''}${MOBILE_LINKS.includes(label) ? ' data-cf-mobile' : ''}>${icon(label)}<span>${esc(label)}</span></a>`).join('')}</nav>
       <div class="cf-nav-actions">
         ${bellOn ? bellMarkup : ''}
-        ${MESSAGES_PATH[app] ? `<a class="cf-icon-btn" href="${MESSAGES_PATH[app]}" title="Messages">&#9993;</a>` : ''}
         <div id="cf-user-slot" class="row">
           <a class="cf-btn cf-btn-primary cf-btn-sm" href="http://account.accofinder.localhost/login?next=${encodeURIComponent(location.href)}">Log in</a>
         </div>
       </div>
       <div id="cf-user-menu" class="cf-menu">
-        <div class="row" style="padding:8px"><div class="cf-avatar" id="cf-menu-avatar"></div>
-          <div><div style="font-weight:700" id="cf-menu-name"></div><div class="small muted" id="cf-menu-role"></div></div></div>
+        <div class="row cf-menu-head"><div class="cf-avatar" id="cf-menu-avatar"></div>
+          <div><div class="cf-strong" id="cf-menu-name"></div><div class="small muted" id="cf-menu-role"></div></div></div>
         <hr>
-        ${PROFILE_PATH[app] ? `<a href="${PROFILE_PATH[app]}">My profile</a>` : ''}
-        <button id="cf-logout">Log out</button>
+        ${PROFILE_PATH[app] ? `<a href="${PROFILE_PATH[app]}">${icon('Profile')}My profile</a>` : ''}
+        <button id="cf-logout">${icon('Settings')}Log out</button>
       </div>`;
   }
 
@@ -151,13 +170,23 @@
       menu.innerHTML = items.length
         ? '<div class="cf-bell-head"><span>Notifications</span><button type="button" class="small muted" data-bell-read="1">Mark all read</button></div>'
           + items.map((n) => `<a class="cf-bell-item${n.unread ? ' unread' : ''}" data-id="${esc(n.id)}" href="${esc(n.href)}">`
-            + `<span aria-hidden="true">${esc(n.icon || '•')}</span>`
+            + `<span aria-hidden="true"><svg class="cf-ic cf-ic-sm"><use href="/static/icons.svg#${esc(n.icon || 'i-bell')}"></use></svg></span>`
             + `<span class="cf-bell-body"><span class="cf-bell-title">${esc(n.title)}</span>`
             + `<span class="cf-bell-snip">${esc(n.body)}</span>`
             + `<span class="small muted">${esc(n.ago || '')}</span></span></a>`).join('')
         : '<div class="cf-bell-empty">Nothing yet. Apply for a listing or chat with a landlord to get something here.</div>';
       let badge = button.querySelector('.cf-bell-count');
       const unread = Number((data && data.unread) || 0);
+      // The same count the bell carries, mirrored onto the Messages pill (hi-fi 04).
+      const pill = document.querySelector('[data-nav-count="messages"]');
+      if (pill) {
+        let pillBadge = pill.querySelector('.cf-nav-count');
+        if (!unread) { if (pillBadge) pillBadge.remove(); }
+        else {
+          if (!pillBadge) { pillBadge = document.createElement('span'); pillBadge.className = 'cf-nav-count'; pill.appendChild(pillBadge); }
+          pillBadge.textContent = unread > 9 ? '9+' : String(unread);
+        }
+      }
       if (!unread) { if (badge) badge.remove(); return; }
       if (!badge) { badge = document.createElement('span'); badge.className = 'cf-bell-count'; button.appendChild(badge); }
       badge.textContent = unread > 9 ? '9+' : String(unread);

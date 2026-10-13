@@ -1,4 +1,4 @@
-<%- include('partials/head') %>
+﻿<%- include('partials/head') %>
 <%
   const rows = (typeof items !== 'undefined' && items) ? items : [];
   const unreadCount = Number((typeof unread !== 'undefined' ? unread : 0) || 0);
@@ -47,7 +47,7 @@
     <ul class="nf-feed" id="nf-feed">
       <% for (const row of rows) { %>
         <li class="nf-item <%= row.unread ? 'is-unread' : '' %>" data-id="<%= row.id %>" id="n<%= row.id %>">
-          <span class="nf-item-icon" aria-hidden="true"><%- row.icon %></span>
+          <span class="nf-item-icon" aria-hidden="true"><svg class="cf-ic"><use href="/static/icons.svg#<%= row.icon %>"></use></svg></span>
           <div class="grow">
             <div class="row spread">
               <div class="nf-item-title"><%= fmt.label(row.title) %></div>

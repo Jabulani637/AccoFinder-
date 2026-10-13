@@ -12,6 +12,7 @@
   const countBox = form.querySelector('[data-cf-bulk-count]');
   const plural = form.querySelector('[data-cf-bulk-plural]');
   const errorBox = form.querySelector('[data-cf-bulk-error]');
+  const sendBtn = form.querySelector('[type=submit]');
 
   function chosen() {
     return ticks.filter(function (box) { return box.checked; });
@@ -21,6 +22,13 @@
     const n = chosen().length;
     if (countBox) countBox.textContent = String(n);
     if (plural) plural.textContent = n === 1 ? '' : 's';
+    /* Pattern library 06 rule 5: a disabled control says why. Only this script disables it —
+       with scripting off the button is always live and the server still answers "tick one". */
+    if (sendBtn) {
+      sendBtn.disabled = n === 0;
+      if (n === 0) sendBtn.title = 'Tick at least one place below to send an application.';
+      else sendBtn.removeAttribute('title');
+    }
   }
 
   ticks.forEach(function (box) {

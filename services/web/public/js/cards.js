@@ -29,7 +29,7 @@
       '<form novalidate>',
       '<label class="cf-label" for="qa-message">Message to the landlord</label>',
       '<textarea id="qa-message" class="cf-textarea" name="message" maxlength="2000" required',
-      ' placeholder="Who you are, when you can move in, why this place suits you."></textarea>',
+      ' placeholder="e.g. I am a contract developer moving for work in November. Two adults, no car."></textarea>',
       '<label class="cf-label" for="qa-move">Preferred move-in date</label>',
       '<input id="qa-move" class="cf-input" type="date" name="move_in_date">',
       '<label class="cf-label" for="qa-occ">Occupants</label>',
