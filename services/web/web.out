@@ -15,3 +15,7 @@ Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modu
 Restarting 'src/server.js'
 Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\pg\\lib\\type-overrides.js'
 Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\NearbyCache.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
