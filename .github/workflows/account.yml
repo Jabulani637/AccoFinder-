@@ -85,9 +85,33 @@ jobs:
       # src/Core/Crypto.php encrypts a national ID with AES-256-GCM and has no fallback for a missing
       # extension; opcache because the instance this lands on has one core. If any of these lines
       # ever fails, the answer is not "ship it anyway" — it is that the extension is not in the image.
+      #
+      # The first version of this step asked `extension_loaded("opcache")` and failed on a perfectly
+      # good image: opcache is a *Zend* extension, so PHP reports the name "Zend OPcache", and the
+      # probe was comparing it to "opcache". The names below are the ones `php -m` prints.
+      #
+      # opcache is checked two ways on purpose. Being loaded is not being used: `opcache.enable_cli`
+      # defaults to 0, so a CLI probe that asked "is opcache running right now" would answer no even
+      # when the web SAPI is fully accelerated. So the step asserts the module is loaded, and then
+      # asserts the ini value the web SAPI will read — and says plainly that it is reading the
+      # configuration, not the current process.
       - name: Prove the extensions the service needs
         run: |
-          docker run --rm "$IMAGE_REPO:$IMAGE_TAG" php -r '$m=["pdo_pgsql","openssl","opcache"];foreach($m as $e){if(!extension_loaded($e)){fwrite(STDERR,"missing extension: ".$e."\n");exit(1);}}echo "pdo_pgsql, openssl, opcache: present\n";'
+          docker run --rm "$IMAGE_REPO:$IMAGE_TAG" php -r '
+            $loaded = array_map("strtolower", get_loaded_extensions());
+            $need = ["pdo_pgsql", "openssl", "zend opcache"];
+            $missing = array_diff($need, $loaded);
+            if ($missing) {
+              fwrite(STDERR, "not loaded: " . implode(", ", $missing) . "\n");
+              fwrite(STDERR, "this image loads: " . implode(", ", $loaded) . "\n");
+              exit(1);
+            }
+            if (ini_get("opcache.enable") !== "1" && (int) ini_get("opcache.enable") !== 1) {
+              fwrite(STDERR, "Zend OPcache is loaded but opcache.enable is \"" . ini_get("opcache.enable") . "\" — the web SAPI would not use it\n");
+              exit(1);
+            }
+            echo "pdo_pgsql, openssl, Zend OPcache (opcache.enable=1): present\n";
+          '
 
       # The docroot and the rewrite rules are the other two ways this deployment differs from the
       # development one, so both are asserted here instead of discovered in a browser: the front
@@ -104,6 +128,50 @@ jobs:
             grep -q "Listen 8080" /etc/apache2/sites-enabled/acco.conf
             echo "docroot, /static, no .env, port 8080: all present"
           '
+
+      # The two steps above prove the files are in the image. Neither proves that Apache starts and
+      # serves them, which is the failure mode this deployment cannot afford to discover in a browser:
+      # an image that builds, passes its extension check, and answers nothing on the port App Service
+      # will knock on. So the runner starts the container for real, with its own entrypoint, and asks
+      # it for the design system's stylesheet — a static file, so a 200 there means the docroot is
+      # mounted, mod_rewrite is loaded, and the site config is enabled.
+      #
+      # The front controller is deliberately not required to return 200. With no database settings in
+      # CI, index.php reaching a PHP error is the *correct* behaviour; what is being asserted is that
+      # something answered, rather than the connection being refused.
+      - name: Prove the container answers on its port
+        run: |
+          cid="$(docker run --rm -d -p 8080:8080 "$IMAGE_REPO:$IMAGE_TAG")"
+          cleanup() {
+            echo "--- apache container log ---"
+            docker logs "$cid" 2>&1 | tail -25
+            docker stop "$cid" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          code="000"
+          for attempt in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/static/accofinder.css || echo 000)"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 2
+          done
+          echo "GET /static/accofinder.css -> HTTP $code (after $attempt attempt(s))"
+          if [ "$code" != "200" ]; then
+            echo "the stylesheet exists inside the image but Apache did not serve it on 8080"
+            exit 1
+          fi
+          root="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || echo 000)"
+          echo "GET / -> HTTP $root"
+          case "$root" in
+            000)
+              echo "Apache served a static file but refused the front controller — check the rewrite rules"
+              exit 1
+              ;;
+            *)
+              echo "both the static docroot and the front controller answered"
+              ;;
+          esac
 
   deploy:
     name: account · publish + deploy
