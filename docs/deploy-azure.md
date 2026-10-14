@@ -1,6 +1,10 @@
 # Deploying AccoFinder on Microsoft Azure
 
-**Status as of 2026-10-14: this stopped being a plan and became a run.** Stages 1–4, 6.1–6.2, 6.5 and 6.7 have been executed against the subscription with Azure CLI 2.91 from this PC, with you authorising each step, and Stage 7's Azure side (the deploy identity) exists. What that created, and what the commands actually looked like, is written into the stages below — where the prose says "run this", the measured result follows it. **Still not done:** the custom domain and TLS certificate (Stage 5, blocked on buying a domain), the GitHub clicks and the first CI deploy (Stage 7.4 — nothing has been pushed to GitHub yet), the app-side proof that the database route works (Stage 6.5), and the nine provider keys still blank in `Desktop/accofinder-azure/secrets.txt`.
+**Status as of 2026-10-14: this stopped being a plan and became a run.** Stages 1–4, 6.1–6.2, 6.5 and 6.7 have been executed against the subscription with Azure CLI 2.91 from this PC, with you authorising each step; Stage 7's Azure side (the deploy identity) exists, the nine pipelines were rewritten for it, and **the code is pushed** — the deploy work landed as `9b29c14`, with these runbook corrections riding on top of it. What that created, and what the commands actually looked like, is written into the stages below — where the prose says "run this", the measured result follows it.
+
+Four pushes later, all nine workflows have run green on GitHub's runners (§7.5), including the container assertions in §6.3, which found and fixed two bugs before anything deployed. Nothing has deployed: every `deploy` job is **skipped**, because the nine `*_DEPLOY` variables do not exist yet, and that is the switch design doing what it was built to do.
+
+**Still not done:** the custom domain and TLS certificate (Stage 5, blocked on buying a domain), the twelve GitHub Variables clicks and so the first real deploy (Stage 7.4), the app-side proof that the database route works (Stage 6.5 — it needs a deployed app to prove), and the nine provider keys still blank in `Desktop/accofinder-azure/secrets.txt`. One consequence of that last group is worth stating plainly: **`https://acco-account.azurewebsites.net` currently answers HTTP 503**, because the app is pointed at `acco-account:latest` and no such tag has ever been pushed to `accoacr` — the image builds in CI but has not been published. That clears on the first successful `ACCOUNT_DEPLOY` run. The other eight apps are configured and idle: they have settings, no code.
 
 The resource group is `AccoFinder`, in `southafricanorth`, on subscription "Azure subscription 1" — a FreeTrial account with its spending limit **On**, which is the fact that decides how long this environment stays up; see §2.4.
 
@@ -710,6 +714,36 @@ Why PHP 8.4 rather than the 8.3 the portal's runtime picker offers: as of today 
 - `pdo_pgsql`, `openssl` and `opcache` loaded, by asking the finished image;
 - the layout, by running `test -f` inside it: the front controller at `public/index.php`, the design system at `public/static/accofinder.css`, no `.env`, and `Listen 8080` in the site file.
 
+**What the pipeline actually proved, and the two bugs it found first.** Those assertions ran for real on GitHub's Linux runners on 2026-10-14, and the first two runs failed — which was the point of writing them.
+
+The first failure was my probe's, not the image's: it asked `extension_loaded("opcache")`, and opcache is a *Zend* extension, so PHP reports the name `Zend OPcache`; a correctly built image was reported as missing an extension. The step now compares against the names `php -m` prints and additionally asserts `opcache.enable`, because `opcache.enable_cli` defaults to `0` and a CLI process asked "are you running right now" answers no even when the web SAPI is fully accelerated.
+
+The second was the image's, and it is the reason this section exists: `apache2ctl configtest` inside the finished image answered
+
+```
+apache2: Syntax error on line 225 of /etc/apache2/apache2.conf: Syntax error on line 34 of
+/etc/apache2/sites-enabled/acco.conf: </IfModule> without matching <IfModule> section
+```
+
+because the opening tag in `deploy/apache-acco.conf` had been typed as `IfModule mpm_prefork_module` — no angle brackets on either end. Apache refused to parse the file, so it refused to start, so the container exited immediately. Nothing on this PC could ever have found that: the file had been read many times and it *looks* right, and there is no Apache here. Two of the pipeline's checks were then rewritten so a failure like this names its own cause — the container is started without `--rm` and its state, exit code, OOM flag and last forty log lines are printed on the way out, and a container that has stopped is treated as its own answer instead of being mistaken for a slow one.
+
+The third run is green, and this is what it measured (commit `9b29c14`, 2026-10-14T10:13Z):
+
+| Check | Measured answer |
+|---|---|
+| Image build | succeeds; `pdo_pgsql` compiles against `libpq-dev` |
+| Extensions, asked of the finished image | `pdo_pgsql, openssl, Zend OPcache (opcache.enable=1): present` |
+| Layout inside the image | `docroot, /static, no .env, port 8080: all present` |
+| `apache2ctl configtest` | `Syntax OK` |
+| MPM the image enables | `mpm_prefork.load` — so the `MaxRequestWorkers 10` block is in force, which is what the 1.75 GiB reasoning in §0 assumed |
+| Container after start | `status=running exit_code=0 oom_killed=false`, log shows `Apache/2.4.68 (Debian) configured -- resuming normal operations` |
+| `GET /static/accofinder.css` from the runner | **HTTP 200, 52 115 bytes** — the design system travels inside the image and the web SAPI serves it |
+| `GET /` from the runner | HTTP 500, and the log says why: `PDOException: SQLSTATE[08006] ... connection to server at "127.0.0.1", port 5433 failed` at `src/Core/Database.php:28` |
+
+That 500 is the most valuable line in the table. It is not a defect: there is no Postgres on a GitHub runner, so the app fell back to the development DSN in `Config.php` and told the truth about it. What it proves is that under **Apache's** PHP module — not the CLI the earlier probe used — `Database.php` reached the `pgsql:` driver and got a driver-level error back. The one genuine unknown that made this whole service a container is closed.
+
+Two small things the run also showed, neither of them a blocker: the container log opens with `AH00558: Could not reliably determine the server's fully qualified domain name` twice, because `ServerName` is set inside the virtual host and Apache wants it globally — harmless, cosmetic, and it will appear in `az webapp log tail` on every start; and when a job's deploy step is *skipped* the Actions UI shows the reusable workflow's job name uninterpolated (`pipeline / ${{ inputs.service }} · deploy`) instead of the service's name, which is a display quirk of skipped jobs, not a broken pipeline.
+
 **Looking inside the running app.** The app blade's **Development tools → SSH → Go** drops you into the container, where:
 
 ```bash
@@ -907,11 +941,40 @@ Also worth doing once: **Settings → Environments → production → add a requ
 
 **Done when:** `bash tools/deploy/make-handover.sh` prints four "trusts / role" lines with no `CHECK ME`, the three `AZURE_*` variables exist on GitHub, and the first `ACCOUNT_DEPLOY` run goes green — which is also the first proof that `services/account/Dockerfile` builds anywhere other than in theory (§6.7).
 
+### 7.5 What the pipelines have already done, without being told to deploy
+
+The code is pushed (`main` is `9b29c14` as of 2026-10-14T10:13Z, after four pushes today), and every push runs all nine workflows because a workflow file changed. Nothing was deployed — that is the switch design working — but the half of each pipeline that is *not* a deploy has now been proven on a real Linux runner:
+
+| Workflow | Test job | Artefact | Deploy job |
+|---|---|---|---|
+| `notify`, `payments`, `portal`, `provider`, `staff`, `web` | success | built and uploaded | **skipped** |
+| `maps`, `chat` | success | built and uploaded | **skipped** |
+| `account` | success — image build plus the four container assertions (§6.3) | the image, built but not pushed | **skipped** |
+
+Three things follow from that table, and they are the reason it is worth reading before you turn a switch on.
+
+The eight `deploy` jobs show as skipped, which is the *only* state they can be in while the `*_DEPLOY` variables are absent — the condition is `github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.<NAME>_DEPLOY == 'true'`, and an undefined variable is not `'true'`. So a green run today means "the tests pass and the artefact packs", not "Azure was touched". Azure was not touched.
+
+The artefacts are real: each upload step carries `if-no-files-found: error`, so a success is a statement that bytes were produced and stored, which is what the deploy step will download when a switch is on.
+
+And the one half still unproven is the pair of steps that need Azure: `azure/login` minting a token from the federation, and the deploy itself. Those cannot be exercised until a variable exists, so the first time they run is the first time they have ever run — which is why §6.6's order is one service at a time, and why that order starts with `acco-account`: it is the service every other one signs in through, its artefact is an image, and pushing to the registry is a step no other workflow has. Two failure shapes there are Azure's rather than the code's, and §6.4 names both, with the message each one prints. Watch for those two before you conclude the pipeline is wrong.
+
+
 ---
 
 ## 11. Stage 8 — the smoke test, with commands you can run
 
-These exist already and they are the reason a deploy can be *proved* rather than eyeballed. From `C:\Users\hp\Desktop\ACCOFINDER`, pointed at the deployed names instead of the LAN:
+**The baseline, measured on 2026-10-14 before anything was deployed.** Every one of the nine `*.azurewebsites.net` hosts already answers, and none of them is running your code yet, so knowing what each returns now is what stops a first-deploy surprise from looking like a regression.
+
+| App | `GET /` | `GET /api/health` | What that is |
+|---|---|---|---|
+| `acco-web`, `acco-portal`, `acco-staff`, `acco-provider`, `acco-notify`, `acco-pay`, `acco-maps` | 200 | 404 | Microsoft's **"Azure App Service — Welcome"** page (4 597 bytes, links to `appservice.azureedge.net`). It is the platform's placeholder for an app with a runtime and no package; the 404 on the service's own route is the real signal — the application is not there |
+| `acco-chat` | 503 | 503 | Not the welcome page, because this app has a **startup command** — `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`, read back from `az webapp config show`. With no package, uvicorn cannot import `app.main`, so the container fails to bind and the front end answers 503. The same reason the eight others show a page and this one does not |
+| `acco-account` | 503 | 503 | The container app points at `accoacr.azurecr.io/acco-account:latest` and **that tag has never been pushed** (`az acr repository show-tags` reports `repository "acco-account" is not found`), so there is nothing to pull. This clears on the first successful `ACCOUNT_DEPLOY` run — see §6.4 |
+
+Two things to take from that table. A 200 at `/` today is not success and should never be quoted as evidence the site is up: if you ever see that page *after* a deploy, the package did not land. And the 503s are both explained by configuration that is correct for the deployed state — the chat startup command and the account image reference — so neither is a defect to fix before the first deploy; they are the shape of "configured, empty".
+
+The checks themselves: these exist already and they are the reason a deploy can be *proved* rather than eyeballed. From `C:\Users\hp\Desktop\ACCOFINDER`, pointed at the deployed names instead of the LAN:
 
 ```powershell
 node tools/app-api-check.js --host accofinder.co.za --email <your test account>
@@ -1006,7 +1069,7 @@ The domain itself is not an Azure resource; unregistering it happens at the regi
 
 ## 15. Stage 12 — what I changed in the code, so a deploy is possible
 
-Everything below is in the working tree, tested as far as this machine allows, and **not committed**. This is the list to read if you want to know why a setting exists.
+Everything below is committed and pushed — the code landed as `9b29c14`, with these runbook corrections riding on top of it — and tested as far as this machine allows, then again further by the pipelines it describes. This is the list to read if you want to know why a setting exists.
 
 1. **`PORT` is honoured.** `services/*/src/core/Config.js` (maps, portal, staff, provider, notify, payments) reads `CF_PORT` → `PORT` → the service default, with a comment naming the symptom (a silent 502, because an App Service app gets exactly one routable port and it is the one Azure tells it about). `services/chat` honours `PORT` too. `services/account` does not need any of this: as a container it is bound to 8080 by its own Apache config, which is why §1 rule 2 in Stage 6 draws the distinction.
 2. **TLS to Postgres for every service.** New `Config.dbSsl(mode, host)` in notify, payments, provider, staff, web and portal: unset means "no TLS on loopback, verified TLS beyond it", which is the Azure requirement expressed without a setting nobody remembers. `CF_DB_SSL` accepts `disable`/`require`/`no-verify`/`verify-full` and throws, naming the value it was given, on anything else. Chat got the same rule in Python (`db_sslmode`, libpq vocabulary), and the PHP service already had `CF_DB_SSLMODE`.
@@ -1028,9 +1091,13 @@ Everything below is in the working tree, tested as far as this machine allows, a
 
 13. **The pipelines deploy by federation, and there is no deployment secret left.** `.github/actions/azure-oidc-login/action.yml` is new; `_service-node.yml` lost its `PUBLISH_PROFILE` secret and gained `azure/login` + a read-back of the runtime and the app state; `maps.yml` and `chat.yml` do the same in their own jobs; `account.yml` pushes with `az acr login` and deploys by rewriting `linuxFxVersion` to the commit's tag. Every workflow that deploys now declares `permissions: id-token: write`, in the caller as well as in the reusable file. `tools/deploy/make-publish-profiles.mjs` and `probe-from-app.mjs` are deleted, because both existed only to use credentials Azure would not issue — Stage 7.1 is the reason, and Stage 6.5 is what that deletion postpones.
 
-**Verified on this machine:** all thirteen items above as far as a machine with no Azure *and no Docker* can reach — the account zip is a valid archive with the expected contents and no secrets; a Node service laid out exactly like a deployed artefact binds `PORT`, boots, and serves `/static/accofinder.css`; notify and payments reach the shared `accofinder` database (`/api/ready` reported `database=ok`, payments 200); the three browser-facing suites pass from inside their own folders (portal 143/143, provider 59/59, web 84/84); the origins check passes 51 assertions; all 55 of the account service's PHP files parse under 8.4.25; and all ten workflow files plus the composite action parse as YAML, so `account.yml` will at least start before it can fail. One of those checks is worth calling out, because a gate that never fails is a gate nobody trusts: I ran §6.3's extension assertion against this PC's own PHP, and it did what it is supposed to do — printed `missing extension: pdo_pgsql` and exited 1. The same one-liner will therefore only pass in the pipeline when the image genuinely has all three.
+14. **`tools/deploy/scan-staged-secrets.mjs` — the gate that runs before anything is pushed.** It reads the credential-shaped values out of `Desktop/accofinder-azure/secrets.txt` and every ignored `.env` in the tree, looks for each one in the staged content (`git show :<file>`) or in a committed tree (`--ref HEAD`), and prints *key names and file paths only* — never a value, not even a prefix, because this output is the kind of thing that gets pasted into a chat. `--allow-list` drops a hit that already exists in `HEAD`, which is the difference between "this commit leaks a password" and "this repository has always shipped one dev fallback". Both choices in it were forced by being wrong first: the first draft matched any `.env` value at all and produced 364 findings (`CF_ENV=production` is not a secret), and the allow-list search originally went through a shell string, which a password containing `$()` would have turned into a command — it now passes the value to `git grep` as an argv element. Run it as `node tools/deploy/scan-staged-secrets.mjs --allow-list` before every push; exit 1 means do not push. Its first real use found that two values, `CF_INTERNAL_SECRET` and the chat `CF_DB_PASSWORD`, are this repository's long-standing dev placeholders and have been in history since the first commit — which is why it prints *which* keys it allowed rather than a bare count.
 
-**Not verified, and only the first pipeline run can:** the image itself. `docker build` has never run on this PC, so the Dockerfile's layer order, the Apache config's syntax, the `--entrypoint sh` layout assertions, and whether `pdo_pgsql` actually compiles against `libpq-dev` in that base image are all proven by §6.3's CI steps, not by me. That is a real gap and it is a small one: the failure mode is a red pipeline on a branch that touches nothing else, and the fix is two lines in a Dockerfile.
+**Verified on this machine:** all fourteen items above as far as a machine with no Azure *and no Docker* can reach — the account zip is a valid archive with the expected contents and no secrets; a Node service laid out exactly like a deployed artefact binds `PORT`, boots, and serves `/static/accofinder.css`; notify and payments reach the shared `accofinder` database (`/api/ready` reported `database=ok`, payments 200); the three browser-facing suites pass from inside their own folders (portal 143/143, provider 59/59, web 84/84); the origins check passes 51 assertions; all 55 of the account service's PHP files parse under 8.4.25; and all ten workflow files plus the composite action parse as YAML, so `account.yml` will at least start before it can fail. One of those checks is worth calling out, because a gate that never fails is a gate nobody trusts: I ran §6.3's extension assertion against this PC's own PHP, and it did what it is supposed to do — printed `missing extension: pdo_pgsql` and exited 1. The same one-liner will therefore only pass in the pipeline when the image genuinely has all three. The pre-push gate from item 14 was tested the same way: a file containing a real Azure password was staged, the tool printed its key name and exited 1, and the commit was blocked until the file was unstaged.
+
+**Now verified by CI rather than by me, because CI had Docker and I did not:** the image builds; `pdo_pgsql` compiles against `libpq-dev` in that base image; the Apache configuration parses (`Syntax OK`) and starts under `mpm_prefork`; the web SAPI serves `/static/accofinder.css` with HTTP 200 (52 115 bytes) from inside the image; and the application reaches the `pgsql:` PDO driver, failing only on the connection a GitHub runner does not have (§6.3 has the table, the two bugs, and the 500's stack trace). §7.5 has the same result for the other eight services.
+
+**Still only the first real deploy can answer:** that the service principal's OIDC token is accepted by `azure/login` and that the token's roles are enough to write to the app; that `az acr login` pushes and the app then *pulls* — the registry credential and the app's `DOCKER_REGISTRY_SERVER_*` trio have never carried a byte between them; and that nine apps fit one B1 instance under traffic. Every one of those is Azure's, not the code's, and each has a stage above where you find out cheaply.
 
 **Still only Azure's to answer:** that nine apps fit one B1 instance; that App Service's front end proxies WebSockets the way chat needs at your scale; that the managed certificate issues for every subdomain; what the outbound IP actually is; and that Paystack's webhook signature check passes against their live endpoint. Each has a named place in the stages above where you will find out cheaply.
 
@@ -1046,4 +1113,4 @@ Four of this section's questions are now closed by evidence rather than by answe
 2. **The nine blank lines in `Desktop/accofinder-azure/secrets.txt`** — Brevo's SMTP key and sender, Paystack's secret and public keys, the Mapbox token, and Google's geocoding key. They are blank because only you can obtain them, and `apply-settings.sh` refuses to push an empty value. Until they are filled and that script is re-run, the apps will deploy and answer `/api/health` but cannot send a verification email, take a payment, or draw a map. Say the word if you want the settings that *are* present pushed first, so the missing ones are a named gap rather than a silent one.
 3. **The GitHub clicks, which are Stage 7.4** — twelve variables in total (three `AZURE_*`, nine `*_DEPLOY`), all of them copyable out of `github-checklist.md`. Nothing in this deployment asks you for a secret, and I am not able to write to your repository settings from here, so this is the one stretch where the mouse is yours. Adding a required reviewer to the `production` environment is the same five minutes spent on the cheapest safety net the platform has.
 
-And one handoff that is not a question: the code and the pipelines are committed and pushed as of this writing, so the first pipeline run is the next thing that will tell us something neither of us knows — whether `services/account/Dockerfile` builds at all, `pdo_pgsql` compiling against that base image being the specific unknown (§6.4, §6.7). If it goes red, paste the message rather than guessing at it: both Azure-side failure shapes named in §6.4 have a one-line fix I can make from here.
+And one handoff that is not a question: the code and the pipelines are committed and pushed, and the build half of every one of them has run green on a GitHub runner (§7.5). The question that paragraph used to pose — whether `services/account/Dockerfile` builds at all, with `pdo_pgsql` compiling against that base image as the specific unknown — **was answered on 2026-10-14, and the answer is yes**: the image builds, its three extensions are loaded, Apache parses the shipped configuration, starts under `mpm_prefork`, serves the design system at `/static` with HTTP 200, and reaches the `pgsql:` driver through the web SAPI (§6.3 has the table and the two bugs the checks caught on the way). What has never run, and cannot until you add a variable, is the two Azure-facing steps: `azure/login` exchanging the run's OIDC token, and the deploy. If the first one goes red, paste the message rather than guessing at it — the two Azure-side failure shapes in §6.4 each have a one-line fix I can make from here.
