@@ -131,6 +131,14 @@ const MAP = {
     CF_SERVICE_NAME: 'account',
     CF_APP_ENV: 'production',
     CF_DB_SSLMODE: 'verify-full',
+    // libpq finds its trust anchor in $HOME/.postgresql/root.crt, and inside this image $HOME is
+    // /var/www, which holds no bundle -- so `verify-full` fails with "root certificate file ... does
+    // not exist" and every PHP route 500s (docs §7.6). Name the Debian bundle the image ships. Only
+    // `account` needs this: the Node services take their roots from the runtime's own store.
+    // The value starts with a slash, which is also why the emitted script sets settings with
+    // MSYS_NO_PATHCONV=1 -- Git Bash would rewrite it into C:/Program Files/Git/etc/... and Azure
+    // would store a path the Linux container has never seen.
+    CF_DB_SSLROOTCERT: '/etc/ssl/certs/ca-certificates.crt',
     CF_COOKIE_SAMESITE: 'Lax',
     CF_SESSION_COOKIE: 'cf_session',
     CF_SESSION_TTL_DAYS: '14',

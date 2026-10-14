@@ -16,6 +16,11 @@ on:
   pull_request:
     branches: [main]
     paths: ['services/maps/**', '.github/workflows/**']
+  # A manual run, for the case a push cannot express: the app has to be redeployed from the current
+  # main without new code — its settings changed, or it was restarted into a bad state. Same shape as
+  # account.yml's dispatch: IMAGE-less here, so the job rebuilds the artefact from whatever sha the
+  # event carries, and the gate below still refuses anything that is not refs/heads/main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -66,8 +71,11 @@ jobs:
   deploy:
     name: maps · deploy
     needs: check
+    # A pull request can never satisfy this: its ref is not refs/heads/main. Both accepted events
+    # carry the vars check, so an operator with no Azure intention still gets a build-only run.
     if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+      ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && github.ref == 'refs/heads/main'
         && vars.MAPS_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
