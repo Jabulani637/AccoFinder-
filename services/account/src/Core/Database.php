@@ -19,19 +19,38 @@ final class Database
 {
     private static ?Database $instance = null;
 
-    private PDO $pdo;
+    /**
+     * Null until the first query needs it. Connecting lazily is not a micro-optimisation: it is
+     * what lets GET /api/health answer 503 "database unreachable" instead of dying in
+     * App::bootstrap() before any route exists. See HealthController's note on unhealthy being
+     * a health answer, and the reason index.php now has an error boundary.
+     */
+    private ?PDO $pdo = null;
 
     private int $queryCount = 0;
 
-    private function __construct(string $dsn, string $user, string $password)
+    private function __construct(
+        private readonly string $dsn,
+        private readonly string $user,
+        private readonly string $password,
+    ) {
+    }
+
+    private function connection(): PDO
     {
-        $this->pdo = new PDO($dsn, $user, $password, [
+        if ($this->pdo instanceof PDO) {
+            return $this->pdo;
+        }
+
+        $pdo = new PDO($this->dsn, $this->user, $this->password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
             PDO::ATTR_STRINGIFY_FETCHES => false,
         ]);
-        $this->pdo->exec("SET TIME ZONE 'UTC'");
+        $pdo->exec("SET TIME ZONE 'UTC'");
+
+        return $this->pdo = $pdo;
     }
 
     public static function connect(Config $config): Database
@@ -47,6 +66,16 @@ final class Database
         $sslmode = $config->string('CF_DB_SSLMODE', '');
         if ($sslmode !== '') {
             $dsn .= ';sslmode=' . $sslmode;
+        }
+        // sslmode=verify-full needs a trust anchor, and libpq's default location is
+        // $HOME/.postgresql/root.crt — in the deployed container the process home is /var/www,
+        // which has no such file, so the handshake fails before the server is even asked for a
+        // password. Naming the image's bundle is the part of the TLS story that belongs in the DSN
+        // rather than in a platform environment variable. docs/deploy-azure.md §6.3 has the error
+        // line this replaces.
+        $rootcert = $config->string('CF_DB_SSLROOTCERT', '');
+        if ($rootcert !== '') {
+            $dsn .= ';sslrootcert=' . $rootcert;
         }
 
         return self::$instance ??= new self(
@@ -77,7 +106,7 @@ final class Database
      */
     public function query(string $sql, array $params = []): PDOStatement
     {
-        $statement = $this->pdo->prepare($sql);
+        $statement = $this->connection()->prepare($sql);
         foreach ($params as $key => $value) {
             $param = is_int($key) ? $key + 1 : $key;
             $type = match (true) {
@@ -123,9 +152,10 @@ final class Database
         return $this->query($sql, $params)->rowCount();
     }
 
+    /** The live handle, connecting on first use — calling this is itself a database operation. */
     public function pdo(): PDO
     {
-        return $this->pdo;
+        return $this->connection();
     }
 
     public function queryCount(): int

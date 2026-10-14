@@ -24,6 +24,12 @@ set -uo pipefail
 RG=AccoFinder
 SUB=3d513ca9-eeab-4954-b1fc-dfe9bdbf8a9d
 REPO="Jabulani637/AccoFinder-"          # the remote in `git remote -v`, exactly
+# The two numbers GitHub puts into every OIDC subject for this repository. They are not secrets and
+# they are not configurable: `GET /repos/Jabulani637/AccoFinder-` answers `.id` for the second one and
+# `GET /users/Jabulani637` answers `.id` for the first. Stage 7.5's incident note says why the script
+# needs them rather than only the names.
+OWNER_ID="${OWNER_ID:-261686475}"
+REPO_ID="${REPO_ID:-1417730331}"
 OUT="$USERPROFILE/Desktop/accofinder-azure"
 SP_NAME=accofinder-deploy
 
@@ -78,13 +84,34 @@ echo "=== 3. the federation: only this repo's production environment ==="
 # mint a token that reaches Azure. `environment:production` is the name every deploy job declares;
 # the `refs/heads/main` one covers jobs that have not been given an environment yet.
 #
-# The existing check matches on the *subject*, not on a derived name: a credential name longer than
-# 40 characters is rejected by the API, and slugging the whole subject string produces one that long.
+# The names on their own stopped being enough. Since 15 July 2026 GitHub signs the OIDC token of any
+# repository created, renamed or transferred on or after that date with an *immutable* subject: the
+# same string, with the numeric owner id and repository id appended after an `@`. A credential that
+# trusts only the name-based form then never matches, and Entra answers the login attempt with
+#
+#   AADSTS700213: No matching federated identity record found for presented assertion subject
+#   'repo:Jabulani637@261686475/AccoFinder-@1417730331:environment:production'
+#
+# which is exactly what the first run that ever reached a deploy job said, at 10:42Z on 2026-10-14 —
+# four minutes after the three Variables went in. That error line is the reason this script takes the
+# ids: it is the repository's own subject read off the wire rather than a format guessed at, and the
+# ids survive a rename, which is the point of the format. If OWNER_ID or REPO_ID is blank this falls
+# back to the name-based subject, which older repositories still present.
+#
+# The existing check matches on the *subject*, not on a derived name, because the name is only what the
+# portal lists: this CLI accepted a 44-character one, so an earlier note here claiming a 40-character
+# cap was a measurement I never actually made.
+IMMUTABLE=""
+if [ -n "${OWNER_ID:-}" ] && [ -n "${REPO_ID:-}" ]; then
+  IMMUTABLE="${REPO%%/*}@${OWNER_ID}/${REPO#*/}@${REPO_ID}"
+fi
+ALSO_NAME_BASED=1
+[ -n "$IMMUTABLE" ] || { IMMUTABLE="$REPO"; echo " (name-based subject: OWNER_ID/REPO_ID were not supplied)"; }
 already="$(az ad app federated-credential list --id "$APP_OBJECT_ID" --query "[].subject" -o tsv 2>/dev/null | tr '\t' '\n')"
 idx=0
-for subject in "repo:$REPO:environment:production" "repo:$REPO:ref:refs/heads/main"; do
+for subject in "repo:$IMMUTABLE:environment:production" "repo:$IMMUTABLE:ref:refs/heads/main"; do
   idx=$((idx+1))
-  name="github-deploy-$([ "$idx" = 1 ] && echo prod || echo main)"
+  name="github-deploy-$([ "$idx" = 1 ] && echo prod || echo main)-imm"
   if printf '%s\n' "$already" | grep -Fxq "$subject"; then
     echo " $subject  already trusted ($name)"
   else
@@ -96,6 +123,22 @@ for subject in "repo:$REPO:environment:production" "repo:$REPO:ref:refs/heads/ma
     esac
   fi
 done
+
+# The name-based pair is left in place only for a repository whose tokens still use it. Where the
+# immutable subject is known, the old credential is dead weight — a trust that cannot be reached is
+# not dangerous, but it is the first thing a reader of the portal will misread as the working one, so
+# it is named here rather than silently kept or silently removed (removing it is the last step of
+# https://learn.microsoft.com/entra/workload-id/workload-identities-github-immutable-subjects, and it
+# is deliberately not done by a script that might run while a deploy is in flight):
+if [ -n "$IMMUTABLE" ] && [ "$IMMUTABLE" != "$REPO" ]; then
+  echo
+  echo " note: the tokens this repository presents are immutable, so any credential whose subject is"
+  echo "       one of these two can never match and is safe to delete by id:"
+  printf '         repo:%s:environment:production\n' "$REPO"
+  printf '         repo:%s:ref:refs/heads/main\n' "$REPO"
+  echo "       az ad app federated-credential list --id \$APP_OBJECT_ID  -> the ids; then"
+  echo "       az ad app federated-credential delete --id \$APP_OBJECT_ID --federated-credential-id <id>"
+fi
 
 echo
 echo "=== 4. roles ==="
@@ -171,8 +214,9 @@ TENANT="$(az account show --query tenantId -o tsv)"
   echo "# app registration : $SP_NAME"
   echo "# objectId         : $APP_OBJECT_ID   (Azure-side only; not needed by GitHub)"
   echo "# service principal: $sp   (the identity the two roles are granted to)"
-  echo "# trusted subjects : repo:$REPO:environment:production"
-  echo "#                    repo:$REPO:ref:refs/heads/main"
+  echo "# trusted subjects : repo:$IMMUTABLE:environment:production"
+  echo "#                    repo:$IMMUTABLE:ref:refs/heads/main"
+  echo "#                    (the ids are GitHub's, not Azure's: owner $OWNER_ID, repository $REPO_ID)"
   echo "# roles            : Contributor on resource group $RG, AcrPush on accoacr"
   echo "AZURE_CLIENT_ID=$APP_ID"
   echo "AZURE_TENANT_ID=$TENANT"

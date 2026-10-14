@@ -122,17 +122,21 @@ jobs:
       # The docroot and the rewrite rules are the other two ways this deployment differs from the
       # development one, so both are asserted here instead of discovered in a browser: the front
       # controller has to be reachable as the image's DocumentRoot, and the design system has to be
-      # inside it rather than somewhere the container does not have.
+      # inside it rather than somewhere the container does not have. The CA bundle is asserted for the
+      # same reason as the stylesheet: CF_DB_SSLMODE=verify-full is a handshake that reads
+      # /etc/ssl/certs/ca-certificates.crt, and an image without it fails at the database rather than
+      # at a page — which is precisely how the first deploy of this service ended up answering 500.
       - name: Prove the artefact layout
         run: |
           docker run --rm --entrypoint sh "$IMAGE_REPO:$IMAGE_TAG" -c '
             set -e
             test -f /var/www/html/public/index.php
             test -f /var/www/html/public/static/accofinder.css
+            test -f /etc/ssl/certs/ca-certificates.crt
             test ! -e /var/www/html/.env
             test ! -e /var/www/html/.env.sample
             grep -q "Listen 8080" /etc/apache2/sites-enabled/acco.conf
-            echo "docroot, /static, no .env, port 8080: all present"
+            echo "docroot, /static, CA bundle, no .env, port 8080: all present"
           '
 
       # The two steps above prove the files are in the image. Neither proves that Apache starts and
@@ -202,7 +206,25 @@ jobs:
             echo "Apache served a static file but the front controller could not be reached at all"
             exit 1
           fi
-          echo "static docroot and front controller both answered over the web SAPI"
+
+          # The shape of a database outage, asserted rather than hoped for. There is no Postgres on a
+          # runner, so every route here is running on a connection that will fail — and the health
+          # route must still answer its own 503 with its own body. This is the gate that the deployed
+          # version on 2026-10-14 failed: the connection happened inside App::bootstrap(), so a dead
+          # database threw before routing existed, every path answered an empty HTTP 500, and because
+          # PHP prints the arguments of every frame in an uncaught trace, the Postgres password went
+          # into the platform log once per health probe. "Unhealthy" has to stay a health answer.
+          health="$(curl -s -o /tmp/acco-health.json -w '%{http_code}' http://127.0.0.1:8080/api/health)" || health="000"
+          echo "GET /api/health -> HTTP $health  body: $(head -c 220 /tmp/acco-health.json | tr -d '\n')"
+          if [ "$health" != "503" ]; then
+            echo "the health route must answer 503 when the database is unreachable; HTTP $health means it died before routing, which is the failure this step exists to catch"
+            exit 1
+          fi
+          if ! grep -q "unreachable" /tmp/acco-health.json; then
+            echo "the health route answered 503 but did not name the database as the cause"
+            exit 1
+          fi
+          echo "static docroot, front controller and a degraded-but-answering health route: all present"
 
   deploy:
     name: account · publish + deploy

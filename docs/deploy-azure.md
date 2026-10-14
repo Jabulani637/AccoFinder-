@@ -1,10 +1,16 @@
 # Deploying AccoFinder on Microsoft Azure
 
-**Status as of 2026-10-14: this stopped being a plan and became a run.** Stages 1–4, 6.1–6.2, 6.5 and 6.7 have been executed against the subscription with Azure CLI 2.91 from this PC, with you authorising each step; Stage 7's Azure side (the deploy identity) exists, the nine pipelines were rewritten for it, and **the code is pushed** — the deploy work landed as `9b29c14`, with these runbook corrections riding on top of it. What that created, and what the commands actually looked like, is written into the stages below — where the prose says "run this", the measured result follows it.
+**Status as of 2026-10-14: the first real deploy has happened.** Stages 1–4, 6.1–6.2, 6.5 and 6.7 were executed against the subscription with Azure CLI 2.91 from this PC, with you authorising each step; the four GitHub Variables went in at 10:41Z, and `acco-account` now runs the image CI built from it. `GET /api/health` answers
 
-Four pushes later, all nine workflows have run green on GitHub's runners (§7.5), including the container assertions in §6.3, which found and fixed two bugs before anything deployed. Nothing has deployed: every `deploy` job is **skipped**, because the nine `*_DEPLOY` variables do not exist yet, and that is the switch design doing what it was built to do.
+```json
+{ "status": "ok", "service": "account", "env": "production", "database": "ok" }
+```
 
-**Still not done:** the custom domain and TLS certificate (Stage 5, blocked on buying a domain), the twelve GitHub Variables clicks and so the first real deploy (Stage 7.4), the app-side proof that the database route works (Stage 6.5 — it needs a deployed app to prove), and the nine provider keys still blank in `Desktop/accofinder-azure/secrets.txt`. One consequence of that last group is worth stating plainly: **`https://acco-account.azurewebsites.net` currently answers HTTP 503**, because the app is pointed at `acco-account:latest` and no such tag has ever been pushed to `accoacr` — the image builds in CI but has not been published. That clears on the first successful `ACCOUNT_DEPLOY` run. The other eight apps are configured and idle: they have settings, no code.
+which is the whole design in one line: GitHub's OIDC federation, an image pushed by the runner to `accoacr`, App Service pulling it, PHP with `pdo_pgsql` reaching Azure Postgres over a verified TLS handshake. §7.6 is what that took — two failures, each with the exact line it printed, and one finding about this repository's own code that has to be acted on before this is public.
+
+The other eight apps are configured and idle: their settings are in place, their code is not, because each `*_DEPLOY` switch stays off until it is that service's turn (§6.6). Every push still runs all nine workflows, and the eight deploy jobs sit skipped, which is the switch design doing what it was built to do (§7.5).
+
+**Still not done:** the custom domain and TLS certificate (Stage 5, blocked on buying a domain — the real name has still never been chosen), the eight remaining `*_DEPLOY` switches, the nine provider keys blank in `Desktop/accofinder-azure/secrets.txt`, and the two credential actions §7.6 ends with: rotating the account service's database password, and deleting the two federated credentials that can never match.
 
 The resource group is `AccoFinder`, in `southafricanorth`, on subscription "Azure subscription 1" — a FreeTrial account with its spending limit **On**, which is the fact that decides how long this environment stays up; see §2.4.
 
@@ -886,7 +892,7 @@ What it makes, measured afterwards:
 |---|---|---|
 | App registration | `accofinder-deploy`, client id `52529c60-…2bdd4406` | the identity a workflow logs in as |
 | Service principal | `8f1ecf21-…47ff89a8` | roles attach to this, not to the app registration; assigning to the app id makes an assignment no token can ever use |
-| Federated credential ×2 | `repo:Jabulani637/AccoFinder-:environment:production`, `repo:Jabulani637/AccoFinder-:ref:refs/heads/main` | issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`. Two subjects because every deploy job declares `environment: production`, and a job that has not been given one yet still needs to be able to authenticate |
+| Federated credential ×2 | `repo:Jabulani637@261686475/AccoFinder-@1417730331:environment:production`, `repo:Jabulani637@261686475/AccoFinder-@1417730331:ref:refs/heads/main` | issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`. Two subjects because every deploy job declares `environment: production`, and a job that has not been given one yet still needs to be able to authenticate. **Both carry GitHub's numeric owner and repository ids** — the format every token from this repository has used since it was created, and the reason the name-only version of these two lines failed its first login (§7.6). Two name-only credentials still exist and can never match |
 | Role | **Contributor** on resource group `AccoFinder` (`b24988ac-…20f7382dd24c`) | enough to redeploy a web app and read its settings. Deliberately **not** Owner: a build that can assign IAM roles can grant itself anything |
 | Role | **AcrPush** on `accoacr` (`8311e382-…304f252e45ec`) | the registry's *data plane* is separate. Contributor on a registry lets you manage the registry object; it does not let you push a repository, so without this line `acco-account` authenticates and is then denied |
 
@@ -958,6 +964,56 @@ The eight `deploy` jobs show as skipped, which is the *only* state they can be i
 The artefacts are real: each upload step carries `if-no-files-found: error`, so a success is a statement that bytes were produced and stored, which is what the deploy step will download when a switch is on.
 
 And the one half still unproven is the pair of steps that need Azure: `azure/login` minting a token from the federation, and the deploy itself. Those cannot be exercised until a variable exists, so the first time they run is the first time they have ever run — which is why §6.6's order is one service at a time, and why that order starts with `acco-account`: it is the service every other one signs in through, its artefact is an image, and pushing to the registry is a step no other workflow has. Two failure shapes there are Azure's rather than the code's, and §6.4 names both, with the message each one prints. Watch for those two before you conclude the pipeline is wrong.
+
+### 7.6 The first deploy, and the three things it turned out to be about
+
+That paragraph's two predicted failure shapes — `denied: requested access to the resource is denied` at the push, and a `Manifest not found` at the pull — did not happen. What happened instead was three things that no amount of reading the registry docs would have told me, in the order they were found. Every line quoted here is from a log I opened, not reconstructed.
+
+| Time (UTC) | Event | The line, verbatim where there is one |
+|---|---|---|
+| 10:41 | the four Variables are created through the API, using the git credential already on this PC (`tools`-free script: `Desktop/accofinder-azure/set-github-variables.mjs`) | `ACCOUNT_DEPLOY=true, AZURE_CLIENT_ID=set, AZURE_SUBSCRIPTION_ID=set, AZURE_TENANT_ID=set` |
+| 10:42 | the first deploy job in the project's history starts, and `azure/login` fails | `AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:Jabulani637@261686475/AccoFinder-@1417730331:environment:production'` |
+| 10:48 | two federated credentials added with those *immutable* subjects | `az ad app federated-credential list` → four rows, two of them now unreachable |
+| 10:52 | `rerun-failed-jobs` on the same commit: all eight deploy steps green | `az acr repository show-tags --repository acco-account` → `58f7627…`, `latest`; `linuxFxVersion` → `DOCKER|accoacr.azurecr.io/acco-account:58f7627…` |
+| 10:56 | every PHP route answers 500 with **zero bytes**, while `/static/accofinder.css` answers 200 | `PHP Fatal error: Uncaught PDOException: SQLSTATE[08006] [7] connection to server at "acco-postgres…" failed: root certificate file "/var/www/.postgresql/root.crt" does not exist` |
+| 11:00 | the first attempt at the fix, silently mangled by the shell | `… root certificate file "C:/Program Files/Git/etc/ssl/certs/ca-certificates.crt" does not exist` |
+| 11:03 | `PGSSLROOTCERT` stored correctly, restart | `{"status":"ok","service":"account","env":"production","database":"ok"}` |
+| 11:05 | a `workflow_dispatch` run deploys the same commit, again green, and the pages render: `/` 5 147 bytes, `/login` 6 027, `/register` 9 177 | `<title>Create your AccoFinder account</title>` |
+
+**1. The federation had to carry GitHub's numbers, not just its names.** Since 15 July 2026 GitHub signs the OIDC token of any repository created, renamed or transferred on or after that date with a subject that embeds the numeric owner and repository ids — `repo:<owner>@<owner_id>/<repo>@<repo_id>:…` — so that a credential cannot be hijacked by a later repository inheriting the same name. This repository was created in that window, so its tokens were always in the new shape, and the two credentials Stage 7.1 wrote from the older documentation could not match any token that would ever be minted. [Microsoft's migration note](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects) is the authority; the ids came from `GET /repos/Jabulani637/AccoFinder-` (`.id` = 1417730331) and `GET /users/Jabulani637` (`.id` = 261686475). `tools/deploy/setup-oidc.sh` now builds the immutable pair by default, with those two ids as variables at the top of the file, and prints the two old subjects as "dead trusts you may delete" rather than deleting them itself — a script that might run while a deploy is in flight has no business removing the credential that deploy is authenticating with. **The deletion is still outstanding**: two name-based credentials exist that will never be used.
+
+**2. `sslmode=verify-full` needs a trust anchor, and libpq looks in the process's home.** The handshake never reached the server's certificate, because libpq went looking for `/var/www/.postgresql/root.crt` — `$HOME` inside the container is `/var/www`, and nothing puts a bundle there. The fix is to name the image's Debian bundle, and it is now done in **both** places, deliberately:
+
+- `CF_DB_SSLROOTCERT=/etc/ssl/certs/ca-certificates.crt` as an app setting, read by `Database::connect()` and appended to the DSN, so the connection is described in one place and the key is documented in `.env.sample`;
+- the same path as `PGSSLROOTCERT`, which is what proved the diagnosis in the first instance and is what an operator who has not yet deployed the code change would set;
+- and the image is now *asserted* to contain that file, by the §6.3 layout step, so a base-image change that drops `ca-certificates` fails the build instead of failing at the database.
+
+The 11:00 line is the same git-bash quirk §7.2 already records, caught a second time: `az … --settings PGSSLROOTCERT=/etc/…` without `MSYS_NO_PATHCONV=1` sends the path through the POSIX-to-Windows translator and Azure stores `C:/Program Files/Git/etc/…`. The only reason that was visible at all is that the error message quoted the path back.
+
+**3. The finding about our own code, which is the one that needs an action from you.** An empty HTTP 500 on every route was not Azure's doing. `App::bootstrap()` called `Database::connect()`, which constructed the PDO *then and there*, so an unreachable database threw before routing existed — and PHP prints the arguments of every frame in an uncaught trace. Frame #0 was `PDO::__construct(dsn, user, password)`. App Service's own health probe requests `/api/health` every few seconds, so the container's log received the **live Postgres password once per probe**, and did so from the moment the app started, without anyone making a request. That is a leak, not a style point: it is the same credential that reached this chat earlier, which is why both are now on one rotation list.
+
+Three changes are in the commit that follows, and two of them are permanent gates rather than fixes:
+
+- `Database` connects lazily (`connection()`, first query), so a dead database surfaces inside `HealthController`'s `try`, which answers **503 `{"status":"degraded","database":"unreachable"}`** — the promise its own docblock makes, "unhealthy is a health answer".
+- `public/index.php` catches `Throwable` around the bootstrap and logs class + message + file:line, never the trace, so nothing escapes to PHP's default handler with frame arguments attached.
+- `.github/workflows/account.yml` asserts two new things on every build: the CA bundle exists in the image, and with no database present `/api/health` returns **503 and names the database**. Had the second been there first, the 10:56 failure would have been a red build at 10:42 rather than a live service answering 500.
+
+Two things to do, in this order, while the service has no users and no domain. `tools/deploy/rotate-db-password.mjs` is new with this commit and its three flags have each been run once: `--check` proves `secrets.txt` and the server agree (they did, all three identities connected), `--probe` creates a throwaway role, alters its password, and drops it — which is how this document can say the admin is allowed to do this on an Azure flexible server without having changed a credential anything uses — and `--rotate <role>` sets the role's password to whatever `secrets.txt` holds for it and then reconnects as that role to prove it.
+
+```powershell
+# 1. put a NEW value in Desktop/accofinder-azure/secrets.txt for CF_DB_OWNER_PASSWORD, then:
+node tools/deploy/rotate-db-password.mjs --check          # all three connect; the owner line must FAIL now
+node tools/deploy/rotate-db-password.mjs --rotate acco_owner
+bash "$USERPROFILE/Desktop/accofinder-azure/apply-settings.sh"
+az webapp restart --name acco-account --resource-group AccoFinder
+node tools/deploy/rotate-db-password.mjs --check          # all three connect again, and nothing is stale
+```
+
+Rotating `acco_service` too is the same four lines with that role name and that key — it has not been leaked, so it is optional, but the seven apps that use it have to be restarted in the same minute if you do.
+
+2. delete the two dead federated credentials, by `id`, from `az ad app federated-credential list --id 3c3a1954-7205-4c1b-99a0-4a70193c0957`. Not done here because a credential that cannot match is harmless, and removing one while a run is authenticating with its sibling is not worth the risk for tidiness.
+
+One correction to make here rather than in a footnote: §7.4's "add a required reviewer to the `production` environment" has *not* been done, and the environment did not exist before this deploy — GitHub created it when the job named it, which is also why the federation's `environment:production` subject worked at all once the ids were right. Adding the reviewer now means every future deploy waits for a click in the portal. That is the safety net the plan wanted; it is also friction on a one-person runbook, so it is your call, not mine.
 
 
 ---
