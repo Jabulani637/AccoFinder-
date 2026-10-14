@@ -27,6 +27,12 @@ on:
   pull_request:
     branches: [main]
     paths: ['services/account/**', 'shared/**', '.dockerignore', 'Dockerfile*', '.github/workflows/**']
+  # A manual run, for the case a push cannot express: the app needs to be pointed at a tag that is
+  # already in the registry (a rollback), or its settings changed and it has to be re-pulled without
+  # new code. IMAGE_TAG resolves to github.sha either way, so dispatching from main deploys main.
+  # The deploy job's gate accepts this event explicitly; a workflow_dispatch from any other branch
+  # still fails that gate because github.ref is not refs/heads/main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -201,8 +207,11 @@ jobs:
   deploy:
     name: account · publish + deploy
     needs: check
+    # A pull request can never satisfy this: its ref is not refs/heads/main. Both accepted events
+    # carry the vars check, so an operator with no Azure intention still gets a green build-only run.
     if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+      ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && github.ref == 'refs/heads/main'
         && vars.ACCOUNT_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
