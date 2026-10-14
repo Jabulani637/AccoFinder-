@@ -30,7 +30,11 @@ const REPO = process.cwd();
 // source, and counting them as leaks is how a gate cries wolf 364 times and then gets ignored — which
 // is what the first draft of this file did, until the rule below replaced "any value in the .env" with
 // "any value whose key says it is a credential".
-const SECRET_KEY = /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|SIGNING|SAS|POLICY|CREDENTIAL|WEBHOOK|_KEY$)/;
+//
+// PASS is on the list as its own word, not as part of PASSWORD, because this repository's account
+// service reads its database password as CF_DB_PASS. A gate that matches PASSWORD and misses PASS has
+// a hole exactly the width of one naming habit, and the value behind that key is live.
+const SECRET_KEY = /(PASS|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|SIGNING|SAS|POLICY|CREDENTIAL|WEBHOOK|_KEY$)/;
 const MIN_LENGTH = 12;
 
 const candidates = []; // {value, label}
