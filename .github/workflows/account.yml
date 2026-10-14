@@ -151,6 +151,14 @@ jobs:
           docker run --rm --entrypoint apache2ctl "$IMAGE_REPO:$IMAGE_TAG" configtest \
             || { echo "apache2ctl configtest failed: the shipped configuration does not parse"; exit 1; }
 
+          # Printed, not asserted: which MPM the image enables decides whether the MaxRequestWorkers
+          # block in deploy/apache-acco.conf applies at all. Debian's apache2 ships mpm_event, and
+          # prefork is what mod_php wants, so if this ever says mpm_event the memory ceiling the plan
+          # relies on is not being applied — see stage 6.3 of docs/deploy-azure.md.
+          echo "--- which MPM this image runs ---"
+          docker run --rm --entrypoint sh "$IMAGE_REPO:$IMAGE_TAG" -c \
+            'ls /etc/apache2/mods-enabled | grep "^mpm_" || echo "no mpm_* module symlink in mods-enabled"'
+
           cid="$(docker run -d -p 8080:8080 "$IMAGE_REPO:$IMAGE_TAG")"
           cleanup() {
             echo "--- container state ---"
