@@ -1,0 +1,63 @@
+# Build-context exclusions for services/account/Dockerfile, whose context is the repository root
+# (it has to be: the image needs the service and shared/ui, which live two different places).
+#
+# The Dockerfile's COPY lines already decide what goes INTO the image, so this file is about the two
+# categories a COPY of a directory would otherwise sweep up without noticing: credentials, and
+# machine state that is either huge or misleading. It applies to every docker build run from this
+# root, which today means one image — if a second service is containerised later, read the patterns
+# again rather than assuming they were written for it.
+
+# ------------------------------------------------------------------ credentials, always
+# `.env` holds this machine's live development passwords; `.env.sample` holds the repository's
+# defaults, including the shared internal token. Neither has a use at runtime, because both sets of
+# values arrive as App Settings / platform environment variables — which the services' config
+# readers already let win over the file. An image layer is a download, so a secret that ships once
+# is a secret you have published.
+**/.env
+**/.env.*
+# …and the same rule for anything that looks like a key file rather than an env file.
+**/*.pem
+**/*.key
+**/id_rsa*
+
+# ------------------------------------------------------------------- machine state
+# Installed by the runner, not authored here. A node_modules copied into an image is hundreds of
+# megabytes and the wrong platform for the container anyway.
+**/node_modules
+**/__pycache__
+**/.venv
+**/.pytest_cache
+**/.expo
+
+# Runtime output and runtime scratch. logs/ is written by the services on this PC; storage/ and
+# tmp/ hold uploaded bytes that must never live inside a deployed docroot (stage 4.4 of
+# docs/deploy-azure.md explains the deploy-replaces-the-docroot rule this obeys).
+**/logs
+**/*.log
+**/storage
+**/tmp
+build
+dist
+
+# Version control and editor state: the image has no use for history, and .git inside a docroot is
+# the classic way to hand a stranger your source.
+**/.git
+**/.github
+**/.vscode
+**/.idea
+
+# ------------------------------------------------------------------- not this service
+# Kept out of the context for build speed rather than safety — no COPY line reads them, so a second
+# Dockerfile that needs one of these should remove its line rather than work around it.
+apps
+docs
+tools
+services/chat
+services/gateway
+services/maps
+services/notify
+services/payments
+services/portal
+services/provider
+services/staff
+services/web

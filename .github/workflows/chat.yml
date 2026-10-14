@@ -13,6 +13,9 @@ on:
 
 permissions:
   contents: read
+  # id-token: write lets the runner mint the GitHub OIDC token that .github/actions/azure-oidc-login
+  # exchanges for an Azure access token. Without it the deploy job fails before it reaches Azure.
+  id-token: write
 
 concurrency:
   group: chat-${{ github.ref }}
@@ -43,10 +46,19 @@ jobs:
         working-directory: services/chat
         run: python -m pytest -q
 
+      # chat serves the design system at /static too (its login and error pages are AccoFinder
+      # pages). Same reasoning as the Node pipelines: the zip is unpacked with no repository
+      # above it, so shared/ui has to travel inside services/chat.
+      - name: Bundle the shared design system
+        run: |
+          mkdir -p services/chat/shared
+          cp -R shared/ui/. services/chat/shared/ui
+          test -f services/chat/shared/ui/accofinder.css
+
       - name: Build the deployment artefact
         run: |
           cd services/chat
-          zip -qr "$GITHUB_WORKSPACE/chat.zip" . -x '*__pycache__*' '*.pyc' '.venv/*' 'logs/*' '*.log'
+          zip -qr "$GITHUB_WORKSPACE/chat.zip" . -x '*__pycache__*' '*.pyc' '.venv/*' 'logs/*' '*.log' '*.out' '*.err' '.env' '.env.*'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -68,8 +80,22 @@ jobs:
           name: chat-dist
           path: dist
 
-      - uses: azure/webapps-deploy@v3
+      - name: Azure login
+        uses: ./.github/actions/azure-oidc-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy acco-chat
+        uses: azure/webapps-deploy@v3
         with:
           app-name: acco-chat
-          publish-profile: ${{ secrets.CHAT_PUBLISH_PROFILE }}
           package: dist/chat.zip
+
+      - name: Confirm the runtime and the app state
+        run: |
+          az webapp config show --name acco-chat --resource-group AccoFinder \
+            --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
+          az webapp show --name acco-chat --resource-group AccoFinder \
+            --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json

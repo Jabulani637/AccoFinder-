@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { LAN_PORTS, classifyHost, lanUrl, platformUrl } from './origins';
 
 /**
  * Where the app talks to.
@@ -16,17 +17,23 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  * `tools/phone-preview.ps1` starts a LAN-facing pair on whichever ports are free and hands the
  * numbers to the app through `expo start`, so what the app dials always matches what is running.
  *
+ * Once the platform has a real domain, there is nothing to dial by port: each service is its own
+ * host over https, and the app builds `https://accofinder.example`,
+ * `https://account.accofinder.example`, `https://portal.accofinder.example` from that one domain.
+ * The same host value decides which of the two shapes applies, so a build pointed at a domain
+ * stops using ports without a second setting to remember. `src/api/origins.js` owns that rule.
+ *
  * Host resolution, in order: an address stored on this phone by the Diagnostics screen, then
  * `EXPO_PUBLIC_CF_HOST` for a build with no dev server, then the address Expo already knows
  * from the dev server URL (`192.168.0.18:8081`) so nobody has to type an IP.
  */
 
-const WEB_PORT = 3020;
-const ACCOUNT_PORT = 8000;
+const WEB_PORT = LAN_PORTS.web;
+const ACCOUNT_PORT = LAN_PORTS.account;
 // The landlord interfaces (L1-L9 on a browser) are served by services/portal. A phone dials the
 // same process by address, so the app needs its port to read a landlord's own data — the session
 // cookie is the one the account service already minted, and the portal validates it over HTTP.
-const PORTAL_PORT = 3100;
+const PORTAL_PORT = LAN_PORTS.portal;
 
 // Expo inlines `process.env.EXPO_PUBLIC_*` at build time, so each key is read by name.
 const ENV_PORTS = {
@@ -55,10 +62,11 @@ let manualHost = '';
 
 const clean = (value) => String(value || '').trim().replace(/\/+$/, '');
 
-export function localUrl(host, port) {
-  return `http://${host}:${port}`;
-}
-
+/**
+ * The origins this app dials. The two shapes — a machine on the Wi-Fi with three ports, or a
+ * deployed platform with one host per service — and the rule that picks one are in `./origins`,
+ * where they can be proven without a phone (`node tools/app-origins-check.js`).
+ */
 export const api = {
   get host() {
     return clean(
@@ -71,16 +79,35 @@ export const api = {
   get ready() {
     return this.host !== '';
   },
+  /**
+   * True when the host this app resolved is a real domain rather than a machine on the Wi-Fi, so
+   * the three origins below are one host name per service over https instead of one address and
+   * three ports. `src/api/origins.js` owns the rule and the reason a port is not dialled there.
+   */
+  get deployed() {
+    return classifyHost(this.host).mode === 'platform';
+  },
   get web() {
-    return localUrl(this.host, validPort(ENV_PORTS.web, WEB_PORT));
+    return this.deployed
+      ? platformUrl(this.host, 'web')
+      : lanUrl(this.host, validPort(ENV_PORTS.web, WEB_PORT));
   },
   get account() {
-    return localUrl(this.host, validPort(ENV_PORTS.account, ACCOUNT_PORT));
+    return this.deployed
+      ? platformUrl(this.host, 'account')
+      : lanUrl(this.host, validPort(ENV_PORTS.account, ACCOUNT_PORT));
   },
-  /** Where a landlord's own data lives: the portal service, same host, its own port. */
+  /** Where a landlord's own data lives: the portal service, its own host once deployed. */
   get portal() {
-    return localUrl(this.host, validPort(ENV_PORTS.portal, PORTAL_PORT));
+    return this.deployed
+      ? platformUrl(this.host, 'portal')
+      : lanUrl(this.host, validPort(ENV_PORTS.portal, PORTAL_PORT));
   },
+  /**
+   * The development numbers, for the screens that explain what they dial. Meaningless on a
+   * deployed platform — see `deployed` and `portSource` — which is why those sentences ask before
+   * they say it.
+   */
   get ports() {
     return {
       web: validPort(ENV_PORTS.web, WEB_PORT),
@@ -92,7 +119,8 @@ export const api = {
    * The origin links this app shows or shares must match the one the website calls canonical
    * (`CF_PUBLIC_URL`), or the two interfaces hand each other different URLs for one listing.
    * With no build-time value the app falls back to the API it is dialling, which is the same
-   * address a browser on this network would use.
+   * address a browser on this network would use — and on a deployed platform, the same apex a
+   * browser types.
    */
   get publicUrl() {
     return clean(process.env.EXPO_PUBLIC_CF_PUBLIC_URL) || (this.ready ? this.web : '');
@@ -126,13 +154,17 @@ export async function clearHostOverride() {
 }
 
 export const hostSource = () => {
-  if (manualHost) return 'set on this device';
-  if (process.env.EXPO_PUBLIC_CF_HOST) return 'EXPO_PUBLIC_CF_HOST';
-  if (discoveredHost) return "Expo dev server's LAN address";
+  // Which shape won matters more than which key supplied it: a phone that thinks it is still on
+  // the Wi-Fi will look for ports that a deployed platform does not have.
+  const shape = api.deployed ? 'deployed platform, one host per service' : 'one machine, its ports';
+  if (manualHost) return `set on this device — ${shape}`;
+  if (process.env.EXPO_PUBLIC_CF_HOST) return `EXPO_PUBLIC_CF_HOST — ${shape}`;
+  if (discoveredHost) return `Expo dev server's LAN address — ${shape}`;
   return 'not resolved';
 };
 
 export const portSource = (name) => {
+  if (api.deployed) return 'none: a deployed service is reached by host name, not by port';
   const value = ENV_PORTS[name];
   return value === undefined || value === ''
     ? `platform default (${api.ports[name]})`

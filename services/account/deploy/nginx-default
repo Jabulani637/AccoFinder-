@@ -1,0 +1,51 @@
+server {
+    listen 8080;
+    listen [::]:8080;
+
+    /* The docroot is public/, not the artefact root.
+       App Service unpacks the deployment package into /home/site/wwwroot, and the image that runs
+       PHP serves that directory — so without this file `src/`, `templates/` and the front controller
+       all sit at the same level as the site, and the root URL resolves to nothing. services/account
+       /.htaccess does the same job under Apache; the PHP image on App Service runs nginx, which does
+       not read .htaccess at all. This file is the nginx half, and it is why the portal's Startup
+       Command copies it over /etc/nginx/sites-available/default. */
+    root /home/site/wwwroot/public;
+    index index.php;
+    server_name _;
+    port_in_redirect off;
+
+    location / {
+        /* A real file (a design-system asset under public/static) is served as itself; everything
+           else is the front controller, which is what public/.htaccess and src/Core/dev-router.php
+           do in the other two runtimes. */
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    /* Nothing hidden is ever web-readable: .git if a checkout ever lands here, and .env if someone
+       ships one by hand. */
+    location ~ /\. {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    location ~ [^/]\.php(/|$) {
+        fastcgi_split_path_info ^(.+?\.php)(|/.*)$;
+        fastcgi_pass 127.0.0.1:9000;
+        include fastcgi_params;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param PATH_INFO $fastcgi_path_info;
+        fastcgi_param QUERY_STRING $query_string;
+        fastcgi_intercept_errors on;
+        fastcgi_connect_timeout 60;
+        fastcgi_send_timeout 300;
+        /* The identity service answers in tens of milliseconds; a minute here only bounds a hung
+           php-fpm worker, which is the case where the platform should show its own 502 page. */
+        fastcgi_read_timeout 60;
+        fastcgi_buffer_size 128k;
+        fastcgi_buffers 4 256k;
+        fastcgi_busy_buffers_size 256k;
+        fastcgi_temp_file_write_size 256k;
+    }
+}

@@ -21,6 +21,27 @@ class Config {
   }
 
   /** Minimal .env parser (no dotenv dependency): KEY=value, # comments, optional quotes. */
+  /**
+   * pg's `ssl` option for a CF_DB_SSL mode string, in the same vocabulary tools/db-apply.js
+   * accepts so one operator learns one spelling: `disable`, `require`, `no-verify`,
+   * `verify-full` (`false`/`no`/`off` read as disable, `true` as verify-full).
+   *
+   * Unset is decided by where the server is rather than by taste: this machine's development
+   * cluster has no certificate, so a loopback host stays plaintext; anything beyond loopback is
+   * reached over a network and gets TLS. A deployment that only happens to work without it is the
+   * failure nobody notices until tenant rows are on the wire.
+   */
+  static dbSsl(mode, host) {
+    const asked = String(mode || '').trim().toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1'].includes(String(host || '').trim());
+    const value = asked || (loopback ? 'disable' : 'verify-full');
+    if(['disable', 'false', 'no', 'off'].includes(value)) return false;
+    if(['no-verify', 'insecure'].includes(value)) return { require: true, rejectUnauthorized: false };
+    if(['require', 'verify-ca', 'verify-full', 'true'].includes(value)) {
+      return { require: true, rejectUnauthorized: value !== 'require' };
+    }
+    throw new Error(`CF_DB_SSL "${mode}" is not disable, require, no-verify or verify-full`);
+  }
   static parseEnvFile(file) {
     const out = {};
     let raw = '';
@@ -54,7 +75,11 @@ class Config {
     this.service = pick('CF_SERVICE', 'portal');
     this.env = pick('CF_ENV', 'development');
     this.isProd = this.env === 'production';
-    this.port = Number(pick('CF_PORT', 3100));
+    /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
+       container its only routable port there and it cannot be moved; the service number is the
+       local stack default. Without the PORT step every service binds a port the platform does
+       not route to, which shows up as a silent 502 rather than an error. */
+    this.port = Number(pick('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3100));
 
     this.db = {
       host: pick('CF_DB_HOST', '127.0.0.1'),
@@ -63,7 +88,10 @@ class Config {
       user: pick('CF_DB_USER', 'acco_service'),
       password: pick('CF_DB_PASSWORD', 'acco_service_dev'),
       max: Number(pick('CF_DB_POOL_MAX', 6)),
-      ssl: bool('CF_DB_SSL', false) ? { require: true, rejectUnauthorized: false } : false,
+      /* CF_DB_SSL takes disable / require / no-verify / verify-full, the same vocabulary
+         tools/db-apply.js and the other services use. Unset means TLS on for any host that is not
+         this machine: a deployed database is a network database. */
+      ssl: Config.dbSsl(pick('CF_DB_SSL', ''), pick('CF_DB_HOST', '127.0.0.1')),
     };
 
     this.cookie = {
@@ -116,8 +144,17 @@ class Config {
     this.paths = {
       views: path.join(this.serviceRoot, 'src', 'views'),
       public: path.join(this.serviceRoot, 'public'),
-      storage: path.join(this.serviceRoot, 'storage'),
-      sharedUi: path.join(this.repoRoot, 'shared', 'ui'),
+      /* CF_STORAGE_DIR moves the bytes, and on App Service that is the difference between
+         keeping them and losing them: a zip deploy replaces everything under
+         /home/site/wwwroot, so a store left inside the service directory is deleted by the next
+         release. A relative value resolves below this service, an absolute one is used as given
+         (`/home/data/portal-storage` is the persistent path in Azure). `path.resolve` is what
+         makes one expression cover both. */
+      storage: path.resolve(this.serviceRoot, pick('CF_STORAGE_DIR', 'storage')),
+      /* Repo checkout first (development), then a copy bundled inside the deployed artefact —
+         a service deployed on its own has no repository above it, so CI puts shared/ui in the zip. */
+      sharedUi: [path.join(this.repoRoot, 'shared', 'ui'), path.join(this.serviceRoot, 'shared', 'ui')]
+        .find((dir) => fs.existsSync(dir)) || path.join(this.repoRoot, 'shared', 'ui'),
     };
 
     this.uploads = {
@@ -129,7 +166,7 @@ class Config {
       /** The storage dir is served here, so a key reads back as /media/photos/<uuid>.jpg (§7). */
       publicPrefix: '/media',
       /** multer's landing zone, deliberately outside the published tree. */
-      staging: path.join(this.serviceRoot, 'tmp', 'uploads'),
+      staging: path.resolve(this.serviceRoot, pick('CF_STAGING_DIR', 'tmp/uploads')),
     };
 
     /**

@@ -1,11 +1,17 @@
 # Reusable pipeline for the Node services (DEPLOYMENT §4): install → test → artefact →
 # deploy to *this* service's App Service and nothing else. One push, one service.
 #
-# The deploy job stays switched off until the operator says so, because DEPLOYMENT §1b leaves
-# each service's target open (Azure for some, AWS for others): set the repository variable
-# <NAME>_DEPLOY to `true` and add the <NAME>_PUBLISH_PROFILE secret when the service really
-# does live on App Service. Until then the pipeline still runs the tests on every push, which
-# is the half that costs nothing to keep.
+# The deploy job stays switched off until the operator says so: set the repository variable
+# <NAME>_DEPLOY to `true` and the service deploys on the next push to main. Until then the pipeline
+# still runs the tests on every push, which is the half that costs nothing to keep.
+#
+# There are no deployment *secrets* in this file, and that is deliberate. Azure would not hand out
+# publish profiles for these apps (`publishingcredentials/list` answers REDACTED while SCM basic auth
+# is off, which is the platform default), so the credential here is a federation instead: the
+# azure/login step exchanges this run's GitHub OIDC token for an Azure access token, and Azure accepts
+# it only for runs from `Jabulani637/AccoFinder-` in the `production` environment. The three AZURE_*
+# values it reads are repository *variables* — identifiers, visible in the logs by design — created by
+# tools/deploy/setup-oidc.sh and listed in Desktop/accofinder-azure/oidc-variables.txt.
 name: node-service pipeline
 
 on:
@@ -22,7 +28,9 @@ on:
       node_version:
         description: Node major the App Service stack runs (DEPLOYMENT §1)
         type: string
-        default: '20'
+        # The apps were created on `NODE|24-lts` (Stage 6.1), so CI tests the major that actually
+        # runs in production. A service that needs a different one passes the input explicitly.
+        default: '24'
       app_name:
         description: App Service to deploy to; empty means CI only
         type: string
@@ -31,13 +39,13 @@ on:
         description: Repository variable that must equal "true" before this service deploys
         type: string
         default: ''
-    secrets:
-      PUBLISH_PROFILE:
-        description: This App Service's publish profile; only read when deploy_flag is true
-        required: false
 
+# `id-token: write` is what lets the runner mint the OIDC token at all; without it azure/login fails
+# with "Federated token could not be retrieved" before it ever reaches Azure. Both this file and every
+# caller declare it, because a called workflow cannot be granted more than its caller asks for.
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: ${{ inputs.service }}-${{ github.ref }}
@@ -67,12 +75,33 @@ jobs:
         working-directory: services/${{ inputs.service }}
         run: ${{ inputs.test_command }}
 
+      # shared/ui is a runtime dependency, not a build-time one: every service mounts it at
+      # /static (accofinder.css, tokens.css, icons.svg, navbar.js, the PWA manifest and sw.js).
+      # The zip is the whole deployment, and on App Service the zip is unpacked into
+      # /home/site/wwwroot with no repository above it, so the design system has to travel
+      # inside the service folder. Each Config.js looks for the repo path first and falls back
+      # to this bundled copy, which means local dev keeps using the live checkout.
+      - name: Bundle the shared design system
+        run: |
+          mkdir -p services/${{ inputs.service }}/shared
+          cp -R shared/ui/. services/${{ inputs.service }}/shared/ui
+          test -f services/${{ inputs.service }}/shared/ui/accofinder.css
+
       # node_modules stays out: the App Service Linux node stack installs production deps at
-      # deploy time, and a zip of a Linux tree is not portable to its runner anyway.
+      # deploy time, and a zip of a Linux tree is not portable to its runner anyway. The *.out and
+      # *.err patterns are the console logs some of these services have been committed with — they
+      # are machine state from a developer's box, and a deployed docroot should not carry them.
+      # `.env` is the one exclusion that is about a person rather than a tidy artefact: CI checks the
+      # repository out and has no .env to bundle (every real value is an App Setting), but this same
+      # zip command is what an operator runs on a laptop before `az webapp deploy --zip-path`, and
+      # there the file holds live dev passwords and the shared internal token. `.env.sample` goes
+      # with it, exactly as scripts/package-account-deploy.mjs drops it: a deployed docroot has no
+      # use for a template when the portal's App Settings are the record of what this environment
+      # holds. `storage/*` is the uploaded bytes, which belong to the environment, not to a release.
       - name: Build the deployment artefact
         run: |
           cd services/${{ inputs.service }}
-          zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'node_modules/*' 'logs/*' '*.log'
+          zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'node_modules/*' 'logs/*' '*.log' '*.out' '*.err' '.env' '.env.*' 'storage/*' 'tmp/*'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.service }}-dist
@@ -93,8 +122,29 @@ jobs:
           name: ${{ inputs.service }}-dist
           path: dist
 
-      - uses: azure/webapps-deploy@v3
+      # Logs in and names the missing variable itself; see .github/actions/azure-oidc-login/action.yml
+      # for why there is no publish profile here.
+      - name: Azure login
+        uses: ./.github/actions/azure-oidc-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy ${{ inputs.app_name }}
+        uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ inputs.app_name }}
-          publish-profile: ${{ secrets.PUBLISH_PROFILE }}
           package: dist/${{ inputs.service }}.zip
+
+      # Read back, do not assume: this prints the runtime the app is configured for and whether it
+      # came up. A zip deploy replaces /home/site/wwwroot, and on a Linux Node app the stack setting
+      # is a property of the site rather than of the package — so the value worth watching here is
+      # linuxFxVersion surviving the deploy, and `state` returning Running instead of the 404 an
+      # app that failed to start shows in a browser five minutes later.
+      - name: Confirm the runtime and the app state
+        run: |
+          az webapp config show --name ${{ inputs.app_name }} --resource-group AccoFinder \
+            --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
+          az webapp show --name ${{ inputs.app_name }} --resource-group AccoFinder \
+            --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json

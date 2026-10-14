@@ -1,63 +1,112 @@
-# account.accofinder.com — the PHP identity service (DEPLOYMENT §1: App Service Linux, PHP 8.3).
+# account.accofinder.com — the PHP identity service, deployed as a container.
 #
-# It is the one service whose artefact is not a plain directory copy: the deployment package
-# has to carry shared/ui into public/static, because the local dev-router that maps /static/*
-# does not exist on the deployed docroot. scripts/package-account-deploy.mjs does that copy,
-# keeps .env out (its values arrive as App Settings), and is shared by CI and by a local
-# build for `az webapp deploy` — which is why the packaging lives in a script, not in YAML.
+# This pipeline replaced the zip artefact path (scripts/package-account-deploy.mjs still builds one,
+# for a manual push without a registry). The reason for the switch is in services/account/Dockerfile:
+# the service needs pdo_pgsql, and the built-in App Service PHP runtime's extension list is something
+# this repository can read but not prove. In an image you build, the extension is a line that either
+# compiles or fails the build.
+#
+# Two consequences for anyone editing this file:
+#
+# 1. The build context is the REPOSITORY ROOT, not services/account. The image needs shared/ui — the
+#    design system every AccoFinder page loads at /static, which a deployed site cannot reach by
+#    walking above its own folder — so the Dockerfile lives in a subdirectory while COPY lines name
+#    paths from the root. `docker build -f services/account/Dockerfile .`
+# 2. Deploying an image is not uploading bytes. The pipeline pushes to a registry and then tells the
+#    app "run this tag"; the app pulls at start. Those are two different permissions on one identity
+#    (AcrPush to push, Contributor to reconfigure the app), which is why setup-oidc.sh grants both.
+#    The app pulls with the DOCKER_REGISTRY_SERVER_* settings Stage 6.1 wrote, so an app cannot
+#    restart if the registry disappears or its admin key is rotated without updating those settings —
+#    docs/deploy-azure.md stage 6.7 is the setup, and the pull is why this file deploys by tag.
 name: account
 
 on:
   push:
     branches: [main]
-    paths: ['services/account/**', 'shared/**', 'scripts/package-account-deploy.mjs', '.github/workflows/**']
+    paths: ['services/account/**', 'shared/**', '.dockerignore', 'Dockerfile*', '.github/workflows/**']
   pull_request:
     branches: [main]
-    paths: ['services/account/**', 'shared/**', 'scripts/package-account-deploy.mjs', '.github/workflows/**']
+    paths: ['services/account/**', 'shared/**', '.dockerignore', 'Dockerfile*', '.github/workflows/**']
 
 permissions:
   contents: read
+  # id-token: write lets the runner mint the GitHub OIDC token that .github/actions/azure-oidc-login
+  # exchanges for an Azure access token. Without it the deploy job fails before it reaches Azure.
+  id-token: write
 
 concurrency:
   group: account-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  IMAGE_REPO: acco-account
+  # The tag is the commit, so a running app names its source exactly, and a rollback is a redeploy
+  # of an older tag rather than a rebuilt image. `latest` is also pushed for anyone reading the
+  # portal's image list, but nothing is deployed by that moving name.
+  IMAGE_TAG: ${{ github.sha }}
+
 jobs:
   check:
-    name: account · lint + artefact
+    name: account · lint + image build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # PHP 8.4 to match the image's FROM line: a syntax gate that runs on a different interpreter
+      # than the artefact is a gate that can pass a file the container will not parse.
+      # No composer.json and no dependencies by design — this service runs on the PHP standard
+      # library, so the whole static gate available here is that every file parses. Its behaviour is
+      # covered by the local end-to-end probes against a running stack.
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           coverage: none
 
-      # No composer.json and no installed dependencies by design: this service runs on the
-      # PHP standard library, so the whole static gate available here is that every file
-      # parses. Its behaviour is covered by the local e2e probes against a running stack.
       - name: Lint every PHP file
         run: |
           find services/account \( -name '*.php' -o -name '*.phtml' \) -print0 \
             | xargs -0 -n1 php -l
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+      # Build without pushing, on every pull request as well as every push: the failure this catches
+      # is a compile error in pdo_pgsql, a COPY path that no longer exists, or a .dockerignore that
+      # excluded something the image needs — none of which the lint above can see, and all of which
+      # would otherwise first appear in the deploy job's logs.
+      #
+      # Plain `docker build` rather than the reusable action used below, on purpose: the next step
+      # has to run the image, and an image built into a buildx container driver is not in the local
+      # docker store for `docker run` to find.
+      - name: Build the image
+        run: |
+          docker build -f services/account/Dockerfile -t "$IMAGE_REPO:$IMAGE_TAG" .
 
-      - name: Build the deployment artefact
-        run: node scripts/package-account-deploy.mjs
+      # Proves the three extensions this service cannot work without, in the image that will actually
+      # run them — which is the entire reason for deploying a container rather than the built-in PHP
+      # runtime. pdo_pgsql because src/Core/Database.php uses a `pgsql:` DSN; openssl because
+      # src/Core/Crypto.php encrypts a national ID with AES-256-GCM and has no fallback for a missing
+      # extension; opcache because the instance this lands on has one core. If any of these lines
+      # ever fails, the answer is not "ship it anyway" — it is that the extension is not in the image.
+      - name: Prove the extensions the service needs
+        run: |
+          docker run --rm "$IMAGE_REPO:$IMAGE_TAG" php -r '$m=["pdo_pgsql","openssl","opcache"];foreach($m as $e){if(!extension_loaded($e)){fwrite(STDERR,"missing extension: ".$e."\n");exit(1);}}echo "pdo_pgsql, openssl, opcache: present\n";'
 
-      - name: Publish the artefact
-        uses: actions/upload-artifact@v4
-        with:
-          path: build/accofinder-account.zip
-          name: account-dist
-          if-no-files-found: error
+      # The docroot and the rewrite rules are the other two ways this deployment differs from the
+      # development one, so both are asserted here instead of discovered in a browser: the front
+      # controller has to be reachable as the image's DocumentRoot, and the design system has to be
+      # inside it rather than somewhere the container does not have.
+      - name: Prove the artefact layout
+        run: |
+          docker run --rm --entrypoint sh "$IMAGE_REPO:$IMAGE_TAG" -c '
+            set -e
+            test -f /var/www/html/public/index.php
+            test -f /var/www/html/public/static/accofinder.css
+            test ! -e /var/www/html/.env
+            test ! -e /var/www/html/.env.sample
+            grep -q "Listen 8080" /etc/apache2/sites-enabled/acco.conf
+            echo "docroot, /static, no .env, port 8080: all present"
+          '
 
   deploy:
-    name: account · deploy
+    name: account · publish + deploy
     needs: check
     if: >-
       ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -65,13 +114,61 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: account-dist
-          path: dist
+      - uses: actions/checkout@v4
 
-      - uses: azure/webapps-deploy@v3
+      - name: Azure login
+        uses: ./.github/actions/azure-oidc-login
         with:
-          app-name: acco-account
-          publish-profile: ${{ secrets.ACCOUNT_PUBLISH_PROFILE }}
-          package: dist/accofinder-account.zip
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The registry host is read from Azure instead of being typed into GitHub: one box the operator
+      # does not have to fill, and a value that cannot go stale if the registry is ever renamed.
+      - name: Registry host
+        id: acr
+        run: echo "host=$(az acr show --name accoacr --query loginServer -o tsv)" >> "$GITHUB_OUTPUT"
+
+      # `az acr login` exchanges the same OIDC token for a short-lived docker credential, so there is
+      # no registry password in GitHub any more. This is the step that needs the *AcrPush* role:
+      # Contributor on the resource group lets you manage the registry object but not push a
+      # repository to it, and that distinction is the whole reason setup-oidc.sh grants two roles.
+      - name: Log in to the registry
+        run: az acr login --name accoacr
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/account/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
+            ${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:latest
+
+      # Deploying an image is telling the app which tag to pull, not uploading bytes. The tag is
+      # rewritten with `az webapp config set --linux-fx-version`, which touches only linuxFxVersion:
+      # the three DOCKER_REGISTRY_SERVER_* settings Stage 6.1 wrote stay exactly as they are, so a
+      # deploy cannot quietly replace the pull credential with an empty one. Then a restart, because
+      # App Service pulls at container start and nothing else makes it re-pull.
+      - name: Point acco-account at this commit's image
+        run: |
+          IMAGE="${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}"
+          az webapp config set --name acco-account --resource-group AccoFinder \
+            --linux-fx-version "DOCKER|$IMAGE" >/dev/null
+          az webapp restart --name acco-account --resource-group AccoFinder
+          echo "configured to run $IMAGE"
+
+      # Read it back rather than trusting the command's exit code: this line is the only place the
+      # pinned tag is proven to be what the running app will pull, and it is also the first proof
+      # that the image exists at all (Azure Container Registry Tasks are refused on this subscription,
+      # so no `az acr build` was ever run to check the Dockerfile — this workflow is that check).
+      - name: Confirm the runtime and the app state
+        run: |
+          az webapp config show --name acco-account --resource-group AccoFinder \
+            --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
+          az webapp show --name acco-account --resource-group AccoFinder \
+            --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json
+          az acr repository show-tags --name accoacr --repository acco-account \
+            --output tsv

@@ -22,6 +22,10 @@ class Config {
     CF_DB_USER: 'acco_service',
     CF_DB_PASSWORD: 'acco_service_dev',
     CF_DB_POOL_MAX: '8',
+    // disable | require | no-verify | verify-full. Empty means "decide from the host": this
+    // machine's cluster has no certificate, a server you reach over the internet must not be
+    // reached without one. See Config.dbSsl.
+    CF_DB_SSL: '',
     CF_COOKIE_NAME: 'cf_session',
     CF_COOKIE_DOMAIN: '.accofinder.localhost',
     CF_ACCOUNT: 'http://account.accofinder.localhost',
@@ -68,16 +72,42 @@ class Config {
   /** @param {Record<string,string>} [env] @param {string} [rootDir] */
   constructor(env = process.env, rootDir = path.join(__dirname, '..', '..')) {
     this.rootDir = rootDir;
-    this.values = {
-      ...Config.DEFAULTS,
-      ...Config.parseFile(path.join(rootDir, '.env')),
-      ...Config.prune(env),
-    };
+    const fromFile = Config.parseFile(path.join(rootDir, '.env'));
+    const fromEnv = Config.prune(env);
+    this.values = { ...Config.DEFAULTS, ...fromFile, ...fromEnv };
+    /* The built-in CF_PORT default is this service's slot in the local stack, but Azure App
+       Service hands a container its port through PORT and will not route anywhere else — a service
+       that binds 3020 there answers nothing at all. So: an explicit CF_PORT (env or .env) always
+       wins, the platform's PORT is next, and 3020 is the last resort. */
+    if (!fromEnv.CF_PORT && !fromFile.CF_PORT && /^\d+$/.test(String(env.PORT || ''))) {
+      this.values.CF_PORT = String(env.PORT);
+    }
     /** Set by Kernel.start() once it has counted live rows: a flag that cannot apply is off. */
     this.fixturesSuppressed = false;
   }
 
   /** Parses a `KEY=value` file; silently tolerates a missing file. */
+  /**
+   * pg's `ssl` option for a CF_DB_SSL mode string, in the same vocabulary tools/db-apply.js
+   * accepts so one operator learns one spelling: `disable`, `require`, `no-verify`,
+   * `verify-full` (`false`/`no`/`off` read as disable, `true` as verify-full).
+   *
+   * Unset is decided by where the server is rather than by taste: this machine's development
+   * cluster has no certificate, so a loopback host stays plaintext; anything beyond loopback is
+   * reached over a network and gets TLS. A deployment that only happens to work without it is the
+   * failure nobody notices until tenant rows are on the wire.
+   */
+  static dbSsl(mode, host) {
+    const asked = String(mode || '').trim().toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1'].includes(String(host || '').trim());
+    const value = asked || (loopback ? 'disable' : 'verify-full');
+    if(['disable', 'false', 'no', 'off'].includes(value)) return false;
+    if(['no-verify', 'insecure'].includes(value)) return { require: true, rejectUnauthorized: false };
+    if(['require', 'verify-ca', 'verify-full', 'true'].includes(value)) {
+      return { require: true, rejectUnauthorized: value !== 'require' };
+    }
+    throw new Error(`CF_DB_SSL "${mode}" is not disable, require, no-verify or verify-full`);
+  }
   static parseFile(file) {
     let raw;
     try {
@@ -214,6 +244,7 @@ class Config {
       max: this.getInt('CF_DB_POOL_MAX', 8),
       idleTimeoutMillis: 10000,
       application_name: 'accofinder-web',
+      ssl: Config.dbSsl(this.get('CF_DB_SSL'), this.get('CF_DB_HOST')),
     };
   }
 
@@ -224,7 +255,12 @@ class Config {
       domain: this.get('CF_COOKIE_DOMAIN') || undefined,
       httpOnly: true,
       sameSite: 'lax',
-      secure: false, // http in dev, per CONTRACTS §1
+      /* The rule services/account already follows (Core/Config.php): a production deployment is
+         HTTPS, so the session cookie carries Secure, and CF_COOKIE_SECURE overrides it either way.
+         Leaving this hardcoded false here would mean web's own logout writes a cookie attribute set
+         that differs from the one the account service minted — and on a deployed site the session
+         cookie would be sendable over plain http. */
+      secure: this.getBool('CF_COOKIE_SECURE', this.isProduction),
       path: '/',
     };
   }
@@ -242,7 +278,11 @@ class Config {
   get sharedUiDir() {
     const explicit = this.get('CF_SHARED_UI');
     if (explicit) return path.resolve(this.rootDir, explicit);
-    return path.resolve(this.rootDir, '..', '..', 'shared', 'ui');
+    const repo = path.resolve(this.rootDir, '..', '..', 'shared', 'ui');
+    if (fs.existsSync(repo)) return repo;
+    /* A deployed artefact has no repository above it, so CI bundles shared/ui inside the
+       service directory and this is the path that resolves there. */
+    return path.join(this.rootDir, 'shared', 'ui');
   }
 
   get viewsDir() { return path.join(this.rootDir, 'views'); }

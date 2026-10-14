@@ -28,21 +28,33 @@ class Config {
     this.env = { ...this.fileValues, ...process.env };
 
     this.serviceName = this.str('CF_SERVICE', 'staff');
-    this.port = this.int('CF_PORT', 3200);
+    /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
+       container its only routable port there and it cannot be moved; the service number is the
+       local stack default. Without the PORT step every service binds a port the platform does
+       not route to, which shows up as a silent 502 rather than an error. */
+    this.port = this.int('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3200);
     this.publicDir = path.join(this.rootDir, 'public');
+    /* Repo checkout first (development), then a copy bundled inside the deployed artefact —
+       a service deployed on its own has no repository above it, so CI puts shared/ui in the zip. */
     this.sharedUiDir = Config.existingDir([
       path.join(this.rootDir, '..', '..', 'shared', 'ui'),
+      path.join(this.rootDir, 'shared', 'ui'),
     ]);
 
-    // ---- own database (ARCHITECTURE §3: one database per service) -----------
+    // ---- the `staff` schema of the shared `accofinder` database -------------
     this.db = {
       host: this.str('CF_DB_HOST', '127.0.0.1'),
       port: this.int('CF_DB_PORT', 5433),
-      database: this.str('CF_DB_NAME', 'acco_staff'),
+      /* The schema is `staff`; the database is the shared `accofinder`, which is what
+         db/schema.sql describes and what the cluster actually holds. `acco_staff` was this
+         service's own database in an earlier design and is a connection failure on a deployed
+         server where nobody has created it — an unset CF_DB_NAME must not be what breaks login. */
+      database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'acco_service'),
       password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
       max: this.int('CF_DB_POOL_MAX', 8),
       application_name: 'accofinder-staff',
+      ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
     };
     /** Admin connection used only by scripts/db-init.mjs (CREATE DATABASE). */
     this.dbAdmin = {
@@ -52,6 +64,8 @@ class Config {
       user: this.str('CF_DB_ADMIN_USER', 'postgres'),
       password: this.str('CF_DB_ADMIN_PASSWORD', ''),
       application_name: 'accofinder-staff-init',
+      // The same server as the pool above, so the same answer about TLS.
+      ssl: this.db.ssl,
     };
 
     // ---- SSO cookie (set only by services/account; we read + validate) ------
@@ -123,6 +137,27 @@ class Config {
   }
 
   /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
+  /**
+   * pg's `ssl` option for a CF_DB_SSL mode string, in the same vocabulary tools/db-apply.js
+   * accepts so one operator learns one spelling: `disable`, `require`, `no-verify`,
+   * `verify-full` (`false`/`no`/`off` read as disable, `true` as verify-full).
+   *
+   * Unset is decided by where the server is rather than by taste: this machine's development
+   * cluster has no certificate, so a loopback host stays plaintext; anything beyond loopback is
+   * reached over a network and gets TLS. A deployment that only happens to work without it is the
+   * failure nobody notices until tenant rows are on the wire.
+   */
+  static dbSsl(mode, host) {
+    const asked = String(mode || '').trim().toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1'].includes(String(host || '').trim());
+    const value = asked || (loopback ? 'disable' : 'verify-full');
+    if(['disable', 'false', 'no', 'off'].includes(value)) return false;
+    if(['no-verify', 'insecure'].includes(value)) return { require: true, rejectUnauthorized: false };
+    if(['require', 'verify-ca', 'verify-full', 'true'].includes(value)) {
+      return { require: true, rejectUnauthorized: value !== 'require' };
+    }
+    throw new Error(`CF_DB_SSL "${mode}" is not disable, require, no-verify or verify-full`);
+  }
   static parseEnvFile(file) {
     const out = {};
     if (!fs.existsSync(file)) return out;

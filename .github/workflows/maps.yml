@@ -1,0 +1,98 @@
+# maps.accofinder.internal — the map vendor's credentials live here and nowhere else.
+#
+# This service is not like the other Node ones, so it does not use _service-node.yml:
+# it has zero npm dependencies (no package-lock.json for that pipeline's `npm ci` and cache step to
+# find), and it serves no HTML, so shared/ui does not have to travel inside its artefact. Both of
+# those are visible in its own Config.js: the file has no `sharedUi` candidate at all.
+#
+# It is also the one app that must never take a custom domain: every route it answers is behind
+# `X-Internal-Token` (src/MapsApp.js#guard), and its callers are other Azure apps, not browsers.
+name: maps
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/maps/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/maps/**', '.github/workflows/**']
+
+permissions:
+  contents: read
+  # id-token: write lets the runner mint the GitHub OIDC token that .github/actions/azure-oidc-login
+  # exchanges for an Azure access token. Without it the deploy job fails before it reaches Azure.
+  id-token: write
+
+concurrency:
+  group: maps-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: maps · test + artefact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Match the App Service stack (`NODE|24-lts` on acco-maps), not the version the pipelines
+          # were drafted against: tests that run on a major the deployed app does not run on prove
+          # less than they appear to.
+          node-version: '24'
+
+      # No install step: `npm test` runs `node --test` and the service imports nothing outside
+      # node:http, node:crypto and node:fs. If a dependency is ever added, this is the line that
+      # has to gain `npm ci` and services/maps/package-lock.json has to exist.
+      - name: Tests
+        working-directory: services/maps
+        run: npm test
+
+      - name: Build the deployment artefact
+        run: |
+          cd services/maps
+          zip -qr "$GITHUB_WORKSPACE/maps.zip" . -x 'node_modules/*' 'logs/*' '*.log' '*.out' '*.err' 'tmp/*' '.env' '.env.*' 'testing/*'
+          # `.env` is the exclusion that matters here more than anywhere else in this repository:
+          # services/maps/.env exists on this machine and holds the live Mapbox token, the Google
+          # key, and the shared internal token. A docroot that carries it is a downloadable secret.
+          # `testing/` is this service's own scratch fixtures — not part of the release.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maps-dist
+          path: maps.zip
+          if-no-files-found: error
+
+  deploy:
+    name: maps · deploy
+    needs: check
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && vars.MAPS_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: maps-dist
+          path: dist
+
+      - name: Azure login
+        uses: ./.github/actions/azure-oidc-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy acco-maps
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: acco-maps
+          package: dist/maps.zip
+
+      - name: Confirm the runtime and the app state
+        run: |
+          az webapp config show --name acco-maps --resource-group AccoFinder \
+            --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
+          az webapp show --name acco-maps --resource-group AccoFinder \
+            --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json

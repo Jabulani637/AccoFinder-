@@ -347,21 +347,13 @@ CREATE INDEX IF NOT EXISTS property_lat_lng_idx ON listings.property (lat, lng)
   WHERE lat IS NOT NULL AND lng IS NOT NULL;
 
 -- One definition of "how many units, how many live, who is waiting" for the portal's L1 and
--- L2 and the app's M1. Same database, so applications is reachable; payments never is.
-CREATE OR REPLACE VIEW listings.property_rollup AS
-SELECT p.id AS property_id,
-       p.name,
-       count(l.id)                                              AS units,
-       count(l.id) FILTER (WHERE l.status = 'live')             AS live,
-       count(l.id) FILTER (WHERE l.status = 'draft')            AS drafts,
-       count(l.id) FILTER (WHERE l.status = 'deactivated')      AS deactivated,
-       min(l.available_from)                                    AS earliest_available,
-       (SELECT count(*) FROM applications.application a
-          JOIN listings.listing ll ON ll.id = a.listing_id
-         WHERE ll.property_id = p.id AND a.status = 'pending')  AS applicants_waiting
-  FROM listings.property p
-  LEFT JOIN listings.listing l ON l.property_id = p.id
- GROUP BY p.id;
+-- L2 and the app's M1 is defined at the END of this file, not here, and the reason is a hard
+-- dependency: its `applicants_waiting` subquery reads applications.application, which this
+-- section does not own and which appears 70 lines further down. Anywhere else in the file that
+-- ordering is invisible, because the dev database has had both tables for months; on a server
+-- that has neither, `CREATE OR REPLACE VIEW` fails with `relation "applications.application"
+-- does not exist`, which is what it did onto the first Azure box. A view that spans sections
+-- goes after every section it reads, so the file stays applyable top to bottom in one pass.
 
 -- landlord P2 — the availability calendar. available_from is a promise to a seeker; a block is
 -- what the landlord actually knows. portal owns both and republishes available_from from the
@@ -819,11 +811,14 @@ CREATE TABLE IF NOT EXISTS notify.events (
 );
 
 -- ---------- services/notify: what the built engine needs on top of the above ----------
--- The engine now owns its own database (`acco_notify`, ARCHITECTURE §3), so the
+-- The engine owns the `notify` SCHEMA of the shared `accofinder` database, so the
 -- `REFERENCES account.users(id)` clauses above cannot travel with it: cross-service
 -- ids are plain BIGINTs and identity is resolved over HTTP (CONTRACTS §1).
--- services/notify/scripts/db-init.mjs applies this whole section to acco_notify with
--- those clauses stripped, then these idempotent extensions. Nothing is re-designed.
+-- `node tools/db-apply.js --schema notify` applies this section with those clauses
+-- stripped, then these idempotent extensions. Nothing is re-designed. (An earlier draft
+-- of this file and of services/notify/.env described a separate `acco_notify` database; no
+-- cluster this project has ever run has held one, and a deployed server would be asked to
+-- connect to a database that does not exist.)
 ALTER TABLE notification ADD COLUMN IF NOT EXISTS owner_user_id BIGINT;   -- landlord whose entitlement gates email/SMS and whose usage_log rows grow
 CREATE INDEX IF NOT EXISTS notification_owner_idx ON notification (owner_user_id);
 
@@ -841,5 +836,27 @@ CREATE TABLE IF NOT EXISTS recipient_contact (
   source            TEXT NOT NULL DEFAULT 'session',  -- 'session' | 'trigger'
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ============ cross-section views: defined last, because they read more than one section ============
+-- `property_rollup` is owned by listings (its name says so, and services/portal queries it), but it
+-- counts pending applications, so it cannot exist before the applications section has created its
+-- table. db/schema.sql is applied by `psql -f` and by `node tools/db-apply.js --schema <list>` in
+-- file order, and both stop at the first error, so any statement that reaches forward into a later
+-- section has to live down here. `db-apply.js` still files this under `listings` — it reads the
+-- qualified name, not the position — so `--schema listings` continues to bring the view with it.
+CREATE OR REPLACE VIEW listings.property_rollup AS
+SELECT p.id AS property_id,
+       p.name,
+       count(l.id)                                              AS units,
+       count(l.id) FILTER (WHERE l.status = 'live')             AS live,
+       count(l.id) FILTER (WHERE l.status = 'draft')            AS drafts,
+       count(l.id) FILTER (WHERE l.status = 'deactivated')      AS deactivated,
+       min(l.available_from)                                    AS earliest_available,
+       (SELECT count(*) FROM applications.application a
+          JOIN listings.listing ll ON ll.id = a.listing_id
+         WHERE ll.property_id = p.id AND a.status = 'pending')  AS applicants_waiting
+  FROM listings.property p
+  LEFT JOIN listings.listing l ON l.property_id = p.id
+ GROUP BY p.id;
 
 RESET search_path;

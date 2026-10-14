@@ -544,6 +544,29 @@ test('R8: a backend this portal cannot honour fails at boot rather than losing b
 
 // ------------------------------------------------------------------ the wiring, as source
 
+test('CF_STORAGE_DIR moves the bytes, and the mount and the uploader follow it', () => {
+  /* Why this exists: a zip deploy to App Service replaces everything under /home/site/wwwroot, so
+     a store left inside the service directory is deleted by the next release. The two settings that
+     have to agree are config.storageDir (what express.static serves) and config.uploads.storeRoot
+     (what the writer writes), and one env key must move both. */
+  const path = require('node:path');
+  const before = { store: process.env.CF_STORAGE_DIR, stage: process.env.CF_STAGING_DIR };
+  process.env.CF_STORAGE_DIR = 'outside-docroot/media';
+  delete process.env.CF_STAGING_DIR;
+  try {
+    const config = new Config();
+    assert.equal(config.storageDir, path.resolve(config.rootDir, 'outside-docroot/media'));
+    assert.equal(config.uploads.storeRoot, config.storageDir, 'the uploader writes where the mount reads');
+    assert.equal(config.stagingDir, path.resolve(config.rootDir, 'tmp/uploads'), 'staging keeps its default');
+    assert.match(config.uploads.publicBase, /\/media$/, 'the URL prefix is unchanged by moving the directory');
+  } finally {
+    if (before.store === undefined) delete process.env.CF_STORAGE_DIR;
+    else process.env.CF_STORAGE_DIR = before.store;
+    if (before.stage === undefined) delete process.env.CF_STAGING_DIR;
+    else process.env.CF_STAGING_DIR = before.stage;
+  }
+});
+
 test('the evidence routes are guarded the way every other desk write is', () => {
   const router = src('core/Router.js');
   // `:id(\\d+)` is the path grammar every jobs route uses; the digits-only form is what stops a
@@ -557,7 +580,8 @@ test('the evidence routes are guarded the way every other desk write is', () => 
 test('R8: only the media root is mounted, so a document directory cannot be read as a URL', () => {
   const config = src('core/Config.js');
   const app = src('core/App.js');
-  assert.match(config, /this\.storageDir = path\.join\(this\.rootDir, 'storage', 'media'\)/);
+  assert.match(config, /this\.storageDir = path\.resolve\(this\.rootDir, this\.str\('CF_STORAGE_DIR', path\.join\('storage', 'media'\)\)\)/,
+    'the default is still storage/media, now with an override for a deployment whose docroot is replaced on release');
   assert.match(config, /this\.uploads = \{[\s\S]*?storeRoot: this\.storageDir/, 'the store root is that directory');
   assert.match(app, /config\.uploads\.publicPrefix,\s*\n?\s*express\.static\(config\.storageDir/,
     'App serves exactly storage/media, under /media, and nothing else');

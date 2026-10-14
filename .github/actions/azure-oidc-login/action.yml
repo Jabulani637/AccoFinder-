@@ -1,0 +1,63 @@
+# Azure login for every deploy job in this repository, in one place.
+#
+# Why a file instead of four copies of the same six steps: the credential here is not a value, it is
+# a trust recorded in Azure (app registration `accofinder-deploy`, whose only subject is
+# `repo:Jabulani637/AccoFinder-:environment:production`), and a trust that is pasted around is a trust
+# that drifts. One definition, four callers, and if the federation changes there is one file to edit.
+#
+# Why not the publish-profile way: Azure will not hand one out for these apps. With SCM basic auth
+# off — the platform default, and the reason no long-lived deployment password exists here — the
+# management API answers `userName="REDACTED"`, so every profile-based deploy 401s at Kudu. See
+# docs/deploy-azure.md stage 7.
+#
+# The three inputs are repository *variables*, not secrets: client/tenant/subscription ids are public
+# information about an identity, and they appear in the run log by design. They arrive as inputs
+# because a composite action cannot read the `vars` context itself.
+name: Azure login through GitHub OIDC
+description: Exchange this run's OIDC token for an Azure access token, naming the cause if it cannot.
+
+inputs:
+  client-id:
+    description: vars.AZURE_CLIENT_ID — the app registration's client id
+    required: false
+  tenant-id:
+    description: vars.AZURE_TENANT_ID
+    required: false
+  subscription-id:
+    description: vars.AZURE_SUBSCRIPTION_ID
+    required: false
+
+runs:
+  using: composite
+  steps:
+    # azure/login's own failure text blames the federation ("Federated token could not be retrieved"),
+    # which sends whoever reads it to the Azure portal when the real cause is an empty box in GitHub's
+    # Variables tab. Say which variable is missing, first, so there is exactly one thing to act on.
+    # The inputs are deliberately not `required`: an unset variable must produce this message, not
+    # GitHub's "input required and not supplied" error, which names the input and not the variable.
+    - name: Check the Azure identity is configured
+      shell: bash
+      env:
+        AZURE_CLIENT_ID: ${{ inputs.client-id }}
+        AZURE_TENANT_ID: ${{ inputs.tenant-id }}
+        AZURE_SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
+      run: |
+        missing=
+        [ -n "$AZURE_CLIENT_ID" ] || missing="$missing AZURE_CLIENT_ID"
+        [ -n "$AZURE_TENANT_ID" ] || missing="$missing AZURE_TENANT_ID"
+        [ -n "$AZURE_SUBSCRIPTION_ID" ] || missing="$missing AZURE_SUBSCRIPTION_ID"
+        if [ -n "$missing" ]; then
+          echo "Not set in Settings -> Secrets and variables -> Actions -> *Variables*:$missing"
+          echo "Their values are in Desktop/accofinder-azure/oidc-variables.txt. They are not secrets,"
+          echo "so they do not belong in the *Secrets* tab — and nothing here can be rotated, because"
+          echo "the credential is the federation in Azure, not a value in GitHub."
+          exit 1
+        fi
+        echo "Azure identity: configured (client ${AZURE_CLIENT_ID:0:8}…, tenant ${AZURE_TENANT_ID:0:8}…)"
+
+    - name: Azure login
+      uses: azure/login@v2
+      with:
+        client-id: ${{ inputs.client-id }}
+        tenant-id: ${{ inputs.tenant-id }}
+        subscription-id: ${{ inputs.subscription-id }}

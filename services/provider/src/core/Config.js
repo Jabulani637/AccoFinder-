@@ -22,18 +22,31 @@ class Config {
     this.env = { ...this.fileValues, ...process.env };
 
     this.serviceName = this.str('CF_SERVICE', 'provider');
-    this.port = this.int('CF_PORT', 3300);
+    /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
+       container its only routable port there and it cannot be moved; the service number is the
+       local stack default. Without the PORT step every service binds a port the platform does
+       not route to, which shows up as a silent 502 rather than an error. */
+    this.port = this.int('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3300);
     this.viewsDir = path.join(this.rootDir, 'src', 'views');
     this.publicDir = path.join(this.rootDir, 'public');
-    /**
-     * Job-photo bytes (design R7/R8). `media` is the ONLY directory this portal serves
+    /* Job-photo bytes (design R7/R8). `media` is the ONLY directory this portal serves
      * statically, so a later document store must not live inside it — the portal's habit of
      * mounting its whole storage dir is right for listing photos and wrong for an ID book.
+     *
+     * CF_STORAGE_DIR / CF_STAGING_DIR point them somewhere else, which on App Service is not a
+     * tidiness question: a zip deploy replaces everything under /home/site/wwwroot, so job photos
+     * left inside the service directory are deleted by the next release. The value may be
+     * relative (below this service, the development default) or absolute
+     * (`/home/data/provider-media`, the persistent path). Nothing else has to change: the static
+     * mount and multer both read these two fields.
      */
-    this.storageDir = path.join(this.rootDir, 'storage', 'media');
-    this.stagingDir = path.join(this.rootDir, 'tmp', 'uploads');
+    this.storageDir = path.resolve(this.rootDir, this.str('CF_STORAGE_DIR', path.join('storage', 'media')));
+    this.stagingDir = path.resolve(this.rootDir, this.str('CF_STAGING_DIR', path.join('tmp', 'uploads')));
+    /* Repo checkout first (development), then a copy bundled inside the deployed artefact —
+       a service deployed on its own has no repository above it, so CI puts shared/ui in the zip. */
     this.sharedUiDir = Config.existingDir([
       path.join(this.repoRoot, 'shared', 'ui'),
+      path.join(this.rootDir, 'shared', 'ui'),
     ]);
 
     // PostgreSQL — connects as acco_service: full DML on `maintenance` (our schema:
@@ -49,10 +62,20 @@ class Config {
       password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
       max: this.int('CF_DB_POOL_MAX', 8),
       application_name: 'accofinder-provider',
+      ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
     };
 
     // SSO cookie (set only by services/account; we read it, we never mint it)
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    /**
+     * The scheme a derived browser link gets, and the reason it is not always http: a production
+     * deployment terminates TLS (App Service redirects plain http to https), so a link built as
+     * `http://portal.<domain>` opens a redirect and carries no Secure session cookie. An operator
+     * who names every sibling origin in the environment is unaffected — this only decides what an
+     * unset key falls back to.
+     */
+    this.publicScheme = this.str('CF_PUBLIC_SCHEME',
+      this.str('CF_ENV', 'development') === 'production' ? 'https' : 'http').toLowerCase();
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
@@ -93,10 +116,10 @@ class Config {
     // Chat + sibling portals (links only — no server-side writes happen here)
     this.chatApiUrl = this.str('CF_CHAT', 'http://127.0.0.1:4000').replace(/\/+$/, '');
     this.chatUrl = this.publicLink('CF_CHAT_PUBLIC', 'chat');
-    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain));
-    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain));
+    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain, this.publicScheme));
+    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain, this.publicScheme));
     /** This portal as a member sees it — where a bell row with a relative link lands. */
-    this.selfUrl = this.str('CF_PROVIDER_PUBLIC', Config.publicOrigin('provider', this.cookieDomain));
+    this.selfUrl = this.str('CF_PROVIDER_PUBLIC', Config.publicOrigin('provider', this.cookieDomain, this.publicScheme));
 
     /**
      * Completion evidence on a job (design R7): caps read from here, never from a template,
@@ -131,7 +154,7 @@ class Config {
     // anything — it holds no notification table of its own.
     this.notifyUrl = this.str('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, '');
     /** The same engine as a member sees it — where a bell row with no link of its own goes. */
-    this.notifyWebUrl = this.str('CF_NOTIFY_PUBLIC', Config.publicOrigin('notify', this.cookieDomain));
+    this.notifyWebUrl = this.str('CF_NOTIFY_PUBLIC', Config.publicOrigin('notify', this.cookieDomain, this.publicScheme));
     this.notifyTimeoutMs = this.int('CF_NOTIFY_TIMEOUT_MS', 2000);
     /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
     this.notifyBellTimeoutMs = this.int('CF_NOTIFY_BELL_TIMEOUT_MS', 4000);
@@ -142,6 +165,27 @@ class Config {
   }
 
   /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
+  /**
+   * pg's `ssl` option for a CF_DB_SSL mode string, in the same vocabulary tools/db-apply.js
+   * accepts so one operator learns one spelling: `disable`, `require`, `no-verify`,
+   * `verify-full` (`false`/`no`/`off` read as disable, `true` as verify-full).
+   *
+   * Unset is decided by where the server is rather than by taste: this machine's development
+   * cluster has no certificate, so a loopback host stays plaintext; anything beyond loopback is
+   * reached over a network and gets TLS. A deployment that only happens to work without it is the
+   * failure nobody notices until tenant rows are on the wire.
+   */
+  static dbSsl(mode, host) {
+    const asked = String(mode || '').trim().toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1'].includes(String(host || '').trim());
+    const value = asked || (loopback ? 'disable' : 'verify-full');
+    if(['disable', 'false', 'no', 'off'].includes(value)) return false;
+    if(['no-verify', 'insecure'].includes(value)) return { require: true, rejectUnauthorized: false };
+    if(['require', 'verify-ca', 'verify-full', 'true'].includes(value)) {
+      return { require: true, rejectUnauthorized: value !== 'require' };
+    }
+    throw new Error(`CF_DB_SSL "${mode}" is not disable, require, no-verify or verify-full`);
+  }
   static parseEnvFile(file) {
     const out = {};
     if (!fs.existsSync(file)) return out;
@@ -165,9 +209,9 @@ class Config {
   }
 
   /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
-  static publicOrigin(sub, domain) {
+  static publicOrigin(sub, domain, scheme = 'http') {
     const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
-    return `http://${sub ? `${sub}.` : ''}${bare}`;
+    return `${scheme}://${sub ? `${sub}.` : ''}${bare}`;
   }
 
   /**
@@ -179,7 +223,7 @@ class Config {
    * session at all — the desk prints no control rather than a dead one (design R12, R13).
    */
   publicLink(key, sub) {
-    const value = String(this.str(key, '') || Config.publicOrigin(sub, this.cookieDomain)).replace(/\/+$/, '');
+    const value = String(this.str(key, '') || Config.publicOrigin(sub, this.cookieDomain, this.publicScheme)).replace(/\/+$/, '');
     const host = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0].split(':')[0].toLowerCase();
     const bare = String(this.cookieDomain || '').replace(/^\.+/, '').toLowerCase();
     if (!bare || !host) return value;

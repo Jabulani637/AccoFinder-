@@ -24,10 +24,19 @@ class Config {
     this.env = { ...this.fileValues, ...process.env };
 
     this.serviceName = this.str('CF_SERVICE', 'payments');
-    this.port = this.int('CF_PORT', 3500);
+    /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
+       container its only routable port there and it cannot be moved; the service number is the
+       local stack default. Without the PORT step every service binds a port the platform does
+       not route to, which shows up as a silent 502 rather than an error. */
+    this.port = this.int('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3500);
     this.viewsDir = path.join(this.rootDir, 'src', 'views');
     this.publicDir = path.join(this.rootDir, 'public');
-    this.sharedUiDir = Config.existingDir([path.join(this.repoRoot, 'shared', 'ui')]);
+    /* Repo checkout first (development), then a copy bundled inside the deployed artefact —
+       a service deployed on its own has no repository above it, so CI puts shared/ui in the zip. */
+    this.sharedUiDir = Config.existingDir([
+      path.join(this.repoRoot, 'shared', 'ui'),
+      path.join(this.rootDir, 'shared', 'ui'),
+    ]);
     this.schemaFile = path.join(this.repoRoot, 'db', 'schema.sql');
 
     // Own database. The dev role is the local superuser because this is the first
@@ -36,17 +45,27 @@ class Config {
     this.db = {
       host: this.str('CF_DB_HOST', '127.0.0.1'),
       port: this.int('CF_DB_PORT', 5433),
-      database: this.str('CF_DB_NAME', 'acco_payments'),
+      database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'postgres'),
       password: this.str('CF_DB_PASSWORD', 'postgres'),
       max: this.int('CF_DB_POOL_MAX', 6),
       application_name: 'accofinder-payments',
+      ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
     };
     this.dbSchema = 'payments';
     this.outboxTable = 'payments.events';
 
     // SSO cookie (set only by services/account; we read it, we never mint it)
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    /**
+     * The scheme a derived browser link gets, and the reason it is not always http: a production
+     * deployment terminates TLS (App Service redirects plain http to https), so a link built as
+     * `http://portal.<domain>` opens a redirect and carries no Secure session cookie. An operator
+     * who names every sibling origin in the environment is unaffected — this only decides what an
+     * unset key falls back to.
+     */
+    this.publicScheme = this.str('CF_PUBLIC_SCHEME',
+      this.str('CF_ENV', 'development') === 'production' ? 'https' : 'http').toLowerCase();
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
@@ -89,11 +108,11 @@ class Config {
     })();
 
     // Sibling portals: links only (we never read or write their data).
-    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain));
-    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain));
-    this.providerUrl = this.str('CF_PROVIDER', Config.publicOrigin('provider', this.cookieDomain));
-    this.staffUrl = this.str('CF_STAFF', Config.publicOrigin('staff', this.cookieDomain));
-    this.publicUrl = this.str('CF_PUBLIC_URL', Config.publicOrigin('pay', this.cookieDomain)).replace(/\/+$/, '');
+    this.webUrl = this.str('CF_WEB', Config.publicOrigin('', this.cookieDomain, this.publicScheme));
+    this.portalUrl = this.str('CF_PORTAL', Config.publicOrigin('portal', this.cookieDomain, this.publicScheme));
+    this.providerUrl = this.str('CF_PROVIDER', Config.publicOrigin('provider', this.cookieDomain, this.publicScheme));
+    this.staffUrl = this.str('CF_STAFF', Config.publicOrigin('staff', this.cookieDomain, this.publicScheme));
+    this.publicUrl = this.str('CF_PUBLIC_URL', Config.publicOrigin('pay', this.cookieDomain, this.publicScheme)).replace(/\/+$/, '');
     this.registerUrl = `${this.accountUrl}/register`;
 
     // Every role sees its own money here (CONTRACTS §4 "each role sees only its own
@@ -105,6 +124,27 @@ class Config {
   // ------------------------------------------------------------------ helpers
 
   /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
+  /**
+   * pg's `ssl` option for a CF_DB_SSL mode string, in the same vocabulary tools/db-apply.js
+   * accepts so one operator learns one spelling: `disable`, `require`, `no-verify`,
+   * `verify-full` (`false`/`no`/`off` read as disable, `true` as verify-full).
+   *
+   * Unset is decided by where the server is rather than by taste: this machine's development
+   * cluster has no certificate, so a loopback host stays plaintext; anything beyond loopback is
+   * reached over a network and gets TLS. A deployment that only happens to work without it is the
+   * failure nobody notices until tenant rows are on the wire.
+   */
+  static dbSsl(mode, host) {
+    const asked = String(mode || '').trim().toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1'].includes(String(host || '').trim());
+    const value = asked || (loopback ? 'disable' : 'verify-full');
+    if(['disable', 'false', 'no', 'off'].includes(value)) return false;
+    if(['no-verify', 'insecure'].includes(value)) return { require: true, rejectUnauthorized: false };
+    if(['require', 'verify-ca', 'verify-full', 'true'].includes(value)) {
+      return { require: true, rejectUnauthorized: value !== 'require' };
+    }
+    throw new Error(`CF_DB_SSL "${mode}" is not disable, require, no-verify or verify-full`);
+  }
   static parseEnvFile(file) {
     const out = {};
     if (!fs.existsSync(file)) return out;
@@ -128,9 +168,9 @@ class Config {
   }
 
   /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
-  static publicOrigin(sub, domain) {
+  static publicOrigin(sub, domain, scheme = 'http') {
     const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
-    return `http://${sub ? `${sub}.` : ''}${bare}`;
+    return `${scheme}://${sub ? `${sub}.` : ''}${bare}`;
   }
 
   str(key, fallback = '') {

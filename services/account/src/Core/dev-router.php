@@ -19,7 +19,14 @@ declare(strict_types=1);
 
 $serviceRoot = dirname(__DIR__, 2);
 $publicRoot = realpath($serviceRoot . '/public') ?: $serviceRoot . '/public';
-$sharedUi = realpath($serviceRoot . '/../../shared/ui') ?: $serviceRoot . '/../../shared/ui';
+/* The repository checkout during development; a deployed artefact has no repository above it,
+   so scripts/package-account-deploy.mjs bundles the design system at public/static, inside the
+   docroot. The plain-copy staging (serviceRoot/shared/ui) is kept as the middle candidate for a
+   deployment built by hand from the repository layout. */
+$sharedUi = realpath($serviceRoot . '/../../shared/ui')
+    ?: realpath($serviceRoot . '/shared/ui')
+    ?: realpath($publicRoot . '/static')
+    ?: $serviceRoot . '/../../shared/ui';
 $requestedPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
 $requestedPath = '/' . ltrim($requestedPath, '/');
 

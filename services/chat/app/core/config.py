@@ -58,13 +58,21 @@ class DatabaseConfig:
     pool_max: int = 8
     connect_timeout: int = 5
     options: str = field(default="-c search_path=chat,public", repr=False)
+    #: libpq's ``sslmode``. Empty means "do not say", which libpq reads as ``prefer``.
+    sslmode: str = ""
 
     def dsn(self) -> str:
-        return (
-            f"host={self.host} port={self.port} dbname={self.dbname} "
-            f"user={self.user} password={self.password} "
-            f"connect_timeout={self.connect_timeout}"
-        )
+        parts = [
+            f"host={self.host}",
+            f"port={self.port}",
+            f"dbname={self.dbname}",
+            f"user={self.user}",
+            f"password={self.password}",
+            f"connect_timeout={self.connect_timeout}",
+        ]
+        if self.sslmode:
+            parts.append(f"sslmode={self.sslmode}")
+        return " ".join(parts)
 
 
 class Config:
@@ -101,7 +109,10 @@ class Config:
 
     @property
     def shared_ui_dir(self) -> Path:
-        return self.service_root.parents[1] / "shared" / "ui"
+        """The repository checkout during development, else the copy CI bundles inside the
+        deployed service — an app deployed on its own has no repository above it."""
+        repo = self.service_root.parents[1] / "shared" / "ui"
+        return repo if repo.exists() else self.service_root / "shared" / "ui"
 
     # ------------------------------------------------------------------ identity
     @property
@@ -167,16 +178,36 @@ class Config:
         return self.get("CF_ACCOUNT_URL", "http://account.accofinder.localhost")
 
     # ------------------------------------------------------------------ database
+    SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
+
+    @classmethod
+    def db_sslmode(cls, mode: str, host: str) -> str:
+        """libpq's ``sslmode`` for a ``CF_DB_SSL`` value, in the vocabulary the other services use.
+
+        Unset is decided by where the server is rather than by taste: this machine's development
+        cluster has no certificate, so a loopback host stays plaintext, while anything beyond
+        loopback is reached over a network and gets TLS. Azure Database for PostgreSQL -- Flexible
+        Server enforces TLS, so a service that asks without it is refused at connect time.
+        """
+        asked = (mode or "").strip().lower()
+        loopback = (host or "").strip() in ("127.0.0.1", "localhost", "::1")
+        value = asked or ("disable" if loopback else "verify-full")
+        if value not in cls.SSLMODES:
+            raise ValueError(f'CF_DB_SSL "{mode}" is not one of {", ".join(cls.SSLMODES)}')
+        return value
+
     @property
     def db(self) -> DatabaseConfig:
+        host = self.get("CF_DB_HOST", "127.0.0.1")
         return DatabaseConfig(
-            host=self.get("CF_DB_HOST", "127.0.0.1"),
+            host=host,
             port=self.get_int("CF_DB_PORT", 5433),
             dbname=self.get("CF_DB_NAME", "accofinder"),
             user=self.get("CF_DB_USER", "acco_service"),
             password=self.get("CF_DB_PASSWORD", "acco_service_dev"),
             pool_max=self.get_int("CF_DB_POOL_MAX", 8),
             connect_timeout=self.get_int("CF_DB_CONNECT_TIMEOUT", 5),
+            sslmode=self.db_sslmode(self.get("CF_DB_SSL", ""), host),
         )
 
     # --------------------------------------------------------------------- http
@@ -190,7 +221,19 @@ class Config:
 
     @property
     def port(self) -> int:
-        return self.get_int("CF_PORT", 4000)
+        """``CF_PORT`` wins, then the port the platform hands the container.
+
+        Azure App Service puts the only routable port in ``PORT``; a service that binds its own
+        default there answers nothing. This reads ``os.environ`` directly because the merged view
+        only carries ``CF_`` keys, and 4000 stands when neither is set (the local stack).
+        """
+        explicit = self.get("CF_PORT", "")
+        if explicit:
+            return self.get_int("CF_PORT", 4000)
+        try:
+            return int(os.environ.get("PORT") or "") or 4000
+        except ValueError:
+            return 4000
 
     @property
     def log_level(self) -> str:

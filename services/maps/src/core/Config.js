@@ -59,7 +59,11 @@ class Config {
     this.service = pick('CF_SERVICE', 'maps');
     this.env = pick('CF_ENV', 'development');
     this.isProd = this.env === 'production';
-    this.port = Number(pick('CF_PORT', 3600));
+    /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
+       container its only routable port there and it cannot be moved; the service number is the
+       local stack default. Without the PORT step every service binds a port the platform does
+       not route to, which shows up as a silent 502 rather than an error. */
+    this.port = Number(pick('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3600));
     this.host = pick('CF_HOST', '127.0.0.1');
 
     /** Shared dev secret for every internal call (CONTRACTS §8) — the same value the

@@ -9,14 +9,14 @@
  *
  * Two deliberate constraints:
  *
- * 1. Loopback only. This machine runs a second Postgres on :5432 belonging to another project, and
- *    these statements are written against `accofinder`. Pointing them at the wrong instance is the
- *    one mistake here no rollback fixes, so the tool refuses anything but the local cluster rather
- *    than trusting a value in an env file.
- * 2. You name the schemas. One file describes seven databases' worth of tables and this dev database
- *    has all of those schemas created but only some of their tables — so `apply everything` would
- *    quietly build another service's tables around this feature. The tool prints the inventory and
- *    applies only the schemas you ask for.
+ * 1. Loopback unless told otherwise. This machine runs a second Postgres on :5432 belonging to
+ *    another project, and these statements are written against `accofinder`. Pointing them at the
+ *    wrong instance is the one mistake here no rollback fixes, so the tool refuses anything but the
+ *    local cluster until --allow-remote says you are aimed at a deployed server on purpose.
+ * 2. You name the schemas. One file describes nine schemas, and the development database has all of
+ *    them created but only some of their tables — so `apply everything` would quietly build another
+ *    service's tables around this feature. The tool prints the inventory and applies only the schemas
+ *    you ask for.
  *
  * It connects as the schema owner, the way db-init.ps1 did (`postgres`, overridable with
  * CF_MIGRATE_DB_USER / CF_MIGRATE_DB_PASSWORD), and never as the app role: services run as
@@ -29,11 +29,38 @@
  * service whose feature it is. The account section keeps its exception: tenant identity tables stay
  * revoked from acco_service, as they were when db-init created them.
  *
+ * A second Postgres now exists that is not this machine: the deployed one. Two flags carry this tool
+ * there, and both are opt-in because the guard above is the point of the tool:
+ *
+ *   --allow-remote  the host is not loopback (or the port is not 5433) and you mean it. It prints
+ *                   the exact server, database and login it is about to write to, and TLS is on for
+ *                   that target whatever services/portal/.env says about this machine's cluster: only
+ *                   a shell CF_DB_SSL=disable turns it off, and the banner then says TLS: OFF. It also
+ *                   refuses to send this machine's `postgres`/`postgres` login anywhere, so name the
+ *                   deployed admin with CF_MIGRATE_DB_USER and CF_MIGRATE_DB_PASSWORD.
+ *   --bootstrap     create the acco_owner and acco_service roles if the server does not have them
+ *                   yet, with passwords taken from CF_OWNER_DB_PASSWORD / CF_SERVICE_DB_PASSWORD and
+ *                   never from source. Without it, the first GRANT on a new server fails with
+ *                   "role does not exist". It creates roles only, not databases.
+ *
+ *   --create-schemas  create the schemas that are missing, as well as their tables. Off by default
+ *                     because holding CREATE on a schema is a different privilege decision from
+ *                     applying a migration, and because the first apply onto a new server has nine
+ *                     schemas missing at once: without this flag the tool stops and names them. It
+ *                     takes the whole list from the sections you asked for, so an accidental typo in
+ *                     --schema creates nothing and says so.
+ *
  *   node tools/db-apply.js                        print the inventory (writes nothing)
  *   node tools/db-apply.js --check                exit 1 if the schemas named by --schema are absent
  *   node tools/db-apply.js --schema listings      apply that section only
  *   node tools/db-apply.js --schema listings,applications --seed
  *   node tools/db-apply.js --schema maintenance --seed provider
+ *   CF_DB_HOST=acco-postgres-xyz.postgres.database.azure.com CF_DB_PORT=5432 \
+ *   CF_MIGRATE_DB_USER=acco_admin CF_MIGRATE_DB_PASSWORD=<that admin's password> \
+ *   node tools/db-apply.js --allow-remote --bootstrap --schema account
+ *
+ * The plain alternative, which needs no tool at all and is what the Azure runbook documents:
+ *   psql "sslmode=require host=... dbname=accofinder" -v ON_ERROR_STOP=1 -f db/schema.sql
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,6 +85,15 @@ const want = (argv.includes('--schema') ? String(flag('--schema') || '') : '')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const CHECK = argv.includes('--check');
 const DO_SEED = argv.includes('--seed');
+/* The two deployment flags: the guard in main() refuses any target that is not this machine's dev
+   cluster until --allow-remote is present, and --bootstrap creates the roles and the extra
+   databases a brand-new server does not have yet. */
+const ALLOW_REMOTE = argv.includes('--allow-remote');
+const BOOTSTRAP = argv.includes('--bootstrap');
+/* Creating a schema is a privilege decision, not a migration step, so it stays opt-in: without this
+   flag the tool refuses and names the missing schemas. A fresh Azure server has nine of them missing,
+   which is the case this exists for. */
+const CREATE_SCHEMAS = argv.includes('--create-schemas');
 // Bare `--seed` means the dev fixtures in the order they depend on each other: provider.sql reads
 // the units landlord.sql creates, so landlord goes first. `--seed provider` takes one file by name.
 const SEED_ARG = (() => {
@@ -93,7 +129,33 @@ function env() {
     // injection away from a redesigned database. Migrations run as the owner role db-init used.
     user: process.env.CF_MIGRATE_DB_USER || 'postgres',
     password: process.env.CF_MIGRATE_DB_PASSWORD || 'postgres',
+    /* Empty means "decide from the host": a loopback cluster has no TLS, an internet-facing one
+       must not be reached without it. verify-full checks the server certificate against the system
+       roots; no-verify encrypts but does not check who is answering, which is the only option a
+       server with a private CA can use.
+       The last field is deliberate: services/portal/.env says CF_DB_SSL=false because this machine's
+       Postgres has no certificate, and env() reads that file for every other DB key. A mode that came
+       from the dev file must not be able to silence TLS on a server across the internet, so the
+       origin is carried along and only a shell value counts as an override. */
+    sslMode: pick('CF_DB_SSL', ''),
+    sslModeFromShell: process.env.CF_DB_SSL !== undefined && process.env.CF_DB_SSL !== '',
   };
+}
+
+/** True when this is not the machine's own dev cluster, so the guards above have to be loud. */
+const isRemote = (cfg) => !ALLOWED_HOSTS.includes(cfg.host) || cfg.port !== ALLOWED_PORT;
+
+/** pg's `ssl` option for the requested mode; TLS is mandatory on a remote target by default. */
+function sslOption(cfg) {
+  const remote = isRemote(cfg);
+  // A dev file can say CF_DB_SSL=false; on a remote target only the shell may overrule TLS, so the
+  // file's answer is treated as "not asked for" there.
+  const asked = cfg.sslModeFromShell ? cfg.sslMode : '';
+  const mode = (asked || (remote ? 'verify-full' : 'disable')).toLowerCase();
+  if (['disable', 'false', 'no'].includes(mode)) return false;
+  if (['no-verify', 'insecure'].includes(mode)) return { rejectUnauthorized: false };
+  if (['require', 'verify-ca', 'verify-full', 'true'].includes(mode)) return { rejectUnauthorized: true };
+  throw new Error(`CF_DB_SSL is "${cfg.sslMode}" — expected disable, require, no-verify or verify-full`);
 }
 
 /**
@@ -191,17 +253,64 @@ function tag(sqlText) {
 
 const SHORT = (s) => s.replace(/^\s*(?:--[^\n]*\n)+/, '').replace(/\s+/g, ' ').trim().slice(0, 84);
 
+/**
+ * The two roles every service expects and a brand-new server does not have.
+ *
+ * Roles are cluster-wide, so this runs once against any database. Passwords come from the
+ * environment and are never echoed: the DDL below interpolates a quoted value, and the line printed
+ * afterwards names the role rather than its secret. A role that already exists is left completely
+ * alone — rotating a live app role's password from a laptop is not what --bootstrap is for.
+ *
+ * Databases are deliberately not created here. A server holds its schemas in one database called
+ * `accofinder` (that is what `db/schema.sql` describes and what the development cluster runs), and
+ * creating it is a portal action or a single `createdb`, not something to do from inside a tool that
+ * is already connected to a database.
+ */
+async function bootstrap(client) {
+  const quote = (v) => `'${String(v).replace(/'/g, "''")}'`;
+  for (const role of [
+    { name: 'acco_owner', passwordEnv: 'CF_OWNER_DB_PASSWORD' },
+    { name: 'acco_service', passwordEnv: 'CF_SERVICE_DB_PASSWORD' },
+  ]) {
+    const exists = await client.query('select 1 from pg_roles where rolname = $1', [role.name]);
+    if (exists.rowCount) { console.log(` role   ${role.name} already exists, left untouched`); continue; }
+    const password = process.env[role.passwordEnv];
+    if (!password) {
+      throw new Error(`--bootstrap must create the role ${role.name}, and ${role.passwordEnv} is not set. `
+        + `Set it in the shell for this one command; this role cannot be created passwordless because it LOGINS.`);
+    }
+    await client.query(`CREATE ROLE ${role.name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD ${quote(password)}`);
+    console.log(` role   created ${role.name} (password taken from ${role.passwordEnv}, not printed)`);
+  }
+}
+
 async function main() {
   const cfg = env();
-  if (!ALLOWED_HOSTS.includes(cfg.host)) {
-    console.error(`Refused: CF_DB_HOST is "${cfg.host}". db/schema.sql is applied to a loopback `
-      + `development database only (${ALLOWED_HOSTS.join(', ')}); another host is not this project's dev box.`);
+  let ssl;
+  try { ssl = sslOption(cfg); } catch (e) { console.error(`Refused: ${e.message}`); process.exitCode = 1; return; }
+  const remote = isRemote(cfg);
+  if (remote && !ALLOW_REMOTE) {
+    console.error(`Refused: the target is ${cfg.host}:${cfg.port}, which is not this machine's `
+      + `development cluster (${ALLOWED_HOSTS.join(', ')}:${ALLOWED_PORT}). That is the guard this `
+      + `tool exists for — db/schema.sql is written against \`accofinder\` and the wrong instance `
+      + `would take it silently. Pass --allow-remote when you mean a deployed server, and read the `
+      + `banner it prints before it writes.`);
     process.exitCode = 1; return;
   }
-  if (cfg.port !== ALLOWED_PORT) {
-    console.error(`Refused: CF_DB_PORT is ${cfg.port}. This machine runs a different Postgres on 5432, `
-      + `so the tool pins itself to ${ALLOWED_PORT} instead of trusting a value that could belong to it.`);
+  /* The dev login is this machine's `postgres`/`postgres`, a name no deployed server has. Sending it
+     anyway answers "password authentication failed", which reads like a wrong password rather than a
+     missing setting — so the login is asked for by name before anything connects. */
+  if (remote && (!process.env.CF_MIGRATE_DB_USER || !process.env.CF_MIGRATE_DB_PASSWORD)) {
+    console.error('Refused: the target is not this machine, and the migration login was not given. '
+      + 'Set CF_MIGRATE_DB_USER and CF_MIGRATE_DB_PASSWORD to that server\'s admin role — in Azure it is '
+      + 'the Administrator login you typed when creating the Flexible Server, never `postgres`. This tool '
+      + 'will not send the development login to an internet server.');
     process.exitCode = 1; return;
+  }
+  if (remote && !cfg.sslModeFromShell && cfg.sslMode) {
+    console.log(`Note: ${path.relative(ROOT, ENV_FILE)} says CF_DB_SSL=${cfg.sslMode}, which is right for `
+      + `this machine's Postgres and wrong for a server on the internet. TLS stays on for this target; `
+      + `set CF_DB_SSL=disable in the shell only if the route really is trusted.`);
   }
 
   const items = tag(fs.readFileSync(SCHEMA, 'utf8'));
@@ -214,9 +323,38 @@ async function main() {
     if (t) g.tables.add(t[1].replace(/"/g, '').toLowerCase().split('.').pop());
   }
 
-  const client = new Client({ ...cfg, ssl: false });
+  const client = new Client({
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    ssl,
+  });
   await client.connect();
   const db = (await client.query('select current_database() x, current_user u')).rows[0];
+
+  /* The connection landed somewhere else. A pooler that was started for one database answers every
+     request there whatever dbname it was given, and every "accofinder" schema would then be created
+     inside `postgres` — which reads as success and breaks every service that asks for its own
+     database. Refusing costs one env fix; applying to the wrong database costs a migration. */
+  if (db.x.toLowerCase() !== cfg.database.toLowerCase()) {
+    console.error(`Refused: asked for database "${cfg.database}" and the server answered `
+      + `"${db.x}" from ${cfg.host}:${cfg.port}. Something between this tool and Postgres ignores `
+      + `the database name — usually a pooler pinned to one database, sometimes a port that belongs `
+      + `to another cluster. Point CF_DB_HOST / CF_DB_PORT at the server that holds ${cfg.database}.`);
+    await client.end();
+    process.exitCode = 1; return;
+  }
+
+  if (remote) {
+    console.log('='.repeat(72));
+    console.log(`NOT THE DEV BOX -- writing here:  ${db.u}@${cfg.host}:${cfg.port}/${db.x}`);
+    console.log(`TLS: ${ssl ? 'on' : 'OFF (CF_DB_SSL=disable)'}   schemas asked for: ${want.join(',') || 'none, inventory only'}`);
+    console.log('='.repeat(72));
+  }
+
+  if (BOOTSTRAP) await bootstrap(client);
   const present = await client.query(
     `select lower(table_schema) s, lower(table_name) t from information_schema.tables
      where table_schema not in ('pg_catalog','information_schema')`);
@@ -251,6 +389,44 @@ async function main() {
 
   const selected = items.filter((it) => want.includes(it.schema));
   const todo = selected.filter((it) => !it.infra);
+
+  // Which of the asked-for schemas exist. Existence has to be asked before privileges, because
+  // `has_schema_privilege()` does not answer false for a missing schema — it raises
+  // `schema "account" does not exist`. Every schema is missing on a fresh Azure server, so the single
+  // combined query used to die on a raw Postgres error before the tool could say anything useful; the
+  // privilege question below now only ever runs against schemas that are there.
+  const schemaRows = await client.query(
+    `select lower(schema_name) as s from information_schema.schemata where schema_name = any($1::text[])`,
+    [want]);
+  const haveSchemas = new Set(schemaRows.rows.map((r) => r.s));
+  const absent = want.filter((w) => !haveSchemas.has(w));
+
+  if (absent.length) {
+    const safe = /^[a-z_][a-z0-9_]*$/;
+    if (!CREATE_SCHEMAS) {
+      console.error(`\nRefused: ${absent.length} schema(s) asked for do not exist in ${cfg.database}: `
+        + `${absent.join(', ')}. This tool applies tables, not schemas, because creating a schema is a `
+        + `privilege decision rather than a migration step. On a new server that is the thing you are `
+        + `actually trying to do, so re-run with --create-schemas (as the server admin — on Azure that is `
+        + `acco_admin), or create them another way and re-run.`);
+      await client.end(); process.exitCode = 1; return;
+    }
+    for (const s of absent) {
+      if (!safe.test(s)) {
+        console.error(`\nRefused: "${s}" is not a plain identifier, so it will not be interpolated into DDL.`);
+        await client.end(); process.exitCode = 1; return;
+      }
+      try {
+        await client.query(`CREATE SCHEMA ${s}`);
+        console.log(`  schema ${s} created in ${cfg.database} by ${cfg.user}`);
+      } catch (e) {
+        console.error(`\nRefused: CREATE SCHEMA ${s} failed as ${cfg.user} — ${e.message}. The role needs `
+          + `CREATE on the database ${cfg.database}. On Azure that is acco_admin, not acco_owner or `
+          + `acco_service; see docs/deploy-azure.md stage 3.4.`);
+        await client.end(); process.exitCode = 1; return;
+      }
+    }
+  }
 
   // Preflight the right to write, rather than discovering it halfway through a section.
   const canCreate = await client.query(
@@ -288,8 +464,9 @@ async function main() {
       const exists = await client.query('select 1 from information_schema.schemata where lower(schema_name) = $1',
         [cs[1].toLowerCase()]);
       if (exists.rowCount) { skipped++; console.log(` skip  schema ${cs[1]} already exists`); continue; }
-      console.error(`\nRefused: schema ${cs[1]} is not in ${cfg.database}, and creating it needs a `
-        + `privilege this connection does not hold. Ask for it to be created, then re-run.`);
+      console.error(`\nRefused: schema ${cs[1]} is not in ${cfg.database} and this tool did not create it `
+        + `(it only creates the schemas named by --schema, and only with --create-schemas). Add ${cs[1]} to `
+        + `--schema with --create-schemas, or create it another way and re-run.`);
       await client.end(); process.exitCode = 1; return;
     }
     try { await client.query(it.s); ok++; console.log(`  ok  ${SHORT(it.s)}…`); }

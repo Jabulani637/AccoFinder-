@@ -140,15 +140,24 @@ export default function Settings() {
           ) : (
             <Mono label="Host" value={`not resolved — ${hostSource()}`} />
           )}
-          <Tx t="caption" color={theme.c.ink600}>
-            One host carries both services, because the session cookie is set for the host the
-            phone typed. This run uses port {api.ports.web} for the web API and{' '}
-            {api.ports.account} for sign-in, which is the same pair a browser on this network
-            gets its listings from.
-          </Tx>
+          {api.deployed ? (
+            <Tx t="caption" color={theme.c.ink600}>
+              {'This build dials the deployed platform, where each service is its own host: '}
+              {api.web}{' for listings and '}{api.account}{' for sign-in. One domain carries the '
+              + 'session cookie, which is why the same sign-in works in both.'}
+            </Tx>
+          ) : (
+            <Tx t="caption" color={theme.c.ink600}>
+              One host carries both services, because the session cookie is set for the host the
+              phone typed. This run uses port {api.ports.web} for the web API and{' '}
+              {api.ports.account} for sign-in, which is the same pair a browser on this network
+              gets its listings from.
+            </Tx>
+          )}
           {!api.ready ? (
-            <Notice tone="warning" title="This phone does not know where the PC is">
-              {'Open Diagnostics and enter the computer\'s Wi-Fi address.'}
+            <Notice tone="warning" title="This phone does not know where to find AccoFinder">
+              {'Open Diagnostics and enter the computer\'s Wi-Fi address, or the domain the '
+              + 'platform is deployed on.'}
             </Notice>
           ) : null}
           <Button label="Diagnostics" variant="secondary" icon="wrench" onPress={() => router.push('/diagnostics')} />

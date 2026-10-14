@@ -64,7 +64,13 @@ export default function Diagnostics() {
       const saved = await setHostOverride(draft);
       await session.refresh();
       setMessage(saved
-        ? { tone: 'success', title: 'Address saved', body: `This phone now talks to ${api.host}. If the checks still fail, the PC or its firewall is the problem, not the address.` }
+        ? {
+          tone: 'success',
+          title: 'Address saved',
+          body: api.deployed
+            ? `This phone now talks to the deployed platform at ${api.host}: ${api.web} for the web API and ${api.account} for sign-in. If the checks still fail, that name's DNS or certificate is the problem, not the phone.`
+            : `This phone now talks to ${api.host}. If the checks still fail, the PC or its firewall is the problem, not the address.`,
+        }
         : { tone: 'warning', title: 'Override cleared', body: 'An empty field stores nothing, so the app is back on the address it found on its own.' });
     } catch (err) {
       setMessage({ tone: 'danger', title: 'Could not store the address', body: err.message });
@@ -105,7 +111,7 @@ export default function Diagnostics() {
     >
       <View style={{ padding: theme.space.s4, gap: theme.space.s4 }}>
         <Notice tone="info" title="What this screen is for">
-          {'A phone can only use AccoFinder if it can reach the computer running the two services. Auto-discovery works in Expo Go, because the dev server URL already carries this machine\'s LAN address; a standalone build has nothing to discover, so it needs the address below.'}
+          {'A phone can only use AccoFinder if it can reach the services. On your Wi-Fi that means the computer running them, by its IP address; once the platform is deployed it means the domain, by name. Auto-discovery works in Expo Go, because the dev server URL already carries this machine\'s LAN address; a standalone build has nothing to discover, so it needs the value below.'}
         </Notice>
 
         <Card style={{ gap: theme.space.s3 }}>
@@ -127,16 +133,16 @@ export default function Diagnostics() {
         </Card>
 
         <Card style={{ gap: theme.space.s3 }}>
-          <Tx t="subheading">Point it at another computer</Tx>
+          <Tx t="subheading">Tell this phone where AccoFinder is</Tx>
           <Field
-            label="Computer's IP address on your Wi-Fi"
+            label="Computer's IP address, or the deployed domain"
             value={draft}
             onChangeText={setDraft}
             autoCapitalize="none"
             autoCorrect={false}
-            keyboardType="numbers-and-punctuation"
-            placeholder="192.168.0.18"
-            hint="Stored on this device only. Both services are reached on this one address, because the session cookie is set for the host the phone used."
+            keyboardType="url"
+            placeholder="192.168.0.18, or accofinder.co.za"
+            hint="Either form works, and there is nothing else to set: an address on your Wi-Fi means one machine reached by port over http, while a domain means each service by name over https — the web API on the domain itself, sign-in on account.<domain>, the landlord portal on portal.<domain>. Stored on this device only. The session cookie is set for the host the phone used, so the services must all hang off the one address or the one domain."
           />
           <Button label="Save" busy={saving} disabled={!draft.trim()} onPress={save} />
           <Button label="Use what Expo found" variant="ghost" busy={saving} onPress={useWhatExpoFound} />
@@ -172,22 +178,35 @@ export default function Diagnostics() {
 
         <Card style={{ gap: theme.space.s2 }}>
           <Tx t="subheading">If a check fails</Tx>
-          <Tx t="supporting" color={theme.c.ink600}>
-            Both services have to be running on the same PC, started before the phone asks: the
-            web API on port {api.ports.web} and the account service on port {api.ports.account}.
-            The Expo dev server on 8081 is the third port involved, and it is already open to this
-            phone — it is how this screen loaded at all.
-          </Tx>
-          <Tx t="supporting" color={theme.c.ink600}>
-            A refused connection with the right address is normally Windows dropping the inbound
-            port. Run tools/open-phone-port.cmd from the repository root on the PC and accept the
-            User Account Control prompt: you open that rule yourself, and it allows only those two
-            service ports, only to devices already on this Wi-Fi subnet.
-          </Tx>
-          <Tx t="caption" color={theme.c.ink600}>
-            A PC that answers on its own address but not on the LAN IP is on a network Windows
-            calls Public, which silently drops every inbound port.
-          </Tx>
+          {api.deployed ? (
+            <Tx t="supporting" color={theme.c.ink600}>
+              {'This build dials the deployed platform by name: '}{api.web}{' for the web API and '}
+              {api.account}{' for the account service, each over https with no port to open. A '
+              + 'failure is therefore about that name, not your PC — the DNS record has not '
+              + 'propagated, the certificate is not bound yet, or the service has not been '
+              + 'deployed. Nothing on this screen can fix that from a phone except typing the '
+              + 'right domain above.'}
+            </Tx>
+          ) : (
+            <>
+              <Tx t="supporting" color={theme.c.ink600}>
+                Both services have to be running on the same PC, started before the phone asks: the
+                web API on port {api.ports.web} and the account service on port {api.ports.account}.
+                The Expo dev server on 8081 is the third port involved, and it is already open to this
+                phone — it is how this screen loaded at all.
+              </Tx>
+              <Tx t="supporting" color={theme.c.ink600}>
+                A refused connection with the right address is normally Windows dropping the inbound
+                port. Run tools/open-phone-port.cmd from the repository root on the PC and accept the
+                User Account Control prompt: you open that rule yourself, and it allows only those two
+                service ports, only to devices already on this Wi-Fi subnet.
+              </Tx>
+              <Tx t="caption" color={theme.c.ink600}>
+                A PC that answers on its own address but not on the LAN IP is on a network Windows
+                calls Public, which silently drops every inbound port.
+              </Tx>
+            </>
+          )}
         </Card>
       </View>
     </Screen>

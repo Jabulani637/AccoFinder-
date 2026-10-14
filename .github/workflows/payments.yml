@@ -10,6 +10,14 @@ on:
     branches: [main]
     paths: ['services/payments/**', 'shared/**', '.github/workflows/**']
 
+# The Azure credential for the deploy job is a federation, not a secret: azure/login in
+# _service-node.yml exchanges this run's OIDC token for an Azure token, and the only values it reads
+# are the three AZURE_* repository variables. id-token: write has to be declared here as well as in
+# the reusable workflow, because a called workflow cannot be given more than its caller asks for.
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   pipeline:
     uses: ./.github/workflows/_service-node.yml
@@ -20,5 +28,3 @@ jobs:
       # a money path that never fails a pipeline is not a protected path.
       app_name: acco-pay
       deploy_flag: PAYMENTS_DEPLOY
-    secrets:
-      PUBLISH_PROFILE: ${{ secrets.PAYMENTS_PUBLISH_PROFILE }}
