@@ -117,6 +117,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      # This job's only other input is a downloaded artefact, so it looks like a job that needs no
+      # source. It does: `uses: ./.github/actions/azure-oidc-login` is a *local* action and the runner
+      # reads it off its own disk, so without a checkout every one of the six services that reuse this
+      # file dies before Azure is contacted, with "Can't find 'action.yml', 'action.yaml' or
+      # 'Dockerfile' under '.../.github/actions/azure-oidc-login'". acco-maps hit that on its first
+      # deploy on 2026-10-14 and this is the same bug in the shared copy (docs §7.7).
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.service }}-dist

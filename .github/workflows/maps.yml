@@ -80,6 +80,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      # The repository has to be on disk before a *local* action can be used: `uses: ./...` is read
+      # from the runner's filesystem, not from the workflow reference, and the first deploy of this
+      # service failed on exactly that -- "Can't find 'action.yml' ... Did you forget to run
+      # actions/checkout before running your local action?" (2026-10-14, run 38559739596). This job
+      # otherwise only downloads an artefact, so it never needed the source until the OIDC login step
+      # made it the thing that has to be present.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: maps-dist

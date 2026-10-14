@@ -75,6 +75,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      # `uses: ./.github/actions/azure-oidc-login` is a *local* action, read off the runner's disk, so
+      # the repository has to be checked out in this job too -- the download-artifact-only shape that
+      # looks sufficient fails with "Can't find 'action.yml'" before Azure is ever contacted
+      # (docs §7.7; measured on acco-maps, which had the same missing step, 2026-10-14).
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: chat-dist
