@@ -139,39 +139,56 @@ jobs:
       # The front controller is deliberately not required to return 200. With no database settings in
       # CI, index.php reaching a PHP error is the *correct* behaviour; what is being asserted is that
       # something answered, rather than the connection being refused.
+      #
+      # The first version of this step used `docker run --rm`, and when the container died on its own
+      # the log went with it: the step could say "nothing answered" but not why. So the container is
+      # started without --rm, kept until the trap prints its state and its last log lines, and the
+      # loop notices a stopped container as its own answer instead of waiting out sixty seconds of
+      # connection refused.
       - name: Prove the container answers on its port
         run: |
-          cid="$(docker run --rm -d -p 8080:8080 "$IMAGE_REPO:$IMAGE_TAG")"
+          echo "--- the image's own Apache configuration test ---"
+          docker run --rm --entrypoint apache2ctl "$IMAGE_REPO:$IMAGE_TAG" configtest \
+            || { echo "apache2ctl configtest failed: the shipped configuration does not parse"; exit 1; }
+
+          cid="$(docker run -d -p 8080:8080 "$IMAGE_REPO:$IMAGE_TAG")"
           cleanup() {
-            echo "--- apache container log ---"
-            docker logs "$cid" 2>&1 | tail -25
-            docker stop "$cid" >/dev/null 2>&1 || true
+            echo "--- container state ---"
+            docker inspect -f 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$cid" 2>/dev/null || echo gone
+            echo "--- container log, last 40 lines ---"
+            docker logs "$cid" 2>&1 | tail -40
+            docker rm -f "$cid" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
+
           code="000"
+          attempt=0
           for attempt in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/static/accofinder.css || echo 000)"
+            state="$(docker inspect -f '{{.State.Status}}' "$cid" 2>/dev/null || echo gone)"
+            if [ "$state" != "running" ]; then
+              echo "the container was not answering because it stopped (state: $state) on attempt $attempt — the log above is the reason"
+              exit 1
+            fi
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/static/accofinder.css)" || code="000"
             if [ "$code" = "200" ]; then
               break
             fi
             sleep 2
           done
+
           echo "GET /static/accofinder.css -> HTTP $code (after $attempt attempt(s))"
           if [ "$code" != "200" ]; then
             echo "the stylesheet exists inside the image but Apache did not serve it on 8080"
             exit 1
           fi
-          root="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || echo 000)"
+
+          root="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" || root="000"
           echo "GET / -> HTTP $root"
-          case "$root" in
-            000)
-              echo "Apache served a static file but refused the front controller — check the rewrite rules"
-              exit 1
-              ;;
-            *)
-              echo "both the static docroot and the front controller answered"
-              ;;
-          esac
+          if [ "$root" = "000" ]; then
+            echo "Apache served a static file but the front controller could not be reached at all"
+            exit 1
+          fi
+          echo "static docroot and front controller both answered over the web SAPI"
 
   deploy:
     name: account · publish + deploy
