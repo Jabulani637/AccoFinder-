@@ -16,6 +16,8 @@ The resource group is `AccoFinder`, in `southafricanorth`, on subscription "Azur
 
 Where a stage still reads as an instruction, its **Done when** line is still the gate: run one stage, look at the result, then move on.
 
+**If you want the commands rather than the reasoning**, they are transcribed, flag by flag, with the output each one gave and the errors each one gave first, in `docs/azure-cli-and-git-walkthrough.md`. That file is the *what you type* companion to this *what to decide and why*: it covers the CLI shapes (§1.1's `MSYS_NO_PATHCONV`, §14's gotcha table), the identity work in Stage 7.1, the read-back habits that made every "it works" claim here trustworthy, and the git side of today's eight commits.
+
 ---
 
 ## 0. What you decided, and what those decisions change
