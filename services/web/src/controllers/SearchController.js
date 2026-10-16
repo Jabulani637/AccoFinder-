@@ -16,6 +16,11 @@ class SearchController extends Controller {
     this.listings = deps.listingService;
     this.applications = deps.applicationService;
     this.taxonomy = deps.taxonomyService;
+    // The heart on each card, read for the whole deck in one query (§6's save is a seeker's own state).
+    this.demand = deps.demandService || null;
+    // §3's discount too: one batch call for the page, so twenty-four cards do not ask twenty-four
+    // questions and the price on a card is the price on the map popup beside it.
+    this.promotions = deps.promotionService || null;
   }
 
   async index(req, res) {
@@ -33,6 +38,8 @@ class SearchController extends Controller {
     await this.taxonomy.decorate(search);
     const { items, pagination, rents, fixtures } = await this.listings.paginate(search);
     await this.applications.attachStatuses(items, req.user);
+    if (this.demand) await this.demand.decorate(items, req.user);
+    if (this.promotions) await this.promotions.attach(items);
     const cities = await this.listings.cities(24);
     // The rail's two data-driven groups: the types people actually list, and the
     // market's own rent range, so the price slider cannot offer an empty stretch.
@@ -57,6 +64,12 @@ class SearchController extends Controller {
       rents,
       browseTypes,
       rentBounds,
+      // The heart's own gate, computed once for the deck with the same predicate DemandService
+      // uses to read and write, so a card never offers a press the service would refuse.
+      canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
+      // A no-JS save comes back to the same filtered page, not to the listing: the seeker was
+      // working through a list. safeNext is what keeps this to our own paths.
+      savedReturn: Controller.safeNext(req.originalUrl, '/search'),
       applyGate,
       fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       budgets: Budget.chips(),

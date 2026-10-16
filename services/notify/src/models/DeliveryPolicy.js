@@ -20,6 +20,10 @@ const { Templates } = require('./Templates');
  * explanatory refusal wins, so a landlord whose plan has run out sees
  * `quota_exceeded` rather than a generic "not allowed", and an unentitled owner
  * never appears to have been blocked by their tenant's preferences.
+ *
+ * One kind escapes two of those steps: `Templates.transactional(kind)` — a receipt, a bill,
+ * a reversed payout, a failed debit — skips 2 and 4, because nobody should have to subscribe
+ * to be told about their own money. 1, 3 and 5 still decide it (§52).
  */
 class DeliveryPolicy {
   static PREMIUM = ['email', 'sms'];
@@ -35,6 +39,9 @@ class DeliveryPolicy {
 
   static isPremium(channel) { return DeliveryPolicy.PREMIUM.includes(channel); }
 
+  /** §52: this notice is a record of the recipient's own money, not a plan perk. */
+  get isTransactional() { return Templates.transactional(this.kind); }
+
   /**
    * @param {string} channel 'inapp' | 'email' | 'sms'
    * @returns {{status:string, reason:string|null, skipped:string|null, quota:object|null, target:string}}
@@ -47,17 +54,23 @@ class DeliveryPolicy {
 
     const used = Number(this.usage[channel] || 0);
     const quotaNow = this.quota ? this.quota.check(channel, used) : null;
+    const transactional = Templates.transactional(this.kind);
 
     if (!Templates.kindAllows(this.kind, channel)) {
       return this.#refused('kind_policy', quotaNow, channel);
     }
-    if (this.entitlement && !this.entitlement.allows(channel)) {
+    // Two of the five gates ask "did somebody pay for this traffic?": the owner's entitlement and
+    // their monthly allowance. A transactional kind answers that question for itself — the recipient
+    // is the one whose money moved — so both are skipped, and NotifyService meters nobody for the
+    // send. The gate that is NOT skipped is consent: a person who muted `payment.received` gets no
+    // email, however transactional the kind is, because that refusal is theirs and not ours.
+    if (!transactional && this.entitlement && !this.entitlement.allows(channel)) {
       return this.#refused(this.entitlement.skipReason(channel), quotaNow, channel);
     }
     if (this.preferences && !this.preferences.allows(channel, this.kind)) {
       return this.#refused(this.preferences.skipReason(channel, this.kind), quotaNow, channel);
     }
-    if (quotaNow) {
+    if (!transactional && quotaNow) {
       return {
         status: 'skipped', reason: quotaNow.reason, skipped: quotaNow.reason, quota: quotaNow,
         target: this.targets[channel] || '',
@@ -66,7 +79,7 @@ class DeliveryPolicy {
     if (!this.targets[channel]) {
       return this.#refused('no_channel_target', quotaNow, channel);
     }
-    return { status: 'queued', reason: null, skipped: null, quota: quotaProgress(quotaNow, this.quota, channel, used), target: this.targets[channel] };
+    return { status: 'queued', reason: null, skipped: null, quota: transactional ? null : quotaProgress(quotaNow, this.quota, channel, used), target: this.targets[channel] };
   }
 
   /** Everything for the channels a trigger asked about, keyed by channel. */

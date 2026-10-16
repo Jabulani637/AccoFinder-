@@ -73,6 +73,12 @@
 
       <dl class="cf-spec">
         <div><dt>Listing</dt><dd><a href="<%= app.listingHref %>"><%= app.listingTitle %></a></dd></div>
+        <% /* §6: this page is the seeker's receipt for the price, and it has to be the figure they were
+               shown — not the listing's rent read back tomorrow, when a window may have closed or the
+               landlord may have moved it. The source words say which of the two it is. */ %>
+        <% if (app.appliedRentZar !== null) { %>
+          <div><dt>Rent applied at</dt><dd><%= app.appliedRentLabel %> <span class="muted">(<%= app.priceSourceLabel %>)</span></dd></div>
+        <% } %>
         <div><dt>Preferred move-in</dt><dd><%= app.moveInDate || 'not specified' %></dd></div>
         <div><dt>Occupants</dt><dd><%= app.occupants %></dd></div>
         <% if (app.employment) { %><div><dt>Work or study</dt><dd><%= app.employment %></dd></div><% } %>

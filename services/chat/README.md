@@ -49,9 +49,12 @@ counters.
 ## Tests
 
 ```bash
-python -m pytest -q              # 25 offline tests — no DB, no network
+python -m pytest tests -q         # 39 offline tests — no DB, no network
 python scripts/ws_test.py --listing-id 10   # 39 live checks; needs account :8000 + chat :4000
 ```
+
+`tests` is spelled out on purpose: `scripts/ws_test.py` matches pytest's `*_test.py` glob, and
+importing it outside a live stack exits the whole run.
 
 `ws_test.py` logs in real fixture users at the account service, then drives two WebSockets
 through auth, conversation creation, the sent → delivered → read ladder, offline replay,
@@ -88,6 +91,27 @@ All cookie-authenticated except `/api/health`; errors are `{"error":{"code","mes
 | `GET /api/me` · `POST /api/logout` | identity for the shared navbar · proxied logout |
 | `GET /` · `GET /messages` | the messenger page (`/static` = shared design system, `/assets` = this service) |
 
+## Internal surface (`X-Internal-Token`, no cookie)
+
+Machine-to-machine only, guarded by `CF_INTERNAL_SECRET` with a constant-time compare — the
+same `InternalAuth` shape the Node services use, except that a bad/missing token answers **401**
+(the caller is written against 401) and an unconfigured secret answers 401 too, because an empty
+secret must lock the route rather than accept anything. In production `internal_secret` is forced
+empty, so the endpoint is dead until a real secret is injected.
+
+| Route | Purpose |
+|---|---|
+| `POST /internal/messages` | `{listing_id, participant_ids:[a,b], sender_id, kind:"offer"\|"offer_outcome", body, payload}` → 201 `{"message":{"id","conversation_id","seq","kind"}}` · 401 bad token · 404 no thread for that listing + exactly that pair · 422 malformed body, unknown `kind`, or `sender_id ∉ participant_ids` |
+
+The portal posts an offer card into the thread the two people already chat in. `kind` is
+deliberately narrowed to the two card kinds here: prose still arrives over the WebSocket, and
+`sender_id ∈ participant_ids` plus the thread-existence check means a caller can only post as
+someone genuinely in the conversation. The card is written through the *same* seq machine as
+prose (`MessageRepository.create` → `ChatHub.inject_message`), so it bumps `conversation.last_seq`,
+counts as unread and fans out `chat.message.new` live — a connected client gets `kind` + `payload`
+as extra keys on that payload and renders the card without a reload. Prose keeps the original
+five keys byte-for-byte.
+
 ## WebSocket protocol — `WS /ws`
 
 Handshake: the `cf_session` cookie is validated before any frame is accepted.
@@ -104,9 +128,13 @@ ISO-8601 `ts`, `actor` the sending user id (or `"chat"` for errors):
  "actor":"7","payload":{"conversation_id":2,"message_id":"uuid","sender_id":7,"body":"…","seq":3}}
 ```
 
+That is a prose message, and it is the whole shape an existing client sees. A card
+(`kind: "offer"` / `"offer_outcome"`, posted by `POST /internal/messages`) is the same frame with
+two extra payload keys, `"kind"` and `"payload"`, so text-only readers ignore them and a browser
+that knows about offers draws the card live.
+
 Client → server (only `type` plus these fields; a full envelope is also accepted, and
 `payload` is merged with the top level):
-
 | Frame | Payload | Server reaction |
 |---|---|---|
 | `chat.message.send` | `{conversation_id, body, client_ref?}` | persists with the next atomic `seq`, replies `chat.message.ack` to the sender, fans `chat.message.new` out to subscribed participants |

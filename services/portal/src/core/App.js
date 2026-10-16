@@ -34,9 +34,12 @@ class App {
     app.use(App.#requestLog);
   }
 
-  #locals() {
-    const config = this.config;
-    const fmt = {
+  /**
+   * The page formatters, reachable without an Express app so a test can render a real view with the
+   * portal's own money and date rules (`test/rent-page.test.js`) instead of testing a copy of them.
+   */
+  static formatters() {
+    return {
       money(value) {
         const n = Number(value);
         if (!Number.isFinite(n)) return 'R 0';
@@ -73,6 +76,11 @@ class App {
         return text.length > max ? `${text.slice(0, max - 1)}…` : text;
       },
     };
+  }
+
+  #locals() {
+    const config = this.config;
+    const fmt = App.formatters();
     Object.assign(this.server.locals, {
       fmt,
       serviceName: config.service,

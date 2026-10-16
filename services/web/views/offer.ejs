@@ -1,0 +1,103 @@
+<%
+  /* Make an offer — the seeker's page for putting a number on the table (brief §2).
+     Same two-column shape as the Details page: the form they are typing in, and the money it is
+     about, kept beside it so nobody has to remember the deposit while deciding a rent. */
+  const l = listing;
+  const dueOnApproval = (l.depositZar || 0) + (face.asking_zar || l.rentZar || 0);
+%>
+<main class="cf-container cf-container-wide">
+  <div class="cf-wizard">
+    <div class="cf-wizard-grid">
+      <section class="cf-wizard-card">
+        <h1>Make an offer</h1>
+        <p class="cf-wizard-sub">
+          <%= l.byline() %> is asking <%= h.money(face.asking_zar) %> a month and will take a number
+          of your own. Your offer is also your application — one message, one record, one decision.
+        </p>
+        <% if (myApplication) { %>
+          <div class="cf-info-tile">
+            <strong>You already applied for this place.</strong>
+            That application is <%= myApplication.statusLabel.toLowerCase() %>, and your offer will be
+            attached to it rather than starting a second one.
+            <% if (myApplication.isPending) { %>
+              <a href="/applications/<%= myApplication.id %>">Track it</a>.
+            <% } %>
+          </div>
+        <% } %>
+        <% if (l.isDiscounted) { %>
+          <!-- §3's window and §2's negotiation on the same page have to be said apart, or a seeker does
+               arithmetic the platform will not do: the number they type is the number the landlord either
+               accepts or counters, and a discount running alongside it is not applied underneath it. -->
+          <div class="cf-info-tile">
+            <strong>This place is on <%= l.promoLabel || 'a discount' %><% if (l.promoWindow) { %>, <%= l.promoWindow %><% } %>.</strong>
+            The rent shown on the listing is the discounted one, and your asking rent is in the summary
+            beside this form. An offer is read on its own: if the landlord accepts your number, that
+            number is the rent — it is not reduced again by the discount.
+          </div>
+        <% } %>
+        <%- include('partials/offer-form', { offerBack: `/listing/${l.id}` }) %>
+        <% if (face.mode === 'both') { %>
+          <p class="small muted" style="margin-top:16px">
+            Would rather not negotiate? <a href="/listing/<%= l.id %>/apply">Apply at <%= l.price %></a>
+            — <%= l.isDiscounted ? 'the discounted rent, while its window runs' : 'the listed rent' %>,
+            no numbers exchanged.
+          </p>
+        <% } %>
+      </section>
+
+      <aside class="cf-summary-card">
+        <h2>The place</h2>
+        <div class="cf-summary-head">
+          <span class="cf-summary-tile <%= h.tileClass(l.tileSeed) %>" aria-hidden="true">
+            <svg class="cf-ic"><use href="/static/icons.svg#i-home"></use></svg>
+          </span>
+          <span class="cf-summary-who">
+            <strong><%= l.title %></strong>
+            <span class="small muted"><%= l.address || l.locationLabel %></span>
+            <span class="small muted"><%= l.leaseShort %></span>
+          </span>
+        </div>
+        <dl class="cf-fee">
+          <div class="cf-fee-row"><dt>Asking rent</dt><dd><%= h.money(face.asking_zar) %></dd></div>
+          <% if (l.isDiscounted) { %>
+            <!-- Both figures, named: the number portal's rules are measured against and the number a
+                 seeker would be quoted today. A page that shows only one of them invites an offer that is
+                 higher than the seeker thought they were bidding. -->
+            <div class="cf-fee-row"><dt>Discounted rent<%= l.promoWindow ? ` (${l.promoWindow})` : '' %></dt><dd><%= l.price %></dd></div>
+          <% } %>
+          <div class="cf-fee-row"><dt>Deposit on the listing</dt><dd><%= l.depositZar ? l.deposit : 'Not stated' %></dd></div>
+          <% if (dueOnApproval) { %>
+            <div class="cf-fee-row cf-fee-total"><dt>If accepted at asking</dt><dd><%= h.money(dueOnApproval) %></dd></div>
+          <% } %>
+        </dl>
+        <h2>How this thread works</h2>
+        <ul class="cf-rules">
+          <li><strong><%= face.max_rounds %></strong> offers each, before the thread has to be
+            accepted or declined.</li>
+          <% /* §4's collection style changes what "sending this" actually means: the number is not
+                 going to be read for hours, and a seeker who was told otherwise starts looking for the
+                 app every evening. */ %>
+          <li><% if (face.collect_hours > 0) { %>This landlord collects offers for
+            <strong><%= face.collect_hours %> hours</strong> before answering any of them, so yours waits
+            with the rest. After that each turn lasts <strong><%= face.turn_hours %> hours</strong>.<%
+            } else { %>Each turn lasts <strong><%= face.turn_hours %> hours</strong>. Let one run out and
+            the thread lapses on its own.<% } %></li>
+          <li>The landlord sees the area you live in — your suburb or city, never your street. Your
+            full details reach them only through the application you are sending with this.</li>
+          <li>If a number is agreed, a holding fee is raised to take the place off the market. The
+            amount is on the offer's page before you accept anything.</li>
+        </ul>
+        <% if (face.open && face.open.cap > 0) { %>
+          <p class="cf-info-tile">
+            <strong><%= face.open.count %> of <%= face.open.cap %></strong> offers open right now.
+            <a href="/offers">My offers</a>
+          </p>
+        <% } %>
+        <p class="cf-info-tile">
+          <strong>Sending this costs nothing.</strong>
+          AccoFinder takes no application fee — the rent above is agreed with the landlord directly.
+        </p>
+      </aside>
+    </div>
+  </div>
+</main>

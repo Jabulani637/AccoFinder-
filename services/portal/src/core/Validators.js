@@ -18,6 +18,23 @@ class Validators {
     'backyard_room', 'guesthouse', 'commercial'];
   /** The four `listings.listing_block.reason` values, shared with AvailabilityService.REASONS. */
   static BLOCK_REASONS = ['occupied', 'renovation', 'owner_use', 'manual'];
+  /** The three pricing modes of docs/hybrid-pricing-brief.md §2, mirroring the listing CHECK. */
+  static PRICING_MODES = ['fixed', 'negotiable', 'both'];
+  /** Brief §3's tiers — the same five `PricingTier.SPECS` describes, kept literal so core stays below models. */
+  static PRICING_TIERS = ['premium', 'standard', 'budget', 'flexible', 'promo'];
+  /**
+   * The nine hybrid-pricing columns. `listing()` merges `pricing()` when any one of them is sent,
+   * so the landlord's own pricing screen and a staff JSON PUT cannot drift into two rule sets.
+   */
+  static PRICING_KEYS = ['pricing_mode', 'pricing_tier', 'price_floor_zar', 'price_cap_zar',
+    'auto_accept_zar', 'auto_reject_zar', 'max_offer_rounds', 'offer_turn_hours',
+    'offer_collect_hours'];
+  /** The two answers either party may give to an offer, plus the seeker's walk-away (brief §4). */
+  static OFFER_ACTIONS = ['accept', 'counter', 'reject', 'decline', 'withdraw'];
+  /** Brief §3's promotion reasons — the same four the table's CHECK allows, kept literal for layering. */
+  static PROMOTION_KINDS = ['move_in', 'vacancy', 'student_season', 'custom'];
+  /** §3's cap on how far a discount reaches, as a percentage. Mirrors `Promotion.MAX_OFF_PCT`. */
+  static PROMOTION_MAX_OFF_PCT = 50;
 
   static LIMITS = {
     title: { min: 8, max: 120 },
@@ -40,6 +57,8 @@ class Validators {
     notes: { max: 500 },
     /** L5 block popover note (3-states/02 §"note textarea ≤ 200"). */
     blockNote: { max: 200 },
+    /** A promotion label is a seeker's card line, not a paragraph. */
+    promotionLabel: { max: 80 },
   };
 
   static #text(value) {
@@ -247,8 +266,231 @@ class Validators {
     else if (lng === undefined || Math.abs(lng) > 180) errors.lng = 'Longitude must be between -180 and 180';
     else values.lng = lng;
 
+    // Hybrid pricing travels with the listing it prices, so the same save path writes it — and
+    // `materialChanges()` keeps its rule that only a listed save can move a live unit. Sent as a
+    // key at all is what counts (the property_id pattern above): a PUT that says nothing about
+    // the floor must not quietly clear one.
+    if (Validators.PRICING_KEYS.some((key) => Object.prototype.hasOwnProperty.call(src, key))) {
+      const pricing = Validators.pricing(src, values.rent_zar);
+      Object.assign(values, pricing.values);
+      for (const [field, message] of Object.entries(pricing.errors)) {
+        if (!errors[field]) errors[field] = message;
+      }
+    }
+
     return { values, errors, mode: useMode };
   }
+
+  /**
+   * The nine hybrid-pricing columns (docs/hybrid-pricing-brief.md §2–§4), as the pricing screen
+   * and a staff PUT both send them.
+   *
+   * The four money fields are optional by design: an absent floor means "no private limit", an
+   * absent cap means "the suggestion tool has no ceiling of its own to respect", an absent
+   * auto-accept means "the asking price" (an offer at the number on the page needs no discussion),
+   * an absent auto-reject means "the floor". That fallback pair is the reason the screen can be
+   * saved half-filled without becoming a machine that hands units away — and the reason
+   * `PricingTier.applyDefaults` exists: a blank is an invitation to fill it, but only on ask.
+   *
+   * `rent` is the listing's asking price, passed in because "a floor above the asking price" is
+   * only nonsense relative to it — and `listing()` has just validated that number.
+   *
+   * @returns {{values: object, errors: object}}
+   */
+  static pricing(payload = {}, rent = null) {
+    const L = Validators.LIMITS;
+    const errors = {};
+    const values = {};
+    const src = payload.pricing && typeof payload.pricing === 'object' ? payload.pricing : payload;
+
+    if (Object.prototype.hasOwnProperty.call(src, 'pricing_mode')) {
+      const mode = Validators.#text(src.pricing_mode) || 'fixed';
+      if (!Validators.PRICING_MODES.includes(mode)) errors.pricing_mode = 'Choose fixed, negotiable or both';
+      else values.pricing_mode = mode;
+    }
+    if (Object.prototype.hasOwnProperty.call(src, 'pricing_tier')) {
+      const tier = Validators.#text(src.pricing_tier) || 'standard';
+      if (!Validators.PRICING_TIERS.includes(tier)) {
+        errors.pricing_tier = `Tier must be one of: ${Validators.PRICING_TIERS.join(', ')}`;
+      } else values.pricing_tier = tier;
+    }
+
+    // '' clears a limit (the form's "no floor" is an empty box, not a zero); a non-number is a
+    // typo; a negative is a nonsense price; and the listing's own maximum applies to all four.
+    const money = {};
+    for (const [field, label] of [
+      ['price_floor_zar', 'Private floor'],
+      ['price_cap_zar', 'Price ceiling'],
+      ['auto_accept_zar', 'Automatic accept'],
+      ['auto_reject_zar', 'Automatic reject'],
+    ]) {
+      if (!Object.prototype.hasOwnProperty.call(src, field)) continue;
+      const n = Validators.#num(src[field]);
+      if (n === undefined) errors[field] = `${label} must be a number`;
+      else if (n === null) values[field] = null;
+      else if (n < 0) errors[field] = `${label} cannot be negative`;
+      else if (n > L.rent.max) errors[field] = `${label} must be R${L.rent.max} or less`;
+      else { values[field] = n; money[field] = n; }
+    }
+
+    const asking = Number(rent);
+    if (money.price_floor_zar !== undefined && Number.isFinite(asking) && asking > 0
+      && money.price_floor_zar > asking) {
+      errors.price_floor_zar = 'Your floor cannot be above the asking price — nobody offers that';
+    }
+    if (money.auto_accept_zar !== undefined && money.price_floor_zar !== undefined
+      && money.auto_accept_zar < money.price_floor_zar) {
+      errors.auto_accept_zar = 'Automatic accept must be at or above your floor, or it hands the unit over below it';
+    }
+    if (money.auto_reject_zar !== undefined && money.auto_accept_zar !== undefined
+      && money.auto_reject_zar >= money.auto_accept_zar) {
+      errors.auto_reject_zar = 'Automatic reject must be below automatic accept, or every offer is decided the moment it arrives';
+    }
+    // §6's clamp is "between the landlord's floor and cap", which is an empty set the moment the two
+    // are crossed. Said as a band rather than as a column comparison, because a landlord who typed a
+    // ceiling of R5 000 under a floor of R6 000 has one number wrong and no idea which.
+    if (money.price_cap_zar !== undefined && money.price_floor_zar !== undefined
+      && money.price_cap_zar < money.price_floor_zar) {
+      errors.price_cap_zar = `Your ceiling (R${money.price_cap_zar}) is below your floor (R${money.price_floor_zar}), and there is no price between them`;
+    }
+
+    for (const [field, label, min, max] of [
+      ['max_offer_rounds', 'Rounds', 1, 3],
+      ['offer_turn_hours', 'Reply window', 1, 168],
+      ['offer_collect_hours', 'Collection window', 0, 72],
+    ]) {
+      if (!Object.prototype.hasOwnProperty.call(src, field)) continue;
+      const n = Validators.#int(src[field]);
+      if (n === undefined) errors[field] = `${label} must be a whole number of hours`;
+      else if (n < min || n > max) errors[field] = `${label} must be between ${min} and ${max}`;
+      else values[field] = n;
+    }
+
+    return { values, errors };
+  }
+
+  /**
+   * One scheduled discount (brief §3): a reason, a figure, and the window it runs in.
+   *
+   * This answers the questions that have answers without looking at the listing — is the kind one the
+   * table allows, is exactly one of the two figures given, does the window end after it starts. The
+   * questions that need the unit (is the discounted figure above the landlord's own floor, has this
+   * place actually stood empty, does the window collide with another one) belong to
+   * `PromotionService`, which has the row, because a validator that reached for the database would be
+   * a second service wearing a different hat.
+   *
+   * A blank amount box is a refusal and not a zero: `off_zar = 0` would be a promotion that changes
+   * nothing and crosses a price out anyway.
+   *
+   * @returns {{values: object, errors: object}}
+   */
+  static promotion(payload = {}) {
+    const errors = {};
+    const values = {};
+    const src = payload.promotion && typeof payload.promotion === 'object' ? payload.promotion : payload;
+
+    const kind = Validators.#text(src.kind) || 'custom';
+    if (!Validators.PROMOTION_KINDS.includes(kind)) {
+      errors.kind = `Reason must be one of: ${Validators.PROMOTION_KINDS.join(', ')}`;
+    } else values.kind = kind;
+
+    const label = Validators.#text(src.label);
+    if (label.length > Validators.LIMITS.promotionLabel.max) {
+      errors.label = `Keep the label to ${Validators.LIMITS.promotionLabel.max} characters — seekers read it on the card`;
+    } else values.label = label;
+
+    // Exactly one way to discount, which is also the table's own CHECK. Both would make the price a
+    // seeker reads depend on the order the two numbers were applied; neither is a window with no
+    // number in it.
+    const hasZar = Object.prototype.hasOwnProperty.call(src, 'off_zar');
+    const hasPct = Object.prototype.hasOwnProperty.call(src, 'off_pct');
+    const offZar = hasZar ? Validators.#num(src.off_zar) : undefined;
+    const offPct = hasPct ? Validators.#num(src.off_pct) : undefined;
+    if (hasZar && offZar === undefined) errors.off_zar = 'The amount must be a number';
+    if (hasPct && offPct === undefined) errors.off_pct = 'The percentage must be a number';
+    const givenZar = hasZar && offZar !== undefined && offZar !== null && offZar !== 0;
+    const givenPct = hasPct && offPct !== undefined && offPct !== null && offPct !== 0;
+    if (!Object.keys(errors).length && !givenZar && !givenPct) {
+      errors.off_zar = 'Say how much: an amount in rand or a percentage, one of the two';
+    } else if (givenZar && givenPct) {
+      errors.off_pct = 'Give an amount or a percentage, not both — a seeker must read one price';
+    } else if (givenZar) {
+      if (offZar < 0) errors.off_zar = 'A discount cannot be negative';
+      else if (offZar > Validators.LIMITS.rent.max) errors.off_zar = `R${offZar} is more than any rent on AccoFinder`;
+      else { values.off_zar = offZar; values.off_pct = null; }
+    } else if (givenPct) {
+      if (offPct <= 0) errors.off_pct = 'A percentage has to be above zero';
+      else if (offPct > Validators.PROMOTION_MAX_OFF_PCT) {
+        errors.off_pct = `${offPct}% off is not a promotion, it is an advertising error somebody's rent depends on. Keep it at ${Validators.PROMOTION_MAX_OFF_PCT}% or less`;
+      } else { values.off_pct = offPct; values.off_zar = null; }
+    }
+
+    const startsOn = Validators.#date(src.starts_on);
+    const endsOn = Validators.#date(src.ends_on);
+    if (startsOn === undefined) errors.starts_on = 'A start date has to be a real day, as 2026-11-01';
+    if (endsOn === undefined) errors.ends_on = 'An end date has to be a real day, as 2026-11-30';
+    if (startsOn) values.starts_on = startsOn;
+    if (endsOn) values.ends_on = endsOn;
+
+    return { values, errors };
+  }
+
+  /**
+   * One offer, from either side: the rent plus the three optional terms a seeker may put on the
+   * table (brief §2). `action` is what the landlord's or seeker's button said.
+   *
+   * `allowPastDate` is set by a counter: a thread can run for days, and refusing a landlord's
+   * counter because the day the seeker first wrote has since passed would be refusing the date
+   * both of them already agreed to argue about.
+   */
+  static offer(payload = {}, { allowPastDate = false } = {}) {
+    const L = Validators.LIMITS;
+    const errors = {};
+    const values = {};
+    const src = payload.offer && typeof payload.offer === 'object' ? payload.offer : payload;
+
+    const action = Validators.#text(src.action ?? payload.action).toLowerCase();
+    if (action && !Validators.OFFER_ACTIONS.includes(action)) {
+      errors.action = 'Choose accept, counter, reject or withdraw';
+    }
+    values.action = action;
+
+    const rent = Validators.#num(src.rent_zar ?? src.rentZar);
+    if (rent === undefined) errors.rent_zar = 'Rent must be a number';
+    else if (rent === null) errors.rent_zar = 'Say what you can afford — the rent is the offer';
+    else if (rent <= 0) errors.rent_zar = 'Rent must be more than R0';
+    else if (rent > L.rent.max) errors.rent_zar = `Rent must be R${L.rent.max} or less`;
+    else values.rent_zar = rent;
+
+    const deposit = Validators.#num(src.deposit_zar ?? src.depositZar);
+    if (deposit === undefined) errors.deposit_zar = 'Deposit must be a number';
+    else if (deposit !== null) {
+      values.deposit_zar = deposit;
+      Validators.#range(errors, 'deposit_zar', deposit, L.deposit, 'Deposit');
+    }
+
+    const lease = Validators.#int(src.lease_months ?? src.leaseMonths);
+    if (lease === undefined) errors.lease_months = 'Lease length must be a whole number of months';
+    else if (lease !== null) {
+      values.lease_months = lease;
+      Validators.#range(errors, 'lease_months', lease, L.lease, 'Lease length');
+    }
+
+    const moveIn = Validators.#date(src.move_in_date ?? src.moveInDate);
+    if (moveIn === undefined) errors.move_in_date = 'Use the date format YYYY-MM-DD';
+    else if (moveIn !== null) {
+      const today = Validators.dateOnly(new Date());
+      if (!allowPastDate && moveIn < today) errors.move_in_date = 'Pick a move-in date that has not passed';
+      else values.move_in_date = moveIn;
+    }
+
+    const message = Validators.#text(src.message);
+    if (message.length > L.note.max) errors.message = `Message must be ${L.note.max} characters or fewer`;
+    values.message = message;
+
+    return { values, action, errors };
+  }
+
 
   /** PUT /api/applications/:id/decision body. */
   static decision(payload = {}) {

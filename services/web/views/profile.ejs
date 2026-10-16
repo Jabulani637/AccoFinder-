@@ -69,6 +69,11 @@ const tf = tenant ? tenant.formValues() : {};
               <% if (!recent.isFixture) { %>
                 <a class="cf-btn cf-btn-outline" href="/applications/<%= recent.id %>/conversation">Message</a>
               <% } %>
+              <% /* The same link the applications row offers, and for the same reason: an approved stay is
+                     the point at which the billing service has a deposit and a first rent to show them. */ %>
+              <% if (recent.isAccepted) { %>
+                <a class="cf-btn cf-btn-outline" href="<%= urls.payUrl %>/">Rent &amp; payments</a>
+              <% } %>
               <a class="cf-recent-track" href="/applications/<%= recent.id %>">Track</a>
             </div>
           </article>
@@ -229,7 +234,7 @@ const tf = tenant ? tenant.formValues() : {};
                   <a class="cf-app-title" href="<%= app.listingHref %>"><%= app.listingTitle %></a>
                   <div class="small muted">
                     <%= app.listing && app.listing.city ? app.listing.city : '' %>
-                    <% if (app.listing) { %> · <%= app.listing.priceLabel %><% } %>
+                    <% if (app.listing) { %> · <%= app.appliedRentLabel || app.listing.priceLabel %><% } %>
                     · applied <%= h.timeAgo(app.createdAt) || app.createdAtLabel %>
                     · move-in <%= app.moveInDate || 'not specified' %>
                   </div>
@@ -272,24 +277,31 @@ const tf = tenant ? tenant.formValues() : {};
           </span>
           <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
         </a>
-        <% /* Two rows the mock draws and this database cannot fill: there is no
-              saved_listings table and AccoFinder never holds a card. The rows stay so
-              the page matches the screen, and say why they do nothing. */ %>
-        <button class="cf-row is-off" type="button" aria-disabled="true"
-                title="Saving a place needs a saved_listings table that does not exist yet, so there is nothing to open.">
+        <% /* The saves are recorded now — `listings.listing_demand_event`, one row per (listing, seeker)
+             since Phase 2 — so this row is a door rather than a placeholder, and it opens the one page
+             that uses them: brief §5's comparison of the places this seeker marked. */ %>
+        <a class="cf-row" href="<%= urls.compare() %>">
           <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-heart"></use></svg>
           <span class="grow">
-            <strong>Saved places</strong>
-            <em>Not open yet</em>
+            <strong>Compare saved places</strong>
+            <em>The places you marked, ranked on what can be measured</em>
           </span>
           <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
-        </button>
+        </a>
+        <% /* The row stays shut, and for a different reason than the mock's. "Not open yet" was wrong
+             the moment services/payments began taking a rent, a deposit and a holding fee through the site
+             (the nav's Rent pill opens that page); what is actually true is that there is nothing on this
+             page to manage. AccoFinder keeps no card or bank detail of its own — a charge is paid through
+             a one-time secure link, and the provider holds the instrument behind it (see the payments
+             service's own note on POPIA and mandate references). Direct debit is the half that would put a
+             method here, and it is wired to a stub: with no provider configured a lease cannot even be set
+             to collect by mandate. So: honest words, still disabled, still nothing to open. */ %>
         <button class="cf-row is-off" type="button" aria-disabled="true"
-                title="AccoFinder does not take rent or a deposit through the site, so there is no card or payout method on file.">
+                title="AccoFinder keeps no card or bank details here: a rent, deposit or holding fee is paid through a one-time secure link. Collecting rent by direct debit is not open yet.">
           <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-card"></use></svg>
           <span class="grow">
             <strong>Payment methods</strong>
-            <em>Not open yet</em>
+            <em>Nothing saved here — you pay by a link, not a stored card</em>
           </span>
           <svg class="cf-ic cf-row-chev" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
         </button>

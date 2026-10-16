@@ -19,3 +19,837 @@ Restarting 'src/server.js'
 Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\NearbyCache.js'
 Restarting 'src/server.js'
 [web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\RequestLocals.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Db.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\StaticPageController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\NearbyCache.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\TaxonomyService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\SearchQuery.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\UrlBuilder.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\vary\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+[web:http] WARN account request failed {"path":"/api/users/3","message":"connect ECONNREFUSED 127.0.0.1:8000"}
+[web:http] WARN account request failed {"path":"/api/users/3","message":"connect ECONNREFUSED 127.0.0.1:8000"}
+[web:http] WARN account-public answered 502 {"path":"/api/users/3","ms":101}
+[web:identity] WARN user card unavailable for id=3 (identity down?)
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\StaticPageController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\server.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] WARN slow query 830ms {"text":"SELECT 1"}
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] WARN slow query 657ms {"text":"SELECT 1"}
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\ListingRepository.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\RequestLocals.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\pg-pool\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\OfferController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\PortalClient.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\ListingRepository.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\RequestLocals.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\CircuitBreaker.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\OfferController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\RequestLocals.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\ejs\\lib\\utils.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Config.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\UrlBuilder.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Application.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\statuses\\codes.json'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\accepts\\index.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\server.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\pg-pool\\index.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\side-channel-map\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\accepts\\index.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\server.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\ejs\\lib\\ejs.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\mime-db\\db.json'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\IdentityClient.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Logger.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\es-errors\\type.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\HomeController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\HomeController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Db.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\Db.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\body-parser\\node_modules\\content-type\\dist\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\PortalClient.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\HomeController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApiListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ListingController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\OfferController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\OfferController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\PromotionService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\PromotionService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Application.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Application.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Application.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Application.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\ApplicationRepository.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\ApplicationRepository.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\ApplicationRepository.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\OfferService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\User.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\body-parser\\node_modules\\content-type\\dist\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\PortalClient.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Listing.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\PromotionService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\ApplicationService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\SearchController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\TaxonomyService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\ejs\\lib\\utils.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\PortalClient.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\repositories\\DemandRepository.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\Kernel.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\UrlBuilder.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\User.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\PromotionService.js'
+Restarting 'src/server.js'
+Failed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\SecurityHeaders.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\CompareController.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\UrlBuilder.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\WebApp.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\PromotionService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\models\\Compare.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\middleware\\RoleGate.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\controllers\\ApplicationController.js'
+Restarting 'src/server.js'
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\merge-descriptors\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\CompareService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\core\\HttpError.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\node_modules\\cookie-signature\\index.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\hp\\Desktop\\ACCOFINDER\\services\\web\\src\\services\\DemandService.js'
+Restarting 'src/server.js'
+[web] INFO listening on http://127.0.0.1:3020 {"env":"development","db":"ok","live_listings_in_db":7}
+Completed running 'src/server.js'. Waiting for file changes before restarting...

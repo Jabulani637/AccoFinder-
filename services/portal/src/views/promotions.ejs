@@ -1,0 +1,241 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const val = (key) => {
+    const raw = values[key];
+    return raw === null || raw === undefined ? '' : String(raw);
+  };
+  // A window is drawn the same way whether it is running, waiting, over or taken back, because the
+  // landlord's question is always the same three: what does it do to my price, is a seeker seeing it,
+  // and may the old price be crossed out.
+  const windowRow = (row) => { %>
+    <div class="cf-tile" data-promotion="<%= row.id %>" data-state="<%= row.state %>">
+      <div class="row spread wrap">
+        <div class="grow">
+          <div>
+            <strong><%= row.label_shown %></strong>
+            <span class="cf-chip"><%= stateText(row) %></span>
+          </div>
+          <div class="small muted">
+            <%= fmt.date(row.starts_on) %> to <%= fmt.date(row.ends_on) %> ·
+            <%= row.off_zar ? fmt.money(row.off_zar) + ' off' : row.off_pct + '% off' %> ·
+            your asking rent stays <%= fmt.money(row.listing_rent_zar) %>
+          </div>
+        </div>
+        <div class="row wrap">
+          <% if (row.state === 'scheduled' || row.state === 'live') { %>
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= row.listing_id %>/promotions?edit=<%= row.id %>">Edit</a>
+            <form method="post" action="/promotions/<%= row.id %>/cancel" data-portal="promotion-cancel">
+              <button class="cf-btn cf-btn-sm" type="submit">Take it back</button>
+            </form>
+          <% } %>
+        </div>
+      </div>
+
+      <% // The price a seeker reads, and the reason the page might not show it. Printed for a scheduled
+         // window too: a landlord who schedules a discount under their own floor should hear that today,
+         // not on the morning the special starts and nothing changes.
+      %>
+      <div class="small">
+        <% if (row.shows) { %>
+          <% if (row.state === 'live') { %>
+            A seeker reads <strong><%= fmt.money(row.shows.price) %></strong> while this runs.
+          <% } else { %>
+            When it opens, a seeker reads <strong><%= fmt.money(row.shows.price) %></strong>.
+          <% } %>
+          <% if (row.strike.show) { %>
+            The <s><%= fmt.money(row.strike.was) %></s> is drawn, because that rent has stood long
+            enough to have been the real price.
+          <% } else if (row.strike.reason) { %>
+            <span class="muted">No struck-through price: <%= row.strike.reason %></span>
+          <% } %>
+        <% } else if (row.shows_reason) { %>
+          <span class="cf-form-error"><%= row.shows_reason %></span>
+        <% } else if (row.state === 'ended') { %>
+          <span class="muted">It ran its window and is over. Nothing on the seeker page refers to it now.</span>
+        <% } else { %>
+          <span class="muted">Cancelled. The asking price is what a seeker reads.</span>
+        <% } %>
+      </div>
+
+      <% if (row.warning) { %><div class="small cf-form-error"><%= row.warning %></div><% } %>
+      <% if (row.cancelled_at) { %><div class="small muted">Taken back <%= fmt.ago(row.cancelled_at) %>.</div><% } %>
+    </div>
+  <% };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Scheduled discounts — <%= listing.title %></h1>
+          <div class="small muted">
+            <%= listing.city %> · asking <%= fmt.money(listing.rent_zar) %>/<%= listing.period %> ·
+            <%= listing.status %> · tier: <%= tierLabel %>
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/pricing">Pricing</a>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit listing</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <% if (typeof flashError !== 'undefined' && flashError) { %>
+          <div class="cf-form-error"><%= flashError %></div>
+          <hr class="cf-divider">
+        <% } %>
+        <% if (!hybrid) { %>
+          <div class="cf-form-error">
+            Scheduled discounts are part of the hybrid-pricing build, and this account is not in it yet,
+            so nothing scheduled here would be shown to a seeker.
+          </div>
+          <hr class="cf-divider">
+        <% } %>
+        <% if (!promotionAllowed) { %>
+          <div class="cf-form-error">
+            Brief §3 gives scheduled discounts to the Promotion tier, and this unit is on
+            <strong><%= tierLabel %></strong>. Open its <a href="/listings/<%= listing.id %>/pricing">pricing
+            screen</a>, choose Promotion and save — then a window can be scheduled here. Until then this
+            page will refuse anything you write.
+          </div>
+          <hr class="cf-divider">
+        <% } %>
+        <p class="small muted">
+          A discount is a <strong>window over your asking price</strong>, not a change to it: the rent you
+          ask stays <%= fmt.money(listing.rent_zar) %> the whole time, and the seeker page says
+          "R X less for these dates". That is why the struck-through figure can only ever be a price this
+          unit actually had — and AccoFinder checks it stood for at least <%= genuineDays %> days before
+          the window opened before it draws one. A discount that would land below your private floor
+          (<%= listing.price_floor_zar === null || listing.price_floor_zar === undefined ? 'none set' : fmt.money(listing.price_floor_zar) %>)
+          is refused here, and never advertised.
+        </p>
+      </div>
+    </div>
+
+    <% if (rows.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>Every window on this unit</h2></div>
+        <div class="cf-card-body">
+          <% live.forEach(windowRow) %>
+          <% if (live.length && scheduled.length) { %><hr class="cf-divider"><% } %>
+          <% scheduled.forEach(windowRow) %>
+          <% if (ended.length || cancelled.length) { %><hr class="cf-divider"><% } %>
+          <% if (ended.length) { %>
+            <div class="small muted">Closed — history, and nothing a seeker sees:</div>
+            <% ended.forEach(windowRow) %>
+          <% } %>
+          <% if (cancelled.length) { %>
+            <div class="small muted">Taken back:</div>
+            <% cancelled.forEach(windowRow) %>
+          <% } %>
+        </div>
+      </div>
+    <% } else { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No discounts scheduled</h2>
+        <p class="muted">
+          A window appears below the day you set one. Nothing here changes your asking rent; it only
+          offers a shorter-term price on top of it.
+        </p>
+      </div></div>
+    <% } %>
+
+    <div class="cf-card">
+      <div class="cf-card-head">
+        <h2><%= editing ? 'Edit this window' : 'Schedule a discount' %></h2>
+        <% if (editing) { %><div class="small muted">Window #<%= editing.id %> on <%= listing.title %></div><% } %>
+      </div>
+      <div class="cf-card-body">
+        <% if (!promotionAllowed) { %>
+          <p class="small muted">
+            The form is here, but it will be refused until this unit is on the Promotion tier — the
+            reason is printed on the pricing screen, in the same words.
+          </p>
+        <% } %>
+        <form method="post"
+              action="<%= editing ? `/promotions/${editing.id}/save` : `/listings/${listing.id}/promotions` %>"
+              data-portal="promotion-form">
+          <% // An edit cannot move a window to another unit; the id rides along so the page that renders
+             // the refusal knows whose listing to speak about.
+          %>
+          <input type="hidden" name="listing_id" value="<%= val('listing_id') || String(listing.id) %>">
+
+          <div class="cf-field">
+            <label class="cf-label" for="kind">Why is there a discount?</label>
+            <select class="cf-select" id="kind" name="kind">
+              <% kinds.forEach(function (item) { %>
+                <option value="<%= item.kind %>" <%= val('kind') === item.kind ? 'selected' : '' %>>
+                  <%= item.label %>
+                </option>
+              <% }); %>
+            </select>
+            <% kinds.forEach(function (item) { if (val('kind') === item.kind && item.note) { %>
+              <div class="small muted"><%= item.note %></div>
+            <% } }) %>
+            <div class="cf-form-error"><%= errors.kind || '' %></div>
+            <div class="cf-form-error"><%= warnings.kind || '' %></div>
+          </div>
+
+          <div class="cf-field">
+            <label class="cf-label" for="label">Words a seeker reads (optional)</label>
+            <input class="cf-input" id="label" name="label" type="text" maxlength="80"
+                   value="<%= val('label') %>" placeholder="e.g. Move in before December">
+            <div class="small muted">Blank uses the reason's own name. It is a description, not a claim about how much is saved.</div>
+            <div class="cf-form-error"><%= errors.label || '' %></div>
+          </div>
+
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="off_zar">Amount off (rand)</label>
+              <input class="cf-input" id="off_zar" name="off_zar" type="number" min="1" step="1"
+                     value="<%= val('off_zar') %>" placeholder="e.g. 500">
+              <div class="small cf-form-error"><%= errors.off_zar || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="off_pct">or percentage off</label>
+              <input class="cf-input" id="off_pct" name="off_pct" type="number" min="1" max="<%= maxOffPct %>" step="1"
+                     value="<%= val('off_pct') %>" placeholder="e.g. 8">
+              <div class="small cf-form-error"><%= errors.off_pct || '' %></div>
+            </div>
+          </div>
+          <div class="small muted">
+            <strong>One of the two, not both.</strong> A seeker must read one price, and a table CHECK
+            refuses a row that answers twice. The cap is <%= maxOffPct %>% — beyond that the number is an
+            advertising mistake somebody's rent depends on.
+          </div>
+
+          <hr class="cf-divider">
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="starts_on">From</label>
+              <input class="cf-input" id="starts_on" name="starts_on" type="date" value="<%= val('starts_on') %>">
+              <div class="cf-form-error"><%= errors.starts_on || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="ends_on">To</label>
+              <input class="cf-input" id="ends_on" name="ends_on" type="date" value="<%= val('ends_on') %>">
+              <div class="cf-form-error"><%= errors.ends_on || '' %></div>
+            </div>
+          </div>
+          <div class="small muted">
+            Inclusive days, ending after it starts, and no longer than <%= windowDays %> days: a discount
+            that runs for a year is the price. Two windows on one unit are refused — a card that had a
+            choice of two prices would show whichever the sort order liked.
+          </div>
+          <% if (errors.listing_id) { %><div class="cf-form-error"><%= errors.listing_id %></div><% } %>
+
+          <hr class="cf-divider">
+          <div class="cf-card-body">
+            <button class="cf-btn cf-btn-primary" type="submit"><%= editing ? 'Save window' : 'Schedule discount' %></button>
+            <% if (editing) { %><a class="cf-btn" href="/listings/<%= listing.id %>/promotions">Stop editing</a><% } %>
+            <a class="cf-btn" href="/listings/<%= listing.id %>/pricing">Pricing</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

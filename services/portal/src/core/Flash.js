@@ -25,7 +25,15 @@ class Flash {
         queue.push({ type, text: String(text).slice(0, 300) });
         return queue;
       };
-      const flush = () => { if (queue.length) this.#write(res, req, queue.splice(0, queue.length)); };
+      const flush = () => {
+        // Once the response is on the wire there is no header left to add, and writing a cookie
+        // anyway is an `ERR_HTTP_HEADERS_SENT` that arrives as an uncaught exception and takes the
+        // whole portal down for the sake of one sentence. A message that belongs on the page being
+        // rendered is a local, not a flash (see PropertyController's pin note); a flash is for the
+        // page after a redirect, where this guard never trips.
+        if (res.headersSent || res.finished) return;
+        if (queue.length) this.#write(res, req, queue.splice(0, queue.length));
+      };
       const redirect = res.redirect.bind(res);
       res.redirect = (...args) => { flush(); return redirect(...args); };
       res.on('finish', flush);

@@ -41,6 +41,25 @@ class ViewHelpers {
     return Number.isFinite(n) ? n.toLocaleString('en-ZA') : '0';
   }
 
+  /**
+   * Where the provider's money is, as the two things the job page needs: a colour and one sentence.
+   *
+   * The states are named by `JobService.#money` rather than guessed from empty fields here, and only
+   * `paid` is allowed to say the money has arrived. An unrecognised state gets its own words in a
+   * neutral chip: borrowing `awaiting_payment`'s amber would be this portal promising a payment it
+   * has no record of.
+   */
+  moneyState(state) {
+    const key = String(state || '');
+    const known = ViewHelpers.MONEY[key];
+    if (known) return known;
+    return {
+      cls: 'cf-status cf-status-draft',
+      label: (key || 'no state').replace(/_/g, ' '),
+      line: 'The billing service gave this job a payment state this portal has no words for, so nothing here is a promise about your money.',
+    };
+  }
+
   /** service_request.quote_zar is NUMERIC → pg hands back a string. */
   money(value, { withUnit = true } = {}) {
     if (value === null || value === undefined || value === '') return '—';
@@ -181,5 +200,71 @@ class ViewHelpers {
     }
   }
 }
+
+/**
+ * The ten states `JobService.#money` can name, in the provider's own terms.
+ *
+ * Written as a table rather than a ternary chain in the template because this file is the only place
+ * formatting is allowed to live, and because the sentence is the part a provider acts on: `queued`
+ * means "wait", `payee_missing` means "phone us", and a page that renders them in the same colour has
+ * told the tradesperson there is nothing to do.
+ */
+ViewHelpers.MONEY = {
+  not_wired: {
+    cls: 'cf-status cf-status-draft',
+    label: 'billing not connected',
+    line: 'This portal is not wired to the billing service, so it cannot show what you are owed. It does not mean you will not be paid.',
+  },
+  unavailable: {
+    cls: 'cf-status cf-status-draft',
+    label: 'status unreadable',
+    line: 'The billing service did not answer, so this page says nothing about your money at all. Reload the job in a few minutes.',
+  },
+  not_invoiced: {
+    cls: 'cf-status cf-status-draft',
+    label: 'not billed yet',
+    line: 'The landlord has not been billed for this job. The invoice is raised when they confirm the work on their own portal, and until that happens there is nothing lined up to pay you.',
+  },
+  awaiting_payment: {
+    cls: 'cf-status cf-status-pending',
+    label: 'waiting on the landlord',
+    line: 'The landlord has been billed and has not paid yet. Your transfer is raised the moment their payment clears.',
+  },
+  queued: {
+    cls: 'cf-status cf-status-pending',
+    label: 'queued for transfer',
+    line: 'The landlord has paid and your share is in the platform\'s payout queue. Transfers go out in batches, so this can sit here overnight.',
+  },
+  in_transit: {
+    cls: 'cf-status cf-status-viewing-booked',
+    label: 'on its way',
+    line: 'The money has left the platform and is with the banking rail. Quote the reference below if it does not land.',
+  },
+  paid: {
+    cls: 'cf-status cf-status-accepted',
+    label: 'paid',
+    line: 'The transfer reached your account. Keep the reference for your own records.',
+  },
+  reversed: {
+    cls: 'cf-status cf-status-rejected',
+    label: 'transfer reversed',
+    line: 'The bank pushed the money back to the platform, which is almost always account details that do not match a name. Query support — do not wait on it to come right.',
+  },
+  payout_unread: {
+    cls: 'cf-status cf-status-pending',
+    label: 'payout unread',
+    line: 'This page read the bill but not the transfer, so it cannot say whether the money has gone to you. Reload the job in a moment; if it stays like this for a day, query support with the invoice number.',
+  },
+  payee_missing: {
+    cls: 'cf-status cf-status-rejected',
+    label: 'no transfer raised',
+    line: 'The landlord paid this invoice but the platform never raised a transfer against it, so nothing is coming on its own. Query support with the invoice number.',
+  },
+  not_mine: {
+    cls: 'cf-status cf-status-rejected',
+    label: 'not your transfer',
+    line: 'A transfer exists on this invoice and it is recorded against somebody else, so this page shows you the bill but not the payout.',
+  },
+};
 
 module.exports = { ViewHelpers };

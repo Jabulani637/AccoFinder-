@@ -37,6 +37,17 @@ class Config {
     CF_CHAT: 'http://127.0.0.1:4000',
     CF_CHAT_PUBLIC: 'http://chat.accofinder.localhost',
     CF_PORTAL: 'http://portal.accofinder.localhost',
+    // Hybrid pricing (docs/hybrid-pricing-brief.md §8 phase 1). The offer state machine is portal's,
+    // so a seeker's number is *asked of that service* over the same loopback-plus-token face maps and
+    // provider are called on; CF_PORTAL above stays the browser origin for links.
+    CF_PORTAL_INTERNAL: 'http://127.0.0.1:3100',
+    CF_PORTAL_TIMEOUT_MS: '1500',
+    // §10's rollout, the same two keys portal reads. They have to match, or a card draws a
+    // "Make an offer" button for a landlord who has not opted in and the endpoint refuses the form it
+    // just invited. Spell the flag `true`: portal's boolean parser accepts only that word, and one
+    // operator setting one flag twice should not get two answers.
+    CF_HYBRID_PRICING: 'false',
+    CF_HYBRID_LANDLORD_IDS: '',
     CF_STAFF: 'http://staff.accofinder.localhost',
     // Maintenance issues are written by services/provider, never by us: CF_PROVIDER is
     // the browser origin, CF_PROVIDER_INTERNAL the server-side origin of its §8.2
@@ -45,7 +56,12 @@ class Config {
     CF_PROVIDER_INTERNAL: 'http://127.0.0.1:3300',
     // Billing lives on its own host, and its receipts are the destination of a payment
     // notification — so the bell has to know that origin exists to follow one.
-    CF_PAYMENTS: 'http://pay.accofinder.localhost',
+    //
+    // One name for it across the platform: `CF_PAY_URL`, the sibling of the `CF_PAY_INTERNAL` that
+    // portal and notify already use for the same host (docs/rent-payments-brief.md §7). This service
+    // called the key `CF_PAYMENTS` first, and that spelling is still honoured below — an App Setting
+    // somebody already typed is not silently ignored in favour of a rename.
+    CF_PAY_URL: 'http://pay.accofinder.localhost',
     // Notification engine (CONTRACTS §6): the only way this service can tell a user
     // anything — it holds no notification table of its own. CF_NOTIFY is the loopback
     // origin we POST to; CF_NOTIFY_PUBLIC is the gateway host a member's browser opens.
@@ -82,8 +98,58 @@ class Config {
     if (!fromEnv.CF_PORT && !fromFile.CF_PORT && /^\d+$/.test(String(env.PORT || ''))) {
       this.values.CF_PORT = String(env.PORT);
     }
+    /**
+     * The billing origin's older spelling, kept working on purpose. This service read `CF_PAYMENTS`
+     * before the payments feature gave that host one name the whole platform reads (`CF_PAY_URL`,
+     * the sibling of the `CF_PAY_INTERNAL` portal and notify already use). An App Setting already
+     * saved under the old key must not silently fall back to the dev origin, because a link nobody
+     * thinks to click in a test is exactly the link that breaks in production. When both are set,
+     * `CF_PAY_URL` wins — it is the spelling docs/deploy-azure.md tells an operator to use.
+     */
+    if (!fromEnv.CF_PAY_URL && !fromFile.CF_PAY_URL) {
+      const legacy = fromEnv.CF_PAYMENTS || fromFile.CF_PAYMENTS;
+      if (legacy) this.values.CF_PAY_URL = legacy;
+    }
     /** Set by Kernel.start() once it has counted live rows: a flag that cannot apply is off. */
     this.fixturesSuppressed = false;
+
+    /**
+     * Hybrid pricing, read the way the portal reads it (§10's "behind a flag to a small group of
+     * landlords"). Fail-closed on purpose: the flag on with an empty allowlist means *nobody*, and
+     * web only ever needs this half of the answer — the numbers themselves (floor, auto-accept, the
+     * round cap) are the portal's to keep, because a seeker-facing page that knew the private floor
+     * would teach a seeker how low to bid.
+     */
+    this.pricing = {
+      hybrid: this.getBool('CF_HYBRID_PRICING', false),
+      landlordIds: Config.landlordIds(this.get('CF_HYBRID_LANDLORD_IDS', '')),
+    };
+  }
+
+  /**
+   * An allowlist of landlord ids, parsed so that a typo cannot grant one. `12x` is what an operator
+   * types when they meant `12` and a space, and reading it as 12 would open offers on a unit nobody
+   * reviewed — the exact opposite of the fail-closed switch it came from. So a token counts only if
+   * it is all digits, and the same rule is in `services/portal/src/core/Config.js`: the two services
+   * decide the rollout together or the button and the endpoint disagree.
+   */
+  static landlordIds(raw) {
+    return new Set(String(raw === undefined || raw === null ? '' : raw)
+      .split(',')
+      .map((token) => token.trim())
+      .filter((token) => /^\d+$/.test(token))
+      .map((token) => Number.parseInt(token, 10))
+      .filter((id) => Number.isSafeInteger(id) && id > 0));
+  }
+
+  /**
+   * Is an offer allowed on this landlord's unit? One function, so the button on a card and the
+   * endpoint that takes the number cannot disagree — the portal's own `hybridPricingFor` is the
+   * same sentence for the same two keys.
+   */
+  hybridPricingFor(landlordId) {
+    const id = Number.parseInt(landlordId, 10);
+    return this.pricing.hybrid === true && this.pricing.landlordIds.has(id);
   }
 
   /** Parses a `KEY=value` file; silently tolerates a missing file. */
@@ -178,6 +244,9 @@ class Config {
     return this.isProduction && secret === Config.DEFAULTS.CF_INTERNAL_SECRET ? '' : secret;
   }
   get portalUrl() { return this.url('CF_PORTAL'); }
+  /** Server-side origin of portal's internal API — the face an offer is asked of (brief §2). */
+  get portalInternalUrl() { return this.url('CF_PORTAL_INTERNAL') || this.url('CF_PORTAL'); }
+  get portalTimeoutMs() { return this.getInt('CF_PORTAL_TIMEOUT_MS', 1500); }
   /**
    * Where a relative photo path is resolved (§8.1 makes the URL portal hands us absolute,
    * so this base is only the fallback). CF_MEDIA_BASE lets an operator front the files
@@ -188,8 +257,8 @@ class Config {
   get providerUrl() { return this.url('CF_PROVIDER'); }
   /** Server-side origin of services/provider's §8.2 internal API (CONTRACTS §8). */
   get providerInternalUrl() { return this.url('CF_PROVIDER_INTERNAL') || this.url('CF_PROVIDER'); }
-  /** The billing site's own origin — where a payment notification's receipt lives. */
-  get paymentsUrl() { return this.url('CF_PAYMENTS'); }
+  /** The billing site's own origin — where a payment notification's receipt and a guest's rent page live. */
+  get paymentsUrl() { return this.url('CF_PAY_URL'); }
   get chatApiUrl() { return this.url('CF_CHAT'); }
   /** Server-side origin of the notification engine (CONTRACTS §6, §8). */
   get notifyUrl() { return this.url('CF_NOTIFY'); }

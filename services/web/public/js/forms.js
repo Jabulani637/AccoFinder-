@@ -91,6 +91,84 @@
       });
   });
 
+  // ---- make an offer (hybrid pricing, brief §2) ---------------------------
+  /* The same two faces as applying: this handler posts JSON to /api/listings/:id/offer, and the
+     form's own `action` still works with scripting off. Both go to the same service call, so a
+     seeker on a phone and a seeker on a 2013 browser cannot end up in two different thread states.
+     Nothing about the number is validated here beyond "is there one": range, lease floor and the
+     round cap are portal's rules, and a page that guessed them would disagree with the machine. */
+  CF.on('[data-cf-offer]', 'submit', function (e, form) {
+    const body = CF.formData(form);
+    delete body.next;
+    if (!body.rent_zar) return; // let native validation speak, as the apply form does
+    e.preventDefault();
+
+    const button = form.querySelector('[type=submit]');
+    const errorBox = document.getElementById('cf-offer-error');
+    if (errorBox) errorBox.textContent = '';
+    if (button) { button.disabled = true; button.textContent = 'Sending offer…'; }
+
+    CF.post(form.dataset.endpoint, body)
+      .then(function (data) {
+        // portal's sentence, not a local constant: whether the number was accepted on the spot or is
+        // with the landlord is a fact about the thread, and the two readings must not diverge.
+        CF.toast((data && data.message) || 'Offer sent.');
+        window.location.assign((data && data.status_url) || '/offers');
+      })
+      .catch(function (err) {
+        if (button) { button.disabled = false; button.textContent = 'Send offer'; }
+        if (err.code === 'profile_incomplete') {
+          const labels = (err.data && err.data.error && err.data.error.details
+            && err.data.error.details.missing_labels) || [];
+          if (errorBox) {
+            errorBox.innerHTML = 'Your profile is not ready to offer with. Still needed: '
+              + CF.esc(labels.join(', ') || 'your details') + '. '
+              + '<a href="/profile">Fill in my profile</a> — nothing is sent or shared until you do.';
+          }
+          return;
+        }
+        if (err.status === 401) {
+          window.location.assign(form.dataset.login || '/');
+          return;
+        }
+        if (err.status === 400 && err.data && err.data.error && err.data.error.details) {
+          CF.showErrors(form, err.data.error.details);
+          return;
+        }
+        // 409 (cap spent, mode changed, a thread already open) and everything else: say why and stay
+        // put, because the seeker's number is still worth keeping on the screen.
+        CF.showErrors(form, { error: err.message || 'That offer could not be sent.' });
+      });
+  });
+
+  // ---- answer a counter, accept, or withdraw ------------------------------
+  /* Three forms, one handler: each carries its own hidden `action`, so `CF.formData` cannot pick
+     the wrong button's value the way a shared form with three submit buttons would. */
+  CF.on('[data-cf-offer-reply]', 'submit', function (e, form) {
+    e.preventDefault();
+    const button = form.querySelector('[type=submit]');
+    const label = button ? button.textContent : 'Done';
+    if (button) { button.disabled = true; button.textContent = 'Sending…'; }
+
+    CF.post(form.dataset.endpoint || form.getAttribute('action'), CF.formData(form))
+      .then(function (data) {
+        CF.toast((data && data.message) || 'Done.');
+        window.location.assign((data && data.status_url) || window.location.pathname);
+      })
+      .catch(function (err) {
+        if (button) { button.disabled = false; button.textContent = label; }
+        if (err.status === 401) { window.location.assign('/'); return; }
+        if (err.status === 400 && err.data && err.data.error && err.data.error.details) {
+          CF.showErrors(form, err.data.error.details);
+          return;
+        }
+        // A 409 here means the turn moved under the seeker — the landlord answered while the page was
+        // open. The reload is the point: the page they are looking at is the stale one.
+        CF.toast(err.message || 'That answer could not be sent.');
+        window.setTimeout(function () { window.location.reload(); }, 1200);
+      });
+  });
+
   // ---- report a listing (stub endpoint, nothing is stored) ----------------
   CF.on('[data-cf-report]', 'submit', function (e, form) {
     e.preventDefault();

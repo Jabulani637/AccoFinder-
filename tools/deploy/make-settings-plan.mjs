@@ -113,6 +113,11 @@ const MAP = {
     CF_ACCOUNT: origin('account', domain),
     CF_ACCOUNT_INTERNAL: origin('account', domain),
     CF_PORTAL: origin('portal', domain),
+    // The billing site's browser origin, without which a guest's "Rent" pill and a receipt link
+    // point at pay.accofinder.localhost from production -- the code default, not a host. This is the
+    // one name all three services read for that origin (docs/rent-payments-brief.md §7); web used to
+    // call the key CF_PAYMENTS and still honours it when this one is absent.
+    CF_PAY_URL: origin('pay', domain),
     CF_STAFF: origin('staff', domain),
     CF_PROVIDER: origin('provider', domain),
     CF_PROVIDER_INTERNAL: origin('provider', domain),
@@ -179,6 +184,16 @@ const MAP = {
     CF_STORAGE_DIR: '/home/data/portal-storage',
     CF_STAGING_DIR: '/home/data/portal-tmp',
     CF_DB_POOL_MAX: '3',
+    // The offer state machine raises the holding fee here (hybrid-pricing-brief §2), and unlike
+    // web's CF_PORTAL_INTERNAL this key has no second spelling to fall back on: its code default is
+    // loopback, so an unset value on Azure means a seeker's accepted offer agrees the price and then
+    // quietly charges nobody. Same name notify already uses for this host, so one peer is not
+    // addressed two ways.
+    CF_PAY_INTERNAL: origin('pay', domain),
+    // ...and the same host as the host's browser sees it. /rent's "Money in your account" link is
+    // built from this key, not from the loopback above, and its code default is a dev origin: unset
+    // here, every one of those links on a production page points at a host that does not exist.
+    CF_PAY_URL: origin('pay', domain),
   }),
 
   staff: (domain) => ({

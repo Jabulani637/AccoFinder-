@@ -16,6 +16,8 @@
  *
  * `/api/webhooks/stub` is mounted only while StubGateway is the active adapter, so the
  * simulated-delivery door simply does not exist in a deployment that has Paystack keys.
+ * `/internal/mandates/:id/grant` is mounted only while the debit-order rail is the stub, for the same
+ * reason in a more serious form: a door that marks a mandate authorised is a door to a real debit.
  */
 class Router {
   constructor({ app, auth, internal, config, controllers, gateway }) {
@@ -66,7 +68,7 @@ class Router {
   }
 
   register() {
-    const { session, billing, checkout, webhook, internal, events } = this.c;
+    const { session, billing, checkout, webhook, internal, events, rent } = this.c;
     const h = Router.wrap;
     const i = () => this.internalGuard();
 
@@ -97,10 +99,21 @@ class Router {
     this.http.get('/api/mine/payouts', this.apiGuard(), h(billing.apiPayouts));
     this.http.get('/api/mine/invoices/:id(\\d+)', this.apiGuard(), h(billing.apiReceipt));
     this.http.get('/api/plans', this.apiGuard(), h(billing.apiPlans));
+    // The rent half on its own: a portal page that only wants "has my rent landed?" reads this instead of
+    // the whole billing overview. Still only ever the caller's own obligations (RentService filters by id).
+    this.http.get('/api/mine/rent', this.apiGuard(), h(billing.apiRent));
 
     this.http.post('/api/mine/checkout', this.writeGuard(), h(billing.checkout));
     this.http.put('/api/mine/default-card', this.writeGuard(), h(billing.defaultCard));
     this.http.post('/api/mine/subscription', this.writeGuard(), h(billing.subscription));
+    // A guest names a PERIOD here, never an amount to charge themselves; the number comes off that bill's
+    // own outstanding balance (RentService.payBill), and only that stay's resident can name it.
+    this.http.post('/api/mine/rent/pay', this.writeGuard(), h(billing.payRent));
+    this.http.post('/api/mine/rent/mandate', this.writeGuard(), h(billing.rentMandate));
+    // The same consent's other way out. It can end a debit order and nothing else — starting one needs the
+    // bank's own approval, and granting one needs the provider's reference — so this is the least dangerous
+    // write on the page: after it the guest is back to paying each period here, which was already possible.
+    this.http.post('/api/mine/rent/mandate/cancel', this.writeGuard(), h(billing.cancelRentMandate));
     this.http.post('/pay/checkout/:id(\\d+)/simulate', this.writeGuard(), h(checkout.simulate));
 
     // --- staff/admin money controls (Phase 7.1) ------------------------------
@@ -129,6 +142,46 @@ class Router {
     this.http.post('/internal/usage/invoice', i(), h(internal.invoiceUsage));
     this.http.get('/internal/usage/preview', i(), h(internal.previewUsage));
     this.http.get('/internal/gateway-events', i(), h(internal.recentGatewayEvents));
+
+    // --- the obligation rail: leases, bills, debit orders (CONTRACTS §8.4 too) --
+    // Same rule as every other internal route — create obligations and money, never settle them. A bill
+    // is written from the lease's own numbers, a pay request is capped at the bill's balance, and only a
+    // webhook moves a charge or grants a mandate.
+    this.http.post('/internal/leases', i(), h(rent.openLease));
+    this.http.get('/internal/leases/:id(\\d+)', i(), h(rent.showLease));
+    this.http.post('/internal/leases/:id(\\d+)/lines', i(), h(rent.addLine));
+    this.http.post('/internal/leases/:id(\\d+)/lines/:line_id(\\d+)/close', i(), h(rent.closeLine));
+    this.http.post('/internal/leases/:id(\\d+)/status', i(), h(rent.setStatus));
+    this.http.post('/internal/leases/:id(\\d+)/collect', i(), h(rent.setCollect));
+
+    this.http.post('/internal/rent/pass', i(), h(rent.billPass));
+    this.http.post('/internal/rent/collections', i(), h(rent.collectionPass));
+    this.http.get('/internal/rent/collections/batch', i(), h(rent.collectionBatch));
+    this.http.get('/internal/rent/collections/awaiting', i(), h(rent.awaitingCollections));
+    this.http.get('/internal/rent/host/:user_id(\\d+)', i(), h(rent.hostLedger));
+    this.http.get('/internal/rent/guest/:user_id(\\d+)', i(), h(rent.guestPayables));
+
+    this.http.get('/internal/bills/:id(\\d+)', i(), h(rent.showBill));
+    this.http.get('/internal/bills/:id(\\d+)/payments', i(), h(rent.billPayments));
+    this.http.post('/internal/bills/:id(\\d+)/pay', i(), h(rent.payBill));
+    this.http.post('/internal/mandates', i(), h(rent.requestMandate));
+    // Ending a debit order is mounted always, unlike the simulated grant below: a deployment with a real
+    // provider is exactly the deployment where the bank gets to stop taking money. It moves the consent,
+    // never the cash, and it has to name the reason it did so.
+    this.http.post('/internal/mandates/:id(\\d+)/cancel', i(), h(rent.cancelMandate));
+
+    // The simulated grant, mounted only while the debit-order rail is the stub — the same treatment
+    // /api/webhooks/stub gets, and for the same reason: a deployment with a real provider must not have
+    // a door that makes a mandate look authorised at the bank.
+    //
+    // The collection result door gets the same treatment, and for the same reason in reverse: a confirmed
+    // debit is MONEY, and in production only the provider's authenticated webhook (§6, #47) may say that the
+    // bank took it. Leaving a peer-writable version of that claim mounted against a live provider would let
+    // anything holding the internal token settle a rent bill without the bank moving a cent.
+    if (this.config.resolveMandateProvider() === 'stub') {
+      this.http.post('/internal/mandates/:id(\\d+)/grant', i(), h(rent.stubGrant));
+      this.http.post('/internal/collections/:id(\\d+)/result', i(), h(rent.collectionResult));
+    }
 
     // --- outbox pull, CONTRACTS §3.4 (consumers keep their own after_id) ------
     this.http.get('/api/events/latest', i(), h(events.latest));

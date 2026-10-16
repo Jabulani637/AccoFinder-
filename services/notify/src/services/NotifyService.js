@@ -74,7 +74,12 @@ class NotifyService {
     const targets = await this.#targets(request);
     const preferences = await this.#preferencesFor(request.recipientUserId);
     const wantsPremium = request.channels.some((c) => DeliveryPolicy.isPremium(c));
-    const { quota, usage, quotaProblem, periodStart, periodEnd } = await this.#meter(ownerUserId, entitlement, wantsPremium);
+    // §52: a transactional kind is the recipient's own money record. It is not plan traffic, so the
+    // allowance is not read (a quota read that fails closed must not be able to withhold a receipt)
+    // and the send is not metered to anybody. The DeliveryPolicy gate list says exactly which two
+    // refusals that removes; consent and a resolvable address are untouched.
+    const transactional = Templates.transactional(request.kind);
+    const { quota, usage, quotaProblem, periodStart, periodEnd } = await this.#meter(ownerUserId, entitlement, wantsPremium && !transactional);
     const policy = new DeliveryPolicy({ kind: request.kind, entitlement, preferences, quota, usage, targets });
     const actor = ctx.actor || { service: 'unknown', userId: null };
 
@@ -299,8 +304,11 @@ class NotifyService {
             skipReason: item.skipped,
           }, { target: tx });
 
-          // Billable trail: one row per accepted premium send (Phase 5 §5).
-          if (item.receipt.ok) {
+          // Billable trail: one row per accepted premium send (Phase 5 §5) — except a transactional
+          // one, which bills nobody: a guest's receipt is not something the guest or their landlord
+          // subscribed to, and a usage row against the recipient's id would surface as a charge on
+          // the day that guest becomes a landlord.
+          if (item.receipt.ok && !transactional) {
             await this.usage.insert({
               ownerUserId,
               channel: item.entry.channel,

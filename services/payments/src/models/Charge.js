@@ -8,16 +8,26 @@ const { Money } = require('../core/Money');
  * controller); this is the single definition of "what a charge may do next".
  *
  * Kinds (CONTRACTS §8.4 + §4): `application_fee` (seeker → platform at apply time),
- * `deposit` (seeker → held for the landlord, refundable), `plan` (landlord → platform
- * subscription, price always taken from the `plan` table), `invoice` (landlord →
- * provider job, the only commission-bearing kind), `usage` (landlord → platform for
- * premium email/SMS metered by services/notify).
+ * `deposit` (seeker → held for the landlord, refundable), `holding_fee` (seeker → held
+ * while an agreed price takes the listing off the market, see
+ * docs/hybrid-pricing-brief.md §2), `plan` (landlord → platform subscription, price
+ * always taken from the `plan` table), `invoice` (landlord → provider job, the only
+ * commission-bearing kind), `usage` (landlord → platform for premium email/SMS metered
+ * by services/notify), `rent` (resident → host, settling a lease bill — see
+ * docs/rent-payments-brief.md) and `booking_fee` (guest → host for a confirmed stay).
  *
  * Platform fee (CF_PLATFORM_FEE_PCT, default 10 %): `charge` has no fee column and the
  * schema is not ours to redesign, so the split is recorded inside the existing
  * `receipt` JSONB under `fee` — same place the sanitised gateway answer goes — and
  * published on every outbox event, so portal/provider/web can render the breakdown
- * without re-deriving it.
+ * without re-deriving it. There are TWO mechanisms and the kind decides which one applies,
+ * because "take a fee on every payment" means opposite things depending on whose money it
+ * is: `commission` carves the fee OUT of what the payee receives (a guest's rent payment is
+ * exactly their rent; the host settles short), and `surcharge` adds the fee ON TOP of the
+ * face amount and shows both lines before anyone confirms (a booking payment; the host still
+ * receives the full face). `Charge.collectCents()` is the only place that decides what the
+ * gateway is asked for, so the stored amount, the webhook comparison and the receipt cannot
+ * disagree about what "the amount" was.
  */
 class Charge {
   /** @returns {StateMachine} pending → auth → paid | failed; paid → refunded */
@@ -40,7 +50,33 @@ class Charge {
   }
 
   static get KINDS() {
-    return ['application_fee', 'deposit', 'plan', 'invoice', 'usage'];
+    // The same list as payments.charge's `charge_kind_check` (db/schema.sql), in the same
+    // order: Validators.kind() builds its rejection message from this array, so a kind the
+    // database accepts and this list does not is a charge no caller can ever raise.
+    // `holding-fee-kind-consistency.test.js` asserts the two lists agree, item for item.
+    return ['application_fee', 'deposit', 'holding_fee', 'plan', 'invoice', 'usage', 'rent', 'booking_fee'];
+  }
+
+  /**
+   * Kinds where the platform's cut comes OUT of the money that was already owed: the payer pays the
+   * face amount, the payee settles short, and we keep the difference. `invoice` was the only one
+   * (CONTRACTS §8.4's 10 % on provider jobs); `rent` joins it because the rent-payments brief's rule is
+   * that a guest's payment is exactly their rent and the platform's fee is the host's cost of using us.
+   */
+  static get COMMISSION_KINDS() {
+    return ['invoice', 'rent'];
+  }
+
+  /**
+   * Kinds where the fee rides ON TOP: the payer is asked for face + fee and BOTH lines are shown before
+   * they confirm, so the payee still receives the full face. Only a payment the guest makes ON A BOOKING
+   * (money destined for the host) belongs here. `application_fee` and `holding_fee` deliberately do NOT:
+   * their whole face amount is already the platform's charge, so a fee "on top" of them would be the
+   * platform charging itself twice on one flow, and a fee taken OUT of a holding fee would change money
+   * whose entire purpose is to be refundable.
+   */
+  static get SURCHARGE_KINDS() {
+    return ['booking_fee'];
   }
 
   static get STATUSES() {
@@ -49,9 +85,24 @@ class Charge {
 
   /** Which kinds pay the platform a commission on what flows through us. */
   static feePolicy(kind) {
-    if (kind === 'invoice') return 'commission';
+    if (Charge.COMMISSION_KINDS.includes(kind)) return 'commission';
+    if (Charge.SURCHARGE_KINDS.includes(kind)) return 'surcharge';
     if (Charge.KINDS.includes(kind)) return 'none';
     return null;
+  }
+
+  /**
+   * Money that arrives but is not earned: the platform holds it, and it can be handed
+   * back. A `deposit` is refundable damage cover destined for the landlord; a
+   * `holding_fee` is the seeker's money that keeps the listing off the market while the
+   * paperwork finishes (docs/hybrid-pricing-brief.md §2). They are deliberately SEPARATE
+   * KINDS — a deposit and a holding fee are different promises, and a ledger that cannot
+   * tell them apart cannot answer §7's "show all fees up front" or settle a dispute about
+   * which money was supposed to come back — but the policy they share is the held one:
+   * no commission, and nothing recognised as platform revenue.
+   */
+  static isHeld(kind) {
+    return ['deposit', 'holding_fee'].includes(String(kind));
   }
 
   static isKind(value) {
@@ -63,15 +114,38 @@ class Charge {
     return {
       application_fee: 'Application fee',
       deposit: 'Security deposit',
+      holding_fee: 'Holding fee',
       plan: 'Landlord plan',
       invoice: 'Provider job invoice',
       usage: 'Premium email/SMS usage',
+      // 'Rent' and not 'Bill': one `rent` charge settles a whole lease bill, which may carry water or
+      // electricity lines as well, and `payment_allocation` is what says which lines it covered.
+      rent: 'Rent payment',
+      booking_fee: 'Booking payment',
     }[String(kind)] || String(kind || 'Charge');
   }
 
   /**
-   * @returns {null|{pct:number, policy:string, gross_zar:string, platform_fee_zar:string,
-   *          net_zar:string, platform_revenue_zar:string}} exact decimal strings, cents maths
+   * The amount the gateway is actually asked for, given the kind's fee policy. For every kind except a
+   * surcharge this is the face amount unchanged; for a surcharge the fee rides on top, so the payer is
+   * charged more than the face and the payee still receives the face.
+   *
+   * This is the ONLY place that decision is made. ChargeService stores what this returns, the webhook
+   * compares against what this returned, and a receipt prints `face + fee = collected` — three readers
+   * of one number, which is why the maths sits in the model rather than in the caller that needs it.
+   */
+  static collectCents(kind, faceCents, feePct) {
+    const face = Money.round(Number(faceCents) || 0);
+    const fee = Charge.feeOf(kind, face, feePct);
+    if (!fee || fee.policy !== 'surcharge') return face;
+    return Money.centsOf(fee.gross_zar);
+  }
+
+  /**
+   * The platform's share of one payment, from the FACE amount that was agreed.
+   * @returns {null|{pct:number, policy:string, face_zar:string, gross_zar:string,
+   *          platform_fee_zar:string, net_zar:string, platform_revenue_zar:string}}
+   *          exact decimal strings, cents maths
    */
   static feeOf(kind, amountCents, feePct) {
     const policy = Charge.feePolicy(kind);
@@ -82,20 +156,38 @@ class Charge {
       return {
         pct: Number(feePct) || 0,
         policy,
+        face_zar: Money.sql(gross),
         gross_zar: Money.sql(gross),
         platform_fee_zar: Money.sql(fee),
         net_zar: Money.sql(net),
         platform_revenue_zar: Money.sql(fee),
       };
     }
-    // No commission: the platform is the payee (a deposit is held, not earned).
+    if (policy === 'surcharge') {
+      // Money round-trips through the exact decimal strings, so there is one arithmetic truth: the payer
+      // is charged face + fee, the payee receives the face, and only the fee is ours.
+      const { fee_cents: fee, gross_cents: total } = Money.surcharge(gross, feePct);
+      return {
+        pct: Number(feePct) || 0,
+        policy,
+        face_zar: Money.sql(gross),
+        gross_zar: Money.sql(total),
+        platform_fee_zar: Money.sql(fee),
+        net_zar: Money.sql(gross),
+        platform_revenue_zar: Money.sql(fee),
+      };
+    }
+    // No commission: the platform is the payee. Held kinds (a deposit, a holding fee) are
+    // money it is looking after, not money it has earned, so they book no revenue either —
+    // see isHeld() for why the two kinds stay separate while sharing this policy.
     return {
       pct: Number(feePct) || 0,
       policy,
+      face_zar: Money.sql(gross),
       gross_zar: Money.sql(gross),
       platform_fee_zar: Money.sql(0),
       net_zar: Money.sql(gross),
-      platform_revenue_zar: Money.sql(kind === 'deposit' ? 0 : gross),
+      platform_revenue_zar: Money.sql(Charge.isHeld(kind) ? 0 : gross),
     };
   }
 

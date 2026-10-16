@@ -1,0 +1,96 @@
+<%
+  /* My offers — every negotiation this seeker is on, newest first, and the cap their next
+     offer has to respect. The list is the seeker's mirror of the landlord's inbox: the same
+     thread shape portal already computed, in the seeker's own words (a `rejected` thread is
+     "declined" here, because that is the word the landlord's answer arrives as). */
+  const WORDS = {
+    awaiting_landlord: 'With the landlord',
+    awaiting_applicant: 'Your turn',
+    accepted: 'Agreed',
+    rejected: 'Declined',
+    withdrawn: 'Withdrawn',
+    expired: 'Ran out',
+  };
+%>
+<main class="cf-container cf-narrow cf-offers">
+  <header class="cf-page-head">
+    <h1>My offers</h1>
+    <p class="muted">Every number you have put on a table, who is deciding it, and what it comes to
+      if it is accepted.</p>
+  </header>
+
+  <% if (unavailable) { %>
+    <div class="cf-card cf-empty">
+      <h2>Not showing right now</h2>
+      <p>The landlord service is not answering, so your offers cannot be listed. Nothing about them
+        has changed — this page is a read, and the threads are where you left them.</p>
+      <a class="cf-btn cf-btn-primary" href="/offers">Try again</a>
+    </div>
+  <% } else if (!threads.length) { %>
+    <div class="cf-card cf-empty">
+      <h2>No offers yet</h2>
+      <p>When a listing takes offers, its page says <strong>Make an offer</strong>. Put a rent on one
+        and it starts a thread here.</p>
+      <a class="cf-btn cf-btn-primary" href="/search">Browse listings</a>
+    </div>
+  <% } else { %>
+    <% if (open && open.cap > 0) { %>
+      <p class="cf-offer-cap">
+        <%= open.count %> of <%= open.cap %> open.
+        <% if (open.count >= open.cap) { %>
+          Answer or withdraw one before starting another.
+        <% } %>
+      </p>
+    <% } %>
+    <div class="cf-list">
+      <% threads.forEach(function (thread) { %>
+        <article class="cf-card cf-offer cf-offer-row" data-thread-id="<%= thread.id %>">
+          <div class="row spread wrap">
+            <div class="grow">
+              <div class="cf-offer-head">
+                <a class="cf-app-title" href="/offers/<%= thread.id %>"><%= thread.listing.title %></a>
+                <span class="cf-status cf-status-<%= thread.status %>"><%= WORDS[thread.status] || thread.status %></span>
+              </div>
+              <div class="small muted">
+                <%= thread.listing.city || 'No suburb recorded' %> · round <%= thread.rounds %> of
+                <%= thread.max_rounds %> · <%= thread.offer_count %> offer(s)
+              </div>
+              <div class="cf-offer-terms row wrap">
+                <span class="cf-chip cf-offer-amount"><%= h.money(thread.open_offer ? thread.open_offer.rent_zar : thread.application.agreed_rent_zar) %></span>
+                <% if (thread.open_offer && thread.open_offer.deposit_zar !== null) { %>
+                  <span class="cf-chip">deposit <%= h.money(thread.open_offer.deposit_zar) %></span>
+                <% } %>
+                <% if (thread.open_offer && thread.open_offer.lease_months !== null) { %>
+                  <span class="cf-chip"><%= thread.open_offer.lease_months %> months</span>
+                <% } %>
+              </div>
+            </div>
+            <div class="cf-offer-side">
+              <% if (thread.live) { %>
+                <div class="small muted">
+                  <% if (thread.collecting) { %>
+                    <% /* §4's collection window has no turn clock on it, so `hours_left` is an honest 0
+                           and printing it here would tell a seeker their offer had already run out. */ %>
+                    Collecting offers · <%= thread.collect_hours_left %> hour(s) left
+                  <% } else if (thread.your_turn) { %>
+                    You have <%= thread.hours_left %> hour(s) left.
+                  <% } else { %>
+                    <%= thread.waiting_on %> · <%= thread.hours_left %> hour(s)
+                  <% } %>
+                </div>
+              <% } else if (thread.status === 'accepted') { %>
+                <div class="small muted">Agreed at <%= h.money(thread.application.agreed_rent_zar) %></div>
+              <% } %>
+              <div class="row wrap cf-app-actions">
+                <a class="cf-btn cf-btn-sm cf-btn-primary" href="/offers/<%= thread.id %>">
+                  <%= thread.your_turn && thread.live ? 'Answer' : 'Open' %>
+                </a>
+                <a class="cf-btn cf-btn-sm" href="/listing/<%= thread.listing_id %>">The listing</a>
+              </div>
+            </div>
+          </div>
+        </article>
+      <% }); %>
+    </div>
+  <% } %>
+</main>

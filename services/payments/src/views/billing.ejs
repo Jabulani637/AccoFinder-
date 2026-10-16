@@ -1,12 +1,25 @@
 <%/*
   GET / — the one billing page every role gets (CONTRACTS §4 "each role sees only its own
-  money"). `lens` from BillingService.roleLens() changes the framing, never the components:
-  a seeker sees deposits, a landlord sees plans + job invoices, a provider sees payouts.
-  Every form below posts ids and checkboxes only — no amount is ever typed in a browser.
+  money"). `lens` from BillingService.roleLens() changes the framing, never the components: a
+  guest sees rent, deposits and application fees, a host sees plans + the rent owed to them +
+  job invoices, a provider sees payouts. What a browser may name is an id, a checkbox, or LESS
+  than a balance the ledger already says it owns — a price or an amount owed never comes from a
+  typed number, it comes from the `plan` row or the bill.
 */%>
 <%- include('partials/head') %>
 
 <% const isStaff = !!(typeof user !== 'undefined' && user && ['staff', 'admin'].includes(String(user.role))); %>
+<%/*
+  `rent` is the rentBlock from BillingService: payables (this account owes), stays (this account is owed),
+  the resident leases with their mandate, and the rail's name. It is optional by design — a deployment
+  without the obligation tables, or an overview read while the rail is down, answers with `wired:false` /
+  `problem`, and the page simply has no rent on it instead of a template error over a payment page.
+*/%>
+<% const rentView = (typeof rent !== 'undefined' && rent) ? rent : null; %>
+<% const showRent = !!(lens.show_rent && rentView && rentView.wired); %>
+<% const asGuest = showRent && (lens.rent_as === 'owing' || lens.rent_as === 'both'); %>
+<% const asHost = showRent && (lens.rent_as === 'collected' || lens.rent_as === 'both'); %>
+<% const cardPayerCharges = (typeof card_charges !== 'undefined' && card_charges) ? card_charges : charges; %>
 
 <header class="cf-page-head">
   <div>
@@ -40,6 +53,20 @@
     <div class="cf-stat-value"><%= fmt.moneyCents(totals.commission_paid_cents) %></div>
     <div class="cf-stat-note"><%= fmt.percent(platform_fee_pct) %> of paid job invoices</div>
   </div>
+  <% if (asGuest) { %>
+    <div class="cf-stat-card <%= rentView.owing_cents ? 'cf-stat-warn' : 'cf-stat-ok' %>">
+      <div class="cf-stat-label">Rent owing</div>
+      <div class="cf-stat-value"><%= fmt.moneyCents(rentView.owing_cents) %></div>
+      <div class="cf-stat-note"><%= rentView.owing_count %> open period<%= rentView.owing_count === 1 ? '' : 's' %> across your stays</div>
+    </div>
+  <% } %>
+  <% if (asHost) { %>
+    <div class="cf-stat-card <%= rentView.outstanding_cents ? 'cf-stat-warn' : 'cf-stat-ok' %>">
+      <div class="cf-stat-label"><%= asGuest ? 'Rent to you' : 'Rent outstanding' %></div>
+      <div class="cf-stat-value"><%= fmt.moneyCents(rentView.outstanding_cents) %></div>
+      <div class="cf-stat-note"><%= fmt.moneyCents(rentView.received_cents) %> received of <%= fmt.moneyCents(rentView.billed_cents) %> billed</div>
+    </div>
+  <% } %>
   <% if (lens.show_payouts) { %>
     <div class="cf-stat-card cf-stat-ok">
       <div class="cf-stat-label">Paid out</div>
@@ -48,6 +75,223 @@
     </div>
   <% } %>
 </section>
+
+<% if (showRent) { %>
+<section class="cf-card" id="rent">
+  <div class="cf-card-head spread row">
+    <div>
+      <strong><%= asHost && !asGuest ? 'Rent on your places' : 'Rent' %></strong>
+      <div class="small muted">
+        <%= asHost && !asGuest
+          ? 'What your guests were billed for, period by period, and what has actually landed against it. Both numbers are read off your own bills, not off a message someone sent.'
+          : 'The periods this platform billed you for: base rent plus the agreed extras. Paying a period raises a charge for exactly that period’s outstanding balance, and asking to pay less is allowed — nothing is ever added on top of your rent.' %>
+      </div>
+    </div>
+    <div class="row wrap">
+      <span class="pm-pill <%= rentView.rail === 'off' ? 'pm-pill-open' : 'pm-pill-live' %>">debit order · <%= rentView.rail %></span>
+      <a class="cf-btn cf-btn-sm" href="/?kind=rent<%= fmt.qs({ status: filter }).replace('?', '&') %>">Rent charges</a>
+    </div>
+  </div>
+
+  <% if (rentView.problem) { %>
+    <div class="pm-pad"><div class="cf-hint">The rent ledger is not answering right now (<%= rentView.problem %>). Every other part of this page reads normally.</div></div>
+  <% } %>
+
+  <% if (asGuest) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Period</th><th>Due</th><th class="cf-num">Billed</th><th class="cf-num">Paid</th><th class="cf-num">You owe</th><th>Status</th><th class="cf-num">Pay</th></tr></thead>
+        <tbody>
+          <% rentView.payables.forEach(function (b) { %>
+            <tr>
+              <td>
+                <div class="cf-row-title"><%= fmt.date(b.period_from) %> → <%= fmt.date(b.period_to) %></div>
+                <div class="pm-ref">bill #<%= b.bill_id %> · lease #<%= b.lease_id %></div>
+                <% if (b.lines && b.lines.length) { %>
+                  <details class="pm-refund">
+                    <summary class="small muted"><%= b.lines.length %> line<%= b.lines.length === 1 ? '' : 's' %> on this period</summary>
+                    <div class="pm-split">
+                      <% b.lines.forEach(function (l) { %>
+                        <div class="pm-split-row">
+                          <span><%= l.label %><%= l.status === 'void' ? ' · void' : '' %></span>
+                          <span><%= fmt.money(l.amount_zar) %><%= Number(l.paid_zar) > 0 ? ` · ${fmt.money(l.paid_zar)} in` : '' %></span>
+                        </div>
+                      <% }); %>
+                    </div>
+                  </details>
+                <% } %>
+              </td>
+              <td><%= fmt.date(b.due_date) %><div class="small muted"><%= fmt.label(fmt.inDays(b.due_date)) %></div></td>
+              <td class="cf-num"><%= fmt.money(b.total_zar) %></td>
+              <td class="cf-num"><%= fmt.money(b.paid_zar) %></td>
+              <td class="cf-num"><span class="pm-amount pm-amount-out"><%= fmt.money(b.outstanding_zar) %></span></td>
+              <td><span class="<%= fmt.statusClass(b.status) %>"><%= fmt.statusLabel(b.status) %></span></td>
+              <td class="cf-num">
+                <% if (b.payable && b.outstanding_cents > 0) { %>
+                  <form data-api="/api/mine/rent/pay" method="post">
+                    <input type="hidden" name="bill_id" value="<%= b.bill_id %>">
+                    <div class="row wrap" style="justify-content:flex-end">
+                      <input class="cf-input" name="amount_zar" inputmode="decimal" style="width:106px"
+                             placeholder="less?" aria-label="Optional smaller amount for the period from <%= fmt.date(b.period_from) %>">
+                      <button type="submit" class="cf-btn cf-btn-primary cf-btn-sm">Pay <%= fmt.moneyCents(b.outstanding_cents) %></button>
+                    </div>
+                    <div class="cf-error-text" data-for="bill_id"></div>
+                    <div class="cf-error-text" data-for="amount_zar"></div>
+                    <div class="cf-error-text" data-for="amount_cents"></div>
+                    <div class="cf-hint" data-form-status></div>
+                  </form>
+                <% } else { %>
+                  <span class="small muted">nothing to pay</span>
+                <% } %>
+              </td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+      <% if (!rentView.payables.length) { %>
+        <div class="cf-empty">No rent period is open against you.<br><span class="small">A bill appears when the platform generates it, which is ahead of the due date — not after the money is late.</span></div>
+      <% } %>
+    </div>
+
+    <div class="pm-pad">
+      <strong class="small">Debit order</strong>
+      <% if (rentView.rail === 'off') { %>
+        <div class="cf-hint" style="margin-top:6px">Direct debit is not switched on for this deployment yet, so each period above is paid here. Once a DebiCheck provider is named, this becomes one consent you give inside your own banking app.</div>
+      <% } else if (!rentView.as_resident.length) { %>
+        <div class="cf-hint" style="margin-top:6px">There is no stay registered to you to raise a debit order against yet.</div>
+      <% } else { %>
+        <% rentView.as_resident.forEach(function (lease) { %>
+          <hr class="cf-divider">
+          <div class="row wrap"><span class="cf-chip">stay #<%= lease.id %></span><span class="small muted"><%= fmt.date(lease.start_date) %> · <%= fmt.money(lease.base_rent_zar) %> / <%= fmt.label(lease.period, 'month') %></span></div>
+          <% if (lease.mandate) { %>
+            <div class="cf-kv" style="margin-top:6px">
+              <div><dt>Account</dt><dd><%= fmt.label(lease.mandate.display) %></dd></div>
+              <div><dt>Authorised</dt><dd><%= fmt.money(lease.mandate.authorised_zar) %> <span class="muted"><%= fmt.label(lease.mandate.frequency) %></span></dd></div>
+              <div><dt>Provider</dt><dd><%= fmt.label(lease.mandate.provider) %> <span class="pm-ref"><%= fmt.ref(lease.mandate.mandate_ref) %></span></dd></div>
+            </div>
+            <div class="row wrap" style="margin-top:6px">
+              <span class="<%= fmt.statusClass(lease.mandate.status) %>"><%= fmt.statusLabel(lease.mandate.status) %></span>
+              <% if (lease.mandate.needs_authentication && lease.mandate.authentication_url) { %>
+                <a class="cf-btn cf-btn-primary cf-btn-sm" href="<%= lease.mandate.authentication_url %>" rel="noopener noreferrer">Approve in your banking app</a>
+                <span class="small muted">Nothing is debited until you have approved it there, so the periods above are yours to pay here.</span>
+              <% } else if (lease.mandate.status === 'active') { %>
+                <span class="small muted">The bank takes this amount on the <%= lease.billing_day %>th — no checkout to remember.</span>
+              <% } else if (lease.mandate.status === 'paused') { %>
+                <span class="small muted">Paused, so nothing is being taken — pay the periods above here until it runs again.</span>
+              <% } else { %>
+                <span class="small muted">Being set up with the bank, so nothing has been taken yet.</span>
+              <% } %>
+            </div>
+            <% /*
+              Any live state can be ended, not only `active`. The case that matters is the consent that never
+              came back with an approval link: the form's own answer tells the guest to "try again, or pay this
+              period here", and without this button they are left holding a consent they can neither use nor
+              drop, on a stay whose `collect` still says `mandate`. Cancelling can only ever return a guest to
+              where they were before they consented — checkout was never gated on the rail (`RentService.payBill`),
+              so no period becomes unpayable by pressing it.
+            */ %>
+            <form data-api="/api/mine/rent/mandate/cancel" method="post" style="margin-top:6px">
+              <input type="hidden" name="lease_id" value="<%= lease.id %>">
+              <div class="cf-error-text" data-for="lease_id"></div>
+              <div class="cf-hint" data-form-status></div>
+              <button type="submit" class="cf-btn cf-btn-danger cf-btn-sm"
+                      data-confirm="Stop <%= lease.mandate.display %> taking this stay's rent? The rent keeps arriving as a bill to pay on this page until you consent again.">Cancel debit order</button>
+            </form>
+          <% } else { %>
+            <% if (lease.last_mandate) { %>
+              <% /*
+                A mandate leaves `lease.mandate` the moment it ends, so without the ended row this page offers a
+                fresh consent to a guest who cancelled one last week and never explains why the amount they used
+                to see is now a bill they have to remember. The words come off the model: the raw `at_bank` slug
+                tells the person whose bank it was nothing, and this page has no dictionary of its own.
+              */ %>
+              <div class="cf-hint" style="margin-top:4px">
+                Your debit order ended (<%= lease.last_mandate.cancel_reason_label || lease.last_mandate.status %>)<%= lease.last_mandate.cancelled_at ? ` on ${fmt.date(lease.last_mandate.cancelled_at)}` : '' %>.
+                Every period is yours to pay on this page until you consent again below.
+              </div>
+            <% } %>
+            <div class="cf-hint" style="margin-top:4px">Or stop paying each period by hand: one consent, given in your own banking app, covers the base rent only — extras stay what your host bills them.</div>
+            <form data-api="/api/mine/rent/mandate" method="post" style="margin-top:6px">
+              <input type="hidden" name="lease_id" value="<%= lease.id %>">
+              <div class="row wrap">
+                <select class="cf-input" name="bank" style="width:170px" aria-label="Bank for stay <%= lease.id %>">
+                  <option value="">bank…</option>
+                  <% rentView.banks.forEach(function (bank) { %><option value="<%= bank.id %>"><%= bank.name %></option><% }); %>
+                </select>
+                <select class="cf-input" name="account_type" style="width:120px" aria-label="Account type for stay <%= lease.id %>">
+                  <% rentView.account_types.forEach(function (t) { %><option value="<%= t %>"><%= t %></option><% }); %>
+                </select>
+                <input class="cf-input" name="account_last4" inputmode="numeric" maxlength="4" style="width:90px" placeholder="••••1234" aria-label="Last four digits of the account for stay <%= lease.id %>">
+                <input class="cf-input" name="account_holder_name" maxlength="120" style="width:190px" placeholder="Account holder" aria-label="Account holder name for stay <%= lease.id %>">
+                <button type="submit" class="cf-btn cf-btn-primary cf-btn-sm">Request consent</button>
+              </div>
+              <div class="cf-error-text" data-for="lease_id"></div>
+              <div class="cf-error-text" data-for="bank"></div>
+              <div class="cf-error-text" data-for="account_type"></div>
+              <div class="cf-error-text" data-for="account_last4"></div>
+              <div class="cf-error-text" data-for="account_number"></div>
+              <div class="cf-hint" data-form-status></div>
+            </form>
+          <% } %>
+        <% }); %>
+      <% } %>
+    </div>
+    <div class="pm-fee-note">A rent payment moves <code>pending → auth → paid</code> only on a signed gateway event, and the amount is always the balance the bill already carried. No form on this page can raise a bigger one.</div>
+  <% } %>
+
+  <% if (asHost) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Stay</th><th>Base rent</th><th class="cf-num">Billed</th><th class="cf-num">Received</th><th class="cf-num">Outstanding</th><th>Payment status</th></tr></thead>
+        <tbody>
+          <% rentView.stays.forEach(function (s) { %>
+            <tr>
+              <td>
+                <div class="cf-row-title">Listing #<%= s.listing_id %> <span class="pm-ref">stay #<%= s.lease.id %></span></div>
+                <div class="small muted"><%= fmt.date(s.lease.start_date) %> · guest <span class="pm-ref">user #<%= s.lease.resident_user_id %></span></div>
+                <% if (s.bills && s.bills.length) { %>
+                  <details class="pm-refund">
+                    <summary class="small muted"><%= s.bills.length %> period<%= s.bills.length === 1 ? '' : 's' %> billed</summary>
+                    <div class="pm-split">
+                      <% s.bills.forEach(function (b) { %>
+                        <div class="pm-split-row">
+                          <span><%= fmt.date(b.period_from) %> · <%= fmt.statusLabel(b.status) %></span>
+                          <span><%= fmt.money(b.outstanding_zar) %> owed of <%= fmt.money(b.total_zar) %></span>
+                        </div>
+                      <% }); %>
+                    </div>
+                    <div class="cf-hint">Newest <%= s.bills.length %> periods only; the complete ledger for one stay is at <code>/internal/rent/host/&lt;id&gt;</code> through your portal.</div>
+                  </details>
+                <% } %>
+              </td>
+              <td><%= fmt.money(s.lease.base_rent_zar) %> <span class="small muted">/ <%= fmt.label(s.lease.period, 'month') %></span></td>
+              <td class="cf-num"><%= fmt.moneyCents(s.billed_cents) %></td>
+              <td class="cf-num"><span class="pm-amount pm-amount-in"><%= fmt.moneyCents(s.received_cents) %></span></td>
+              <td class="cf-num"><span class="pm-amount pm-amount-out"><%= fmt.moneyCents(s.outstanding_cents) %></span></td>
+              <td>
+                <span class="<%= fmt.statusClass(s.lease.status) %>"><%= fmt.statusLabel(s.lease.status) %></span>
+                <% /*
+                  `mandate`, spelled the way `payments.lease.collect` stores it (Lease.COLLECT) — this comparison
+                  used to read `debit_order`, a value no row can hold, so every host saw "the guest pays each
+                  period" even on a stay the bank collects. The word is worth getting right: it is the sentence a
+                  host reads to work out whether a missing payment is their follow-up or the bank's job, and it is
+                  the sentence that goes false when the guest cancels their debit order (`cancelMandate` flips the
+                  stay back to `manual` for exactly that reason).
+                */ %>
+                <% if (s.outstanding_cents > 0) { %><div class="small muted"><%= s.lease.collect === 'mandate' ? 'the bank collects it' : 'the guest pays each period' %></div><% } %>
+              </td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+      <% if (!rentView.stays.length) { %>
+        <div class="cf-empty">No stay is billing rent to you yet.<br><span class="small">A lease starts generating monthly bills the moment it is created with a guest and a base rent.</span></div>
+      <% } %>
+    </div>
+    <div class="pm-fee-note">Receipts for the rent that arrived are on the <a href="/?kind=rent">rent charges</a>. What AccoFinder keeps on a rent payment is the commission shown there — it is never added to what your guest owes.</div>
+  <% } %>
+</section>
+<% } %>
 
 <% if (lens.show_plans) { %>
 <section class="cf-card" id="plan">
@@ -118,7 +362,7 @@
     <% ['pending', 'auth', 'paid', 'failed', 'refunded'].forEach(function (s) { %>
       <a href="/?status=<%= s %><%= fmt.qs({ kind: kind_filter }).replace('?', '&') %>" class="<%= filter === s ? 'active' : '' %>"><%= fmt.statusLabel(s) %></a>
     <% }); %>
-    <% ['plan', 'invoice', 'usage', 'deposit', 'application_fee'].forEach(function (k) { %>
+    <% ['rent', 'plan', 'invoice', 'usage', 'deposit', 'holding_fee', 'application_fee'].forEach(function (k) { %>
       <a href="/?status=<%= filter %>&kind=<%= k %>" class="<%= kind_filter === k ? 'active' : '' %>"><%= k.replace(/_/g, ' ') %></a>
     <% }); %>
   </div>
@@ -202,7 +446,7 @@
       <div class="row wrap"><span class="cf-chip"><%= fmt.cardLabel(null, card.last4, card.brand) %></span><span class="small muted">ending •••• <%= fmt.label(card.auth_code_tail, '') %></span></div>
     <% } else { %>
       <div class="cf-hint">No saved card. Pay once with a card, then choose that payment here to enable one-click renewal.</div>
-      <% const paidOnes = charges.filter((c) => c.paid); %>
+      <% const paidOnes = cardPayerCharges.filter((c) => c.paid); %>
       <% if (paidOnes.length) { %>
         <form data-api="/api/mine/default-card" data-method="PUT" data-redirect="." method="post">
           <label class="cf-label" for="dc">Save the card from</label>

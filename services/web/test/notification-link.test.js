@@ -20,7 +20,7 @@ const config = new Config({
   CF_ENV: 'development',
   CF_PUBLIC_URL: 'http://accofinder.test',
   CF_PORTAL: 'http://portal.accofinder.test',
-  CF_PAYMENTS: 'http://pay.accofinder.test',
+  CF_PAY_URL: 'http://pay.accofinder.test',
   CF_NOTIFY_PUBLIC: 'http://notify.accofinder.test',
 });
 

@@ -33,7 +33,14 @@
             <% if (app.listing) { %>
               <div class="cf-app-place">
                 <span class="muted"><%= app.listing.city || 'No suburb recorded' %></span>
-                <strong><%= app.listing.priceLabel %></strong>
+                <% /* The figure this row was filed at (§6), not the one on the unit today: a discount can
+                       close and a landlord can re-price, and a seeker tracking an application is asking
+                       what *they* offered. A row from before the column existed has no quote of its own,
+                       so it falls back to the listing rather than printing an empty box. */ %>
+                <strong><%= app.appliedRentLabel || app.listing.priceLabel %></strong>
+                <% if (app.quotedRentZar !== null && !app.priceStillStanding) { %>
+                  <span class="small muted">applied at <%= app.priceSourceLabel %>; this place shows <%= app.listing.priceLabel %> now</span>
+                <% } %>
               </div>
             <% } %>
             <div class="small muted cf-app-meta">
@@ -61,6 +68,12 @@
             <div class="row wrap cf-app-actions">
               <% if (!app.isFixture) { %>
                 <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+              <% } %>
+              <% /* Only an approved row has money behind it: accepting the application is what opens the
+                     stay, and the deposit and the first rent live on the billing service's own page rather
+                     than on a copy of those figures we could be wrong about. */ %>
+              <% if (app.isAccepted) { %>
+                <a class="cf-btn cf-btn-sm cf-btn-outline" href="<%= urls.payUrl %>/">Rent &amp; payments</a>
               <% } %>
               <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Track</a>
               <% if (app.canWithdraw) { %>

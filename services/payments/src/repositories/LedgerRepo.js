@@ -5,7 +5,7 @@
  * that writes them:
  *
  *   gateway_event    what the gateway told us (UNIQUE(source,event_id) = idempotency)
- *   money_history    every state change of a charge / payout / subscription (§5)
+ *   money_history    every state change of a charge / payout / subscription / lease / bill / mandate (§5)
  *   payments.events  the outbox every other service pulls (§3.4)
  *
  * `recordEvent` is deliberately the FIRST statement of the webhook transaction:
@@ -14,7 +14,7 @@
  * first delivery commits. That is the whole idempotency design — no "have I seen this?"
  * SELECT that a concurrent retry could slip past.
  */
-const HISTORY_TABLES = ['charge', 'payout', 'subscription'];
+const HISTORY_TABLES = ['charge', 'payout', 'subscription', 'lease', 'bill', 'mandate'];
 
 class LedgerRepo {
   constructor(db) {
@@ -94,9 +94,9 @@ class LedgerRepo {
   }
 
   /** The audit trail of one or more rows — the receipt page and /internal/charges/:id. */
-  async historyFor({ table, rowIds = [], limit = 60 }) {
+  async historyFor({ table, rowIds = [], limit = 60, target = this.db }) {
     if (!HISTORY_TABLES.includes(String(table)) || !rowIds.length) return [];
-    return this.db.all(
+    return (target || this.db).all(
       `SELECT id, table_name, row_id, from_state, to_state, by_actor, at
          FROM payments.money_history
         WHERE table_name = $1 AND row_id = ANY($2::bigint[])

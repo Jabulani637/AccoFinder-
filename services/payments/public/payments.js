@@ -5,8 +5,9 @@
    pmApi() is used instead of the navbar's cfApi() because it also surfaces the
    per-field `details` of a 422 validation_failed response.
 
-   Nothing here can set an amount: the inputs are plan codes, charge ids and checkboxes.
-   The numbers always come back from the server. */
+   What a browser may send is an id, a checkbox, a plan price (staff only), or — on a rent row — a number
+   SMALLER than the balance the server already read off that bill. The amount owed always comes back from
+   the server: `RentService.payBill` caps any figure typed here at the bill's own outstanding balance. */
 (function () {
   async function pmApi(path, { method = 'POST', body } = {}) {
     const res = await fetch(path, {

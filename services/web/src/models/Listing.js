@@ -36,6 +36,13 @@ class Listing {
     this.rentZar = Money.parse(props.rentZar ?? props.rent_zar);
     this.depositZar = Money.parse(props.depositZar ?? props.deposit_zar);
     this.period = ['week', 'month', 'year'].includes(props.period) ? props.period : 'month';
+    /**
+     * Hybrid pricing (docs/hybrid-pricing-brief.md §1): `fixed`, `negotiable` or `both`. It is a
+     * column on the listing's own row, so a search page of twenty cards learns which button to draw
+     * without one call to portal — the rules that decide a *number* stay there.
+     */
+    this.pricingMode = ['fixed', 'negotiable', 'both'].includes(props.pricingMode ?? props.pricing_mode)
+      ? String(props.pricingMode ?? props.pricing_mode) : 'fixed';
     this.minLeaseMonths = Listing.num(props.minLeaseMonths ?? props.min_lease_months) ?? 6;
     this.availableFrom = Listing.dateOnly(props.availableFrom ?? props.available_from);
     this.availableTo = Listing.dateOnly(props.availableTo ?? props.available_to);
@@ -58,6 +65,16 @@ class Listing {
     this.nearby = Array.isArray(props.nearby) ? props.nearby : [];
     /** True when the row came from fixtures/listings.json instead of the DB. */
     this.isFixture = Boolean(props.isFixture);
+    /** @see DemandService.decorate() — this seeker's heart on this place, false for nobody else. */
+    this.saved = Boolean(props.saved);
+    /**
+     * @see PromotionService.attach() — the live discount window's figure, or null.
+     *
+     * Set by a service rather than read off the row, because the arithmetic that produces it belongs to
+     * portal and needs the landlord's private floor. `null` is the ordinary state: a unit that is simply
+     * not on promotion, a landlord outside the build, or a peer that did not answer.
+     */
+    this.advertised = Listing.advertised(props.advertised);
   }
 
   static num(value, allowFloat = false) {
@@ -65,6 +82,17 @@ class Listing {
     const n = Number(value);
     if (!Number.isFinite(n)) return null;
     return allowFloat ? n : Math.round(n);
+  }
+
+  /**
+   * A rand figure kept exact: `null`, `''` and `NaN` all mean "this amount was not sent", while a real
+   * zero stays zero. `Number(null)` is 0, which is why `num` cannot be used for an optional amount — an
+   * absent `off` has to read as absent, or a discount would be told it has no saving to print.
+   */
+  static amount(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
   }
 
   /**
@@ -81,6 +109,28 @@ class Listing {
     }
     const s = String(value);
     return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
+  }
+
+  /**
+   * The advertised price, shaped by `PromotionService.of()` before it ever reaches a model — so this
+   * accepts that shape or nothing, and a hand-built listing in a test or a fixture row cannot smuggle a
+   * half-answer into the getters that read it. A window whose figure is not a positive number below the
+   * asking rent is no window at all.
+   */
+  static advertised(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const price = Number(raw.price);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const was = Listing.amount(raw.was);
+    return {
+      price,
+      off: Listing.amount(raw.off),
+      label: String(raw.label || ''),
+      kind: String(raw.kind || ''),
+      starts_on: String(raw.starts_on || ''),
+      ends_on: String(raw.ends_on || ''),
+      was: was !== null && was > price ? was : null,
+    };
   }
 
   static amenities(rows) {
@@ -127,7 +177,67 @@ class Listing {
     return from > today ? from : null;
   }
 
-  get price() { return Money.format(this.rentZar); }
+  /** The one figure a seeker is shown: the discount while its window runs, the asking rent otherwise. */
+  get shownRentZar() { return this.isDiscounted ? this.advertised.price : this.rentZar; }
+
+  /** Is a live window actually beating this unit's asking price? The card's licence to say "was". */
+  get isDiscounted() {
+    if (!this.advertised) return false;
+    const asking = Money.parse(this.rentZar);
+    return asking !== null && this.advertised.price < asking;
+  }
+
+  /**
+   * Brief §6's "every seeker sees one price at a time" — which is why the discount lives on the model and
+   * not in the views. A card, a map popup, a share sheet, an apply page and a JSON body that each asked
+   * their own question about a promotion are five prices for one unit, and four of them can be wrong.
+   */
+  get price() { return Money.format(this.shownRentZar); }
+
+  /**
+   * The struck-through figure, or `''` when it may not be drawn. §3's honesty rule is enforced upstream —
+   * portal only sets `was` after checking the price history for seven days of this rent actually being
+   * the price — so a view that finds nothing here prints nothing, which is the correct answer about a
+   * discount that cannot prove the old price was ever charged.
+   */
+  get wasPrice() {
+    return this.isDiscounted && this.advertised.was !== null ? Money.format(this.advertised.was) : '';
+  }
+
+  /** "Move-in special", as the landlord wrote it or as the kind reads. */
+  get promoLabel() { return this.isDiscounted ? this.advertised.label : ''; }
+
+  /** How much off, in rand — the number a seeker checks the discount against. */
+  get promoSaving() {
+    if (!this.isDiscounted) return '';
+    const off = this.advertised.off !== null
+      ? this.advertised.off : Money.parse(this.rentZar) - this.advertised.price;
+    return off > 0 ? Money.format(off) : '';
+  }
+
+  /**
+   * "ends 31 Oct" — a discount with no end date printed next to it is a price cut, and §3 says it is not.
+   * An open-ended window is legal, so this stays quiet rather than inventing a day.
+   */
+  get promoWindow() {
+    if (!this.isDiscounted) return '';
+    const day = Listing.shortDay(this.advertised.ends_on);
+    return day ? `ends ${day}` : '';
+  }
+
+  /** "31 Oct" from the `YYYY-MM-DD` portal sends, read from the string and not a Date: a UTC-midnight
+   *  Date would print as the day before in this market, and a window would look like it closed early. */
+  static shortDay(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+    if (!m) return '';
+    const month = Listing.MONTHS[Number(m[2]) - 1];
+    return month ? `${Number(m[3])} ${month}` : '';
+  }
+  /** Brief §1: anything but `fixed` means the landlord will read a number of the seeker's own. */
+  get takesOffers() { return this.pricingMode !== 'fixed'; }
+  /** §4's two-button rule: with `both`, applying at the listed price stays on offer beside the offer. */
+  get fixedPriceToo() { return this.pricingMode === 'both'; }
+  /** The short period the price line and the card both print: "/mo". */
   get priceSuffix() { return Money.shortPeriod(this.period); }
   /** The long form the hi-fi price block stacks under the amount: "per month". */
   get periodLong() { return `per ${this.period}`; }
@@ -320,6 +430,23 @@ class Listing {
       bathrooms: this.bathrooms,
       area_sqm: this.areaSqm,
       rent_zar: this.rentZar,
+      /**
+       * The asking rent above, and the figure a seeker is *shown* here, are two keys on purpose: a
+       * consumer of this API has to be able to tell what the unit costs from what a promotion is doing
+       * to it, and `price_label` alone would make a discount look like a re-pricing (§3's whole point is
+       * that `rent_zar` never moves while a window runs). `advertised` is the window itself.
+       */
+      shown_rent_zar: this.shownRentZar,
+      advertised: this.advertised ? {
+        price: this.advertised.price,
+        off: this.advertised.off,
+        label: this.advertised.label,
+        kind: this.advertised.kind,
+        starts_on: this.advertised.starts_on,
+        ends_on: this.advertised.ends_on,
+        was: this.advertised.was,
+      } : null,
+
       deposit_zar: this.depositZar,
       period: this.period,
       price_label: this.priceLabel,
@@ -329,6 +456,8 @@ class Listing {
       status: this.status,
       /** Set by ApplicationService.attachStatuses() for a signed-in seeker. */
       application_status: this.applicationStatus || undefined,
+      /** Set by DemandService.decorate(): the seeker's own save, so a phone draws one heart and not two. */
+      saved: this.saved === true,
       category: this.categorySlug ? { slug: this.categorySlug, name: this.categoryName } : null,
       type: this.typeSlug ? { slug: this.typeSlug, name: this.typeName } : null,
       amenities: this.amenities,

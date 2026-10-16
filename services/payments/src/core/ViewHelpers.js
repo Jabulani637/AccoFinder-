@@ -25,10 +25,17 @@ class ViewHelpers {
     return Number.isFinite(n) ? n.toLocaleString('en-ZA') : '0';
   }
 
-  /** NUMERIC string | Number | cents → "R 1 234.56". `asCents` skips the /100. */
+  /** NUMERIC string | Number (rands) | integer cents → "R 1 234,56". `asCents` says the value is ALREADY
+   * cents, so it must not be scaled: `Money.cents()` reads its input as rands and multiplies by 100, and
+   * routing a cent figure through it printed every amount on the billing page a hundred times too large
+   * (a R 6 000.00 rent rendered as "R 600 000,00"). */
   money(value, { asCents = false, withUnit = true } = {}) {
     if (value === null || value === undefined || value === '') return '—';
-    const cents = asCents ? Money.cents(value) : Money.centsOf(value);
+    // A string with no digit in it is not zero. Money.centsOf() answers 0 for junk (it is the
+    // NUMERIC normaliser, and a ledger row wants a number), but on a billing page "R 0,00" is the sentence
+    // "you owe nothing" — so a value the template could not read says so instead.
+    if (typeof value === 'string' && !/[0-9]/.test(value)) return '—';
+    const cents = asCents ? Money.round(Number(value)) : Money.centsOf(value);
     if (cents === null || !Number.isFinite(cents)) return '—';
     const formatted = (cents / 100).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return withUnit ? `R ${formatted}` : formatted;
@@ -40,9 +47,9 @@ class ViewHelpers {
     return Number.isFinite(n) ? Money.sql(n) : '—';
   }
 
-  /** Integer cents → "R 1 234.56" (API/JSON shapes carry cents internally). */
+  /** Integer cents → "R 1 234,56" (API/JSON shapes carry cents internally, so a page reads them as such). */
   moneyCents(cents) {
-    return ViewHelpers.prototype.money(cents, { asCents: true });
+    return this.money(cents, { asCents: true });
   }
 
   percent(value) {

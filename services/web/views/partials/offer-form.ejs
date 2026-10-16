@@ -1,0 +1,113 @@
+<%
+  /* The offer form — brief §2's "Make an offer (rent, lease length, move-in date, optional
+     deposit)", plus the two things an offer is also an application for: who is moving in and a
+     note to the landlord. It is a partial because the same form is the page's main card and, if the
+     number is refused, the page that reason comes back to.
+
+     Why the number is asked here and the range is only a hint: the landlord's floor is private
+     (§2), so nothing on this page may print it. `suggested` is built from the *asking* price, and
+     `OfferService` never forwards the floor even when portal sends it, because a field that exists
+     in the data will be rendered by somebody one day.
+
+     The four application fields keep the same names the apply form uses, so one `POST` body is
+     valid for `/listing/:id/apply` and `/listing/:id/offer` alike — an offer that reaches portal is
+     an application row there, and the two forms must never disagree about what a seeker said. */
+  const l = listing;
+  const d = applyGate && applyGate.defaults ? applyGate.defaults : null;
+  const band = face.suggested || null;
+  const asking = face.asking_zar || l.rentZar;
+  const leaseMin = face.min_lease_months || l.minLeaseMonths || 1;
+  const letter = d ? [
+    `Hello, I would like to offer for ${l.title}${l.city ? ' in ' + l.city : ''}.`,
+    d.first_name ? `I am ${d.first_name}.` : '',
+    d.employment ? `I work as ${d.employment}.` : '',
+    d.monthly_income ? `Our household income is R ${d.monthly_income} a month.` : '',
+    `We are ${d.occupants || 1} ${Number(d.occupants || 1) === 1 ? 'person' : 'people'} moving in.`,
+    'Happy to share references and arrange a viewing.',
+  ].filter(Boolean).join(' ') : '';
+%>
+<form class="cf-offer-form" method="post" action="/listing/<%= l.id %>/offer"
+      data-endpoint="/api/listings/<%= l.id %>/offer"
+      data-login="<%= typeof loginUrl !== 'undefined' ? loginUrl : '/' %>" data-cf-offer>
+  <div class="cf-field">
+    <label class="cf-label" for="of-rent">Your rent offer (R)</label>
+    <input class="cf-input" id="of-rent" name="rent_zar" type="number" min="1" step="50" required
+           autocomplete="off" value="<%= values.rent_zar %>" aria-describedby="of-rent-help">
+    <p class="cf-field-help" id="of-rent-help">
+      <% if (band && band.low < asking) { %>
+        The landlord is asking <%= h.money(asking) %> a month. Seekers here usually start between
+        <%= h.money(band.low) %> and <%= h.money(band.high) %>.
+      <% } else { %>
+        The landlord is asking <%= h.money(asking) %> a month.
+      <% } %>
+      A number at or above the asking price answers itself as accepted.
+    </p>
+  </div>
+
+  <div class="cf-sheet-cols">
+    <div class="cf-field">
+      <label class="cf-label" for="of-lease">Lease length (months)</label>
+      <input class="cf-input" id="of-lease" name="lease_months" type="number" min="<%= leaseMin %>"
+             max="120" step="1" required autocomplete="off" value="<%= values.lease_months %>">
+      <p class="cf-field-help"><%= l.leaseLabel || `Minimum ${leaseMin} months` %>.</p>
+    </div>
+    <div class="cf-field">
+      <label class="cf-label" for="of-move">Moving in</label>
+      <input class="cf-input" id="of-move" name="move_in_date" type="date" autocomplete="off"
+             min="<%= l.availableFrom || '' %>" value="<%= values.move_in_date %>">
+    </div>
+  </div>
+
+  <div class="cf-sheet-cols">
+    <div class="cf-field">
+      <label class="cf-label" for="of-deposit">Deposit you can pay (R)</label>
+      <input class="cf-input" id="of-deposit" name="deposit_zar" type="number" min="0" step="100"
+             autocomplete="off" value="<%= values.deposit_zar %>"
+             placeholder="e.g. <%= asking ? asking * 2 : 6000 %>">
+      <p class="cf-field-help">Optional. The listing asks <%= l.depositZar ? l.deposit : 'not to specify' %> —
+        offering a bigger deposit is how a lower rent gets taken seriously.</p>
+    </div>
+    <div class="cf-field">
+      <label class="cf-label" for="of-occupants">Occupants</label>
+      <input class="cf-input" id="of-occupants" name="occupants" type="number" min="1" max="20"
+             autocomplete="off" value="<%= values.occupants || (d ? d.occupants : 1) %>" required>
+    </div>
+  </div>
+
+  <div class="cf-field">
+    <label class="cf-label" for="of-message">Why this place, and why you</label>
+    <textarea class="cf-textarea" id="of-message" name="message" maxlength="2000" required
+              autocomplete="off"
+              placeholder="e.g. Two of us, both working in Woodstock. We can start the 1st and would take the flat for 18 months."><%= values.message || letter %></textarea>
+    <p class="cf-field-help">The landlord reads this with your number. At least 20 characters — a bare
+      figure is not an application.</p>
+  </div>
+
+  <div class="cf-sheet-cols">
+    <div class="cf-field">
+      <label class="cf-label" for="of-employment">Work or study</label>
+      <input class="cf-input" id="of-employment" name="employment" type="text" maxlength="200"
+             autocomplete="off" value="<%= values.employment || (d ? d.employment : '') %>">
+    </div>
+    <div class="cf-field">
+      <label class="cf-label" for="of-income">Monthly income (R)</label>
+      <input class="cf-input" id="of-income" name="monthly_income" type="number" min="0" step="100"
+             autocomplete="off" value="<%= values.monthly_income || (d ? d.monthly_income : '') %>">
+    </div>
+  </div>
+  <p class="cf-field-help">Both optional. Leave them blank if you would rather say nothing —
+    they come from <a href="/profile">my profile</a>, and only what you send here reaches the landlord.</p>
+
+  <input type="hidden" name="next" value="/offers">
+  <p class="cf-form-error" id="cf-offer-error" aria-live="polite"></p>
+
+  <div class="cf-sheet-foot">
+    <span class="small muted">Sending an offer costs nothing. It is also your application.</span>
+    <div class="cf-sheet-actions">
+      <% if (typeof offerBack !== 'undefined' && offerBack) { %>
+        <a class="cf-btn cf-btn-outline" href="<%= offerBack %>">Back</a>
+      <% } %>
+      <button class="cf-btn cf-btn-primary" type="submit">Send offer</button>
+    </div>
+  </div>
+</form>

@@ -1,6 +1,12 @@
 'use strict';
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
 const { Tx } = require('./Tx');
+
+// pg's default DATE parser turns 5 September into a Date at local midnight, which is 3 September 22:00 in
+// UTC — and every model that prints it with `toISOString()` shows the guest a day early. The text pg
+// received is already exactly the calendar day the column holds, so that is what this service keeps.
+// (See core/Dates.js for the fallback when a Date arrives from somewhere else.)
+types.setTypeParser(types.builtins.DATE, (value) => value);
 
 /**
  * Db — the only place that owns the pg Pool, and the only place that can reach the

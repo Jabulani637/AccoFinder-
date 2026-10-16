@@ -1,0 +1,178 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  /*
+   * The host's rent page. Money is printed in rand, never in cents, and a figure that is not a
+   * number prints as “—” rather than “R 0,00”: on a rent page “R 0,00” is the sentence “nobody owes
+   * you anything”, and that sentence must never be the result of a read that failed.
+   */
+  const rand = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? fmt.money(n) : '—';
+  };
+  const cents = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? fmt.money(n / 100) : '—';
+  };
+  /* Only statuses the design system paints get a pill; the rest stay plain chips. */
+  const PILL = ['draft', 'submitted', 'live', 'rejected', 'pending', 'accepted', 'declined'];
+  const pill = (status) => (PILL.includes(status)
+    ? `<span class="cf-status cf-status-${status}">${status}</span>`
+    : `<span class="cf-chip">${status || '—'}</span>`);
+  /* A late period borrows the red pill: “partial” is a fact about the money, “overdue” is the fact
+     the host came here to act on, and the two must not look the same. */
+  const periodPill = (period) => (period.overdue
+    ? '<span class="cf-status cf-status-rejected">overdue</span>'
+    : pill(period.status));
+  const COLLECT = { mandate: 'debit order', manual: 'pays it themselves' };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Rent</h1>
+          <div class="small muted">
+            What each stay has been billed, what has arrived, and which periods are still open.
+            These are the billing service's own figures — the same numbers your guests see.
+          </div>
+        </div>
+        <% if (ledger.billing_url) { %>
+          <a class="cf-btn cf-btn-sm" href="<%= ledger.billing_url %>" target="_blank" rel="noopener">Money in your account</a>
+        <% } %>
+      </div>
+      <div class="cf-card-body row wrap">
+        <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="/rent">all stays</a>
+        <% statuses.filter((s) => s !== 'all').forEach(function (key) { %>
+          <a class="cf-chip <%= status === key ? 'selected' : '' %>" href="/rent?status=<%= key %>"><%= key %></a>
+        <% }); %>
+      </div>
+      <% if (ledger.available) { %>
+        <div class="cf-card-body">
+          <dl class="cf-spec">
+            <div><dt>Stays</dt><dd><%= ledger.totals.stays %><% if (ledger.totals.owing_stays) { %> · <%= ledger.totals.owing_stays %> owed<% } %></dd></div>
+            <div><dt>Billed</dt><dd><%= cents(ledger.totals.billed_cents) %></dd></div>
+            <div><dt>Received</dt><dd><%= cents(ledger.totals.received_cents) %></dd></div>
+            <div><dt>Outstanding</dt><dd><%= cents(ledger.totals.outstanding_cents) %></dd></div>
+            <div><dt>Late</dt><dd><%= ledger.totals.overdue_periods %> period(s) · <%= cents(ledger.totals.overdue_cents) %></dd></div>
+          </dl>
+        </div>
+      <% } %>
+    </div>
+
+    <% if (!ledger.available) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>The rent records are not reachable right now</h2>
+        <p class="muted">
+          AccoFinder could not read the billing service just now, so this page shows no figures at all
+          rather than figures that might be wrong. Nothing has been lost and nothing has been billed
+          twice — reload in a moment.
+        </p>
+        <p class="small muted">Why: <%= ledger.problem_words %>.</p>
+      </div></div>
+    <% } else if (!ledger.stays.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No stays on your rent ledger<%= status === 'all' ? '' : ` with status “${status}”` %></h2>
+        <p class="muted">
+          A stay appears here when you accept an application — that is the moment the first period is
+          billed from. Until then a listing has applicants, not rent.
+        </p>
+        <a class="cf-btn cf-btn-sm" href="/applications">Open applications</a>
+      </div></div>
+    <% } %>
+
+    <% ledger.stays.forEach(function (stay) { %>
+      <div class="cf-card" data-lease-id="<%= stay.lease_id %>">
+        <div class="cf-card-head row spread">
+          <div class="row grow">
+            <div class="cf-avatar"><%= String(stay.guest_name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
+            <div class="grow">
+              <h2><%= stay.guest_name %></h2>
+              <div class="small muted">
+                <%= stay.listing_title %><% if (stay.listing_city) { %> · <%= stay.listing_city %><% } %>
+                · since <%= stay.start_date || '—' %>
+                <% if (!stay.listing_named) { %> · <span title="This listing is no longer on your account">unit not listed</span><% } %>
+              </div>
+              <div class="cf-offer-terms row wrap">
+                <%- pill(stay.status) %>
+                <span class="cf-chip"><%= rand(stay.base_rent_zar) %>/<%= stay.period %></span>
+                <span class="cf-chip"><%= COLLECT[stay.collect] || stay.collect %></span>
+                <span class="cf-chip">billed on day <%= stay.billing_day %></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cf-card-body">
+          <dl class="cf-spec">
+            <div><dt>Billed</dt><dd><%= cents(stay.billed_cents) %></dd></div>
+            <div><dt>Received</dt><dd><%= cents(stay.received_cents) %></dd></div>
+            <div><dt>Outstanding</dt><dd><%= cents(stay.outstanding_cents) %></dd></div>
+            <div><dt>Next due</dt><dd><%= stay.next_due || '—' %></dd></div>
+            <% if (stay.overdue_periods) { %>
+              <div><dt>Late</dt><dd><%= stay.overdue_periods %> period(s) · <%= cents(stay.overdue_cents) %></dd></div>
+            <% } %>
+          </dl>
+          <% if (stay.collect === 'manual') { %>
+            <p class="small muted">
+              Your guest pays each period from their own AccoFinder billing page — the amount they are
+              offered is the outstanding balance above, never the figure that was typed at the start.
+            </p>
+          <% } else { %>
+            <p class="small muted">
+              A debit order is authorised on this stay, so periods are collected from your guest's bank
+              on their due date.
+            </p>
+          <% } %>
+        </div>
+        <div class="cf-card-body">
+          <h3 class="cf-caption">Periods</h3>
+          <% if (!stay.periods.length) { %>
+            <p class="small muted">
+              Nothing has been billed on this stay yet. The first period is raised when the stay opens,
+              then one per <%= stay.period %> afterwards.
+            </p>
+          <% } %>
+          <% stay.periods.forEach(function (period) { %>
+            <div class="cf-tile cf-offer-row">
+              <div class="row spread">
+                <div class="grow">
+                  <strong><%= period.period_from %> → <%= period.period_to %></strong>
+                  <div class="small muted">due <%= period.due_date || '—' %> · <%= period.status %> · <%= period.lines.length %> line(s)</div>
+                </div>
+                <div class="row wrap">
+                  <%- periodPill(period) %>
+                </div>
+              </div>
+              <div class="cf-offer-terms row wrap">
+                <% period.lines.forEach(function (line) { %>
+                  <span class="cf-chip"><%= line.label %> <%= rand(line.amount_zar) %><% if (line.status === 'paid') { %> ✓<% } else if (Number(line.outstanding_zar) > 0) { %> · owing <%= rand(line.outstanding_zar) %><% } %></span>
+                <% }); %>
+              </div>
+              <div class="small muted">
+                <%= cents(period.paid_cents) %> received of <%= cents(period.total_cents) %>
+                <% if (Number(period.outstanding_cents) > 0 && !period.void) { %>
+                  · <%= cents(period.outstanding_cents) %> outstanding
+                <% } %>
+                <% if (period.void) { %> · cancelled<% } %>
+              </div>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (ledger.available && ledger.stays.length) { %>
+      <div class="cf-card"><div class="cf-card-body">
+        <p class="small muted">
+          Outstanding is what has not been paid against the lines above; it is not a number anyone can
+          edit here. To bill a guest an extra — water, a levy, cleaning — add it as a standing charge on
+          the stay, and the next periods carry it.
+        </p>
+      </div></div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

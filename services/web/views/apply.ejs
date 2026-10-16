@@ -28,6 +28,14 @@
         </div>
         <dl class="cf-fee">
           <div class="cf-fee-row"><dt>Monthly rent</dt><dd><%= l.price %></dd></div>
+          <% if (l.isDiscounted) { %>
+            <% /* The rent above is a window and not a re-pricing (§3), so the day it closes belongs on the
+                   page where a seeker commits to paying it — and it is that same figure the application
+                   files as `quoted_rent_zar`, so the landlord reads the number the seeker was shown. */ %>
+            <div class="cf-fee-row"><dt><%= l.promoLabel || 'Discount' %></dt>
+              <dd class="muted"><%= [l.promoSaving ? `${l.promoSaving} off` : '', l.promoWindow]
+                .filter(Boolean).join(' · ') %></dd></div>
+          <% } %>
           <div class="cf-fee-row"><dt>Deposit</dt><dd><%= l.deposit %></dd></div>
           <% if (dueOnApproval) { %>
             <div class="cf-fee-row cf-fee-total"><dt>Due on approval</dt><dd><%= h.money(dueOnApproval) %></dd></div>

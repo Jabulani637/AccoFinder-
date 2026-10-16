@@ -31,13 +31,15 @@ class JobController {
   /** GET /jobs/:id */
   async detail(req, res, next) {
     try {
-      const { job, history, chatUrl, evidence } = await this.jobs.detail(req.user, req.params.id);
+      const { job, history, chatUrl, evidence, money } = await this.jobs.detail(req.user, req.params.id);
       res.render('job-detail', {
         title: `Job #${job.id} · ${job.title}`,
         job,
         history,
         chatUrl,
         evidence,
+        // The money block reads its own `state`, so the page needs no second source of truth about it.
+        money,
       });
     } catch (err) {
       next(err);

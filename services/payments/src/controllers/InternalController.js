@@ -182,7 +182,13 @@ class InternalController {
     }
   }
 
-  /** GET /internal/payouts?user_id=&status= */
+  /**
+   * GET /internal/payouts?user_id=&charge_id=&status=
+   *
+   * `charge_id` is how a peer finds the transfer one payment funded: it reads the job's invoice with
+   * `GET /internal/charges?request_id=…&kind=invoice`, then this with the charge id that came back. Two
+   * calls over two real columns, rather than a payout column duplicating what the charge already says.
+   */
   async listPayouts(req, res, next) {
     try {
       const list = await this.payouts.search(req.query || {});

@@ -9,6 +9,10 @@ const { MaintenanceService } = require('../services/MaintenanceService');
  * One action, two spellings, exactly like the rest of portal: `decide` answers a JSON
  * call with the moved row and a form post with a flash + redirect. The moves themselves
  * are validated by provider's §5 machine, so this class only fills in who is acting.
+ *
+ * The row a move returns can carry `invoice` — the job's bill, raised by the service when the
+ * work was confirmed. This class puts that in the flash sentence and the JSON body and renders
+ * nothing of it itself; the money numbers belong to payments and are shown as it gave them.
  */
 class MaintenanceController extends Controller {
   /** GET /maintenance — every work order raised against this landlord's properties. */
@@ -55,15 +59,54 @@ class MaintenanceController extends Controller {
     const decision = String(req.body.decision || '').trim();
     try {
       const request = await this.maintenance.decide(me.id, requestId, decision, req.body || {}, me.full_name);
-      const label = MaintenanceService.DECISIONS[decision] ? MaintenanceService.DECISIONS[decision].message : 'Request updated.';
       return this.done(req, res, {
         json: { ok: true, request },
-        message: `${label} (now ${request.status})`,
+        message: MaintenanceController.movedLabel(decision, request),
         redirect: '/maintenance',
       });
     } catch (err) {
       return this.fail(req, res, err, { redirect: '/maintenance' });
     }
+  }
+
+  /**
+   * POST /maintenance/:id/invoice — raise the invoice a confirmed job still owes.
+   *
+   * The repair door for a close-out whose payments call failed. It is idempotent in payments (a job
+   * that already has an invoice reports that one), so a host pressing it twice cannot bill a repair
+   * twice, and the redirect message says which of the two happened.
+   */
+  async invoice(req, res) {
+    const me = this.user(req);
+    const requestId = Controller.requireId(req.params.id);
+    try {
+      const request = await this.maintenance.raiseInvoiceFor(me.id, requestId);
+      const billed = request.invoice && request.invoice.raised;
+      return this.done(req, res, {
+        json: { ok: true, request },
+        message: billed
+          ? `Invoice ${request.invoice.reused ? 'already on this job' : 'raised'} — pay it from the job below.`
+          : `The invoice could not be raised: ${(request.invoice && request.invoice.problem) || 'the billing service did not answer'}`,
+        redirect: '/maintenance',
+      });
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: '/maintenance' });
+    }
+  }
+
+  /**
+   * The sentence a move leaves behind. A confirm that raised its invoice says so, because the host is
+   * about to look for the button that pays it and a flat "Work confirmed" would send them reloading.
+   */
+  static movedLabel(decision, request) {
+    const edge = MaintenanceService.DECISIONS[decision];
+    const base = `${edge ? edge.message : 'Request updated.'} (now ${request.status})`;
+    const invoice = request.invoice;
+    if (!invoice) return base;
+    if (invoice.raised) {
+      return invoice.paid ? `${base} Invoice already paid.` : `${base} An invoice was raised — pay it from this job.`;
+    }
+    return `${base} No invoice yet: ${invoice.problem || 'the billing service did not answer'}`;
   }
 
   /** POST /maintenance/:id/assign {provider_id, note?, quote_zar?, scheduled_for?} */

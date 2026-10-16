@@ -27,6 +27,7 @@
     <% if (open) { %><span class="pm-count"><%= open %></span><% } %>
   </a>
   <a href="/#charges">Charges</a>
+  <% if (typeof rent !== 'undefined' && rent && rent.wired) { %><a href="/#rent">Rent</a><% } %>
   <% if (home[1] && role === 'provider') { %>
     <a href="/#payouts">Payouts</a>
   <% } %>
@@ -59,7 +60,7 @@
 <div class="cf-card">
   <div class="pm-side-title">Money rules</div>
   <div class="cf-doctrine">
-    <div>Nothing on this page can set an amount — prices come from <code>payments.plan</code> or a charge the platform raised.</div>
+    <div>Nothing on this page can set what you owe — prices come from <code>payments.plan</code> or a bill the platform raised. You may name a period, or ask to pay <em>less</em> than it costs; a larger number is refused before it reaches the ledger.</div>
     <div>Only a signed gateway webhook moves a charge, payout or plan.</div>
     <% if (u) { %>
       <div>You see <strong>your own</strong> money only (user <code><%= u.id %></code>).</div>

@@ -30,6 +30,9 @@
     'All listings': 'i-list', Maintenance: 'i-wrench', Jobs: 'i-briefcase',
     'My jobs': 'i-briefcase', Market: 'i-community', 'Find work': 'i-community',
     'My profile': 'i-person', Users: 'i-person', Inbox: 'i-mail', Billing: 'i-wallet',
+    Rent: 'i-wallet',
+    // A ranking is not a list, and `i-list` is already the word for a queue of rows to work through.
+    Compare: 'i-sort',
     Settings: 'i-gear', Usage: 'i-graph', Providers: 'i-community', Listings: 'i-list',
   };
   const SPRITE = '/static/icons.svg';
@@ -42,9 +45,15 @@
    */
   const LINKS = {
     web: {
-      // No /community route exists in services/web yet, so the Community pill the hi-fi
-      // screens draw is left out rather than linked to a 404.
-      seeker: [['/', 'Home'], ['/search', 'Find'], ['/community', 'Community'], ['/messages', 'Messages'], ['/applications', 'Applications']],
+      // /community is services/web's own placeholder page, so the Community pill the hi-fi screens
+      // draw links to it; the feed it promises is what the community build replaces.
+      //
+      // Rent is the billing service's page, not ours: the word is the same one the host's own
+      // sidebar uses for the figures beside it, because the two sides of one stay must not learn
+      // two names for the same money. It is offered to every signed-in guest, including one whose
+      // application is still pending: that page answers "No stay is billing rent to you yet"
+      // rather than a 404, and a guest who has just been approved finds it already sitting there.
+      seeker: [['/', 'Home'], ['/search', 'Find'], ['/community', 'Community'], ['/messages', 'Messages'], ['/applications', 'Applications'], ['{pay}/', 'Rent']],
       landlord: [['/', 'Home'], ['/search', 'Find'], ['{notify}/', 'Notifications'], ['{portal}/', 'Portal']],
       provider: [['/', 'Home'], ['/search', 'Find'], ['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications'], ['{provider}/', 'Portal']],
       staff: [['/', 'Home'], ['/search', 'Find'], ['{staff}/', 'Portal']],

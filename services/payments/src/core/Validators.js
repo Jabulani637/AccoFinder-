@@ -1,6 +1,15 @@
 'use strict';
 const { Money } = require('./Money');
+const { Dates } = require('./Dates');
 const { Charge } = require('../models/Charge');
+const { Payout } = require('../models/Payout');
+const { Bill } = require('../models/Bill');
+const { Mandate } = require('../models/Mandate');
+
+// Both lists are read from the models rather than written out again here. `holding-fee-kind-consistency`
+// exists because a fourth copy of the charge kinds drifted from the schema within a day of being added.
+const BILLABLE_LINE_KINDS = Bill.LINE_KINDS.filter((kind) => kind !== 'rent');
+const MANDATE_BANKS = Mandate.BANKS;
 
 /**
  * Validators — every inbound field is checked here, once, so services/repositories can
@@ -293,12 +302,19 @@ class Validators {
     return { values, errors: {} };
   }
 
+  /**
+   * GET /internal/payouts?user_id=&charge_id=&status=
+   *
+   * `charge_id` and not `request_id`: `payout` carries the charge that funded it, and the job lives on that
+   * charge. A filter this door could not honour in SQL would answer "my payout for job 7" with every payout
+   * the platform has ever made, which is the sort of thing a money read must never quietly do.
+   */
   static payoutQuery(query = {}) {
     const values = {};
     values.userId = Validators.positiveId(query.user_id);
-    values.requestId = Validators.positiveId(query.request_id);
+    values.chargeId = Validators.positiveId(query.charge_id || query.charge);
     const rawStatus = Array.isArray(query.status) ? query.status : String(query.status || '').split(',');
-    values.statuses = rawStatus.map((s) => String(s || '').trim().toLowerCase());
+    values.statuses = rawStatus.map((s) => String(s || '').trim().toLowerCase()).filter((s) => Payout.STATUSES.includes(s));
     values.limit = Math.min(Math.max(Number.parseInt(String(query.limit || '50'), 10) || 50, 1), 200);
     return { values, errors: {} };
   }
@@ -316,6 +332,168 @@ class Validators {
     const to = Validators.isoDateTime(input.to, { name: 'to' });
     if (to.error) errors.to = to.error;
     values.to = to.value;
+    return { values, errors: Validators.clean(errors) };
+  }
+
+  // ------------------------------------------------------------------ rent rails
+
+  /**
+   * A calendar day, always returned as 'YYYY-MM-DD'.
+   *
+   * This is a DATE and not a timestamp on purpose: a billing day is a fact about a calendar, not about an
+   * instant, and `new Date('2026-03-01')` is an instant (UTC midnight) that a server in Sast turns into the
+   * previous afternoon. `Dates.of` is the one place that decides how a day is read.
+   */
+  static date(value, { required = false, name = 'Date' } = {}) {
+    if (value === undefined || value === null || value === '') {
+      return { value: null, error: required ? `${name} is required.` : null };
+    }
+    const iso = Dates.of(value);
+    if (!iso) return { value: null, error: `${name} must be a real date, like 2026-03-01.` };
+    return { value: iso, error: null };
+  }
+
+  /** POST /internal/leases — opens the obligation that every later bill is read from. */
+  static lease(input = {}) {
+    const errors = {};
+    const values = {};
+
+    const listing = Validators.id(input.listing_id, { required: true, name: 'listing_id' });
+    if (listing.error) errors.listing_id = listing.error;
+    values.listing_id = listing.value;
+
+    const resident = Validators.id(input.resident_user_id, { required: true, name: 'resident_user_id' });
+    if (resident.error) errors.resident_user_id = resident.error;
+    values.resident_user_id = resident.value;
+
+    const host = Validators.id(input.host_user_id, { required: true, name: 'host_user_id' });
+    if (host.error) errors.host_user_id = host.error;
+    values.host_user_id = host.value;
+
+    const negotiation = Validators.id(input.negotiation_id, { name: 'negotiation_id' });
+    if (negotiation.error) errors.negotiation_id = negotiation.error;
+    values.negotiation_id = negotiation.value;
+
+    const amount = Validators.amount(
+      input.base_rent_zar === undefined ? input.base_rent : input.base_rent_zar,
+      { name: 'base_rent_zar' }
+    );
+    if (amount.error) errors.base_rent_zar = amount.error;
+    values.base_rent_cents = amount.value;
+
+    const period = String(input.period || 'month').trim().toLowerCase();
+    values.period = ['week', 'month'].includes(period) ? period : null;
+    if (!values.period) errors.period = 'period must be "week" or "month".';
+
+    const day = Number.parseInt(String(input.billing_day === undefined ? '1' : input.billing_day), 10);
+    values.billing_day = Number.isFinite(day) && day >= 1 && day <= 28 ? day : null;
+    if (values.billing_day === null) errors.billing_day = 'billing_day must be between 1 and 28.';
+
+    const start = Validators.date(input.start_date, { required: true, name: 'start_date' });
+    if (start.error) errors.start_date = start.error;
+    values.start_date = start.value;
+
+    const end = Validators.date(input.end_date, { name: 'end_date' });
+    if (end.error) errors.end_date = end.error;
+    values.end_date = end.value;
+
+    // A lease that ends before it starts would produce a negative first period, and `Lease.rentFor`
+    // would pro-rate it. Better a 400 here than a bill nobody can explain.
+    if (values.start_date && values.end_date && values.end_date <= values.start_date) {
+      errors.end_date = 'end_date must be after start_date.';
+    }
+
+    const collect = String(input.collect || 'manual').trim().toLowerCase();
+    values.collect = ['mandate', 'manual'].includes(collect) ? collect : null;
+    if (!values.collect) errors.collect = 'collect must be "mandate" or "manual".';
+
+    return { values, errors: Validators.clean(errors) };
+  }
+
+  /** POST /internal/leases/:id/lines — one of the host's standing extras on top of rent. */
+  static leaseLine(input = {}) {
+    const errors = {};
+    const values = {};
+
+    const kind = String(input.kind || '').trim().toLowerCase();
+    // 'rent' is excluded because rent already lives on the lease. A second copy of one number is a
+    // discrepancy waiting to happen, and the schema says the same thing as a CHECK.
+    values.kind = BILLABLE_LINE_KINDS.includes(kind) ? kind : null;
+    if (!values.kind) errors.kind = `kind must be one of ${BILLABLE_LINE_KINDS.join(', ')}.`;
+
+    const label = Validators.text(input.label, { max: 120, required: true, name: 'label' });
+    if (label.error) errors.label = label.error;
+    values.label = label.value;
+
+    const amount = Validators.amount(input.amount_zar === undefined ? input.amount : input.amount_zar, { name: 'amount_zar' });
+    if (amount.error) errors.amount_zar = amount.error;
+    values.amount_cents = amount.value;
+
+    const every = String(input.every || 'month').trim().toLowerCase();
+    values.every = ['once', 'week', 'month'].includes(every) ? every : null;
+    if (!values.every) errors.every = 'every must be "once", "week" or "month".';
+
+    const from = Validators.date(input.from_date, { name: 'from_date' });
+    if (from.error) errors.from_date = from.error;
+    values.from_date = from.value;
+
+    const to = Validators.date(input.to_date, { name: 'to_date' });
+    if (to.error) errors.to_date = to.error;
+    values.to_date = to.value;
+    if (values.from_date && values.to_date && values.to_date < values.from_date) {
+      errors.to_date = 'to_date must be on or after from_date.';
+    }
+
+    return { values, errors: Validators.clean(errors) };
+  }
+
+  /**
+   * POST /internal/mandates — ask the guest to authorise a DebiCheck mandate.
+   *
+   * There is deliberately no `account_number` in this shape, and the validator rejects one if a caller
+   * sends it. The bank account belongs to the provider's vault; the reference it hands back is what we
+   * keep. POPIA is the reason, and "we could not leak it even if we wanted to" is the point.
+   */
+  static mandateRequest(input = {}) {
+    const errors = {};
+    const values = {};
+
+    const lease = Validators.id(input.lease_id, { required: true, name: 'lease_id' });
+    if (lease.error) errors.lease_id = lease.error;
+    values.lease_id = lease.value;
+
+    for (const forbidden of ['account_number', 'accountNumber', 'branch_number', 'card_number']) {
+      if (input[forbidden] !== undefined && input[forbidden] !== null && input[forbidden] !== '') {
+        errors[forbidden] = 'AccoFinder does not accept bank account details. The provider holds them; we keep only its reference.';
+      }
+    }
+
+    const bank = String(input.bank || '').trim().toLowerCase();
+    values.bank = Object.keys(MANDATE_BANKS).includes(bank) ? bank : (bank || null);
+    if (bank && !values.bank) errors.bank = `bank must be one of ${Object.keys(MANDATE_BANKS).join(', ')}.`;
+
+    const type = String(input.account_type || 'cheque').trim().toLowerCase();
+    values.account_type = ['cheque', 'savings', 'business'].includes(type) ? type : null;
+    if (!values.account_type) errors.account_type = 'account_type must be "cheque", "savings" or "business".';
+
+    const last4 = String(input.account_last4 || '').replace(/\D/g, '');
+    values.account_last4 = last4.length <= 4 ? last4.slice(-4) : null;
+    if (values.account_last4 === null) errors.account_last4 = 'account_last4 must be the last four digits only.';
+
+    return { values, errors: Validators.clean(errors) };
+  }
+
+  /** The daily passes: {today?, lead?, limit?} — never a browser's idea of "now". */
+  static rentPass(input = {}) {
+    const errors = {};
+    const values = {};
+    const today = Validators.date(input.today, { name: 'today' });
+    if (today.error) errors.today = today.error;
+    values.today = today.value;
+    const lead = Number.parseInt(String(input.lead ?? input.lead_days ?? ''), 10);
+    values.lead = Number.isFinite(lead) ? Math.min(Math.max(lead, 0), 60) : undefined;
+    const limit = Number.parseInt(String(input.limit || '200'), 10);
+    values.limit = Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 500) : 200;
     return { values, errors: Validators.clean(errors) };
   }
 

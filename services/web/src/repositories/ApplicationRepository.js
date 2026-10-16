@@ -11,10 +11,16 @@
 class ApplicationRepository {
   static FIELDS = ['id', 'listing_id', 'applicant_id', 'status', 'message', 'move_in_date', 'occupants',
     'monthly_income', 'employment', 'decision_note', 'decision_letter', 'disclosure_token',
-    'created_at', 'decided_at'];
+    'created_at', 'decided_at',
+    // §6's frozen price, read with the row every time: an application that quotes the listing's *current*
+    // rent is the dispute the brief was written to prevent.
+    'quoted_rent_zar', 'agreed_rent_zar', 'price_source', 'price_locked_at'];
 
   /** For INSERT ... RETURNING, where this table is the only one in the statement. */
   static COLUMNS = ApplicationRepository.FIELDS.join(', ');
+
+  /** `applications.application_price_source_check`. An unknown word is not worth a CHECK violation. */
+  static PRICE_SOURCES = new Set(['listed', 'offer', 'promotion']);
 
   /** For the reads that join a listing, where a bare `created_at` would be ambiguous. */
   static OWNED = ApplicationRepository.FIELDS.map((f) => `a.${f}`).join(', ');
@@ -32,15 +38,25 @@ class ApplicationRepository {
   /**
    * @returns {Promise<object|null>} the new row, or null when the seeker already
    *   had an application for that listing (unique violation).
+   *
+   * The price columns are written here and not filled in later, because §6's promise — the seeker is
+   * quoted the number they were shown — only holds if the figure is taken at the instant the application
+   * exists. A later job, or the landlord's decision, would read whatever the listing had become by then.
+   * `price_locked_at` follows `quoted_rent_zar` rather than the clock: a listing with no rent recorded
+   * (a POA unit) has no price to freeze, and a stamp saying it was frozen would be a lie with a date on it.
    */
-  async insertIfAbsent({ listingId, applicantId, message, moveInDate, occupants, monthlyIncome, employment, disclosureToken = '' }) {
+  async insertIfAbsent({ listingId, applicantId, message, moveInDate, occupants, monthlyIncome, employment, disclosureToken = '', quotedRentZar = null, priceSource = 'listed' }) {
+    const source = ApplicationRepository.PRICE_SOURCES.has(priceSource) ? priceSource : 'listed';
     try {
       return await this.db.one(
         `INSERT INTO applications.application
-           (listing_id, applicant_id, message, move_in_date, occupants, monthly_income, employment, disclosure_token)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           (listing_id, applicant_id, message, move_in_date, occupants, monthly_income, employment,
+            disclosure_token, quoted_rent_zar, price_source, price_locked_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                 CASE WHEN $9::numeric IS NULL THEN NULL ELSE now() END)
          RETURNING ${ApplicationRepository.COLUMNS}`,
-        [listingId, applicantId, message, moveInDate, occupants, monthlyIncome, employment, disclosureToken],
+        [listingId, applicantId, message, moveInDate, occupants, monthlyIncome, employment,
+          disclosureToken, quotedRentZar, source],
       );
     } catch (err) {
       if (err && err.code === '23505') return null;

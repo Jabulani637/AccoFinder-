@@ -4,10 +4,20 @@
   const canApply = typeof user !== 'undefined' && user && user.canApply;
   const bulkMode = (typeof bulk !== 'undefined' && bulk) && !status && canApply;
   const statusLabels = { pending: 'Applied', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
-  /* The hi-fi card (05-find) has one extra affordance on the photo — a save heart.
-     Saving has no table behind it yet, so it renders as a disabled control that says
-     so rather than as a heart that silently forgets what you pressed. */
-  const canSave = false;
+  /* Hybrid pricing (§2): a card for a unit whose landlord takes offers says so on the card, because
+     a seeker who has to open three listings to find one you can bid on stops trying. `canOffer` is a
+     local that reads the row's own `pricing_mode` and §10's rollout keys, so a search page of twenty
+     cards asks the landlord service nothing at all. */
+  const offerable = typeof canOffer === 'function' && canOffer(listing);
+  /* The heart (hi-fi 05-find). It used to sit on the photo as a disabled button, because saving had no
+     table behind it and a control that silently forgets what you pressed is the one thing this design
+     refuses to ship. `listings.listing_demand_event` now exists, so it is a real form that posts: the
+     button is still enhanced into a fetch() by `public/js/cards.js`, and with JavaScript off the press
+     reloads this page, at the same filters, with a flash naming the state it reached.
+     `canSave` is the same predicate the read uses, so a landlord browsing the market is not offered a
+     heart that would store a row nobody counts and then draw it empty tomorrow. */
+  const saveable = typeof canSave !== 'undefined' && canSave === true && !listing.isFixture;
+  const saveBack = (typeof savedReturn !== 'undefined' && savedReturn) || urls.listing(listing.id);
 %>
 <article class="cf-card cf-listing-card" data-listing-id="<%= listing.id %>">
   <a class="cf-card-media" href="<%= href %>" aria-label="<%= listing.title %>">
@@ -19,11 +29,6 @@
         <span class="cf-ph-label"><%= listing.typeLabel %></span>
       </span>
     <% } %>
-    <button type="button" class="cf-save" <%= canSave ? '' : 'disabled' %>
-            aria-label="Save <%= listing.title %>"
-            title="<%= canSave ? 'Save this place' : 'Saving is not available yet' %>">
-      <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-heart"></use></svg>
-    </button>
   </a>
   <div class="cf-listing-info">
     <h3 class="cf-card-title cf-truncate"><a href="<%= href %>"><%= listing.title %></a></h3>
@@ -40,11 +45,37 @@
       <span><%= listing.areaLabel || 'Location on request' %></span>
     </div>
     <div class="cf-listing-foot">
-      <span class="cf-price"><%= listing.price %> <small><%= listing.priceSuffix %></small></span>
+      <% /* One figure, and the old rent beside it only when portal's §3 check says it may be crossed out
+             — "genuinely charged before" is measured against the price history, so a card never has to ask
+             whether a discount is real; it asks what a seeker is allowed to be shown, and prints that. */ %>
+      <span class="cf-price"><%= listing.price %> <small><%= listing.priceSuffix %></small><% if (listing.wasPrice) { %> <small class="cf-price-was">was <s><%= listing.wasPrice %></s></small><% } %></span>
       <a class="cf-btn cf-btn-primary cf-btn-sm" href="<%= href %>">View</a>
     </div>
-    <% if (status || bulkMode || canApply) { %>
+    <% if (listing.isDiscounted) { %>
+      <!-- Why it is cheaper, and when it stops being. A discount with no end date on the card is a price
+           cut, and §3 says the rent did not move: `listings.listing.rent_zar` still holds the asking
+           figure, and this window is what sits over it for these dates. -->
+      <div class="cf-promo"><span class="cf-promo-label"><%= listing.promoLabel || 'Discount' %></span><% if (listing.promoWindow) { %><span class="cf-promo-when"><%= listing.promoWindow %></span><% } %></div>
+    <% } %>
+    <% if (status || bulkMode || canApply || saveable) { %>
       <div class="cf-listing-extra">
+        <% if (saveable) { %>
+          <!-- The heart is a form, not a `type=button`, for exactly the reason the rest of this card is
+               links: what it does has to work before any script runs. `save` carries the state the press
+               will produce, so the same card pressed twice says "Saved" then "Save" and the server never
+               has to guess what the button meant. -->
+          <form class="cf-save-form" method="post" action="/listing/<%= listing.id %>/save"
+                data-cf-save data-endpoint="/api/listings/<%= listing.id %>/save"
+                data-title="<%= listing.title %>">
+            <input type="hidden" name="save" value="<%= listing.saved ? 'off' : 'on' %>">
+            <input type="hidden" name="next" value="<%= saveBack %>">
+            <button type="submit" class="cf-act cf-act-save"
+                    aria-pressed="<%= listing.saved ? 'true' : 'false' %>"
+                    title="<%= listing.saved ? 'This place is saved; press to take it off your list' : 'Save this place for later' %>">
+              <span class="cf-act-ic" aria-hidden="true"><%= listing.saved ? '♥' : '♡' %></span><span class="cf-act-label"><%= listing.saved ? 'Saved' : 'Save' %></span>
+            </button>
+          </form>
+        <% } %>
         <% if (status) { %>
           <a class="cf-act cf-act-applied" href="<%= urls.myApplications %>" rel="nofollow"
              title="Your application for this listing is <%= status %>">
@@ -61,6 +92,13 @@
              data-title="<%= listing.title %>" data-price="<%= listing.priceLabel %>"
              data-city="<%= listing.city || '' %>" data-move-in="<%= listing.availableFrom || '' %>">
             <span class="cf-act-ic" aria-hidden="true">📝</span><span class="cf-act-label">Apply</span>
+          </a>
+        <% } %>
+        <% if (!status && canApply && offerable) { %>
+          <!-- A real link, not a sheet: an offer is a number and a move-in date, which is a page, and
+               `/listing/:id/offer` is the same write the page's own fetch() posts to. -->
+          <a class="cf-act cf-act-offer" href="/listing/<%= listing.id %>/offer" rel="nofollow">
+            <span class="cf-act-ic" aria-hidden="true">R</span><span class="cf-act-label">Make an offer</span>
           </a>
         <% } %>
         <button type="button" class="cf-act" data-cf-share="<%= href %>" data-title="<%= listing.title %>">

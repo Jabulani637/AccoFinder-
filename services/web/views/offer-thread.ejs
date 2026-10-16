@@ -1,0 +1,292 @@
+<%
+  /* One offer thread, as its seeker sees it — brief §2's "their offers and the history", and §4's
+     accepted-price-with-its-history.
+
+     This page is the seeker's mirror of portal's landlord view: same `toApi` shape, same
+     `your_turn`/`can_counter`/`hours_left` fields, because the machine is in portal and neither page
+     gets to decide whose turn it is. What differs is the vocabulary — a `rejected` thread is
+     "declined" here, and the landlord's rules are described rather than shown, since a seeker who
+     could read the floor would know exactly how low to bid. */
+  const offer = thread.open_offer;
+  const agreed = thread.application.agreed_rent_zar;
+  const amount = offer ? offer.rent_zar : agreed;
+  const WORDS = {
+    awaiting_landlord: 'With the landlord',
+    awaiting_applicant: 'Your turn',
+    accepted: 'Agreed',
+    rejected: 'Declined',
+    withdrawn: 'Withdrawn',
+    expired: 'Ran out',
+  };
+  const who = (role) => (role === 'applicant' ? 'You' : 'The landlord');
+  const outcomeWords = {
+    open: 'on the table', accepted: 'accepted', countered: 'countered', rejected: 'declined',
+    withdrawn: 'withdrawn', expired: 'ran out', auto_accepted: 'accepted on the spot',
+    auto_rejected: 'declined on the spot',
+  };
+%>
+<main class="cf-container cf-narrow cf-offer-thread">
+  <%/* Flash messages are drawn by partials/nav, which every layout page already includes —
+        a second include would print the same sentence twice. */%>
+
+  <article class="cf-card cf-offer">
+    <div class="cf-card-head">
+      <div class="row spread wrap">
+        <div>
+          <h1><%= thread.listing.title %></h1>
+          <div class="small muted">
+            <%= thread.listing.city || '' %><%= thread.listing.city ? ' · ' : '' %>asking
+            <%= h.money(thread.listing.rent_zar) %>/<%= thread.listing.period %> ·
+            <%= thread.listing.min_lease_months %> month minimum
+          </div>
+        </div>
+        <div class="row wrap">
+          <span class="cf-chip">round <%= thread.rounds %> of <%= thread.max_rounds %></span>
+          <span class="cf-chip cf-offer-amount"><%= amount === null ? '—' : h.money(amount) %></span>
+          <span class="cf-status cf-status-<%= thread.status %>"><%= WORDS[thread.status] || thread.status %></span>
+        </div>
+      </div>
+    </div>
+    <div class="cf-card-body">
+      <% if (offer && offer.message) { %>
+        <blockquote class="cf-offer-message"><%- h.nl2br(offer.message) %></blockquote>
+      <% } %>
+      <div class="cf-offer-terms row wrap">
+        <span class="cf-chip">rent <%= amount === null ? '—' : h.money(amount) %></span>
+        <% if (offer && offer.deposit_zar !== null) { %><span class="cf-chip">deposit <%= h.money(offer.deposit_zar) %></span><% } %>
+        <% if (offer && offer.lease_months !== null) { %><span class="cf-chip">lease <%= offer.lease_months %> months</span><% } %>
+        <% if (offer && offer.move_in_date) { %><span class="cf-chip">move-in <%= offer.move_in_date %></span><% } %>
+        <% if (offer) { %><span class="cf-chip"><%= who(offer.author_role) %> · <%= h.timeAgo(offer.created_at) || 'just now' %></span><% } %>
+      </div>
+
+      <% if (thread.live && thread.expired) { %>
+        <p class="cf-info-tile">
+          <strong>This turn is past its deadline.</strong>
+          The thread becomes <strong>expired</strong> the next time anyone opens it — there is no job
+          to wait for, and nobody is blamed for the deadline being missed.
+        </p>
+      <% } else if (thread.live) { %>
+        <p class="cf-info-tile">
+          <% if (thread.collecting) { %>
+            <% /* A thread inside §4's collection window carries no turn deadline at all: the landlord
+                   asked to see the offers together, so the seeker is told when that happens rather
+                   than being shown an `hours_left` of 0 that reads as a missed deadline. */ %>
+            <strong>Your offer is in the landlord&rsquo;s collection window.</strong>
+            They gather offers for <%= thread.collect_hours_left %> more hour(s) and answer after
+            that — when the window closes, their rules take the first look at your number before any
+            human does.
+          <% } else if (thread.your_turn) { %>
+            <strong>You have <%= thread.hours_left %> hour(s) to answer.</strong>
+            Let it run out and the thread lapses on its own; the landlord keeps your application
+            either way.
+          <% } else { %>
+            <strong><%= thread.waiting_on === 'the landlord' ? 'The landlord' : 'The applicant' %> has
+              <%= thread.hours_left %> hour(s).</strong>
+            Nothing more is needed from you until they answer.
+          <% } %>
+        </p>
+      <% } else if (thread.status === 'accepted') { %>
+        <div class="cf-info-tile">
+          <strong>Agreed at <%= h.money(agreed) %> a month.</strong>
+          <div class="small muted">
+            That number is now locked onto your application
+            (<%= thread.application.price_source === 'offer' ? 'from this offer' : 'from the listing' %>
+            <% if (thread.application.price_locked_at) { %>, <%= h.timeAgo(thread.application.price_locked_at) %><% } %>),
+            so a later change to the listing's rent will not rewrite it. The landlord still has to
+            accept or decline the <em>tenancy</em> itself — that answer comes from
+            <a href="/applications/<%= thread.application_id %>">the application</a>, not from here.
+          </div>
+          <div class="row wrap" style="margin-top:8px">
+            <span class="cf-chip">holding fee <%= h.money(thread.holding_fee.amount_zar) %></span>
+            <% if (thread.holding_fee.paid) { %>
+              <span class="cf-chip">charge <%= thread.holding_fee.charge_id %> raised</span>
+            <% } else { %>
+              <span class="cf-chip">no fee raised yet</span>
+            <% } %>
+          </div>
+          <% if (!thread.holding_fee.paid) { %>
+            <div class="small muted">
+              Payments was not reachable when this was agreed, or the thread predates the fee. The
+              agreement stands either way; the fee is created against this thread and never twice.
+            </div>
+          <% } %>
+        </div>
+      <% } else { %>
+        <p class="cf-info-tile">
+          <strong>This thread is <%= WORDS[thread.status] || thread.status %>.</strong>
+          Its history stays on this page for the record.
+          <% if (thread.status === 'rejected') { %>
+            You can apply at the listed price, or offer again, while the listing is still open.
+          <% } else if (thread.status === 'withdrawn') { %>
+            Nothing is owed and nothing is held.
+          <% } %>
+        </p>
+      <% } %>
+
+      <div class="row wrap" style="margin-top:16px">
+        <% if (listing) { %>
+          <a class="cf-btn cf-btn-sm" href="/listing/<%= listing.id %>">The listing</a>
+        <% } %>
+        <a class="cf-btn cf-btn-sm" href="/applications/<%= thread.application_id %>">The application</a>
+        <% if (listing && !listing.isFixture) { %>
+          <a class="cf-btn cf-btn-sm" href="/applications/<%= thread.application_id %>/conversation">
+            Message the landlord</a>
+        <% } %>
+        <a class="cf-btn cf-btn-sm" href="/offers">All my offers</a>
+      </div>
+    </div>
+  </article>
+
+  <% if (thread.live) { %>
+    <section class="cf-card">
+      <div class="cf-card-head">
+        <h2><%= thread.your_turn ? 'Your answer'
+          : thread.collecting ? 'While the landlord collects offers' : 'While the landlord decides' %></h2>
+      </div>
+      <div class="cf-card-body">
+        <% if (!thread.your_turn) { %>
+          <!-- The turn is not theirs, but the door out is. Portal lets a seeker walk away at any
+               point in a live thread precisely because the open-offer cap would otherwise be a trap
+               a seeker could only escape by waiting for somebody else. -->
+          <p class="small muted" style="margin-top:0">
+            <% /* The two waits are different sentences: one has a deadline on it and one has a window
+                   the landlord chose in advance. */ %>
+            <% if (thread.collecting) { %>
+              The landlord is collecting offers on this place for another
+              <%= thread.collect_hours_left %> hour(s). Your
+              <%= amount === null ? 'number' : `${h.money(amount)} a month` %> waits with the rest, and
+              their rules look at it the moment the window closes.
+            <% } else { %>
+              The landlord has <%= amount === null ? 'your number' : `your ${h.money(amount)} a month` %>
+              and <%= thread.hours_left %> hour(s) to answer it.
+            <% } %>
+            This page updates when they do — there
+            is nothing to wait for by email, though <a href="/community">the chat</a> is open.
+          </p>
+        <% } %>
+        <% if (thread.your_turn && thread.can_accept) { %>
+          <form method="post" action="/offers/<%= thread.id %>/respond"
+                data-endpoint="/api/offers/<%= thread.id %>/respond" data-cf-offer-reply>
+            <input type="hidden" name="action" value="accept">
+            <p class="cf-form-error" id="cf-offer-reply-error" aria-live="polite"></p>
+            <div class="row wrap">
+              <button class="cf-btn cf-btn-success" type="submit">
+                Accept <%= amount === null ? '' : h.money(amount) %> a month
+              </button>
+            </div>
+            <p class="small muted" style="margin-top:8px">
+              Accepting locks this rent onto your application. It does not commit you to the tenancy
+              and it does not commit the landlord until they approve the application.
+            </p>
+          </form>
+        <% } %>
+
+        <% if (thread.can_counter) { %>
+          <details class="cf-offer-counter">
+            <summary>Or put a different number up</summary>
+            <form method="post" action="/offers/<%= thread.id %>/respond"
+                  data-endpoint="/api/offers/<%= thread.id %>/respond" data-cf-offer-reply>
+              <input type="hidden" name="action" value="counter">
+              <p class="cf-form-error" aria-live="polite"></p>
+              <div class="cf-sheet-cols">
+                <div class="cf-field">
+                  <label class="cf-label" for="oc-rent">Your counter (R)</label>
+                  <input class="cf-input" id="oc-rent" name="rent_zar" type="number" min="1" step="50"
+                         required autocomplete="off" value="<%= values.rent_zar %>">
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label" for="oc-deposit">Deposit (R, optional)</label>
+                  <input class="cf-input" id="oc-deposit" name="deposit_zar" type="number" min="0"
+                         step="100" autocomplete="off" value="<%= values.deposit_zar %>">
+                </div>
+              </div>
+              <div class="cf-sheet-cols">
+                <div class="cf-field">
+                  <label class="cf-label" for="oc-lease">Lease months</label>
+                  <input class="cf-input" id="oc-lease" name="lease_months" type="number"
+                         min="<%= thread.listing.min_lease_months || 1 %>" max="120" step="1"
+                         autocomplete="off" value="<%= values.lease_months %>">
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label" for="oc-move">Moving in</label>
+                  <input class="cf-input" id="oc-move" name="move_in_date" type="date" autocomplete="off"
+                         min="<%= thread.listing.available_from || '' %>" value="<%= values.move_in_date %>">
+                </div>
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="oc-message">Say why (optional)</label>
+                <textarea class="cf-textarea" id="oc-message" name="message" maxlength="2000"
+                          autocomplete="off"
+                          placeholder="e.g. I can do R5 600 with a two-month deposit and an 18-month lease."><%= values.message %></textarea>
+              </div>
+              <p class="cf-field-help">
+                <%= thread.rounds_left %> round(s) left after this one. A counter is a new offer on
+                the same application — it does not send a second one.
+              </p>
+              <div class="row wrap">
+                <button class="cf-btn cf-btn-primary" type="submit">Send counter</button>
+              </div>
+            </form>
+          </details>
+        <% } else if (thread.live) { %>
+          <p class="small muted">
+            This thread has used its <%= thread.max_rounds %> round(s), so it can be accepted or
+            walked away from, but not countered again.
+          </p>
+        <% } %>
+
+        <% if (thread.live) { %>
+          <hr class="cf-divider">
+          <form method="post" action="/offers/<%= thread.id %>/respond"
+                data-endpoint="/api/offers/<%= thread.id %>/respond" data-cf-offer-reply>
+            <input type="hidden" name="action" value="withdraw">
+            <div class="row spread wrap">
+              <p class="small muted grow" style="margin:0">
+                Walking away closes this thread and frees up one of your open-offer slots. Your
+                application stays where it is unless you withdraw that too.
+              </p>
+              <button class="cf-btn cf-btn-danger cf-btn-sm" type="submit">Withdraw this offer</button>
+            </div>
+          </form>
+        <% } %>
+      </div>
+    </section>
+  <% } %>
+
+  <section class="cf-card">
+    <div class="cf-card-head"><h2>Every number on this thread</h2></div>
+    <div class="cf-card-body">
+      <% thread.offers.forEach(function (row) { %>
+        <div class="cf-tile cf-offer-row">
+          <div class="row spread wrap">
+            <div class="grow">
+              <div>
+                <strong>Round <%= row.round %></strong>
+                <span class="small muted">· <%= who(row.author_role) %> · <%= h.money(row.rent_zar) %></span>
+              </div>
+              <div class="small muted">
+                <%= outcomeWords[row.outcome] || row.outcome %>
+                <% if (row.deposit_zar !== null) { %> · deposit <%= h.money(row.deposit_zar) %><% } %>
+                <% if (row.lease_months !== null) { %> · <%= row.lease_months %> months<% } %>
+                <% if (row.move_in_date) { %> · move-in <%= row.move_in_date %><% } %>
+                · <%= h.timeAgo(row.created_at) %>
+              </div>
+            </div>
+            <% if (row.outcome === 'open') { %><span class="cf-chip">current</span><% } %>
+          </div>
+          <% if (row.message) { %><p class="small"><%- h.nl2br(row.message.slice(0, 400)) %><%= row.message.length > 400 ? '…' : '' %></p><% } %>
+        </div>
+      <% }); %>
+      <% if (!thread.offers.length) { %>
+        <p class="cf-empty small">No offers recorded on this thread.</p>
+      <% } %>
+      <% if (thread.application.quoted_rent_zar !== null) { %>
+        <p class="small muted" style="margin-top:12px">
+          You opened this thread at <%= h.money(thread.application.quoted_rent_zar) %>.
+          That number stays on the record whatever the thread becomes — §6's dispute about what was
+          quoted is answered by the application, not by the listing's current rent.
+        </p>
+      <% } %>
+    </div>
+  </section>
+</main>

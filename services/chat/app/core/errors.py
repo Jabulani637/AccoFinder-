@@ -45,6 +45,19 @@ class ValidationError(ApiError):
         super().__init__(code, message, HTTPStatus.BAD_REQUEST)
 
 
+class UnprocessableError(ApiError):
+    """Well-formed request the server understands but refuses (HTTP 422).
+
+    Used by ``POST /internal/messages``, whose caller (CONTRACTS-style internal route) is
+    written against ``422`` for a malformed body / sender-not-a-participant — the generic
+    ``RequestValidationError`` handler in ``app.main`` renders as ``400``, so this route
+    validates manually and raises 422 explicitly.
+    """
+
+    def __init__(self, message: str, code: str = "unprocessable") -> None:
+        super().__init__(code, message, HTTPStatus.UNPROCESSABLE_ENTITY)
+
+
 class DbError(ApiError):
     def __init__(self, message: str = "Database unavailable", code: str = "db_error") -> None:
         super().__init__(code, message, HTTPStatus.SERVICE_UNAVAILABLE)

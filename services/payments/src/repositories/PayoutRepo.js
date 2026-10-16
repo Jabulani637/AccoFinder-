@@ -10,9 +10,14 @@ const { Money } = require('../core/Money');
  *
  * `payout` has no JSONB column, so the 10 % commission trail is composed by
  * models/Payout.js into `note` and also published on the outbox event.
+ *
+ * `charge_id` is the payout's pedigree — which incoming payment funded it. It is what lets a webhook
+ * redelivery of `charge.success` be recognised as "this invoice has already been paid out", and the
+ * partial unique index `payout_one_per_charge` is what makes that recognition a hard fact rather than a
+ * hope: two `payout.created` rows for one charge would mean the platform paid a provider twice.
  */
 const PAYOUT_COLUMNS = `
-  id, user_id, amount_zar, bank_ref, status, gateway_ref, note, created_at, updated_at`;
+  id, user_id, amount_zar, bank_ref, status, gateway_ref, charge_id, note, created_at, updated_at`;
 
 class PayoutRepo {
   constructor(db) {
@@ -39,6 +44,17 @@ class PayoutRepo {
     );
   }
 
+  /**
+   * The payout one charge already funded, if any. This is the question a `charge.success` delivery asks
+   * before it creates anything: an invoice paid out twice is money the platform cannot get back.
+   */
+  async findByCharge({ chargeId, target = this.db }) {
+    return target.one(
+      `SELECT ${PAYOUT_COLUMNS} FROM payments.payout WHERE charge_id = $1 ORDER BY id ASC LIMIT 1`,
+      [Number(chargeId)]
+    );
+  }
+
   async listForUser({ userId, statuses = [], limit = 30 }) {
     const params = [userId];
     let sql = `SELECT ${PAYOUT_COLUMNS} FROM payments.payout WHERE user_id = $1`;
@@ -51,10 +67,15 @@ class PayoutRepo {
     return this.db.all(sql, params);
   }
 
-  async search({ userId, statuses, limit = 50 }) {
+  /**
+   * The ops/peer read. Every filter here is a column: a parameter this method could not honour in SQL
+   * would answer "the payout for this charge" with every payout on the platform.
+   */
+  async search({ userId, statuses, chargeId = null, limit = 50 }) {
     const params = [];
     const where = [];
     if (userId) { params.push(userId); where.push(`user_id = $${params.length}`); }
+    if (chargeId) { params.push(chargeId); where.push(`charge_id = $${params.length}`); }
     if (statuses && statuses.length) { params.push(statuses); where.push(`status = ANY($${params.length}::text[])`); }
     params.push(Math.min(Number(limit) || 50, 200));
     return this.db.all(
@@ -114,12 +135,26 @@ class PayoutRepo {
 
   // ----------------------------------------------------------------- writes
 
-  async insert(target, { userId, amountCents, note = '', bankRef = null }) {
+  /**
+   * @param {number|null} [chargeId] the charge that funded this payout, for payouts raised by a payment
+   *   rather than by a peer's call. `ON CONFLICT DO NOTHING` is not a courtesy: on a webhook redelivery it
+   *   makes "already paid out" a returned `null` instead of an exception that rolls the whole delivery back
+   *   and invites the gateway to retry a payment we have already honoured.
+   */
+  async insert(target, { userId, amountCents, note = '', bankRef = null, chargeId = null }) {
+    const params = [
+      Number(userId),
+      Money.sql(amountCents),
+      bankRef ? String(bankRef) : null,
+      String(note || '').slice(0, 400),
+      chargeId === null || chargeId === undefined ? null : Number(chargeId),
+    ];
     return target.one(
-      `INSERT INTO payments.payout (user_id, amount_zar, bank_ref, status, note)
-       VALUES ($1, $2, $3, 'pending', $4)
+      `INSERT INTO payments.payout (user_id, amount_zar, bank_ref, status, note, charge_id)
+       VALUES ($1, $2, $3, 'pending', $4, $5)
+       ON CONFLICT (charge_id) WHERE charge_id IS NOT NULL DO NOTHING
        RETURNING ${PAYOUT_COLUMNS}`,
-      [Number(userId), Money.sql(amountCents), bankRef ? String(bankRef) : null, String(note || '').slice(0, 400)]
+      params
     );
   }
 

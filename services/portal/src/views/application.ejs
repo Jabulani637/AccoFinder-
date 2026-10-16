@@ -36,6 +36,23 @@
               for <strong><%= unit.title %></strong><% if (application.property_name && !String(unit.title || '').includes(application.property_name)) { %> · <%= application.property_name %><% } %> ·
               <%= application.listing_city %> · <%= fmt.money(application.listing_rent) %>/<%= application.listing_period || 'month' %>
             </div>
+            <%
+              /* §6 and §7 together. The rent on the unit and the rent this person answered are two numbers
+                 as soon as a §3 discount is running or the listing has been re-priced, and accepting is a
+                 decision about the second one — it is the figure the letter will quote and the lease will
+                 bill. Said only when they differ, because an ordinary application is one line. */
+              const applied = application.quoted_rent_zar === null
+                || application.quoted_rent_zar === undefined || application.quoted_rent_zar === ''
+                ? null : Number(application.quoted_rent_zar);
+            %>
+            <% if (applied !== null && Number.isFinite(applied) && applied !== Number(application.listing_rent)) { %>
+              <div class="small muted">
+                They applied at <strong><%= fmt.money(applied) %>/<%= application.listing_period || 'month' %></strong> —
+                <%= application.price_source === 'promotion'
+                  ? 'the discounted price that was showing on the day'
+                  : 'the rent on this unit when they applied' %>, which is not what it says today.
+              </div>
+            <% } %>
             <div class="small muted">Applied <%= fmt.datetime(application.created_at) %> (<%= fmt.ago(application.created_at) %>)</div>
           </div>
         </div>
@@ -160,6 +177,21 @@
           <form method="post" action="/applications/<%= application.id %>/chat">
             <button class="cf-btn cf-btn-primary" type="submit">Chat with applicant</button>
           </form>
+          <%#
+            R4: accepting opens the rent stay through services/payments, but that call is
+            best-effort on purpose — a payments service that is briefly unreachable must not turn a
+            recorded decision into an error page. This button is the visible retry for that window.
+            It is idempotent by payments' own UNIQUE (listing_id, resident_user_id), so pressing it
+            when a stay already open answers "the stay was already open" and bills nobody twice.
+          %>
+          <form method="post" action="/applications/<%= application.id %>/lease">
+            <button class="cf-btn" type="submit">Open the rent ledger</button>
+          </form>
+          <div class="small muted">
+            Starts a rent stay for this guest at the agreed amount from their move-in date, so their
+            billing page and your <a href="/rent">Rent</a> page read the same figures. Pressing it
+            twice will not bill them twice.
+          </div>
         <% } else if (application.status === 'withdrawn') { %>
           <div class="small muted">The applicant withdrew.</div>
         <% } else { %>

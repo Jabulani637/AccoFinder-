@@ -17,6 +17,16 @@ class UrlBuilder {
 
   get myApplications() { return '/applications'; }
 
+  /**
+   * §5's comparison of the places a seeker saved. The destination a seeker measures trips to travels in
+   * the query string, so a shared link is the same page they saw — the same four units and the same
+   * numbers, because the score is worked out on the server from what is in this URL.
+   */
+  compare(params = {}) {
+    const qs = UrlBuilder.qs(params);
+    return qs ? `/compare?${qs}` : '/compare';
+  }
+
   applicationConversation(id) {
     return `/applications/${encodeURIComponent(String(id))}/conversation`;
   }
@@ -46,6 +56,14 @@ class UrlBuilder {
   get notifyUrl() { return this.config.notifyPublicUrl; }
   get chatUrl() { return this.config.chatPublicUrl; }
   get staffUrl() { return this.config.staffUrl; }
+  /**
+   * The billing site as a browser sees it, spelled `payUrl` here so the nav mount's
+   * `data-pay-url`, the origin key `navbar.js` derives from it, and the `{pay}` link token in its
+   * table are one word rather than three. A guest signs in once — `cf_session` is written for the
+   * whole domain and services/payments validates it against the account service like we do — so
+   * this link is a jump, not a second login.
+   */
+  get payUrl() { return this.config.paymentsUrl; }
 
   /** Chat pages are absolute: the browser jumps to another service. */
   chatConversation(id) {

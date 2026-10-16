@@ -124,13 +124,32 @@ class ListingService {
   }
 
   /**
+   * The unit's own price trail, newest first — §7's "show how every price was worked out", and the
+   * evidence §3's struck-through figure is measured against.
+   *
+   * Read through `get` so the ownership check is the one this service already has: a landlord asking for
+   * a listing that is not theirs gets a 404 here rather than an empty timeline that looks like a
+   * listing nobody has ever repriced.
+   *
+   * @returns {Promise<Array<object>>} `listing_price_history` rows
+   */
+  async rentHistory(landlordId, listingId, { limit = 12 } = {}) {
+    const listing = await this.get(landlordId, listingId);
+    const rows = await this.listings.rentHistory(listing.id, { limit });
+    return { listing, history: rows || [] };
+  }
+
+  /**
    * Create or update a listing.
    * @param {string} mode 'draft' (lenient) or 'full' (strict, Save & Continue / PUT)
+   * @param {{reason?: string, note?: string}} [price] why the rent is moving, for the history row:
+   * `suggestion` with a note naming the suggestion is how §6's "the landlord applied it" is recorded.
+   * Everything that does not pass one gets `landlord`, `staff` or `listed` from who is saving.
    * @returns {Promise<{listing: object|null, errors: object, warnings: object, review: object|null, mode: string, requeued: object|null}>}
    * `requeued` says the save moved a live row back into the review queue, with the landlord's own
    * sentence in `message` — the rule is §edits, and an interface must not have to guess why.
    */
-  async save(landlordId, payload, { mode = 'draft', listingId = null, actor = null } = {}) {
+  async save(landlordId, payload, { mode = 'draft', listingId = null, actor = null, price = null } = {}) {
     const { values, errors } = Validators.listing(payload, mode);
     await this.taxonomy.assertType(values.type_id, errors);
     if (values.property_id) {
@@ -186,6 +205,27 @@ class ListingService {
         : await this.listings.insert(landlordId, values, client);
       if (!row) throw HttpError.notFound('You have no listing with that id');
       if (amenitiesSent) await this.listings.replaceAmenities(client, row.id, amenityIds);
+      // §3's proof, in the same transaction as the price itself. A rent that did not move writes
+      // nothing — a history of "R6 500 → R6 500" every time a landlord fixes a typo in the title
+      // would bury the two or three rows anyone is actually going to read.
+      //
+      // It belongs here rather than in the caller because this is the only method that writes
+      // `listings.listing.rent_zar`, and the whole value of the history is that a promotion can be
+      // measured against it: a second writer that skipped it would quietly make that listing unable
+      // ever to show a struck price.
+      const was = existing ? Number(existing.rent_zar) : null;
+      const now = Number(row.rent_zar);
+      if (!existing || was !== now) {
+        const reason = price && price.reason ? price.reason
+          : (!existing ? 'listed' : (actor && actor.role === 'staff' ? 'staff' : 'landlord'));
+        await this.listings.recordRent(row.id, {
+          fromRent: existing ? was : null,
+          rent: now,
+          reason,
+          note: (price && price.note) || '',
+          by: actor && actor.id ? actor.id : null,
+        }, client);
+      }
       return row;
     });
     // One transition per save, whatever the cause, because `requeue` reads `from: ['live']` and a

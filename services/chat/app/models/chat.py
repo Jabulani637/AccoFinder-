@@ -7,6 +7,7 @@ exposes over REST and inside WebSocket envelopes.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping
@@ -14,6 +15,29 @@ from typing import Any, Iterable, Mapping
 # Message status ladder — a status may only ever move forward (sent → delivered → read).
 STATUS_ORDER: dict[str, int] = {"sent": 0, "delivered": 1, "read": 2}
 VALID_STATUSES: tuple[str, ...] = ("sent", "delivered", "read")
+
+# What a message *is*. ``text`` is prose (the only kind that existed before the hybrid-pricing
+# feature); ``offer`` / ``offer_outcome`` are the negotiation cards the portal injects over the
+# internal route (brief §2/§4). Matches the ``chat.message.kind`` CHECK constraint.
+VALID_KINDS: tuple[str, ...] = ("text", "offer", "offer_outcome")
+
+
+def normalise_payload(value: Any) -> dict[str, Any]:
+    """Coerce a ``chat.message.payload`` value (JSONB dict, JSON string or NULL) to a dict.
+
+    psycopg hands JSONB back as a ``dict``, but ``from_row`` is also fed hand-built rows in
+    tests and defensive callers pass serialised JSON — a non-mapping becomes ``{}`` so a card
+    never crashes a text-only reader.
+    """
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            decoded = json.loads(value)
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
 
 
 def iso(value: datetime | date | None) -> str | None:
@@ -110,7 +134,12 @@ class Participant:
 
 @dataclass
 class Message:
-    """``chat.message`` — delivery state per CONTRACTS §3.2."""
+    """``chat.message`` — delivery state per CONTRACTS §3.2.
+
+    ``kind``/``payload`` carry the structured card (brief §2/§4); ``body`` stays the whole
+    story on its own so an old client, a notification excerpt and thread search all render
+    a card correctly from prose alone, while ``payload`` repeats the same facts in fields.
+    """
 
     id: str
     conversation_id: int
@@ -118,6 +147,8 @@ class Message:
     seq: int
     body: str
     status: str = "sent"
+    kind: str = "text"
+    payload: dict[str, Any] = field(default_factory=dict)
     created_at: str | None = None
     delivered_at: str | None = None
     read_at: str | None = None
@@ -133,6 +164,8 @@ class Message:
             seq=as_int(row.get("seq")),
             body=str(row.get("body") or ""),
             status=str(row.get("status") or "sent"),
+            kind=str(row.get("kind") or "text"),
+            payload=normalise_payload(row.get("payload")),
             created_at=iso(row.get("created_at")),
             delivered_at=iso(row.get("delivered_at")),
             read_at=iso(row.get("read_at")),
@@ -150,20 +183,31 @@ class Message:
             "seq": self.seq,
             "body": self.body,
             "status": self.status,
+            "kind": self.kind,
+            "payload": self.payload,
             "created_at": self.created_at,
             "delivered_at": self.delivered_at,
             "read_at": self.read_at,
         }
 
     def to_new_payload(self) -> dict[str, Any]:
-        """chat.message.new payload — CONTRACTS §3.1 (exact key set)."""
-        return {
+        """chat.message.new payload — CONTRACTS §3.1 (exact key set).
+
+        Prose keeps the historical five keys byte-for-byte so today's text-only clients are
+        unaffected; a card adds ``kind`` + ``payload`` so a live reader can render it without
+        waiting for a reload.
+        """
+        data: dict[str, Any] = {
             "conversation_id": self.conversation_id,
             "message_id": self.id,
             "sender_id": self.sender_id,
             "body": self.body,
             "seq": self.seq,
         }
+        if self.kind != "text":
+            data["kind"] = self.kind
+            data["payload"] = self.payload
+        return data
 
     def to_status_payload(self, at: str | None = None) -> dict[str, Any]:
         """chat.message.status payload — CONTRACTS §3.2 (exact key set)."""
@@ -279,9 +323,11 @@ __all__ = [
     "Presence",
     "User",
     "VALID_STATUSES",
+    "VALID_KINDS",
     "STATUS_ORDER",
     "as_int",
     "iso",
+    "normalise_payload",
     "now_iso",
     "unique_ints",
 ]

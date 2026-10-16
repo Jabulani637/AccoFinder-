@@ -1,6 +1,7 @@
 'use strict';
 const { Charge } = require('../models/Charge');
 const { Payout } = require('../models/Payout');
+const { Mandate } = require('../models/Mandate');
 const { ChargeService } = require('./ChargeService');
 const { Money } = require('../core/Money');
 const { HttpError } = require('../core/HttpError');
@@ -15,14 +16,15 @@ const { Validators } = require('../core/Validators');
  *      only its own money"); there is no "show me everyone" path outside the staff-only
  *      ones, and staff get the same ledger rather than a back door.
  *   2. The page is the SAME design for every role but a DIFFERENT product: a seeker sees
- *      deposits and application fees, a landlord sees plans and job invoices, a provider
- *      sees earnings and payouts. `roleLens()` is that framing, nothing more.
+ *      deposits, holding fees and application fees, a landlord sees plans and job
+ *      invoices, a provider sees earnings and payouts. `roleLens()` is that framing,
+ *      nothing more.
  *
  * It never mutates money state — the reads come from repositories, the writes live in
  * ChargeService / PayoutService / SubscriptionService / WebhookService.
  */
 class BillingService {
-  constructor({ db, config, logger, identity, charges, payouts, subscriptions, payers, plans, ledger, chargeSvc, subscriptionSvc, gateway }) {
+  constructor({ db, config, logger, identity, charges, payouts, subscriptions, payers, plans, ledger, chargeSvc, subscriptionSvc, gateway, rent = null }) {
     this.db = db;
     this.config = config;
     this.logger = logger.child ? logger.child('billing') : logger;
@@ -36,6 +38,9 @@ class BillingService {
     this.chargeSvc = chargeSvc;
     this.subscriptionSvc = subscriptionSvc;
     this.gateway = gateway;
+    // The obligation rail (RentService). Optional: a billing page without it is a billing page that simply
+    // has no rent on it, which is what a deployment that has not switched the rail on should look like.
+    this.rent = rent;
   }
 
   static toId(user) {
@@ -50,18 +55,22 @@ class BillingService {
     const lenses = {
       seeker: {
         app: 'payments',
-        title: 'Payments & deposits',
-        blurb: 'Application fees and the deposits you hold for a landlord. Every payment below is one the platform raised for you — you never type an amount.',
+        title: 'Payments, deposits & rent',
+        blurb: 'What you owe to live here: the rent and the agreed extras your host bills you for, plus the application fee and the holding fee that took the place off the market. Every payment below is one the platform raised for you — you never type an amount, you only ever choose to pay less than you owe.',
         show_plans: false,
         show_payouts: false,
-        primary_kinds: ['application_fee', 'deposit'],
+        show_rent: true,
+        rent_as: 'owing',
+        primary_kinds: ['rent', 'application_fee', 'holding_fee', 'deposit'],
       },
       landlord: {
         app: 'payments',
-        title: 'Plans & billing',
-        blurb: 'Your landlord plan, the provider job invoices you pay through AccoFinder, and your premium email/SMS usage.',
+        title: 'Rent, plans & billing',
+        blurb: 'The rent your guests have paid and the rent still outstanding, your landlord plan, the provider job invoices you pay through AccoFinder, and your premium email/SMS usage.',
         show_plans: true,
         show_payouts: false,
+        show_rent: true,
+        rent_as: 'collected',
         primary_kinds: ['plan', 'invoice', 'usage'],
       },
       provider: {
@@ -70,6 +79,8 @@ class BillingService {
         blurb: 'What AccoFinder paid into your bank account, with the platform commission shown on every line.',
         show_plans: false,
         show_payouts: true,
+        show_rent: false,
+        rent_as: null,
         primary_kinds: [],
       },
       staff: {
@@ -78,6 +89,8 @@ class BillingService {
         blurb: 'Your own account money plus the staff controls: refunds and plan configuration read the same ledger the portals see.',
         show_plans: true,
         show_payouts: true,
+        show_rent: true,
+        rent_as: 'both',
         primary_kinds: [],
       },
       admin: {
@@ -86,6 +99,8 @@ class BillingService {
         blurb: 'Your own account money plus the staff controls: refunds and plan configuration read the same ledger the portals see.',
         show_plans: true,
         show_payouts: true,
+        show_rent: true,
+        rent_as: 'both',
         primary_kinds: [],
       },
     };
@@ -95,6 +110,8 @@ class BillingService {
       blurb: 'Charges raised for your account and anything paid out to it.',
       show_plans: false,
       show_payouts: false,
+      show_rent: false,
+      rent_as: null,
       primary_kinds: [],
     };
   }
@@ -115,10 +132,21 @@ class BillingService {
   }
 
   /** GET /api/mine/billing — everything the billing page renders, in one round trip. */
-  async overview(user) {
+  async overview(user, { status = null, kind = null } = {}) {
     const userId = BillingService.toId(user);
-    const [chargeRows, payoutRows, subscription, plans, chargeSummary, payoutSummary, payer, cardRow, entitlement] = await Promise.all([
-      this.charges.listForUser({ userId, limit: 25 }),
+    // The status tabs and the kind chips on `/` ask for exactly the filter `GET /api/mine/charges` takes,
+    // so it is applied here rather than echoed back as the highlighted tab. A tab that only changes its own
+    // colour is a tab that lies about the rows underneath it.
+    const wantedStatus = String(status || '').trim().toLowerCase();
+    const wantedKind = String(kind || '').trim().toLowerCase();
+    const statuses = Charge.STATUSES.includes(wantedStatus) ? [wantedStatus] : [];
+    const kindOnly = Charge.KINDS.includes(wantedKind) ? wantedKind : null;
+    const filtered = !!(statuses.length || kindOnly);
+    const [chargeRows, paidRows, payoutRows, subscription, plans, chargeSummary, payoutSummary, payer, cardRow, entitlement] = await Promise.all([
+      this.charges.listForUser({ userId, statuses, kind: kindOnly, limit: 25 }),
+      // "Save the card from a charge you already paid" needs a paid row whatever tab is open, so a filtered
+      // page must not be a page that lost the card picker.
+      filtered ? this.charges.listForUser({ userId, statuses: ['paid'], limit: 8 }) : Promise.resolve(null),
       this.payouts.listForUser({ userId, limit: 15 }),
       this.subscriptionSvc.current(userId),
       this.plans.all(),
@@ -131,8 +159,10 @@ class BillingService {
 
     const onFile = !!(payer && payer.default_auth_id);
     const lens = BillingService.roleLens(user);
+    const rent = await this.rentBlock(userId);
     return {
       lens,
+      rent,
       account: {
         id: userId,
         name: this.identity.displayName(user, userId),
@@ -157,6 +187,7 @@ class BillingService {
       entitlement,
       plans: lens.show_plans ? plans : [],
       charges: chargeRows.map((r) => this.chargeSvc.shape(r)),
+      card_charges: (paidRows || chargeRows).map((r) => this.chargeSvc.shape(r)),
       payouts: payoutRows.map((r) => BillingService.shapePayout(r)),
       card: onFile
         ? { set: true, last4: cardRow && cardRow.last4 ? cardRow.last4 : null, brand: cardRow && cardRow.brand ? cardRow.brand : null, auth_code_tail: String(payer.default_auth_id).slice(-4) }
@@ -168,6 +199,61 @@ class BillingService {
       },
       platform_fee_pct: this.config.platformFeePct,
     };
+  }
+
+  /**
+   * The rent half of the page, in the two directions the same money has: what this account owes to live
+   * somewhere, and what this account is owed by whoever lives in its place.
+   *
+   * Read-only, bounded, and non-throwing. Bounded because each of these is a loop over statements (two
+   * queries apiece), so the page caps the stays and the periods rather than a guest's whole history —
+   * `/internal/rent/host/:id` and `/internal/leases/:id` are the unbounded reads a peer service uses.
+   * Non-throwing because a rent rail that is mid-outage must not blank a payment page that is otherwise
+   * full of this month's plan invoice: the block comes back with `problem` set and the page says so.
+   */
+  async rentBlock(userId) {
+    const empty = {
+      wired: !!this.rent,
+      rail: 'off',
+      owing_cents: 0, owing_count: 0,
+      billed_cents: 0, received_cents: 0, outstanding_cents: 0,
+      payables: [], stays: [], as_resident: [], mandate: null, problem: null,
+      // Read off the model, never typed a second time here — the same rule that keeps the charge kinds
+      // in one place. A consent form that listed its own banks would drift from the provider's slugs.
+      banks: Object.entries(Mandate.BANK_NAMES).map(([id, name]) => ({ id, name })),
+      account_types: Mandate.ACCOUNT_TYPES,
+    };
+    if (!this.rent) return { ...empty, problem: 'rent_rail_not_wired' };
+    try {
+      const [payables, stays, leases] = await Promise.all([
+        this.rent.guestBills(userId, { limit: 8 }),
+        this.rent.hostLedger(userId, { limit: 6, billLimit: 6 }),
+        this.rent.residentLease(userId, { limit: 4 }),
+      ]);
+      const withMandate = leases.find((lease) => lease.mandate);
+      const owing = payables.reduce((sum, b) => sum + b.outstanding_cents, 0);
+      return {
+        wired: true,
+        rail: this.rent.mandateGateway ? this.rent.mandateGateway.name : 'off',
+        owing_cents: owing,
+        owing_count: payables.length,
+        billed_cents: stays.reduce((sum, s) => sum + s.billed_cents, 0),
+        received_cents: stays.reduce((sum, s) => sum + s.received_cents, 0),
+        outstanding_cents: stays.reduce((sum, s) => sum + s.outstanding_cents, 0),
+        payables,
+        stays,
+        as_resident: leases,
+        // The one debit-order authorisation this account has outstanding or live. A guest sees it as
+        // "the bank takes R 5 800 on the 1st"; a host sees the same row as the rail their rent arrives by.
+        mandate: withMandate ? withMandate.mandate : null,
+        problem: null,
+        banks: empty.banks,
+        account_types: empty.account_types,
+      };
+    } catch (error) {
+      this.logger.warn(`rent block dropped for user ${userId}: ${error.message}`);
+      return { ...empty, problem: 'rent_unavailable' };
+    }
   }
 
   static shapePayout(row) {

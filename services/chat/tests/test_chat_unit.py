@@ -2,10 +2,11 @@
 
 These cover what the end-to-end script cannot reach when identity is unavailable —
 REST 401s, the error envelope shape and the hub's frame logic — by monkeypatching the
-auth dependency and injecting fake repositories.
+auth dependency and injecting fake repositories. ``tests/test_internal_messages.py``
+covers the internal card route itself.
 
     cd services/chat
-    python -m pytest -q
+    python -m pytest tests -q
 """
 
 from __future__ import annotations
@@ -38,6 +39,18 @@ BOB = User(id=22, email="bob@accofinder.local", full_name="Bob Seeker",
            role="seeker", is_verified=True, avatar_seed="1122334455")
 
 CONVERSATION_ID = 5
+
+#: The card the portal posts (brief §2/§4): prose that reads alone, plus the structured fields.
+PROSE_BODY = "Hi, is this still available?"
+OFFER_BODY = "Offer of R6 100 per month, round 2 of 3"
+OFFER_PAYLOAD: dict[str, Any] = {
+    "negotiation_id": 1, "offer_id": 5, "round": 2, "rent_zar": 6100, "deposit_zar": 5000,
+    "lease_months": 12, "move_in_date": "2026-11-01", "message": "I can start the 1st",
+}
+OUTCOME_BODY = "The landlord countered at R6 400 per month"
+OUTCOME_PAYLOAD: dict[str, Any] = {"negotiation_id": 1, "offer_id": 6, "round": 3,
+                                   "rent_zar": 6400, "outcome": "countered",
+                                   "by_role": "landlord"}
 
 
 # ----------------------------------------------------------------- identity fakes
@@ -107,13 +120,18 @@ class FakeMessages:
     def __init__(self) -> None:
         self.rows: dict[str, Message] = {}
         self._seq = 0
+        #: Stands in for ``conversation.last_seq``: the counter ``create`` allocates from.
+        self.last_seq = 0
         self.pending_replay: list[Message] = []
 
-    def create(self, conversation_id: int, sender_id: int, body: str) -> Message:
+    def create(self, conversation_id: int, sender_id: int, body: str,
+               kind: str = "text", payload: dict[str, Any] | None = None) -> Message:
         self._seq += 1
+        self.last_seq = self._seq
         # Real ids are UUIDs (chat.message.id), and the hub validates that shape.
         message = Message(id=str(uuid.uuid4()), conversation_id=conversation_id, sender_id=sender_id,
-                          seq=self._seq, body=body, status="sent",
+                          seq=self._seq, body=body, status="sent", kind=kind,
+                          payload=dict(payload or {}),
                           created_at="2026-01-01T00:00:00+00:00")
         self.rows[message.id] = message
         return message
@@ -428,6 +446,36 @@ def test_blank_and_oversized_bodies_rejected(hub: ChatHub) -> None:
                                            body="x" * 4001, client_ref="r2"))
         assert socket.last("error")["payload"]["code"] == "body_too_long"
         assert hub.messages.rows == {}
+
+    asyncio.run(scenario())
+
+
+# ------------------------------------------------------- cards ride the prose seq ladder
+def test_card_and_prose_share_one_seq_ladder(hub: ChatHub) -> None:
+    """``tests/test_internal_messages.py`` covers the route itself; this covers the ladder.
+
+    A thread that goes prose → card → card must number them 1, 2, 3 from one counter: the
+    portal's card is a message, and a reader's ``after_seq`` poll breaks if cards have a
+    separate sequence.
+    """
+    async def scenario() -> None:
+        alice_socket, bob_socket = FakeSocket(), FakeSocket()
+        alice = await hub.add(alice_socket, ALICE, [CONVERSATION_ID])
+        await hub.add(bob_socket, BOB, [CONVERSATION_ID])
+
+        await hub.handle_frame(alice, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                            body=PROSE_BODY))
+        card = await hub.inject_message(CONVERSATION_ID, BOB.id, OFFER_BODY, "offer", OFFER_PAYLOAD)
+        outcome = await hub.inject_message(CONVERSATION_ID, ALICE.id, OUTCOME_BODY, "offer_outcome",
+                                          OUTCOME_PAYLOAD)
+
+        assert (card.seq, outcome.seq) == (2, 3)
+        assert (card.kind, outcome.kind) == ("offer", "offer_outcome")
+        assert hub.messages.last_seq == 3, "conversation.last_seq advances for cards too"
+        assert bob_socket.last("chat.message.new")["payload"]["seq"] == 3
+        stored = list(hub.messages.rows.values())
+        assert [(m.kind, m.seq) for m in stored] == [("text", 1), ("offer", 2), ("offer_outcome", 3)]
+        assert stored[1].payload == OFFER_PAYLOAD
 
     asyncio.run(scenario())
 

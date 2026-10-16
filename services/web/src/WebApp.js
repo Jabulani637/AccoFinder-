@@ -143,8 +143,10 @@ class WebApp {
     const issues = this.bound(c.issues);
     const notifications = this.bound(c.notifications);
     const profile = this.bound(c.profile);
+    const offers = this.bound(c.offers);
     const pages = this.bound(c.pages);
     const maps = this.bound(c.maps);
+    const compare = this.bound(c.compare);
 
     const verified = this.gate.requireVerifiedSeeker();
     const loggedIn = this.gate.requireUser();
@@ -167,6 +169,18 @@ class WebApp {
     app.get('/api/listings', this.h(api.index));
     app.get('/api/listings/:id', this.h(api.show));
     app.post('/api/listings/:id/apply', verified, this.h(listing.applyApi));
+    // Brief §6's demand, in the same two faces as every other write here: the heart as a `<form>` for a
+    // browser without JavaScript, and the JSON call `public/js/cards.js` makes from the same button.
+    // A seeker does not have to be *verified* to bookmark a place — only to apply for one — so the route
+    // gate is `loggedIn` and the role rule lives in DemandService, which the read of a seeker's own
+    // saves uses as well. That is what keeps a heart from filling and then, on the next page, denying
+    // that it ever did.
+    app.post('/api/listings/:id/save', loggedIn, this.h(listing.saveApi));
+    // Hybrid pricing (brief §2): the same write the page form below makes, for the phone and for
+    // `public/js/forms.js`. `/api/listings/:id/offer` opens a thread, `/api/offers/:id/respond`
+    // answers one — accept, counter or withdraw — and both are the seeker's half of portal's machine.
+    app.post('/api/listings/:id/offer', verified, this.h(offers.offerApi));
+    app.post('/api/offers/:id/respond', loggedIn, this.h(offers.respondApi));
     app.post('/api/listings/bulk-apply', verified, this.h(listing.bulkApplyApi));
     app.post('/api/listings/:id/report', this.h(api.report));
     app.get('/api/applications', loggedIn, this.h(application.listApi));
@@ -193,7 +207,15 @@ class WebApp {
     app.get('/search/latest', this.h(search.latest));
     app.get('/listing/:id', this.h(listing.index));
     app.post('/listing/:id/apply', verified, this.h(listing.applyForm));
+    app.post('/listing/:id/save', loggedIn, this.h(listing.saveForm));
     app.get('/listing/:id/apply', verified, this.h(listing.applyPage));
+    // The offer flow, in the same two faces: a page and an API that call one service method, so the
+    // no-JavaScript path and the phone cannot fall out of step with the thread portal holds.
+    app.get('/listing/:id/offer', verified, this.h(offers.page));
+    app.post('/listing/:id/offer', verified, this.h(offers.offerForm));
+    app.get('/offers', loggedIn, this.h(offers.index));
+    app.get('/offers/:id', loggedIn, this.h(offers.show));
+    app.post('/offers/:id/respond', loggedIn, this.h(offers.respondForm));
     app.post('/bulk-apply', verified, this.h(listing.bulkApplyForm));
     app.post('/issues', loggedIn, this.h(issues.createForm));
     app.get('/listing/:id/report', this.h(listing.report));
@@ -202,6 +224,9 @@ class WebApp {
     app.get('/applications/:id/conversation', loggedIn, this.h(application.conversation));
     app.get('/applications/:id', loggedIn, this.h(application.show));
     app.post('/applications/:id/withdraw', loggedIn, this.h(application.withdrawForm));
+    // §5's comparison of the seeker's own saved places. Logged-in rather than verified: a bookmark list
+    // belongs to whoever made it, and the page writes nothing.
+    app.get('/compare', loggedIn, this.h(compare.index));
     // A member's own record. The data is account's; www only ever renders and forwards it.
     app.get('/profile', loggedIn, this.h(profile.index));
     app.post('/profile', loggedIn, this.h(profile.updateForm));

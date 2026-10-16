@@ -4,6 +4,7 @@ const { Http } = require('../core/Http');
 const { HttpError } = require('../core/HttpError');
 const { Validators } = require('../core/Validators');
 const { Logger } = require('../core/Logger');
+const { Promotion } = require('../models/Promotion');
 const { AvailabilityService } = require('../services/AvailabilityService');
 
 /**
@@ -37,6 +38,43 @@ class ListingController extends Controller {
     Http.ok(res, {
       listing: { ...this.listingService.toApi(listing, photos), amenity_slugs: amenities },
       history: await this.listingService.history(this.user(req).id, listingId),
+    });
+  }
+
+  /**
+   * GET /api/listings/:id/price-history — §7's "show how every price was worked out", as the landlord
+   * reads it: every rent this unit has had, newest first, with the reason each one arrived.
+   *
+   * Separate from `show`'s `history` (a status trail: submitted, live, requeued), because a promotion's
+   * struck-through figure is only ever provable against *this* trail — and `open_since` says plainly
+   * whether one would be allowed today rather than making a client redo the seven-day arithmetic.
+   */
+  async priceHistory(req, res) {
+    const me = this.user(req);
+    const listingId = Controller.requireId(req.params.id);
+    const { listing, history } = await this.listingService.rentHistory(me.id, listingId, {
+      limit: Controller.id(req.query.limit) || 12,
+    });
+    const open = history.find((row) => !row.valid_until) || null;
+    // Measured to today, because there is no window being asked about here: this is "could a struck
+    // price be drawn on this rent *now*", which is the same seven-day rule §3 applies to a schedule.
+    const days = open ? Promotion.daysBetween(open.valid_from, Promotion.today()) : null;
+    Http.ok(res, {
+      listing_id: String(listing.id),
+      rent_zar: Number(listing.rent_zar),
+      open_since: open ? open.valid_from : null,
+      struck_days: days,
+      struck_allowed: days !== null && days >= Promotion.GENUINE_MIN_DAYS,
+      history: history.map((row) => ({
+        id: String(row.id),
+        rent_zar: Number(row.rent_zar),
+        from_rent_zar: row.from_rent_zar === null || row.from_rent_zar === undefined ? null : Number(row.from_rent_zar),
+        reason: row.reason,
+        note: row.note || '',
+        valid_from: row.valid_from,
+        valid_until: row.valid_until,
+        open: row.valid_until === null || row.valid_until === undefined,
+      })),
     });
   }
 

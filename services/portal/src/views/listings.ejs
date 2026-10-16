@@ -93,6 +93,17 @@
           <% } %>
           <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/photos">Photos (<%= listing.photo_count %>)</a>
           <a class="cf-btn cf-btn-sm" href="/applications?listing=<%= listing.id %>">Applications (<%= listing.application_count %>)</a>
+          <% // Hybrid pricing lives on its own screen rather than inside L4, because a landlord who is
+             // changing what seekers may bid is doing a different job from changing the unit's details.
+          %>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/pricing">
+            Pricing<% if (listing.pricing_mode && listing.pricing_mode !== 'fixed') { %> · offers<% } %>
+          </a>
+          <% // Offered for every unit, including one on a tier that cannot use it: the discount screen
+             // itself says which tier allows a scheduled window and how to switch this unit onto it, so
+             // the rule is stated once rather than re-derived here and drifting from it.
+          %>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/promotions">Discounts</a>
           <% if (listing.status !== 'draft' && listing.status !== 'rejected') { %>
             <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit</a>
           <% } %>

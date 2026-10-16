@@ -16,13 +16,22 @@ const RoleGate = require('../middleware/RoleGate');
  * and re-checked here so the rule cannot be bypassed by a new route.
  */
 class ListingController extends Controller {
-  /** @param {{listingService, applicationService, conversationService, nearbyCache}} deps */
+  /** @param {{listingService, applicationService, conversationService, nearbyCache, offerService, demandService}} deps */
   constructor(deps) {
     super(deps);
     this.listings = deps.listingService;
     this.applications = deps.applicationService;
     this.conversations = deps.conversationService;
     this.nearbyCache = deps.nearbyCache || null;
+    // Hybrid pricing is a peer call, so it is optional here as well as in the rollout: a Kernel that
+    // was not given one simply draws the fixed-price card.
+    this.offers = deps.offerService || null;
+    // Same for demand: without it the heart is not drawn and no view is counted, which is the state
+    // this service was in before §6's table existed — not a broken page.
+    this.demand = deps.demandService || null;
+    // §3's discount, asked once for the page *and* its four similar cards together, so the figure in the
+    // price block and the figure on the card below it are read from the same answer, on the same day.
+    this.promotions = deps.promotionService || null;
   }
 
   static id(req) {
@@ -41,6 +50,22 @@ class ListingController extends Controller {
       : null;
     const similar = await this.listings.similar(listing, { limit: 4 });
     await this.applications.attachStatuses(similar, req.user);
+    if (this.demand) await this.demand.decorate(similar, req.user);
+
+    /* Brief §6's demand, recorded on the server rather than from a script tag: a page the seeker read
+       is the event, and a browser that blocks JavaScript still reads a listing. It is counted here,
+       where the row is already in hand, and `listing_demand_event`'s per-day unique clause is what
+       makes "once per seeker per day" true — so `/listing/:id/apply` re-entering this method the same
+       afternoon writes nothing, and a refresh is not a second interested person.
+       The seeker's own save is read in the same breath, so the heart on this page and the heart on the
+       four cards below it cannot answer two different questions. */
+    if (this.demand) {
+      await this.demand.recordView(listing, req.user);
+      listing.saved = await this.demand.isSaved(listing, req.user);
+    }
+    // One batch for the page and its recommendations, rather than a single read and a batch: the same
+    // answer covers both, and §6's "one price at a time" is a promise about a page, not about a card.
+    if (this.promotions) await this.promotions.attach([listing, ...similar]);
 
     // The card asks the question apply() enforces, so a seeker with an empty profile
     // is sent to it instead of invited to fill a form that can only be refused.
@@ -67,6 +92,31 @@ class ListingController extends Controller {
     }
     if (nearby) listing.nearby = nearby.nearby || [];
 
+    /* Hybrid pricing, §2's "Apply at the listed price or Make an offer".
+       The row already says which of the two a seeker can press — `pricing_mode` is a column on
+       `listings.listing` and §10's two rollout keys are read from the environment — so a search page
+       of twenty cards costs no call to portal. This round trip is only made on the detail page, for
+       the one thing the row cannot answer: the band the landlord would take seriously. It is never
+       the floor; `pricingFor()` builds the hint from the asking price and web never receives the
+       private number.
+       An outage leaves `face` null, and the page then draws the offer button without a band,
+       because the button's truth is the row plus the rollout, not this call (§9). */
+    const canOffer = Boolean(this.offers && this.offers.allowedFor(listing));
+    const face = canOffer
+      ? await this.offers.offerFace(listing, req.user && req.user.canApply ? req.user : null)
+      : null;
+    // A *pending* application does not close the offer door. Brief §6 wants the landlord to see both
+    // the number they were given and the price they were quoted on one row, and portal attaches the
+    // thread to that same application — so hiding it here would lock a seeker out of the very
+    // conversation §2 opened. What does close the door is a rent this seeker already has agreed on
+    // this unit: `face.agreed` is that fact, read from their own threads, and portal refuses a bid
+    // over it. With portal not answering `face` is null and the door stays open (§9 — a lost button
+    // is a smaller failure than a wrong one, but a refused offer is not a failure at all).
+    const undecided = !myApplication || myApplication.status === 'pending';
+    const settledPair = Boolean(face && face.agreed);
+    const canOfferNow = canOffer && Boolean(req.user && req.user.canApply && undecided
+      && (!applyGate || applyGate.ready)) && !settledPair;
+
     return {
       listing,
       nearby,
@@ -74,6 +124,17 @@ class ListingController extends Controller {
       myApplication,
       applyGate,
       canApplyNow,
+      /* Deliberately not passed up: `canOffer` here is a boolean, and `middleware/RequestLocals.js`
+         already supplies a view helper of that name that takes a listing — `res.locals.canOffer(listing)`.
+         A local of the same name would replace the helper for the whole page, which is what happened: the
+         listing page's own "Log in to apply or make an offer" line calls `canOffer(l)`, and the similar-
+         cards below it ask `typeof canOffer === 'function'`. The truth this boolean carried is not lost —
+         it is `canOfferNow`, and the row plus rollout is the helper's own question. */
+      canOfferNow,
+      offerFace: face,
+      // Drawn only when this visitor's own account can hold a save, so a landlord browsing the
+      // marketplace is not offered a heart that would write a row nobody will ever count.
+      canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
       fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       budgets: Budget.chips(),
     };
@@ -210,6 +271,66 @@ class ListingController extends Controller {
       }
       throw err;
     }
+  }
+
+  /**
+   * POST /api/listings/:id/save — the heart, for `public/js/cards.js` and the phone.
+   *
+   * Idempotent by design: `save=on` twice is still saved, because the table's unique clause says so
+   * and because a seeker double-clicking a bookmark should not get an error for having meant it.
+   */
+  async saveApi(req, res) {
+    const user = RoleGate.requireUser(req.user);
+    if (!this.demand) throw new HttpError(503, 'demand_unavailable', 'Saving places is not switched on yet.');
+    const id = ListingController.id(req);
+    const { listing } = await this.listings.findViewable(id);
+    const reply = await this.demand.toggleSave(listing, user, { on: ListingController.saveWanted(req.body) });
+    return this.json(res, {
+      listing_id: Number(listing.id),
+      saved: reply.saved,
+      changed: reply.changed,
+      message: reply.message,
+    });
+  }
+
+  /** POST /listing/:id/save — the same press as a `<form>`, for a browser with JavaScript off. */
+  async saveForm(req, res) {
+    const id = ListingController.id(req);
+    const back = Controller.safeNext(req.body && req.body.next, `/listing/${id}`);
+    try {
+      const user = RoleGate.requireUser(req.user);
+      if (!this.demand) throw new HttpError(503, 'demand_unavailable', 'Saving places is not switched on yet.');
+      const { listing } = await this.listings.findViewable(id);
+      const reply = await this.demand.toggleSave(listing, user, { on: ListingController.saveWanted(req.body) });
+      req.flash(reply.saved ? 'success' : 'info', reply.message);
+      return res.redirect(302, back);
+    } catch (err) {
+      // A demo row has nothing to save against, and a refusal by HTTP status would cost the seeker the
+      // page they were on to say something they cannot act on. Both faces of the same press therefore
+      // answer the form path with a flash, in the service's own words.
+      if (err instanceof HttpError && (err.code === 'fixture_listing' || err.status === 409)) {
+        req.flash('error', err.message);
+        return res.redirect(302, back);
+      }
+      throw err; // 401/403/404/503 keep going to the error handler, which is the honest page
+    }
+  }
+
+  /**
+   * The three shapes one heart can arrive in: `save=on`, `save=off`, or nothing at all.
+   *
+   * "Nothing" means flip what is stored, which is what a button with no value on it means to a person.
+   * An unrecognised word is the same as nothing rather than a refusal — a hidden field that changed
+   * name should not turn a bookmark into a 400.
+   */
+  static saveWanted(body = {}) {
+    const raw = body.save !== undefined ? body.save : body.saved;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (typeof raw === 'boolean') return raw;
+    const word = String(raw).trim().toLowerCase();
+    if (['on', 'true', '1', 'yes', 'save'].includes(word)) return true;
+    if (['off', 'false', '0', 'no', 'unsave', 'remove'].includes(word)) return false;
+    return undefined;
   }
 
   /** `listing_ids` from a JSON body, a repeated form field, or one comma-separated string. */

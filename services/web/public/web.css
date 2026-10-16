@@ -292,9 +292,22 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-act-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-act-apply { color: var(--cf-primary); }
 .cf-act-apply:hover { background: var(--cf-tile); color: var(--cf-primary-hover); }
+/* A card's third way in (docs/hybrid-pricing-brief.md §2): not the listed price and not a
+   number yet — so it borrows the amber the waiting state uses elsewhere rather than the
+   primary blue, which would read as "this is the apply button". */
+.cf-act-offer { color: var(--cf-amber); }
+.cf-act-offer:hover { background: var(--cf-amber-tint); color: var(--cf-amber); }
 .cf-act-applied { color: var(--cf-green); }
 .cf-act-applied:hover { background: var(--cf-green-tint); color: var(--cf-green); }
 .cf-act[disabled] { opacity: .6; cursor: default; }
+
+/* The heart (brief §6's save). It is a `<form>` rather than a `type=button`, so pressing it works
+   before a single line of JavaScript has run; `display: contents` then lets the button inside it take
+   its place in this row's flex line instead of the form stealing the slot. */
+.cf-save-form { display: contents; }
+.cf-act-save { color: var(--cf-text-2); }
+.cf-act-save[aria-pressed="true"] { color: var(--cf-red); }
+.cf-act-save[aria-pressed="true"]:hover { background: var(--cf-tile); color: var(--cf-red); }
 
 /* Bulk apply on the results page: a native tick replaces the single Apply link,
    and each card is stamped with its own outcome once the run finishes. */
@@ -749,9 +762,21 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-price-lg { font-size: var(--af-type-price-size); line-height: var(--af-type-price-line); font-weight: 800; letter-spacing: var(--af-type-price-tracking); margin: 0; font-variant-numeric: tabular-nums; }
 .cf-price-lg span { font-size: var(--af-type-supporting-size); font-weight: 400; letter-spacing: 0; color: var(--cf-text-2); }
 .cf-price-meta { margin: 4px 0 20px; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+/* Brief §3's window, printed between the price and the deposit so it reads as a fact about the price and
+   not about the listing. The tag itself is the shared `.cf-promo`; this is only the line it sits on. */
+.cf-promo-line { margin: 6px 0 0; }
+.cf-price-card .cf-promo-line + .cf-price-meta { margin-top: 8px; }
 .cf-btn-xl { height: var(--cf-btn-h); font-size: 15px; font-weight: 700; }
 .cf-price-card .cf-btn-block + .cf-btn-block { margin-top: 12px; }
+/* §2's offer button is followed by the range the landlord itself named, and that sentence sits
+   between the two actions — so the adjacent-sibling rule above no longer reaches the second
+   button. The band and the button after it carry their own rhythm instead. */
+.cf-price-card .cf-offer-band { margin: 12px 0 0; }
+.cf-price-card .cf-offer-band + .cf-btn-block { margin-top: 12px; }
 .cf-btn-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+/* When this visitor's account cannot hold a save, the price card's pair is one button wide rather
+   than a button and a hole. */
+.cf-btn-pair-one { grid-template-columns: 1fr; }
 .cf-btn-pair .cf-btn { height: var(--cf-btn-h); font-size: 15px; font-weight: 700; }
 .cf-price-card .cf-divider { margin: 20px 0; }
 .cf-applied { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; font-weight: 600; }
@@ -930,6 +955,44 @@ a.cf-row:hover strong { color: var(--cf-primary); }
 .cf-list > .cf-app-month + .cf-card { margin-top: 10px; }
 @media (max-width: 700px) { .cf-app-row { grid-template-columns: 1fr; } }
 
+/* ---------- offer threads — hybrid pricing (docs/hybrid-pricing-brief.md §2, §4) -----
+   `.cf-offer`, `.cf-offer-amount`, `.cf-offer-message`, `.cf-offer-terms`, `.cf-offer-row`
+   and `.cf-offer-counter` all live in shared/ui, because the landlord's copy of the same
+   thread shape (services/portal/views/negotiation.ejs) already draws them and brief §4 wants
+   one definition of what an offer looks like. Only the seeker's list rhythm, the negotiation
+   statuses and the aside's rule list are added here — a status colour is app-layer, and the
+   statuses themselves are portal's vocabulary, not new words. */
+.cf-offers .cf-offer-row { padding: 14px 16px; }
+.cf-offer-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; justify-content: space-between; }
+.cf-offer-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.cf-offer-cap {
+  margin: 0 0 14px; padding: 10px 14px; border-radius: var(--cf-radius);
+  background: var(--cf-tile); font-size: var(--af-type-supporting-size);
+  line-height: var(--af-type-supporting-line);
+}
+.cf-offer-thread > .cf-card + .cf-card, .cf-offer-thread > section { margin-top: 16px; }
+.cf-offer-thread .cf-offer-row + .cf-offer-row { margin-top: 10px; }
+.cf-offer-form > .cf-sheet-cols { margin-top: var(--cf-space-3); }
+/* "With the landlord" is a sentence, not a status slug: the base chip capitalizes every word
+   for one-word labels like `Pending`, which would render it as "With The Landlord". */
+.cf-offers .cf-status, .cf-offer-thread .cf-status { text-transform: none; }
+.cf-status-awaiting_landlord { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-awaiting_applicant { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-rules { list-style: none; margin: 0 0 16px; padding: 0; }
+.cf-rules li {
+  font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line);
+  color: var(--cf-text-2); padding-left: 16px; position: relative;
+}
+.cf-rules li + li { margin-top: 8px; }
+.cf-rules li::before {
+  content: ""; position: absolute; left: 0; top: .55em; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--cf-primary);
+}
+@media (max-width: 700px) {
+  .cf-offer-side { align-items: flex-start; }
+  .cf-offer-side .cf-app-actions { width: 100%; }
+}
+
 .cf-success-card .cf-card-body { padding-top: 22px; }
 .cf-success-mark {
   width: 46px; height: 46px; border-radius: 50%; background: var(--cf-green-tint); color: var(--cf-green);
@@ -1031,13 +1094,19 @@ a.cf-row:hover strong { color: var(--cf-primary); }
 
   /* D1's fixed bar: 16px inset, 46px tall, 12px radius, over the tab bar's slot. */
   .cf-sticky-cta {
-    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 56;
+    display: flex; flex-direction: column; gap: 8px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 56;
     padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
     background: var(--cf-surface); box-shadow: 0 -1px 4px rgba(0, 0, 0, .1);
   }
-  .cf-sticky-cta .cf-btn { height: var(--cf-btn-h); border-radius: var(--cf-radius-lg); font-size: 15px; }
-  /* With a bar pinned over the foot, the body's tab-bar allowance has to grow. */
+  .cf-sticky-cta .cf-btn { width: 100%; height: var(--cf-btn-h); border-radius: var(--cf-radius-lg); font-size: 15px; }
+  /* An offerable listing has two doors in the same bar (brief §2): the number the seeker types
+     and the price already listed. Both stay full width and stacked, offer first, because the
+     second is the alternative to the first rather than an equal choice. */
+  /* With a bar pinned over the foot, the body's tab-bar allowance has to grow — and a two-button
+     bar is a second row taller than the one the 76px was measured against. */
   .cf-detail { padding-bottom: 76px; }
+  .cf-detail:has(.cf-sticky-cta .cf-btn ~ .cf-btn) { padding-bottom: 128px; }
 
   /* ---------- D2 · the apply sheet rises from the bottom edge ----------------
      07-apply.png centres a 620px modal; D2 is a phone sheet: full width, rounded

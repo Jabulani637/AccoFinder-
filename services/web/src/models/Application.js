@@ -13,6 +13,13 @@ const RelativeTime = require('./RelativeTime');
  */
 class Application {
   static STATUS_FLOW = ['pending', 'accepted', 'declined', 'withdrawn'];
+  /** `applications.application_price_source_check`, in the same order the constraint lists them. */
+  static PRICE_SOURCES = ['listed', 'offer', 'promotion'];
+  static PRICE_SOURCE_WORDS = {
+    listed: 'the listed rent',
+    offer: 'a number you and the landlord agreed',
+    promotion: 'a discount that was running when you applied',
+  };
   static LIMITS = { message: 2000, employment: 200, occupants: 20, income: 10000000 };
 
   constructor(props = {}) {
@@ -32,6 +39,21 @@ class Application {
     this.disclosureToken = String(props.disclosureToken ?? props.disclosure_token ?? '');
     this.createdAt = props.createdAt ?? props.created_at ?? null;
     this.decidedAt = props.decidedAt ?? props.decided_at ?? null;
+    /**
+     * §6's frozen price. `quoted_rent_zar` is the figure the seeker was shown when they pressed Apply,
+     * `agreed_rent_zar` the one a negotiation ended on, and `price_source` which of the two the words
+     * "the rent" means here — the listing's asking rent, an offer both sides agreed, or a §3 discount that
+     * was running on the day. All four are read, never recomputed: a listing's rent is allowed to move
+     * after an application exists, and an application that quoted today's rent instead of the one it was
+     * filed at is the dispute §6 was written to prevent. Rows from before the columns exist read null,
+     * which is why `appliedRentZar` falls back to the listing rather than asserting a number.
+     */
+    this.quotedRentZar = Money.parse(props.quotedRentZar ?? props.quoted_rent_zar);
+    this.agreedRentZar = Money.parse(props.agreedRentZar ?? props.agreed_rent_zar);
+    this.priceSource = Application.PRICE_SOURCES.includes(
+      String(props.priceSource ?? props.price_source ?? 'listed'),
+    ) ? String(props.priceSource ?? props.price_source ?? 'listed') : 'listed';
+    this.priceLockedAt = props.priceLockedAt ?? props.price_locked_at ?? null;
     /** @type {Listing|null} */
     this.listing = props.listing instanceof Listing ? props.listing : (props.listing ? Listing.fromRow(props.listing) : null);
     this.isFixture = Boolean(props.isFixture ?? (this.listing && this.listing.isFixture));
@@ -97,7 +119,37 @@ class Application {
   get isPending() { return this.status === 'pending'; }
   get isOpen() { return this.status === 'pending'; }
   get canWithdraw() { return this.status === 'pending'; }
+  /**
+   * The stay is theirs now. Portal's accept raises the lease and the first bill alongside this
+   * answer, so an approved row is the moment the billing service has something for them to pay —
+   * which is why the two views offer the money link here and nowhere else on these pages.
+   */
+  get isAccepted() { return this.status === 'accepted'; }
   get incomeLabel() { return this.monthlyIncome === null ? '—' : Money.format(this.monthlyIncome); }
+
+  /**
+   * The rent this application is about, in the same order portal's `ApplicationService.decide` quotes it:
+   * a number both sides agreed beats the figure the seeker applied at, which beats the listing's current
+   * rent. That last fallback is a fallback and not a fact — a row from before §6 has nothing else — which
+   * is why `priceSourceLabel` still names 'listed' rather than pretending to know about a discount.
+   */
+  get appliedRentZar() {
+    if (this.agreedRentZar !== null) return this.agreedRentZar;
+    if (this.quotedRentZar !== null) return this.quotedRentZar;
+    return this.listing ? this.listing.rentZar : null;
+  }
+  get appliedRent() { return this.appliedRentZar === null ? '' : Money.format(this.appliedRentZar); }
+  get appliedRentLabel() {
+    if (this.appliedRentZar === null) return '';
+    return `${Money.format(this.appliedRentZar)}${this.listing ? ` ${this.listing.priceSuffix}` : ''}`;
+  }
+  /** "a discount that was running when you applied" — the sentence that makes the number explicable. */
+  get priceSourceLabel() { return Application.PRICE_SOURCE_WORDS[this.priceSource] || 'the listed rent'; }
+  /** Is the place still offered at the figure this row was filed at? §6 says a seeker may act on that. */
+  get priceStillStanding() {
+    return this.appliedRentZar !== null && this.listing !== null
+      && this.appliedRentZar === this.listing.shownRentZar;
+  }
   get createdAtLabel() { return this.createdAt ? new Date(this.createdAt).toISOString().slice(0, 10) : ''; }
   /** "Sent yesterday" / "Sent 3 days ago" — the rail row's second line. */
   get agoLabel() { return RelativeTime.sent(this.createdAt); }
@@ -120,6 +172,11 @@ class Application {
       disclosure_shared: this.disclosureToken !== '',
       created_at: this.createdAt,
       decided_at: this.decidedAt,
+      /** §6's frozen price beside the source that explains it; `listing.rent_zar` below is today's asking. */
+      quoted_rent_zar: this.quotedRentZar,
+      agreed_rent_zar: this.agreedRentZar,
+      price_source: this.priceSource,
+      applied_rent_zar: this.appliedRentZar,
       listing: this.listing ? { id: this.listing.id, title: this.listing.title, city: this.listing.city, rent_zar: this.listing.rentZar } : null,
     };
   }

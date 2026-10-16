@@ -32,14 +32,19 @@ class ApplicationService {
   /** Listings one bulk run may name — a ceiling, not a feature flag. */
   static get MAX_BULK() { return 20; }
 
-  /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config}} deps */
-  constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config }) {
+  /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService?}} deps */
+  constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService = null }) {
     this.applications = applicationRepo;
     this.listings = listingService;
     this.events = eventRepo;
     this.profiles = profileService || null;
     this.notify = notify || null;
     this.config = config;
+    // §3's discount, asked for the listing the moment before it is filed against — the application row
+    // has to remember the rent the seeker was actually shown, and after this request that number is gone
+    // from every other place on the platform. Optional: no service, no discount, and a plain Apply at the
+    // asking rent is a true price rather than a broken one.
+    this.promotions = promotionService || null;
     this.logger = logger ? logger.child('applications') : null;
     /** @type {Map<string, Application>} key `${listingId}:${applicantId}` */
     this.fixtureStore = new Map();
@@ -47,6 +52,23 @@ class ApplicationService {
   }
 
   static key(listingId, applicantId) { return `${Number(listingId)}:${Number(applicantId)}`; }
+
+  /**
+   * The two price columns one plain Apply writes (§6).
+   *
+   * `quoted_rent_zar` is the figure the seeker was *shown*, which after `attachOne()` is
+   * `listing.shownRentZar`: the discount while a window runs, the asking rent otherwise. The source travels
+   * with the number because a figure below the listing's rent labelled 'listed' reads as a mistake, and it
+   * is the word the decision letter and the seeker's own page choose between. A unit with no rent recorded
+   * (a POA listing) quotes nothing at all — `null` is the truth, where a frozen zero would not be.
+   */
+  static priceSnapshot(listing) {
+    const shown = listing && Number.isFinite(listing.shownRentZar) ? listing.shownRentZar : null;
+    return {
+      quotedRentZar: shown,
+      priceSource: listing && listing.isDiscounted ? 'promotion' : 'listed',
+    };
+  }
 
   /**
    * The gate is asked once for the whole run, so a seeker applying to five places
@@ -130,6 +152,10 @@ class ApplicationService {
    */
   async apply({ listingId, user, body, cookie = '', gate }) {
     const { listing } = await this.listings.findViewable(listingId);
+    // The discount is read here, and nowhere later: `quoted_rent_zar` is the figure this page showed, and
+    // a window can be taken back by the landlord between this request and the landlord's decision.
+    // Fixtures are refused by the rollout gate inside `attachOne`, so a demo row never asks portal.
+    if (this.promotions) await this.promotions.attachOne(listing);
     const check = Application.validate(body || {});
     if (!check.ok) throw ApplicationService.invalidForm(check);
 
@@ -179,6 +205,7 @@ class ApplicationService {
   }
 
   async applyDatabase({ listing, user, values, disclosureToken = '' }) {
+    const price = ApplicationService.priceSnapshot(listing);
     const row = await this.applications.insertIfAbsent({
       listingId: listing.id,
       applicantId: user.id,
@@ -188,6 +215,8 @@ class ApplicationService {
       monthlyIncome: values.monthlyIncome,
       employment: values.employment,
       disclosureToken,
+      quotedRentZar: price.quotedRentZar,
+      priceSource: price.priceSource,
     });
 
     if (!row) {
@@ -221,6 +250,11 @@ class ApplicationService {
       monthlyIncome: values.monthlyIncome,
       employment: values.employment,
       createdAt: new Date().toISOString(),
+      // The same two fields the database row gets, so a view never has to know which face it is reading.
+      // A fixture is outside the rollout gate, so its source is always 'listed' and its quote is the rent
+      // the demo row carries — which is also the only price anyone ever saw on it.
+      quotedRentZar: ApplicationService.priceSnapshot(listing).quotedRentZar,
+      priceSource: 'listed',
       listing,
       isFixture: true,
     });
@@ -301,7 +335,23 @@ class ApplicationService {
       },
     }));
     const fixtures = [...this.fixtureStore.values()].filter((a) => Number(a.applicantId) === Number(userId));
-    return [...fixtures, ...out].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    return this.#decoratePrices([...fixtures, ...out].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
+  }
+
+  /**
+   * The listing beside each application, priced as it is advertised today.
+   *
+   * These pages quote their own frozen `quoted_rent_zar` first and only mention the unit's current figure
+   * beside it, so the discount has to be read for that sentence to be true — a tracker that said "this
+   * place shows R6 500 now" while the page it links to shows R6 000 is two prices for one unit on one
+   * screen, which is what §6 exists to stop. Soft like every other peer read here: no answer, no mention,
+   * and the frozen figure is the one the seeker came to check either way.
+   */
+  async #decoratePrices(applications = []) {
+    if (!this.promotions) return applications;
+    const listings = applications.map((application) => application.listing).filter(Boolean);
+    if (listings.length) await this.promotions.attach(listings);
+    return applications;
   }
 
   /** Ownership gate for /applications/:id/* — 404 unknown, 403 someone else's. */
@@ -318,7 +368,7 @@ class ApplicationService {
     if (Number(row.applicant_id) !== Number(user.id)) {
       throw HttpError.forbidden('Not your application.', 'not_yours');
     }
-    return Application.fromRow(row, {
+    const one = Application.fromRow(row, {
       listing: {
         id: row.listing_id,
         title: row.listing_title,
@@ -330,6 +380,10 @@ class ApplicationService {
         photos: row.listing_photo ? [{ path: row.listing_photo, position: 0 }] : [],
       },
     });
+    // The tracking page repeats the same two figures — the one filed at and the one on the unit now — so
+    // it reads the discount through the same door the list does, in a batch of one.
+    await this.#decoratePrices([one]);
+    return one;
   }
 
   /**

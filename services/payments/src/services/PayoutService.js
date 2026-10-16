@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const { Payout } = require('../models/Payout');
+const { Charge } = require('../models/Charge');
 const { Money } = require('../core/Money');
 const { HttpError } = require('../core/HttpError');
 const { Validators } = require('../core/Validators');
@@ -98,6 +99,120 @@ class PayoutService {
   }
 
   /**
+   * The payout a paid invoice funds: the provider's share of money that has actually arrived.
+   *
+   * Called by `WebhookService` inside the `charge.success` delivery's own transaction, which is the only
+   * place it belongs. Outside it, the platform would have spent money it had not yet received — the host's
+   * card payment settling and the provider's transfer queueing are one fact to the ledger or they are a
+   * window in which AccoFinder owes somebody money it does not have.
+   *
+   * Three rules decide everything here:
+   *
+   *   • **the payee comes from the charge, never from a foreign table.** `receipt.meta.provider_user_id`
+   *     is the number the caller posted with `POST /internal/charges`; payments does not read
+   *     `maintenance.*`, so a job that was reassigned after the invoice was raised cannot move the money
+   *     to somebody else behind the host's back. No payee recorded → nothing is paid out, and the reason
+   *     is logged, because a silent skip is how a provider ends up owed and unpaid.
+   *   • **the fee is the one the charge already recorded**, via `Payout.fromChargeFee`, never a fresh
+   *     `Money.split()` of `CF_PLATFORM_FEE_PCT`. Re-cutting a settled payment at today's percentage would
+   *     apply the commission twice over — once to the amount the host was charged, once to the amount the
+   *     provider is paid — and the two would disagree the moment an operator changed the setting.
+   *   • **one payout per charge**, by `charge_id`. The insert says `ON CONFLICT DO NOTHING` and the read
+   *     comes first, so a webhook redelivery reports what exists instead of creating a second transfer.
+   *
+   * The transfer is NOT initiated here: a gateway call inside the delivery transaction would hold row
+   * locks across the network, and `create()` has the same rule for the same reason. The row sits `pending`
+   * with no `gateway_ref`, which is exactly what `awaitingInitiation` / `POST /internal/payouts/:id/initiate`
+   * are for.
+   *
+   * @returns {Promise<{created:boolean, already:boolean, row:object|null, payee_user_id:number|null,
+   *          net_cents:number|null, trail:object|null, skipped:string|null}>}
+   */
+  async createFromCharge(target, { chargeRow, actor = 'webhook' }) {
+    const chargeId = Number(chargeRow && chargeRow.id);
+    if (!chargeId) return PayoutService.noPayout('a charge row with no id', null);
+    if (chargeRow.kind !== 'invoice') {
+      return PayoutService.noPayout(`charge #${chargeId} is "${chargeRow.kind}", not an invoice`, null);
+    }
+
+    const existing = await this.payouts.findByCharge({ chargeId, target });
+    if (existing) {
+      return PayoutService.payoutOf(existing, { already: true });
+    }
+
+    const meta = Charge.metaOfJson(chargeRow);
+    const payeeId = Validators.positiveId(meta.provider_user_id);
+    if (!payeeId) {
+      this.logger.error(
+        `paid invoice #${chargeId} names no provider_user_id in its receipt meta — nothing was paid out. `
+        + 'Raise it with POST /internal/payouts once the payee is known.'
+      );
+      return PayoutService.noPayout(`charge #${chargeId} records no provider_user_id in its receipt meta`, null);
+    }
+
+    const grossCents = Money.centsOf(chargeRow.amount_zar);
+    const split = Payout.fromChargeFee({
+      fee: Charge.feeOfJson(chargeRow),
+      grossCents,
+      request_id: chargeRow.request_id === null || chargeRow.request_id === undefined ? null : Number(chargeRow.request_id),
+      note: meta.note ? String(meta.note) : `invoice paid by user ${chargeRow.user_id}`,
+    });
+    if (!split) {
+      this.logger.error(
+        `paid invoice #${chargeId} carries no usable platform-fee trail — nothing was paid out to user ${payeeId}`
+      );
+      return PayoutService.noPayout(`charge #${chargeId} has no fee trail its numbers agree with`, payeeId);
+    }
+
+    const row = await this.payouts.insert(target, {
+      userId: payeeId,
+      amountCents: grossCents,
+      note: split.note,
+      chargeId,
+    });
+    if (!row) {
+      // The unique index won a race with an earlier delivery of the same payment.
+      return PayoutService.payoutOf(await this.payouts.findByCharge({ chargeId, target }), { already: true });
+    }
+    await this.ledger.insertHistory(target, {
+      table: 'payout', rowId: Number(row.id), fromState: null, toState: 'pending', actor,
+    });
+    await this.ledger.insertEvent(target, {
+      type: 'payout.created',
+      actor,
+      payload: PayoutService.eventPayload(row, {
+        trail: split.trail,
+        actor,
+        request_id: chargeRow.request_id === null || chargeRow.request_id === undefined ? null : Number(chargeRow.request_id),
+      }),
+    });
+    this.logger.info(
+      `invoice #${chargeId} paid out: payout #${row.id} to user ${payeeId} `
+      + `gross=${Money.sql(grossCents)} fee=${Money.sql(split.fee_cents)} net=${Money.sql(split.net_cents)} by=${actor}`
+    );
+    return { created: true, already: false, row, payee_user_id: payeeId, net_cents: split.net_cents, trail: split.trail, skipped: null };
+  }
+
+  static noPayout(skipped, payeeUserId) {
+    return { created: false, already: false, row: null, payee_user_id: payeeUserId, net_cents: null, trail: null, skipped };
+  }
+
+  /** An existing payout row reported back in `createFromCharge`'s shape — the trail is parsed, never recomputed. */
+  static payoutOf(row, { already = true } = {}) {
+    if (!row) return PayoutService.noPayout('the payout row disappeared under us', null);
+    const trail = Payout.feeFromNote(row.note);
+    return {
+      created: false,
+      already,
+      row,
+      payee_user_id: Number(row.user_id),
+      net_cents: trail ? Money.cents(trail.net_zar) : null,
+      trail,
+      skipped: null,
+    };
+  }
+
+  /**
    * Ask the gateway to move the net amount. Returns {ok,row,problem,code} — never
    * throws for an outage, because a failed transfer attempt must not take the caller's
    * request down with it (the row is queued for a retry).
@@ -175,7 +290,9 @@ class PayoutService {
 
   async search(query = {}) {
     const { values } = Validators.payoutQuery(query);
-    const rows = await this.payouts.search({ userId: values.userId, statuses: values.statuses, limit: values.limit });
+    const rows = await this.payouts.search({
+      userId: values.userId, statuses: values.statuses, chargeId: values.chargeId, limit: values.limit,
+    });
     return rows.map((r) => this.shape(r));
   }
 
@@ -187,12 +304,17 @@ class PayoutService {
    * `payout.completed` (CONTRACTS §5) carries the commission split as DATA, so the
    * provider portal can render "R1 000.00 paid out, R100.00 platform fee" without
    * reading a text note.
+   *
+   * `charge_id` is on the event for the same reason it is on the row: a consumer that has to answer "which
+   * of my jobs is this money for, and what did the platform keep" should be able to do it from the feed,
+   * without a round trip back to the ledger.
    */
   static eventPayload(row, { trail = null, actor = null, request_id: requestId = null, status = null, gateway_ref: gatewayRef = null } = {}) {
     const json = Payout.fromRow(row) || {};
     return {
       payout_id: json.id,
       user_id: json.user_id,
+      charge_id: json.charge_id === undefined ? null : json.charge_id,
       amount_zar: json.amount_zar,
       currency: 'ZAR',
       status: status || json.status,

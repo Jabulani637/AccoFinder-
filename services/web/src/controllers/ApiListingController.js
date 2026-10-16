@@ -16,6 +16,10 @@ class ApiListingController extends Controller {
     this.listings = deps.listingService;
     this.taxonomy = deps.taxonomyService;
     this.applications = deps.applicationService;
+    this.demand = deps.demandService || null;
+    // The same advertised price the HTML cards draw, attached before `toJSON()`, so a phone and a browser
+    // cannot show a seeker two figures for one unit while a discount is running.
+    this.promotions = deps.promotionService || null;
   }
 
   /** §4 consumers render these, so the JSON says the same thing an <img src> would. */
@@ -28,6 +32,8 @@ class ApiListingController extends Controller {
     const search = new SearchQuery(req.query);
     const { items, pagination, fixtures } = await this.listings.paginate(search);
     await this.applications.attachStatuses(items, req.user);
+    if (this.demand) await this.demand.decorate(items, req.user);
+    if (this.promotions) await this.promotions.attach(items);
     return this.json(res, {
       listings: items.map((l) => this.#payload(l)),
       pagination: pagination.toJSON(),
@@ -46,6 +52,12 @@ class ApiListingController extends Controller {
     if (!id) throw HttpError.notFound('That listing does not exist.');
     const { listing, fixtures } = await this.listings.findViewable(id);
     const mine = req.user ? await this.applications.forListing(id, req.user.id).catch(() => null) : null;
+    // The heart's state travels with the card and with the detail read alike, so a phone can draw a
+    // filled save without asking the seeker to remember which places they pressed.
+    if (this.demand) {
+      await this.demand.decorate([listing], req.user);
+    }
+    if (this.promotions) await this.promotions.attachOne(listing);
     return this.json(res, {
       listing: {
         ...this.#payload(listing),

@@ -64,44 +64,77 @@ class ChargeService {
     return json;
   }
 
+  /**
+   * The outbox body for one charge row. An instance method over the static `eventPayload` for one reason:
+   * the obligation rail settles a confirmed DebiCheck debit by walking this same machine, and it needs the
+   * exact payload a gateway delivery writes — while services here are composed by the root and do not require
+   * each other's modules. One shape, one owner, no new dependency.
+   */
+  payloadOf(row, { actor = null } = {}) {
+    return ChargeService.eventPayload(row, { actor });
+  }
+
   // --------------------------------------------------------------- creation
 
   /**
    * The single entry point for "make money exist". Callers: /internal/charges (another
    * service's price) and the browser checkout for a plan charge (OUR price, from the
    * `plan` table). `amountCents` is never taken from a browser for any other kind.
+   *
+   * `tx` is for the one caller that is already inside a money transaction: a DebiCheck collection the bank
+   * has confirmed is money that arrived, whose bill has to move in the SAME commit — otherwise there is a
+   * window in which the ledger says the debit succeeded and the guest's statement still says the rent is
+   * owing. Passing one changes exactly two things, and both are safety rules rather than conveniences: the
+   * rows are written on the caller's transaction instead of a new one, and nothing is ever initiated. A
+   * gateway call inside somebody else's transaction would hold that transaction's row locks open for the
+   * length of the network (§ the header comment), and a bank debit has no checkout to open anyway — the
+   * money was taken at the guest's own bank, under a consent they signed.
    */
-  async create({ userId, kind, amountCents, listingId = null, requestId = null, meta = {}, actor = 'system', initiate = true, savedCard = false }) {
+  async create({ userId, kind, amountCents, listingId = null, requestId = null, meta = {}, actor = 'system', initiate = true, savedCard = false, tx = null }) {
     if (!Charge.isKind(kind)) throw HttpError.validation('kind must be one of the §8.4 charge kinds', { kind: `Unknown kind "${kind}".` });
     const cents = Money.round(Number(amountCents) || 0);
     if (cents < 1) throw HttpError.validation('amount must be at least R 0.01', { amount_zar: 'Amount must be positive.' });
     if (!Money.withinRange(cents)) throw HttpError.validation(`amount exceeds the NUMERIC(12,2) range (max ${Money.format(Money.MAX_ZAR)})`, { amount_zar: 'Amount too large.' });
 
-    const payer = await this.payers.ensure(this.db, { userId, gateway: this.gateway.name });
+    const on = tx || this.db;
+    const payer = await this.payers.ensure(on, { userId, gateway: this.gateway.name });
     const receipt = Charge.receiptOf({
       kind,
       amountCents: cents,
       feePct: this.config.platformFeePct,
       meta: { ...meta, listing_id: listingId, request_id: requestId },
     });
+    // What the GATEWAY is asked for is not always the face amount the caller named: a surcharge kind adds
+    // the platform's fee on top, and the face must stay the face (a host's booking money cannot quietly
+    // shrink because we charge for ourselves). `receipt.fee` records both numbers, so the row's
+    // `amount_zar` being larger than the obligation is explainable on the receipt, in the API and in the
+    // outbox event — and every later comparison (webhook amount, refund amount, payout cap) reads the
+    // stored gross, never the caller's face, because that is the number the gateway actually holds.
+    const collectCents = Charge.collectCents(kind, cents, this.config.platformFeePct);
+    if (!Money.withinRange(collectCents)) {
+      throw HttpError.validation(`amount plus the platform fee exceeds the NUMERIC(12,2) range (max ${Money.format(Money.MAX_ZAR)})`, { amount_zar: 'Amount too large.' });
+    }
 
-    const row = await this.db.withTransaction(async (tx) => {
-      const created = await this.charges.insert(tx, {
-        userId, kind, listingId, requestId, amountCents: cents, receipt,
+    const write = async (target) => {
+      const created = await this.charges.insert(target, {
+        userId, kind, listingId, requestId, amountCents: collectCents, receipt,
       });
-      await this.ledger.insertHistory(tx, {
+      await this.ledger.insertHistory(target, {
         table: 'charge', rowId: Number(created.id), fromState: null, toState: 'pending', actor,
       });
-      await this.ledger.insertEvent(tx, {
+      await this.ledger.insertEvent(target, {
         type: 'charge.created',
         actor: String(userId),
         payload: ChargeService.eventPayload(created, { actor }),
       });
       return created;
-    });
+    };
+    const row = tx ? await write(tx) : await this.db.withTransaction(write);
 
     this.logger.info(`charge #${row.id} ${kind} created user=${userId} by=${actor} payer=${payer ? 'ok' : 'pending'}`);
-    if (!initiate) return { charge: this.shape(row), row, checkout_url: null, reference: null, gateway: { ok: true, skipped: true } };
+    if (tx || !initiate) {
+      return { charge: this.shape(row), row, checkout_url: null, reference: null, gateway: { ok: true, skipped: true } };
+    }
 
     const attempt = await this.initiate(row, { actor, savedCard });
     return {
@@ -293,7 +326,7 @@ class ChargeService {
         'charge_required',
         values.kind === 'invoice'
           ? 'There is no open invoice for that job yet — the provider completes the job and the platform raises the invoice.'
-          : 'Nothing is owed for that listing yet. The application fee or deposit is raised when you apply.',
+          : 'Nothing is owed for that listing yet. The application fee or deposit is raised when you apply; a holding fee is raised when one side accepts a price.',
         { kind: values.kind, listing_id: values.listing_id, request_id: values.request_id }
       );
     }

@@ -24,7 +24,7 @@ const { HttpError } = require('../core/HttpError');
  * always happens AFTER the tx closes, so no network hop ever holds a row lock.
  */
 class JobService {
-  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null, jobPhotos = null }) {
+  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null, jobPhotos = null, pay = null }) {
     this.db = db;
     this.jobs = jobs;
     this.profiles = profiles;
@@ -33,6 +33,9 @@ class JobService {
     this.notify = notify;
     /** Evidence strip (design V3). Null only in unit tests that never render a job page. */
     this.jobPhotos = jobPhotos;
+    /** The money window (§8.4 reads). Null on a desk built without payments — the page then withholds
+     *  the strip rather than describing a transfer it cannot see. */
+    this.pay = pay;
     this.config = config;
     this.logger = logger;
   }
@@ -151,6 +154,7 @@ class JobService {
     const history = await this.jobs.history({ providerId, jobId });
     const nameOf = await this.nameLookup([jobRow], history.map((h) => h.by_user_id));
     const evidence = this.jobPhotos ? await this.jobPhotos.forJobPage(providerId, jobRow) : null;
+    const money = await this.#money(providerId, jobRow);
     return {
       job: JobService.shape(jobRow, nameOf),
       history: history.map((h) => ({ ...h, actor_name: nameOf(h.by_user_id) })),
@@ -161,6 +165,124 @@ class JobService {
         : null,
       // The V3/P4 evidence strip: rows, the cap, whether R5's window is open, and why not.
       evidence,
+      // What the host was billed for this job and where my share of it is. Reads only, and only ever
+      // about a job this portal has already proved belongs to the viewer.
+      money,
+    };
+  }
+
+  /**
+   * The money strip, or its absence, for one job.
+   *
+   * Two questions get answered here and neither is provider's to store: the landlord's portal raises the
+   * invoice (services/portal → payments, CONTRACTS §8.4) and payments' own webhook creates the transfer
+   * when the host's money clears. This method reads both and never repeats their arithmetic — the fee
+   * shown is the one written when the invoice was created, so a later change to the platform's
+   * percentage cannot rewrite what this job earned.
+   *
+   * @returns {Promise<object>} always a shape; `state: 'unavailable'` is the honest answer when
+   *   payments did not answer, and the page says so rather than printing "nothing is owed to you".
+   */
+  async #money(providerId, jobRow) {
+    if (!this.pay) {
+      return JobService.blankMoney({ state: 'not_wired', problem: 'This portal is not connected to the billing service.' });
+    }
+    const answer = await this.pay.forJob(jobRow.id, { viewer: providerId });
+    if (!answer.ok) {
+      if (this.logger) this.logger.warn(`job ${jobRow.id}: payment trail unread for provider ${providerId}: ${answer.problem}`);
+      return JobService.blankMoney({ state: 'unavailable', problem: answer.problem || 'The billing service did not answer.' });
+    }
+    const invoice = answer.invoice || null;
+    if (!invoice) {
+      // A job whose quote the host has not acted on yet has no invoice, which is not an error: the page
+      // says "the bill has not been raised" and shows the number the provider named.
+      return JobService.blankMoney({
+        available: true,
+        state: 'not_invoiced',
+        quoted_zar: jobRow.quote_zar === null || jobRow.quote_zar === undefined ? null : Number(jobRow.quote_zar),
+        problem: null,
+      });
+    }
+    const payout = answer.payout || null;
+    if (payout && Number(payout.user_id) !== Number(providerId)) {
+      // Never render somebody else's transfer on my job page, and do not shrug either: this is the
+      // signature of a job whose payee changed after the invoice was raised, and support has to see it.
+      if (this.logger) this.logger.error(`job ${jobRow.id}: invoice ${invoice.id} funded payout ${payout.id} for user ${payout.user_id}, not provider ${providerId}`);
+      return JobService.blankMoney({
+        available: true,
+        state: 'not_mine',
+        charge_id: Number(invoice.id),
+        billed_zar: invoice.amount_zar,
+        invoice_status: invoice.status,
+        invoice_url: this.pay.receiptUrl(invoice.id),
+        problem: 'The payout on this job is recorded against somebody else. Query it with AccoFinder support.',
+      });
+    }
+    const fee = invoice.fee || (payout && payout.fee) || null;
+    // A transfer this page could not read and a transfer that does not exist are two different claims,
+    // and only one of them is this portal's to make: `PayClient.forJob` hands back the invoice it did
+    // read plus the reason the second read failed, and guessing `awaiting_payment` from that would put
+    // a provider in a queue the platform may already have paid them out of.
+    const state = payout || !answer.problem ? JobService.payoutState(invoice, payout) : 'payout_unread';
+    return JobService.blankMoney({
+      available: true,
+      state,
+      charge_id: Number(invoice.id),
+      billed_zar: invoice.amount_zar,
+      fee_zar: fee ? fee.platform_fee_zar : null,
+      net_zar: fee ? fee.net_zar : null,
+      fee_pct: fee ? fee.pct : null,
+      invoice_status: invoice.status,
+      invoice_url: this.pay.receiptUrl(invoice.id),
+      payout_status: payout ? payout.status : null,
+      payout_id: payout ? Number(payout.id) : null,
+      payout_ref: payout ? (payout.bank_ref || payout.gateway_ref || '') : '',
+      // The host still has to pay: `pending`/`auth` are the two states in which the money has not
+      // arrived, and until it has, the platform has nothing to transfer (`failed` and `refunded` are
+      // the host's problem to resolve, not a wait the provider should sit in).
+      waiting_for_host: invoice.status === 'pending' || invoice.status === 'auth',
+      problem: answer.problem || null,
+    });
+  }
+
+  /**
+   * Where the provider's money actually is, in the five words the page can render.
+   *
+   * A paid invoice with no payout row is `payee_missing`, not `queued`: that combination means the
+   * transfer could not be raised at all (the invoice named no provider), and a page that showed a
+   * queue would be asking a provider to wait for something that is never coming.
+   */
+  static payoutState(invoice, payout) {
+    if (!payout) return invoice.status === 'paid' ? 'payee_missing' : 'awaiting_payment';
+    if (payout.status === 'paid') return 'paid';
+    if (payout.status === 'in_transit') return 'in_transit';
+    if (payout.status === 'reversed') return 'reversed';
+    return 'queued';
+  }
+
+  /**
+   * The money strip with nothing on it. `available` is the licence to speak about money at all: only
+   * when payments answered does this page get to state a number or an absence, and every state is
+   * named in `state` rather than inferred from an empty field.
+   */
+  static blankMoney(over = {}) {
+    return {
+      available: false,
+      state: '',
+      charge_id: null,
+      billed_zar: null,
+      quoted_zar: null,
+      fee_zar: null,
+      net_zar: null,
+      fee_pct: null,
+      invoice_status: '',
+      invoice_url: '',
+      payout_status: null,
+      payout_id: null,
+      payout_ref: '',
+      waiting_for_host: false,
+      problem: null,
+      ...over,
     };
   }
 

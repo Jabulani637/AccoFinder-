@@ -159,6 +159,18 @@ class Config {
     /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
     this.notifyBellTimeoutMs = this.int('CF_NOTIFY_BELL_TIMEOUT_MS', 4000);
 
+    /**
+     * The money service (CONTRACTS §8.4). This portal reads it and never writes to it: a job's invoice
+     * is raised by the landlord's portal and the payout is created by payments' own webhook, so what
+     * provider needs is the two answers a provider asks for — what the job was billed at, and where my
+     * transfer has got to. `CF_PAY_INTERNAL` / `CF_PAY_URL` are the same two names portal and the
+     * Azure settings plan already use for that host and its browser origin, so one peer's address is
+     * not spelled two ways across the platform.
+     */
+    this.payApiUrl = this.str('CF_PAY_INTERNAL', 'http://127.0.0.1:3500').replace(/\/+$/, '');
+    this.payWebUrl = this.str('CF_PAY_URL', Config.publicOrigin('pay', this.cookieDomain, this.publicScheme));
+    this.payTimeoutMs = this.int('CF_PAY_TIMEOUT_MS', 2000);
+
     // Access rule for this portal (docs/CONTRACTS.md §2)
     this.role = 'provider';
     this.registerUrl = `${this.accountUrl}/register?role=provider`;

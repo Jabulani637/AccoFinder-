@@ -92,21 +92,36 @@ class NotifyClient {
   }
 
   /**
-   * CONTRACTS §4/§6: payments never sends email/SMS itself — it asks the notification
-   * engine, in-app only, after a money transaction has committed. Deliberately cannot
-   * throw: a dead notify engine must never roll back or hide a payment.
+   * CONTRACTS §4/§6: payments never sends email/SMS itself — it asks the notification engine after
+   * a money transaction has committed. Deliberately cannot throw: a dead notify engine must never
+   * roll back or hide a payment.
+   *
+   * `vars` are the facts and notify writes the sentence (§52): a kind that is in notify's catalog
+   * renders its own copy, icon and channel set, so a new money notice no longer means editing two
+   * services. `title`/`body` remain for the notice whose wording only the ledger knows, and are sent
+   * only when given — the caller's copy wins in `Templates.render()`, so a default of our own would
+   * silently override the catalog every time. Hence no default title here, where the old one was.
+   *
+   * All three channels are asked for on purpose: `DeliveryPolicy` is what decides, per kind, per
+   * entitlement, per recipient consent and per address, and a transactional money kind gets past the
+   * plan gate there rather than being pre-filtered here.
    */
-  async paymentNotice({ recipientUserId, kind = 'payment', title, body, link = '/' }) {
+  async paymentNotice({
+    recipientUserId, ownerUserId = null, kind, title = '', body = '', vars = {}, link = '/',
+    channels = ['inapp', 'email', 'sms'],
+  }) {
     if (!recipientUserId) return { ok: false, problem: 'no recipient' };
+    if (!kind) return { ok: false, problem: 'no notice kind' };
     try {
       const res = await this.http.post('/api/notify', {
         recipient_user_id: Number(recipientUserId),
         kind: String(kind),
-        title: String(title || 'Payment update').slice(0, 120),
-        body: String(body || '').slice(0, 500),
+        ...(String(title || '').trim() ? { title: String(title).slice(0, 120) } : {}),
+        ...(String(body || '').trim() ? { body: String(body).slice(0, 500) } : {}),
+        vars: vars && typeof vars === 'object' ? vars : {},
         link: this.absoluteLink(link),
-        channels: ['inapp'],
-        owner_user_id: Number(recipientUserId),
+        channels,
+        owner_user_id: Number(ownerUserId || recipientUserId),
       });
       if (!res.ok) {
         this.lastProblem = `notify answered ${res.status}`;

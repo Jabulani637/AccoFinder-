@@ -18,13 +18,20 @@ const { AcceptanceLetter } = require('./AcceptanceLetter');
 class ApplicationService {
   static DECISION_STATUS = { accept: 'accepted', decline: 'declined' };
 
-  constructor({ db, applications, events, chat, identity, config, notify = null }) {
+  /**
+   * @param {object} deps `pay` (the money peer) and `negotiations` (for the thread id that ties a
+   *        rent to the rounds that agreed it) are optional so a caller that only reads applications
+   *        — and every unit test of the decision machine — can be built without a payments service.
+   */
+  constructor({ db, applications, events, chat, identity, config, notify = null, pay = null, negotiations = null }) {
     this.db = db;
     this.applications = applications;
     this.events = events;
     this.chat = chat;
     this.identity = identity;
     this.notify = notify;
+    this.pay = pay;
+    this.negotiations = negotiations;
     this.config = config;
   }
 
@@ -55,6 +62,32 @@ class ApplicationService {
     const row = await this.applications.findOwned(landlordId, applicationId);
     if (!row) throw HttpError.notFound('That application is not on one of your listings');
     return (await this.#hydrate([row]))[0];
+  }
+
+  /**
+   * Open the stay behind an application that was already accepted — the retry for the moment when
+   * `services/payments` was unreachable, or for a listing accepted before this rail existed. The
+   * decision is never re-run: this reads the same stored row, so the lease bills exactly the rent
+   * and move-in date the host agreed to, and payments' own `UNIQUE (listing_id, resident_user_id)`
+   * means pressing the button twice produces one stay, not two.
+   *
+   * Unlike the acceptance path — where a payments outage must not turn into a 502 that tempts the
+   * host to accept the same applicant again — this call may raise. The host asked for a ledger and
+   * was refused, so the reason has to reach the page instead of only the log.
+   *
+   * Read straight from the repository rather than through `get()`: the applicant's name costs an
+   * identity round trip that opening a lease has no use for.
+   *
+   * @returns {Promise<object>} `{ok: true, lease_id, bill_id, existing}` or `{ok: false, problem}`
+   */
+  async openLedgerFor(landlordId, applicationId) {
+    const row = await this.applications.findOwned(landlordId, applicationId);
+    if (!row) throw HttpError.notFound('That application is not on one of your listings');
+    if (row.status !== 'accepted') {
+      throw HttpError.conflict('A stay opens when you accept an application, so this one has to be accepted first');
+    }
+    if (!this.pay) throw HttpError.upstream('This portal is not connected to the payments service');
+    return this.#openLedger(row, landlordId);
   }
 
   /**
@@ -168,6 +201,9 @@ class ApplicationService {
       channels: letter ? letter.channels : undefined,
       link: `${this.config.urls.web}/applications/${result.decided.id}`,
     });
+    // The rent rail's first call: an acceptance is the moment a stay begins, so the obligation every
+    // later bill is read from is opened here — see #openLedger for why that is best-effort.
+    const ledger = status === 'accepted' ? await this.#openLedger(result.decided, landlordId) : null;
     const application = (await this.#hydrate([result.decided]))[0];
     return {
       application,
@@ -175,10 +211,91 @@ class ApplicationService {
       to: result.decided.status,
       event_id: result.event?.id ?? null,
       chat_available: result.decided.status === 'accepted',
+      // What the money side of this acceptance did. `{ok: false, problem: …}` means the person is
+      // accepted and the stay still has to be opened — a state /rent shows and can retry, not a
+      // decision that failed and dares a second press.
+      rent_ledger: ledger,
       notified: !!(notice && notice.ok),
       letter: letter ? letter.body : (application.decision_letter || ''),
       letter_channels: letter ? letter.channels : [],
     };
+  }
+
+  /**
+   * Turn an acceptance into the obligation every later bill is read from: ask `services/payments` to
+   * open the stay (CONTRACTS §8.4 — portal never writes a money row, it asks the service that owns
+   * them, and `payments.lease` is where a rent is born).
+   *
+   * The number billed is the number the two of them reached, in that order: the price a negotiation
+   * agreed, then the price the application was made at, then the listing's own rent. Never a figure
+   * typed into the page the landlord just clicked.
+   *
+   * Best-effort and non-throwing, for the same reason the notice is: the decision and its letter have
+   * already committed, and a payments service that is down must not become a 502 that tempts a
+   * landlord to accept the same applicant twice. What it leaves behind instead is one log line and a
+   * `rent_ledger: {ok: false, problem}` on the response, so the missing stay is visible on /rent and
+   * can be opened from there.
+   *
+   * @param {object} decided the accepted row, joined with its listing
+   * @param {string|number} landlordId
+   * @returns {Promise<null|object>} null when no money peer is wired at all
+   */
+  async #openLedger(decided, landlordId) {
+    if (!this.pay) return null;
+    // One chain, in one place: the letter the seeker reads and the lease they will be billed under are
+    // decided from the same figure, or §6's lock is a promise the money does not keep.
+    const rentZar = Number(AcceptanceLetter.rentOf(decided));
+    if (!Number.isFinite(rentZar) || rentZar <= 0) {
+      // A stay with no rent figure would bill R 0 for ever, so say which half is missing rather than
+      // opening an obligation nobody can collect.
+      Logger.warn(`application ${decided.id} accepted with no rent amount: no lease opened`);
+      return { ok: false, problem: 'no_rent_amount' };
+    }
+    // Validators.dateOnly, not String(): this service's pg driver hands a DATE back as the calendar
+    // text, but a row built by a test, a peer or a differently configured driver can carry a Date at
+    // local midnight — whose UTC form is the day before, and which would otherwise read as "no
+    // move-in date" and quietly refuse to bill a guest who has one.
+    const start = Validators.dateOnly(decided.move_in_date);
+    if (!start) {
+      Logger.warn(`application ${decided.id} accepted with no move-in date: no lease opened`);
+      return { ok: false, problem: 'no_move_in_date' };
+    }
+    let negotiationId;
+    if (this.negotiations) {
+      try {
+        negotiationId = await this.negotiations.threadIdForApplication(decided.id);
+      } catch (err) {
+        // Traceability is a nice-to-have; the stay is not. One line, then open it without the link.
+        Logger.warn(`negotiation lookup for application ${decided.id}: ${err.message}`);
+      }
+    }
+    let answer;
+    try {
+      answer = await this.pay.openLease({
+        listingId: Number(decided.listing_id),
+        residentUserId: Number(decided.applicant_id),
+        hostUserId: Number(landlordId),
+        rentZar,
+        startDate: start,
+        // listings.period also allows 'year'; a lease is billed weekly or monthly, and PayClient falls
+        // anything that is not 'week' back to 'month'.
+        period: decided.listing_period,
+        negotiationId,
+      });
+    } catch (err) {
+      // `PayClient.openLease` turns every transport failure into `{ok: false}`, so a throw reaching
+      // here is a defect in this service's own call. It still must not fail the page: the decision, the
+      // letter and the outbox row are already committed, and a 502 would tell a landlord their
+      // acceptance did not happen when the applicant has already been told it did.
+      Logger.warn(`application ${decided.id} accepted but the lease call threw: ${err.message}`);
+      return { ok: false, problem: 'payments_unavailable' };
+    }
+    if (!answer.ok) {
+      Logger.warn(`application ${decided.id} accepted but no lease: ${answer.problem || 'payments refused'}`);
+      return { ok: false, problem: answer.problem || 'payments_unavailable' };
+    }
+    Logger.info(`application ${decided.id}: lease ${answer.leaseId}${answer.existing ? ' (already open)' : ''} at R ${rentZar} from ${start}`);
+    return { ok: true, lease_id: answer.leaseId, bill_id: answer.billId || null, existing: answer.existing === true };
   }
 
   /**

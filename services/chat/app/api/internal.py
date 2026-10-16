@@ -1,0 +1,170 @@
+"""Internal (machine-to-machine) surface of the chat service — the offer-card injector.
+
+A Node service (the landlord portal) posts an offer / offer-outcome card into an existing
+chat thread so the other side sees it live. These routes are called over the internal
+network, not by a browser, so they are guarded by the shared secret rather than a session
+cookie — the house convention used by every other service:
+
+    header ``X-Internal-Token`` compared **constant-time** against config key
+    ``CF_INTERNAL_SECRET`` (``app.core.config.internal_secret`` already forces the value
+    empty in production). Same shape as ``services/notify`` and ``services/payments``'
+    ``InternalAuth``; the route/status contract, however, follows this service's spec:
+
+    * missing or wrong token   → 401 (never 403: the caller is written against 401)
+    * unconfigured secret      → 401 (an empty secret can match nothing; refuse, don't accept)
+
+Anti-forgery guard (brief §7 "moderate negotiation messages", light-touch): the caller may
+only post as a user who is genuinely in the thread. ``sender_id ∈ participant_ids`` plus the
+thread-existence check make that so — ``find_between`` matches a conversation whose member
+set equals ``participant_ids`` exactly, so a valid ``sender_id`` is by construction a member.
+No new moderation system is introduced; oversized payloads are rejected outright.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from app.core.errors import AuthError, NotFoundError, UnprocessableError
+from app.models.chat import unique_ints
+from app.services.chat_hub import ChatHub
+
+log = logging.getLogger("chat.internal")
+
+router = APIRouter(tags=["chat-internal"])
+
+#: Kinds the internal route may inject. Prose (``text``) arrives over the WebSocket, never
+#: here, so the card surface is deliberately narrower than the DB CHECK.
+CARD_KINDS: frozenset[str] = frozenset({"offer", "offer_outcome"})
+
+#: Same ceiling the WebSocket send path enforces on message body text.
+MAX_BODY_CHARS = 4000
+
+#: A payload is an offer snapshot (≤ a dozen small fields); anything larger is a mistake or a
+#: stowaway, so refuse it rather than writing a multi-megabyte JSONB blob into the thread.
+MAX_PAYLOAD_BYTES = 16 * 1024
+
+
+# --------------------------------------------------------------------- internal guard
+def require_internal_token(request: Request) -> None:
+    """401 unless ``X-Internal-Token`` matches the shared secret (constant time)."""
+    expected = request.app.state.config.internal_secret
+    given = request.headers.get("x-internal-token", "")
+    # Refusing when the secret is unset beats accepting anything — in production the config
+    # value is forced empty, which locks this endpoint rather than leaving it open.
+    if not expected:
+        log.error("CF_INTERNAL_SECRET is empty — internal API locked")
+        raise AuthError("Internal API is not configured", code="internal_token_unconfigured")
+    if not given or not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        log.warning("rejected internal call %s %s (bad or missing X-Internal-Token)",
+                    request.method, request.url.path)
+        raise AuthError("Internal API: send a valid X-Internal-Token header")
+
+
+# ----------------------------------------------------------------------- field parsing
+def _require_int(data: dict[str, Any], key: str) -> int:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise UnprocessableError(f"{key} is required and must be an integer", code="invalid_message")
+    return value
+
+
+def _require_positive_int(data: dict[str, Any], key: str) -> int:
+    value = _require_int(data, key)
+    if value <= 0:
+        raise UnprocessableError(f"{key} must be a positive integer", code="invalid_message")
+    return value
+
+
+def _require_participant_ids(data: dict[str, Any]) -> list[int]:
+    raw = data.get("participant_ids")
+    if not isinstance(raw, list) or not raw:
+        raise UnprocessableError("participant_ids must be a non-empty array", code="invalid_message")
+    if any(isinstance(item, bool) or not isinstance(item, int) or item <= 0 for item in raw):
+        raise UnprocessableError("participant_ids must be positive integers", code="invalid_message")
+    ids = unique_ints(raw)
+    if len(ids) < 2:
+        raise UnprocessableError("participant_ids must contain at least two distinct ids",
+                                 code="invalid_message")
+    return ids
+
+
+def _require_body(data: dict[str, Any]) -> str:
+    body = data.get("body")
+    if not isinstance(body, str) or not body.strip():
+        raise UnprocessableError("body must be a non-empty string", code="invalid_message")
+    if len(body) > MAX_BODY_CHARS:
+        raise UnprocessableError(f"body exceeds {MAX_BODY_CHARS} characters", code="message_too_long")
+    return body
+
+
+def _require_kind(data: dict[str, Any]) -> str:
+    kind = data.get("kind")
+    if not isinstance(kind, str) or kind not in CARD_KINDS:
+        raise UnprocessableError(f"kind must be one of {sorted(CARD_KINDS)}", code="invalid_message")
+    return kind
+
+
+def _require_payload(data: dict[str, Any]) -> dict[str, Any]:
+    payload = data.get("payload")
+    if payload is None:
+        return {}
+    if not isinstance(payload, dict):
+        raise UnprocessableError("payload must be an object", code="invalid_message")
+    try:
+        size = len(json.dumps(payload))
+    except (TypeError, ValueError):
+        raise UnprocessableError("payload must be JSON-serialisable", code="invalid_message") from None
+    if size > MAX_PAYLOAD_BYTES:
+        raise UnprocessableError(f"payload exceeds {MAX_PAYLOAD_BYTES} bytes", code="payload_too_large")
+    return payload
+
+
+# ---------------------------------------------------------------------------- route
+@router.post("/internal/messages", status_code=201)
+async def post_internal_message(request: Request) -> JSONResponse:
+    """Inject an offer card into an existing thread (see module docstring for the contract)."""
+    require_internal_token(request)
+
+    try:
+        raw = await request.body()
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise UnprocessableError("body must be valid JSON", code="invalid_message") from None
+    if not isinstance(data, dict):
+        raise UnprocessableError("body must be a JSON object", code="invalid_message")
+
+    listing_id = _require_positive_int(data, "listing_id")
+    participant_ids = _require_participant_ids(data)
+    sender_id = _require_int(data, "sender_id")
+    kind = _require_kind(data)
+    body = _require_body(data)
+    payload = _require_payload(data)
+
+    if sender_id not in participant_ids:
+        raise UnprocessableError("sender_id must be one of participant_ids", code="not_a_participant")
+
+    conversations = request.app.state.conversations
+    hub: ChatHub = request.app.state.hub
+
+    conversation = await run_in_threadpool(conversations.find_between, listing_id, participant_ids)
+    if conversation is None:
+        # The caller treats this as best-effort and must not fail its own transaction.
+        raise NotFoundError("No conversation for that listing and participant pair",
+                            code="conversation_not_found")
+
+    message = await hub.inject_message(conversation.id, sender_id, body, kind, payload)
+    return JSONResponse(
+        status_code=201,
+        content={"message": {"id": message.id, "conversation_id": message.conversation_id,
+                             "seq": message.seq, "kind": message.kind}},
+    )
+
+
+__all__ = ["router", "require_internal_token", "CARD_KINDS", "MAX_BODY_CHARS", "MAX_PAYLOAD_BYTES"]

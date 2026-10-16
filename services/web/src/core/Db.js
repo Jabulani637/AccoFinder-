@@ -6,10 +6,17 @@ const { Pool } = require('pg');
  * Db — one pg.Pool for the service, with parameterised querying only.
  *
  * services/web connects as `acco_service`: SELECT on listings/applications/chat,
- * INSERT/UPDATE on applications, INSERT on platform.events. It holds NO access to
- * the `account` schema — identity is resolved over HTTP by IdentityClient
- * (CONTRACTS §1). Nothing here can build SQL from user input — every value goes
- * through $n placeholders.
+ * INSERT/UPDATE on applications, INSERT on platform.events, and INSERT on
+ * listings.listing_demand_event — the seeker's own view/save stamps (§6), which are
+ * the one row web writes into the landlord's schema because that is where a landlord
+ * reads demand back. See repositories/DemandRepository.js for the two statements.
+ * Nothing in this service reads the `account` schema by SQL — identity is resolved over HTTP by
+ * IdentityClient (CONTRACTS §1). The privileges are wider than that discipline: `tools/db-apply.js`
+ * grants `SELECT ON ALL TABLES IN SCHEMA account TO acco_service` and revokes only `tenant_profiles`
+ * and `profile_shares`, so a query written against `account.users` or `account.otp_codes` would run
+ * and nothing would notice. `scripts/check-demand-capture.js` prints that as a finding rather than
+ * repeating here a boundary the database does not enforce. Nothing here can build SQL from user
+ * input — every value goes through $n placeholders.
  */
 class Db {
   /** @param {{dbConfig: object, logger?: {error: Function, warn: Function}}} deps */

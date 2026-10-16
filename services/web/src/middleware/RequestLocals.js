@@ -72,6 +72,16 @@ class RequestLocals {
       };
       res.locals.loginUrl = this.config.loginUrl(req.originalUrl || '/');
       res.locals.registerUrl = this.config.registerUrl(req.originalUrl || '/');
+      /**
+       * Hybrid pricing (brief §10): may this unit be offered on, as far as a *card* can tell?
+       * `pricing_mode` is a column on the listing row and the two rollout keys are read from the
+       * environment, so twenty search results answer this without one call to portal. The answer is
+       * only ever used to draw a button: when a seeker presses it, the offer page asks portal, and
+       * `NegotiationService.open()` re-checks the mode, the allowlist and the floor before a number
+       * is written — so a card that is momentarily wrong cannot put a wrong number on the table.
+       */
+      res.locals.canOffer = (listing) => Boolean(listing && !listing.isFixture
+        && listing.takesOffers && this.config.hybridPricingFor(listing.landlordId));
       next();
     };
   }

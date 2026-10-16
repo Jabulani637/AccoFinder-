@@ -295,6 +295,28 @@ class ChatHub:
         log.info("message %s seq=%s conv=%s from user=%s fanned out to %s socket(s)",
                  message.id, message.seq, conversation_id, conn.user_id, sent_to)
 
+    async def inject_message(self, conversation_id: int, sender_id: int, body: str,
+                             kind: str, payload: dict[str, Any] | None = None) -> Message:
+        """Persist a server-injected card (``/internal/messages``) and fan it out live.
+
+        Same path as :meth:`handle_send` minus the socket ack: ``messages.create`` allocates
+        ``seq`` off ``conversation.last_seq`` inside one transaction (a card is a message, so
+        unread counts stay correct), then ``chat.message.new`` is broadcast to the thread's
+        connected participants so the card renders live, not on next reload.
+        ``require_subscription=False`` reaches a member whose socket is open but has not
+        issued ``conversations.subscribe`` yet — a card must not be silently missed.
+        """
+        message: Message = await run_in_threadpool(
+            self.messages.create, conversation_id, sender_id, body, kind, payload or {})
+        sent_to = await self.broadcast_to_conversation(
+            conversation_id,
+            Envelope(type=CHAT_MESSAGE_NEW, actor=str(sender_id), payload=message.to_new_payload()),
+            require_subscription=False,
+        )
+        log.info("injected %s message %s seq=%s conv=%s from user=%s fanned out to %s socket(s)",
+                 kind, message.id, message.seq, conversation_id, sender_id, sent_to)
+        return message
+
     async def handle_status_mark(self, conn: Connection, frame: ClientFrame) -> None:
         message_id = frame.get("message_id")
         status = frame.get("status")

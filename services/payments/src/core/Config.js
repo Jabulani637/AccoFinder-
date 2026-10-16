@@ -100,6 +100,23 @@ class Config {
     this.gatewayBreakerThreshold = this.int('CF_GATEWAY_BREAKER_THRESHOLD', 3);
     this.gatewayBreakerMs = this.int('CF_GATEWAY_BREAKER_MS', 20000);
 
+    // ---- the debit-order rail (DebiCheck, via Stitch) ----------------------
+    // A second provider, deliberately NOT a mode of CF_GATEWAY: checkout takes money a guest pushes
+    // at the moment of paying; DebiCheck takes money a guest authorised their own bank to release on a
+    // date. Different consent, different transport (a batch file over SFTP, not an API call), different
+    // settlement rules — so it is switched on separately, and never by falling through a default.
+    this.mandateMode = this.str('CF_DEBICHECK_PROVIDER', '').toLowerCase();
+    this.stitchApi = this.str('CF_STITCH_API', 'https://api.stitch.co.za').replace(/\/+$/, '');
+    this.stitchSecretKey = this.str('CF_STITCH_SECRET_KEY', '');
+    this.stitchProductId = this.str('CF_STITCH_PRODUCT_ID', '');
+    // Stitch signs its events with the webhook key (svix); fall back to the secret key, as Paystack does.
+    this.stitchWebhookSecret = this.str('CF_STITCH_WEBHOOK_SECRET', '') || this.stitchSecretKey;
+    // Collections are a file the bank reads, not a request we make: Stitch hands over SFTP credentials
+    // at onboarding and the file must arrive at least three business days before the action date.
+    this.stitchSftpHost = this.str('CF_STITCH_SFTP_HOST', '');
+    this.stitchSftpUser = this.str('CF_STITCH_SFTP_USER', '');
+    this.stitchSftpDir = this.str('CF_STITCH_SFTP_DIR', '/upload');
+
     // ---- money rules -------------------------------------------------------
     // CONTRACTS §8.4: platform commission on provider payouts, default 10 %.
     this.platformFeePct = (() => {
@@ -195,6 +212,26 @@ class Config {
     return this.resolveGateway() === 'stub';
   }
 
+  /**
+   * 'stitch' | 'stub' | 'none' — who runs the debit-order rail, decided from the keys that exist.
+   *
+   * There is no `auto` here and no dev default, because the thing this rail does is take money out of
+   * somebody's bank account on a date: an unset environment must mean it is switched off. `stub` is an
+   * explicit local stand-in that proves the consent → schedule → batch → result flow with no network;
+   * `stitch` additionally needs the product it was onboarded for, or the rail stays off and
+   * `collect='mandate'` cannot be set on a lease.
+   */
+  resolveMandateProvider() {
+    if (this.mandateMode === 'stub') return 'stub';
+    if (this.mandateMode === 'stitch') return this.stitchSecretKey && this.stitchProductId ? 'stitch' : 'none';
+    return 'none';
+  }
+
+  /** The one question RentService asks: may a lease be moved onto direct debit at all? */
+  mandateRailActive() {
+    return this.resolveMandateProvider() !== 'none';
+  }
+
   isStaffRole(user) {
     return !!(user && this.staffRoles.includes(user.role));
   }
@@ -205,7 +242,7 @@ class Config {
 
   summary() {
     return `:${this.port} db=${this.db.user}@${this.db.host}:${this.db.port}/${this.db.database}(${this.dbSchema}) `
-      + `gateway=${this.resolveGateway()} fee=${this.platformFeePct}% identity=${this.accountInternalUrl} `
+      + `gateway=${this.resolveGateway()} debit=${this.resolveMandateProvider()} fee=${this.platformFeePct}% identity=${this.accountInternalUrl} `
       + `cookie=${this.cookieName}@${this.cookieDomain}`;
   }
 }

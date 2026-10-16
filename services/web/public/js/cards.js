@@ -1,6 +1,7 @@
-/* Listing-card action row: quick apply + share link copy. Progressive
+/* Listing-card action row: quick apply, save heart and share link copy. Progressive
    enhancement — without this file the Apply slot is a normal link to the
-   listing's own apply form and View/Share still resolve to real pages. */
+   listing's own apply form, the Save slot is a form that posts, and View/Share still
+   resolve to real pages. */
 (function () {
   'use strict';
   if (!window.CF) return;
@@ -180,5 +181,57 @@
     copy(url).then(function (ok) {
       CF.toast(ok ? 'Link copied — paste it anywhere.' : 'Copy this link: ' + url);
     });
+  });
+
+  // ---- Save: the heart, without leaving the page ---------------------------
+  /* Every card on this page already holds a real <form> that posts to /listing/:id/save, which is what
+     makes the control work before this file runs. Here it is upgraded: the same press becomes one
+     fetch(), and the button is redrawn from the server's answer rather than from what this script hoped
+     the answer would be. A press that the server refused leaves the heart exactly as it was and says so
+     — a bookmark that looks kept and is not kept is the failure this whole control exists to avoid. */
+  function paintSave(form, saved) {
+    var button = form.querySelector('.cf-act-save');
+    var hidden = form.querySelector('input[name="save"]');
+    if (hidden) hidden.value = saved ? 'off' : 'on';
+    if (!button) return;
+    button.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    var icon = button.querySelector('.cf-act-ic');
+    var label = button.querySelector('.cf-act-label');
+    if (icon) icon.textContent = saved ? '♥' : '♡';
+    if (label) label.textContent = saved ? 'Saved' : 'Save';
+    /* The price card's copy of the same control is one button with no inner spans, so its own words
+       carry the state. Update whichever shape this button has, never both. */
+    if (!icon && !label) button.textContent = saved ? '♥ Saved' : '♡ Save';
+    button.title = saved
+      ? 'This place is saved; press to take it off your list'
+      : 'Save this place for later';
+  }
+
+  CF.on('[data-cf-save]', 'submit', function (e, form) {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    var button = form.querySelector('.cf-act-save');
+    if (!button || button.dataset.busy === '1') return;
+    var endpoint = form.dataset.endpoint || form.action;
+    var body = { save: form.querySelector('input[name="save"]') ? form.querySelector('input[name="save"]').value : undefined };
+
+    button.dataset.busy = '1';
+    CF.post(endpoint, body)
+      .then(function (data) {
+        var saved = Boolean(data && data.saved);
+        paintSave(form, saved);
+        CF.toast((data && data.message) || (saved ? 'Saved.' : 'Removed from your saved places.'));
+      })
+      .catch(function (err) {
+        if (err.status === 401 || err.status === 403) {
+          // The heart is drawn for a seeker who is signed in, so either the session went while this page
+          // was open or the account is not a seeker's. Both end the same way: the real page tells them.
+          window.location.assign(form.action);
+          return;
+        }
+        CF.toast((err.data && err.data.error && err.data.error.message)
+          || err.message || 'Could not save that — the heart still shows what the server holds.');
+      })
+      .then(function () { delete button.dataset.busy; });
   });
 })();

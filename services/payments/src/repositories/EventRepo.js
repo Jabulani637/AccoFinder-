@@ -12,12 +12,31 @@
  */
 const EVENT_COLUMNS = 'id, type, actor, payload, at';
 
-/** Event types this service publishes — the feed's `?type=` filter whitelist (§5). */
+/**
+ * Event types this service publishes — the feed's `?type=` filter whitelist (§5).
+ *
+ * This list is not documentation: `Validators.eventQuery` DROPS any requested type that is not in it, and
+ * a request whose every term was dropped ends up with an empty filter — so a consumer that asked for
+ * `?type=mandate.cancelled` is handed the whole firehose and believes it was given the cancellation feed.
+ * A name written by a service and missing here is therefore not a 400, it is a silent wrong answer, which
+ * is why `test/outbox-types.test.js` derives this list from the `insertEvent` call sites and compares.
+ *
+ * The rent family (§7) is the reason the list is longer than it looks: a lease's life, the obligations it
+ * raises, what pays them, the debit order that moves them, and the bank's answer to a debit.
+ * `collection.succeeded` / `collection.failed` are the two ways that answer arrives, and they are the only
+ * record that a collection ever settled — `money_history.table_name`'s CHECK has no `mandate_collection`, so
+ * unlike a charge or a payout there is no audit row behind one. Drop either name and the outbox stops being
+ * able to say why a rent bill moved.
+ */
 const PUBLISHED_TYPES = [
   'charge.created', 'charge.authorized', 'charge.paid', 'charge.failed', 'charge.refunded',
   'charge.refund_requested',
   'payout.created', 'payout.initiated', 'payout.completed', 'payout.reversed',
   'subscription.created', 'subscription.renewed', 'subscription.past_due', 'subscription.canceled',
+  'lease.opened', 'lease.paused', 'lease.active', 'lease.ended', 'lease.canceled',
+  'bill.issued', 'bill.paid', 'bill.partial',
+  'mandate.granted', 'mandate.cancelled',
+  'collection.scheduled', 'collection.succeeded', 'collection.failed',
 ];
 
 class EventRepo {

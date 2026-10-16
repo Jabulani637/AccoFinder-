@@ -33,6 +33,7 @@ class ListingRepository {
   static COLUMNS = `
     SELECT l.id, l.landlord_id, l.type_id, l.title, l.description, l.capacity, l.rooms, l.bathrooms,
            l.area_sqm, l.rent_zar, l.deposit_zar, l.period, l.min_lease_months,
+           l.pricing_mode,
            l.available_from, l.available_to, l.status, l.created_at, l.updated_at,
            ul.lat, ul.lng, ul.address, ul.city, ul.suburb, ul.postal_code,
            ul.property_id, ul.property_name,

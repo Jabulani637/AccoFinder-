@@ -59,6 +59,24 @@ class AcceptanceLetter {
   }
 
   /**
+   * The rent a letter quotes for one application, in the order the money itself is decided: the number a
+   * negotiation ended on, then the figure the seeker was shown when they applied, then the listing.
+   *
+   * The middle step is §3's discount and §6's lock. A unit advertised at R6 000 under a window while its
+   * `rent_zar` stays R6 500 is accepted at R6 000 — the lease `#openLedger` opens bills that figure, and a
+   * letter that fell straight through to `listing_rent` would tell the seeker a number neither of them
+   * signed. `quoted_rent_zar` is written by web on the plain Apply and by `lockPrice` on an opening offer,
+   * so it is the one column that holds what the seeker actually saw. Empty on rows filed before §6, which
+   * is what the last step is for.
+   */
+  static rentOf(application) {
+    const filled = (value) => !(value === null || value === undefined || value === '');
+    if (filled(application.agreed_rent_zar)) return application.agreed_rent_zar;
+    if (filled(application.quoted_rent_zar)) return application.quoted_rent_zar;
+    return application.listing_rent;
+  }
+
+  /**
    * @param {string} template landlord wording; empty falls back to `DEFAULT`
    * @param {object} vars token -> string, already in human form
    * @returns {string} the letter, whitespace-trimmed and capped
@@ -108,7 +126,10 @@ class AcceptanceLetter {
       applicant_name: AcceptanceLetter.#text(application.applicant_name) || 'Seeker',
       listing_title: AcceptanceLetter.#text(application.listing_title) || 'your application',
       city: AcceptanceLetter.#text(application.listing_city) || 'the area',
-      rent: AcceptanceLetter.money(application.listing_rent),
+      // The price this application was filed at — see `AcceptanceLetter.rentOf`, which is the same chain
+      // `ApplicationService.#openLedger` bills the lease from, so the letter and the first bill cannot
+      // disagree about what the stay costs.
+      rent: AcceptanceLetter.money(AcceptanceLetter.rentOf(application)),
       move_in_date: Validators.dateOnly(application.move_in_date) || 'the agreed date',
       occupants: String(occupants),
       occupants_plural: occupants === 1 ? '' : 's',

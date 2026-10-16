@@ -132,6 +132,13 @@
 .pf-actions { display: grid; gap: 12px; padding: 0 16px 16px; }
 .pf-action-box { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 12px; }
 .pf-action-box h3 { font-size: 15px; }
+/* ---------- the money block on a job page ----------
+   "You receive" is the figure a tradesperson reads to decide whether to chase anybody, so it is the one
+   number on this page given a colour and a weight of its own; every other .cf-kv value stays neutral so a
+   fee and a bill cannot both claim to be the answer. The sentence under the figures is not a hint — it is
+   the part that says whether to wait or to query — so it is body text at body size, not .cf-hint grey. */
+.pf-money-net { color: var(--cf-green); font-weight: 800; font-variant-numeric: tabular-nums; }
+.pf-money-note { margin: 0 16px 16px; font-size: 13px; line-height: 20px; color: var(--cf-text); max-width: 72ch; }
 .stars { color: #B45309; letter-spacing: 1px; font-weight: 700; }
 
 /* ---------- two-column form blocks + centered message pages ---------- */

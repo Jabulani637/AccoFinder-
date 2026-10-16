@@ -5,6 +5,7 @@ const { Db } = require('./core/Db');
 const { IdentityClient } = require('./core/IdentityClient');
 const { MarketClient } = require('./core/MarketClient');
 const { NotifyClient } = require('./core/NotifyClient');
+const { PayClient } = require('./core/PayClient');
 const { ProviderAuth } = require('./core/ProviderAuth');
 const { InternalAuth } = require('./core/InternalAuth');
 const { App } = require('./core/App');
@@ -55,6 +56,8 @@ class ProviderPortal {
     this.market = new MarketClient({ config: this.config, logger: this.logger });
     /** §6: every notice this portal owes a landlord or a tenant goes through the engine. */
     this.notify = overrides.notify || new NotifyClient({ config: this.config, logger: this.logger });
+    /** §8.4: what a job was billed at and where my payout is — reads only, and never SQL. */
+    this.pay = overrides.pay || new PayClient({ config: this.config, logger: this.logger });
 
     this.repos = {
       profiles: new ProviderRepo(this.db),
@@ -104,6 +107,7 @@ class ProviderPortal {
       config: this.config,
       logger: this.logger,
       jobPhotos: this.services.jobPhotos,
+      pay: this.pay,
     });
     this.services.maintenance = new MaintenanceService({
       db: this.db,

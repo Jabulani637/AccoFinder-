@@ -613,6 +613,8 @@ Values are for `accofinder.co.za`; substitute your domain. The database host is 
 | `CF_NOTIFY` / `CF_NOTIFY_PUBLIC` | `https://notify.accofinder.co.za` (both) |
 | `CF_CHAT` / `CF_CHAT_PUBLIC` | `https://chat.accofinder.co.za` (both) |
 | `CF_MAPS_INTERNAL` | `https://acco-maps.azurewebsites.net` |
+| `CF_PORTAL_INTERNAL` / `CF_PORTAL_TIMEOUT_MS` | the portal host / `1500` — or leave both unset: this key falls back to `CF_PORTAL`, and 1500 ms is the code default. Hybrid pricing is the first thing this service calls portal for (`docs/hybrid-pricing-phase-1.md`) |
+| `CF_HYBRID_PRICING` / `CF_HYBRID_LANDLORD_IDS` | unset = the feature is off. They decide which cards show "Make an offer", and they must match `acco-portal`'s values exactly — a button on a unit the machine refuses is a seeker told their own number is broken |
 | `CF_DB_POOL_MAX` | `4` (see Stage 3.3) |
 | `CF_MEDIA_BASE` | `https://accofinderstore.blob.core.windows.net/accophotos` |
 | `CF_FIXTURES` | unset — never `1` in production; it renders fake listings when the table is empty |
@@ -651,6 +653,11 @@ The `_INTERNAL` keys are server-side origins used for `GET /api/session/validate
 #### `acco-portal` (landlord portal — the one that owns the photos)
 
 Everything from its `.env.sample` plus: `CF_SELF_URL=https://portal.accofinder.co.za`, `CF_ACCOUNT_API=https://account.accofinder.co.za`, `CF_ACCOUNT_WEB_URL=https://account.accofinder.co.za`, `CF_CHAT_URL`/`CF_CHAT_WEB_URL`/`CF_CHAT_PUBLIC=https://chat.accofinder.co.za`, `CF_MAPS_INTERNAL_URL=https://acco-maps.azurewebsites.net` (this service's own name for the map key — `services/web` calls it `CF_MAPS_INTERNAL`; same target, two spellings, and setting the wrong one leaves the property form's address search dead), plus the Stage 4.3 blob block and the Stage 4.4 `CF_STORAGE_DIR`/`CF_STAGING_DIR`.
+
+Two more since hybrid pricing Phase 1 (`docs/hybrid-pricing-phase-1.md`):
+
+- `CF_PAY_INTERNAL` — the money peer portal asks for a holding-fee charge when a price is agreed. `notify` already uses this key name for the same host; note that portal does **not** fall back to another key, its code default is `http://127.0.0.1:3500`, so leaving it unset on Azure means a seeker's accepted offer locks the price and then quietly charges nobody. `CF_PAY_TIMEOUT_MS` is optional (5000, deliberately above ARCHITECTURE §9.1.2's 2 s budget: the call may time out but never repeat, so it must not give up early either).
+- `CF_HYBRID_PRICING` and `CF_HYBRID_LANDLORD_IDS` — the same two names `acco-web` carries, and the flag has to be spelled **`true`**: portal parses a boolean as the literal string `true`, while web also accepts `1`/`yes`/`on`. `1` is therefore an offer machine that is off while the buttons are on. Empty allowlist with the flag on is nobody, which is the point.
 
 #### `acco-staff`
 

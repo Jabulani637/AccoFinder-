@@ -63,6 +63,23 @@ class Money {
     return { gross_cents: gross, fee_cents: fee, net_cents: gross - fee, fee_pct: pct };
   }
 
+  /**
+   * A platform fee ADDED ON TOP of an agreed face amount, for the kinds where the payer is charged
+   * more than the number they agreed to (docs/rent-payments-brief.md: the fee "accumulates on top of
+   * checkout"). This is NOT `split()`, and the difference is the whole point: `split` carves the fee
+   * OUT of money that was already owed, so the payee receives less than the face; `surcharge` leaves
+   * the face intact and asks the payer for face + fee, so the payee receives exactly what was agreed.
+   * Getting these two backwards on rent would either short-change the host or surprise the guest with
+   * a bigger number than their lease, and both are disputes about somebody's money.
+   * @returns {{face_cents:number, fee_cents:number, gross_cents:number, fee_pct:number}}
+   */
+  static surcharge(faceCents, feePct) {
+    const face = Money.round(Number(faceCents) || 0);
+    const pct = Number.isFinite(feePct) ? feePct : 0;
+    const fee = Money.round((face * pct) / 100);
+    return { face_cents: face, fee_cents: fee, gross_cents: face + fee, fee_pct: pct };
+  }
+
   static withinRange(centsValue) {
     return Math.abs(Number(centsValue) || 0) <= Money.cents(MAX_ZAR);
   }

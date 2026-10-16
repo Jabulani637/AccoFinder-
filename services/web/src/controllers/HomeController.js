@@ -16,6 +16,10 @@ class HomeController extends Controller {
     this.listings = deps.listingService;
     this.applications = deps.applicationService;
     this.issues = deps.issueService;
+    this.demand = deps.demandService || null;
+    // Brief §3's advertised price, asked once for the whole deck. Without it every card on this page
+    // prints its asking rent, which is a true price and not a broken one — so it stays optional here too.
+    this.promotions = deps.promotionService || null;
     this.feedLimit = 24;
   }
 
@@ -23,6 +27,8 @@ class HomeController extends Controller {
     const page = Controller.intParam(req.query.page, { min: 1, max: 50 }) || 1;
     const { items, pagination, fixtures } = await this.listings.feed({ limit: this.feedLimit, page });
     await this.applications.attachStatuses(items, req.user);
+    if (this.demand) await this.demand.decorate(items, req.user);
+    if (this.promotions) await this.promotions.attach(items);
 
     const [cities, browseTypes, composer, myApplications] = await Promise.all([
       this.listings.cities(8),
@@ -60,6 +66,10 @@ class HomeController extends Controller {
       activeNav: 'find',
       listings: items,
       pagination,
+      // Same predicate as the read above: the feed offers a heart only to the accounts whose
+      // saves it would actually store. See SearchController for the fuller note.
+      canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
+      savedReturn: Controller.safeNext(req.originalUrl, '/'),
       fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       browseTypes,
       composer,

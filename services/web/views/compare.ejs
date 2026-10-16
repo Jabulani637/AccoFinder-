@@ -1,0 +1,191 @@
+<% /*
+  Brief §5's comparison, and the page is only as wide as what the rows can answer.
+
+  Four units, four signals, one score. The signals are rent, earliest move-in, how fast this landlord
+  answers an offer, and the trip to the place the seeker chose — the four things §5 lists that a table
+  on this platform actually holds. The three it also asks for (a rating, house condition, the next
+  viewing slot) are printed under the table as named absences with the reason each one is absent,
+  because a tool that is silent about them reads as a tool that looked and found nothing.
+
+  The arithmetic is on the page: the weights, the points each signal earned out of its own weight, and
+  the denominator a partial row was scored out of. That is §5's disclosure rule, and §7's "show how it
+  was worked out", applied to a ranking instead of a price. Nothing here is a verdict about a place —
+  `Compare` normalises across these rows only, and `page.compare.note` says so above the table.
+*/ %>
+<main class="cf-container cf-compare">
+  <header class="cf-page-head">
+    <h1>Compare your saved places</h1>
+    <p class="muted">
+      <% /* Read first, counted second: a page that could not load the places does not know how many
+             there are, so it must not open by claiming the best of zero is first. */ %>
+      <% if (page.read_failed) { %>
+        The places you saved could not be read for this page just now. Nothing has been forgotten —
+        try again in a moment.
+      <% } else if (page.compare.units.length) { %>
+        The best of these <%= page.compare.units.length %> on the score is first.
+        <% if (page.withdrawn) { %><%= page.withdrawn %> of your <%= page.saved %> saved <% if (page.withdrawn === 1) { %>place has<% } else { %>places have<% } %> since been taken down, so they are not ranked.<% } %>
+        <% /* The cap and the takedown are different facts and must not share a sentence: this page ranks
+               four places, and a seeker who saved six has not lost anything. */ %>
+        <% if (page.beyond) { %> This page ranks four places, so <%= page.beyond %> of your saved
+          <% if (page.beyond === 1) { %>place is<% } else { %>places are<% } %> not shown — untick a
+          heart and this one takes its place.<% } %>
+      <% } else if (page.withdrawn) { %>
+        All <%= page.withdrawn %> of the places you saved have since been taken down, so there is
+        nothing left to rank.
+      <% } else { %>
+        Save a place with the heart on any card and it appears here.
+      <% } %>
+    </p>
+  </header>
+
+  <% if (!page.compare.units.length) { %>
+    <div class="cf-card cf-empty">
+      <% if (page.read_failed) { %>
+        <h2>Your saved places could not be loaded</h2>
+        <p>The comparison needs the places you marked, and one of the reads behind this page did not
+          answer. Your saves are still on your account; this is the page failing to show them, not the
+          list being empty.</p>
+      <% } else if (page.withdrawn) { %>
+        <h2>Your saved places have been taken down</h2>
+        <p>The <%= page.withdrawn %> <% if (page.withdrawn === 1) { %>place you saved has<% } else { %>places you saved have<% } %>
+          since come off the platform, so there is nothing here to rank. The hearts on those listings stay
+          on your account until you clear them.</p>
+      <% } else { %>
+        <h2>Nothing saved to compare yet</h2>
+        <p><%= page.compare.words %></p>
+      <% } %>
+      <a class="cf-btn cf-btn-primary" href="<%= urls.search() %>">Find a place</a>
+    </div>
+  <% } else { %>
+
+  <form class="cf-card cf-compare-dest" method="get" action="<%= urls.compare() %>" data-cf-dest>
+    <h2 class="cf-compare-dest-head">Where do you travel to?</h2>
+    <p class="small muted">
+      <% if (destination) { %>
+        Trips are measured to <strong><%= destination.label %></strong>. Choose a different place and the
+        score is worked out again.
+      <% } else { %>
+        The trip is the only signal here that needs you to say something first. Name the place you
+        travel to — a campus, a workplace, a station — and each row is scored on how long that trip
+        takes. Until then this page ranks three signals out of four.
+      <% } %>
+    </p>
+    <div class="cf-compare-dest-pick">
+      <label class="cf-label" for="cf-dest-q">Place</label>
+      <input id="cf-dest-q" class="cf-input" type="search" autocomplete="off"
+             placeholder="e.g. CPUT City Campus" data-cf-dest-q>
+      <% /* The same shape the find page and a listing's commute panel use: a `.cf-place-picks` wrapper
+             that the picker shows and hides, with the places drawn inside it. `accofinder.css` positions
+             it against the nearest positioned ancestor, which is why `.cf-compare-dest-pick` below is
+             `position: relative`. */ %>
+      <div class="cf-place-picks" data-cf-dest-list hidden></div>
+      <input type="hidden" name="to_lat" value="<%= destination ? destination.lat : '' %>" data-cf-dest-lat>
+      <input type="hidden" name="to_lng" value="<%= destination ? destination.lng : '' %>" data-cf-dest-lng>
+      <input type="hidden" name="to_label" value="<%= destination ? destination.label : '' %>" data-cf-dest-label>
+      <% /* No `disabled` here: with JavaScript off this button reloads the page with whatever pins are
+             already in the URL, which is the honest no-op. `compare.js` is what disables it until a place
+             has been picked, because only that script knows whether a typed word has become a pin. */ %>
+      <button class="cf-btn cf-btn-sm" type="submit" data-cf-dest-go>Measure the trips</button>
+    </div>
+    <p class="small muted" data-cf-dest-note>
+      <% if (!map.enabled) { %>
+        No map provider is configured on this platform, so a trip cannot be measured for any place.
+        The rest of this page is still ranked.
+      <% } else { %>
+        Start typing and pick one of the places offered; the page reloads with the trips scored in.
+      <% } %>
+    </p>
+    <% if (destination) { %>
+      <p class="small"><a href="<%= urls.compare() %>">Rank them without the trip</a></p>
+    <% } %>
+  </form>
+
+  <% /* A list of ranked rows, not a `<table>`: six columns of mixed text and numbers is what breaks
+       first on a phone, and `role="table"` on a stack of `<div>`s would announce a grid a screen
+       reader cannot navigate. Each row is one `<li>`, its signals one `<dl>`, so the place and its
+       four answers are read together. */ %>
+  <ol class="cf-compare-list">
+    <% page.compare.units.forEach(function (unit) { %>
+      <li class="cf-compare-row<% if (unit.rank === 1 && page.compare.units.length > 1) { %> is-top<% } %>" data-listing-id="<%= unit.listing_id %>">
+        <div class="cf-compare-place">
+          <span class="cf-compare-rank" aria-hidden="true"><%= unit.rank %></span>
+          <h2 class="cf-compare-title">
+            <a href="<%= urls.listing(unit.listing_id) %>"><%= unit.title || ('Place ' + unit.listing_id) %></a>
+          </h2>
+          <span class="small muted"><%= unit.area || 'No suburb recorded' %></span>
+          <% if (unit.saved_at) { %><span class="small muted">· saved <%= h.timeAgo(unit.saved_at) %></span><% } %>
+        </div>
+        <div class="cf-compare-score">
+          <strong class="cf-compare-score-num"><%= unit.score_text %></strong>
+          <span class="small muted">
+            <% if (unit.score === null) { %>nothing measured<% } else if (unit.partial) { %>out of <%= unit.weight_used %><% } else { %>out of <%= unit.weight_total %><% } %>
+          </span>
+          <% if (unit.score !== null && unit.rank === 1 && page.compare.units.length > 1) { %>
+            <span class="cf-chip cf-chip-best">Best of these</span>
+          <% } %>
+        </div>
+        <dl class="cf-compare-signals">
+          <% page.compare.weights.forEach(function (spec) { %>
+            <% const signal = unit.signals[spec.key]; %>
+            <div class="cf-compare-signal is-<%= signal.measured ? 'measured' : 'gap' %>">
+              <dt><%= spec.label %></dt>
+              <dd>
+                <span class="cf-compare-value"><%= signal.text %></span>
+                <% if (signal.measured) { %>
+                  <span class="small muted">→ <%= signal.share_text %></span>
+                <% } else { %>
+                  <span class="cf-chip cf-compare-gap"><%= signal.share_text %></span>
+                <% } %>
+                <span class="small cf-compare-why"><%= signal.words %></span>
+              </dd>
+            </div>
+          <% }); %>
+        </dl>
+      </li>
+    <% }); %>
+  </ol>
+
+  <p class="cf-offer-compare"><%= page.compare.words %></p>
+
+  <section class="cf-card cf-compare-work">
+    <h2>The sum each score is</h2>
+    <p class="small muted">The four points beside a row added up, divided by the weight that could be
+      measured for that place. Nothing else goes into them.</p>
+    <ol class="cf-compare-work-list">
+      <% page.compare.units.forEach(function (unit) { %>
+        <li>
+          <span class="cf-compare-rank" aria-hidden="true"><%= unit.rank %></span>
+          <strong><%= unit.title || ('Place ' + unit.listing_id) %></strong>
+          <span class="small"><%= unit.score_line %></span>
+        </li>
+      <% }); %>
+    </ol>
+  </section>
+
+  <section class="cf-card cf-compare-weights">
+    <h2>What the score is made of</h2>
+    <p class="small muted"><%= page.compare.note %></p>
+    <dl class="cf-spec cf-compare-weights-list">
+      <% page.compare.weights.forEach(function (spec) { %>
+        <div>
+          <dt><%= spec.label %></dt>
+          <dd><%= spec.weight %><span class="small muted"> — <%= spec.why %></span></dd>
+        </div>
+      <% }); %>
+    </dl>
+    <p class="small"><%= page.compare.guardrail %></p>
+  </section>
+
+  <section class="cf-card cf-insight-absent">
+    <h2>Three things this page cannot tell you</h2>
+    <dl class="cf-spec">
+      <% page.compare.absent.forEach(function (gap) { %>
+        <div>
+          <dt><%= gap.signal %></dt>
+          <dd><span class="cf-chip cf-insight-state-none">not recorded</span> <span class="small"><%= gap.because %></span></dd>
+        </div>
+      <% }); %>
+    </dl>
+  </section>
+  <% } %>
+</main>

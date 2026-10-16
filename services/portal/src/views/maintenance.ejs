@@ -79,6 +79,53 @@
             <div class="small muted">Provider's completion notes: <%= request.completion_notes %></div>
           <% } %>
 
+          <%
+            /* The money side of a closed job, read from payments by the service. `invoice` is the same
+               shape whether it arrived on the list or on a confirm: `raised` means there is a bill to
+               look at, `unknown` means this page could not ask, and anything else states why there is
+               no bill — which is a fact about the job, not a failure of the page. */
+            const bill = request.invoice || null;
+          %>
+          <% if (bill && bill.raised) { %>
+            <hr class="cf-divider">
+            <div class="cf-invoice" data-charge-id="<%= bill.charge_id %>">
+              <div class="row wrap">
+                <span class="cf-chip"><%= fmt.money(bill.amount_zar) %> to pay</span>
+                <% if (bill.paid) { %>
+                  <span class="cf-status cf-status-accepted">paid</span>
+                <% } else { %>
+                  <span class="cf-chip"><%= bill.status %></span>
+                <% } %>
+                <% if (bill.fee && bill.fee.platform_fee_zar) { %>
+                  <span class="cf-chip">AccoFinder fee <%= fmt.money(bill.fee.platform_fee_zar) %> · provider receives <%= fmt.money(bill.fee.net_zar) %></span>
+                <% } %>
+                <span class="small muted">Invoice #<%= bill.charge_id %></span>
+              </div>
+              <div class="row wrap">
+                <% if (bill.payable && bill.checkout_url) { %>
+                  <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= bill.checkout_url %>">Pay now</a>
+                <% } else if (!bill.paid) { %>
+                  <span class="small muted">The payment page for this invoice is not ready yet — it appears here as soon as the billing service has one.</span>
+                <% } %>
+                <% if (bill.receipt_url) { %>
+                  <a class="cf-btn cf-btn-sm" href="<%= bill.receipt_url %>" target="_blank" rel="noopener">Receipt</a>
+                <% } %>
+              </div>
+            </div>
+          <% } else if (request.status === 'confirmed') { %>
+            <hr class="cf-divider">
+            <div class="cf-invoice">
+              <p class="small muted"><%= bill && bill.problem
+                ? bill.problem
+                : 'No invoice has been raised for this job yet.' %></p>
+              <form method="post" action="/maintenance/<%= request.id %>/invoice" class="row wrap">
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">
+                  <%= bill && bill.unknown ? 'Check the billing service again' : 'Raise the invoice' %>
+                </button>
+              </form>
+            </div>
+          <% } %>
+
           <% if (request.status === 'pending') { %>
             <hr class="cf-divider">
             <form method="post" action="/maintenance/<%= request.id %>/decide" class="row wrap">

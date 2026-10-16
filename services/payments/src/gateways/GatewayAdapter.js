@@ -108,7 +108,11 @@ class GatewayAdapter {
   /** Reference prefix per kind, so a Paystack dashboard search reads like our ledger. */
   static referenceFor(kind, id, salt) {
     const map = {
-      application_fee: 'AF', deposit: 'DP', plan: 'PL', invoice: 'IV', usage: 'US',
+      application_fee: 'AF', deposit: 'DP', holding_fee: 'HF', plan: 'PL', invoice: 'IV', usage: 'US',
+      // 'RT' for a lease-bill settlement and 'BK' for a booking: a gateway dashboard searched by
+      // reference has to read like the ledger it reconciles, and 'BF' already means something else in
+      // the payments world.
+      rent: 'RT', booking_fee: 'BK',
     };
     const tag = map[String(kind)] || 'CH';
     return `CF${tag}${id}${String(salt).slice(0, 8).toUpperCase()}`;

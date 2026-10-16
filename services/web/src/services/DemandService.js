@@ -1,0 +1,221 @@
+'use strict';
+
+const HttpError = require('../core/HttpError');
+
+/**
+ * DemandService — who is allowed to make a mark on a listing, and what that mark means.
+ *
+ * Brief §6 prices a unit from demand, and demand here is exactly two things: a seeker opened the
+ * listing, and a seeker saved it. Everything else a landlord might wish were being measured — minutes
+ * read, scrolls, how often a page was refreshed — is deliberately absent, because a number that moves
+ * when somebody leaves a tab open is a number a landlord would change a rent because of.
+ *
+ * Two rules shape what the table can therefore claim, and both are printed on the landlord's side
+ * rather than being left as a footnote:
+ *
+ * 1. **Only a signed-in seeker is recorded.** `listing_demand_event.user_id` is NOT NULL for a reason:
+ *    without an id there is nothing to deduplicate a refresh against, and an anonymous hit is a
+ *    pageview wearing the clothes of interest. A visitor who is not logged in, or who is a landlord or
+ *    a provider, is simply not counted — a landlord browsing their own market would otherwise read
+ *    their own unit back to themselves as demand.
+ * 2. **A view counts once per seeker per day, and a save is a state.** Both are the repository's
+ *    conflict clauses, so the rule holds however many doors a seeker comes through.
+ *
+ * Saving is the seeker's own bookmark, so it is allowed before verification: a person who has just
+ * found three places worth showing a partner should not have to prove who they are first. Applying is
+ * the act that needs `user.canApply`, and that gate stays where it is.
+ */
+class DemandService {
+  /** @param {{demandRepo: object, logger?: object}} deps */
+  constructor({ demandRepo, logger }) {
+    this.demand = demandRepo;
+    this.logger = logger ? logger.child('demand') : null;
+  }
+
+  /**
+   * How many bookmarks §5's comparison read asks for: more than the four it can show, because a unit
+   * saved last month may have been withdrawn since, and a page that asked for exactly four would then
+   * quietly compare three without saying so.
+   */
+  static SHORTLIST_READ = 12;
+
+  /**
+   * Can this visitor's marks be stored at all? One predicate, so the write and the read of a seeker's
+   * own saves cannot drift: a heart that fills but is never drawn again would be a lie by the second
+   * page, and one that is drawn but refuses to be pressed is a broken control.
+   */
+  static canTrack(user) {
+    if (!user) return false;
+    const seeker = user.isSeeker === true || user.role === 'seeker';
+    const suspended = user.isSuspended === true || user.suspended === true;
+    const id = Number(user.id);
+    return seeker && !suspended && Number.isInteger(id) && id > 0;
+  }
+
+  /** Instance form of the static rule, for a controller that holds the service and not its class. */
+  canTrack(user) { return DemandService.canTrack(user); }
+
+  /** The 403 a route answers when somebody presses a heart that their account cannot use. */
+  static assertCanTrack(user) {
+    if (DemandService.canTrack(user)) return user;
+    if (!user) throw HttpError.unauthenticated('Log in to save a place.');
+    throw HttpError.forbidden('Only a seeker account can save a place.', 'not_a_seeker');
+  }
+
+  /**
+   * A demo row has no listing to point a foreign key at.
+   *
+   * `fixtures/listings.json` exists so the pages can be walked through without a database, and an
+   * application against one is kept in memory by `ApplicationService`. A save is different: it is a row
+   * in the landlord's schema, so a fixture either refuses or silently forgets. It refuses, in words —
+   * the doctrine the disabled heart was written to protect.
+   */
+  static fixtureRefusal() {
+    return new HttpError(409, 'fixture_listing', 'This is a demo listing, so there is nothing to save it against.');
+  }
+
+  /**
+   * Count this page open, if it is a seeker opening it and a real listing.
+   *
+   * Never throws: a page about a room somebody might rent is more important than a statistics row, and
+   * `NearbyCache.write()` set the precedent for swallowing a lost write and logging it.
+   *
+   * @returns {Promise<boolean>} true when this opened a day of interest for this seeker
+   */
+  async recordView(listing, user) {
+    if (!listing || !DemandService.canTrack(user) || listing.isFixture) return false;
+    const id = Number(listing.id);
+    if (!Number.isInteger(id) || id <= 0) return false;
+    try {
+      return await this.demand.recordView(id, Number(user.id));
+    } catch (err) {
+      if (this.logger) this.logger.warn('view not recorded', { message: err.message, listing_id: id });
+      return false;
+    }
+  }
+
+  /**
+   * Press the heart.
+   *
+   * @param {object} listing the Listing being looked at (so a demo row can be refused by name)
+   * @param {object} user the seeker
+   * @param {{on?: boolean}} [want] `true` to save, `false` to unsave; left out it flips what is stored
+   * @returns {Promise<{saved: boolean, changed: boolean, message: string}>}
+   */
+  async toggleSave(listing, user, { on = undefined } = {}) {
+    DemandService.assertCanTrack(user);
+    if (!listing) throw HttpError.notFound('That listing does not exist.');
+    if (listing.isFixture) throw DemandService.fixtureRefusal();
+
+    const id = Number(listing.id);
+    const who = Number(user.id);
+    const held = await this.demand.isSaved(id, who).catch(() => false);
+    const turn = on === undefined ? !held : Boolean(on);
+    if (turn === held) {
+      // Pressing "Save" on a place already saved, or "Unsave" on one that was never saved: the seeker
+      // gets the state they asked for and the sentence says nothing changed, because it did not.
+      return { saved: held, changed: false, message: DemandService.said(held, false) };
+    }
+    if (turn) await this.demand.addSave(id, who);
+    else await this.demand.removeSave(id, who);
+    if (this.logger) this.logger.info(`save ${turn ? 'set' : 'cleared'} listing=${id} user=${who}`);
+    return { saved: turn, changed: true, message: DemandService.said(turn, true) };
+  }
+
+  /**
+   * Fill `listing.saved` on a page of cards, the way `ApplicationService.attachStatuses()` fills
+   * `applicationStatus`.
+   *
+   * One query for the deck, and a dead read leaves every card unsaved rather than costing the seeker
+   * their search results — an empty heart is wrong for one visitor, while an error page is wrong for
+   * everybody on it.
+   */
+  async decorate(listings = [], user) {
+    if (!Array.isArray(listings)) return listings;
+    if (!DemandService.canTrack(user) || !listings.length) {
+      for (const item of listings) item.saved = false;
+      return listings;
+    }
+    const ids = listings.map((item) => item.id);
+    let held = new Set();
+    try {
+      held = await this.demand.savesFor(ids, Number(user.id));
+    } catch (err) {
+      if (this.logger) this.logger.warn('saved state not read', { message: err.message });
+    }
+    for (const item of listings) {
+      item.saved = !item.isFixture && held.has(Number(item.id));
+    }
+    return listings;
+  }
+
+  /** A single listing's own state, for the detail page. */
+  async isSaved(listing, user) {
+    if (!listing || !DemandService.canTrack(user) || listing.isFixture) return false;
+    try {
+      return await this.demand.isSaved(Number(listing.id), Number(user.id));
+    } catch (err) {
+      if (this.logger) this.logger.warn('saved state not read', { message: err.message });
+      return false;
+    }
+  }
+
+  /**
+   * The seeker's own shortlist, newest first — §5's comparison view reads this and nothing else.
+   *
+   * More bookmarks are fetched than the page can show, on purpose: a saved unit can be withdrawn or
+   * un-published between the heart and the comparison, and a read capped at four would then quietly
+   * offer three. `Compare` takes the first four that are still live, and the page says what dropped.
+   *
+   * A dead read answers `[]`, which the page prints as "you have not saved anything yet". That is the
+   * wrong sentence when the database is the thing that failed, so it is logged — the same line this
+   * service's other degraded reads draw, for the same reason: an empty state a seeker believes is a
+   * fact about their own bookmarks.
+   *
+   * @param {object} user
+   * @param {{limit?: number}} [want]
+   * @returns {Promise<Array<{id: number, saved_at: Date|null}>>}
+   */
+  async shortlist(user, { limit = DemandService.SHORTLIST_READ } = {}) {
+    if (!DemandService.canTrack(user)) return [];
+    try {
+      const rows = await this.demand.savedFor(Number(user.id), { limit });
+      return rows.map((row) => ({
+        id: Number(row.listing_id),
+        saved_at: row.saved_at instanceof Date ? row.saved_at : (row.saved_at || null),
+      })).filter((row) => Number.isInteger(row.id) && row.id > 0);
+    } catch (err) {
+      if (this.logger) this.logger.warn('shortlist not read', { message: err.message });
+      return [];
+    }
+  }
+
+  /**
+   * What the seeker is told, in the words the state actually warrants.
+   *
+   * `changed` matters: "Saved" after a press that wrote nothing would be a claim about the database
+   * that the database did not make.
+   */
+  static said(saved, changed) {
+    if (!changed) {
+      return saved
+        ? 'Already saved — nothing else changed.'
+        : 'It was not on your saved places, so there was nothing to remove.';
+    }
+    return saved
+      ? 'Saved. The heart on this place stays filled until you take it back.'
+      : 'Removed from your saved places.';
+  }
+
+  /**
+   * The sentence §6's landlord panel has to carry alongside any demand number: what was counted, and
+   * therefore what the figure cannot mean. Kept here so the page that prints a count and the code that
+   * wrote it cannot describe different things.
+   */
+  static get COVERAGE_NOTE() {
+    return 'Views and saves count only signed-in seekers, once per seeker per day. A quiet number here '
+      + 'can mean a place people only hear about by word of mouth.';
+  }
+}
+
+module.exports = DemandService;

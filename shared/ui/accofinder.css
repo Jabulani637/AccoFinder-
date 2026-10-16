@@ -320,6 +320,19 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-price { font-size: var(--af-type-price-size); line-height: var(--af-type-price-line); font-weight: 800; letter-spacing: var(--af-type-price-tracking); color: var(--cf-text); font-variant-numeric: tabular-nums; }
 .cf-listing-card .cf-price { font-size: 18px; line-height: 24px; }
 .cf-price small { color: var(--cf-text-2); font-weight: 400; font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); }
+/* Brief §3's discount, in two pieces. The struck rent is supporting text and never a second price: it
+   sits at ink-500 beside the figure the seeker actually pays, which is the one §6 says they get to see.
+   The reason ("Move-in special", "ends 31 Oct") is a tag, and it takes the same warning tint the status
+   tags already use for something temporary that needs attention — the one colour in this system that
+   reads as a window rather than a sale, without shouting about it. */
+.cf-price-was { color: var(--cf-text-2); font-weight: 400; }
+.cf-promo {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 4px;
+  padding: 0 8px; border-radius: var(--cf-radius-sm);
+  font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); font-weight: 700;
+  color: var(--cf-amber); background: var(--cf-amber-tint);
+}
+.cf-promo .cf-promo-when { font-weight: 400; }
 /* The save control is 40 drawn with an 8 band around it (page 10's saved state, page 32's
    "header icon button 32×32 → 48×48 hit area" rule applied to the card corner). */
 .cf-listing-card .cf-save,
@@ -593,6 +606,49 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-letter-head .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }
 .cf-letter-body { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Hybrid pricing (docs/hybrid-pricing-brief.md §2–§5) — one offer card, three faces.
+   The landlord's desk, the landlord's thread page and the seeker's own list all draw the same
+   shape from these classes, so a price the two of them are arguing about reads the same way to
+   both. The amount is the only thing on the card that must be found first, which is why it is a
+   chip of its own rather than a word inside a sentence. */
+.cf-offer { border-left: 4px solid var(--cf-primary); }
+.cf-offer-amount {
+  font-weight: 700; font-variant-numeric: tabular-nums;
+  background: var(--cf-tile); border-color: var(--cf-line);
+}
+.cf-offer-message {
+  margin: var(--cf-space-3) 0 0; padding: 10px 12px;
+  border-left: 3px solid var(--cf-line); background: var(--cf-tile);
+  border-radius: 0 var(--cf-radius) var(--cf-radius) 0;
+  font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line);
+  color: var(--cf-text); overflow-wrap: anywhere;
+}
+.cf-offer-terms { margin-top: var(--cf-space-3); gap: var(--cf-space-2); }
+.cf-offer-row { border-left: 4px solid var(--cf-line); }
+/* The landlord's own counter, kept off the two buttons it competes with: accepting the number on
+   the table and writing a new one are different decisions, and a page that shows both at once at
+   the same weight is a page that gets the wrong one pressed. */
+.cf-offer-counter { margin-top: var(--cf-space-3); }
+.cf-offer-counter summary {
+  cursor: pointer; font-weight: 700;
+  font-size: var(--af-type-button-size); line-height: var(--af-type-button-line);
+  color: var(--cf-primary);
+}
+.cf-offer-counter[open] summary { margin-bottom: var(--cf-space-3); }
+
+/* A job's invoice (landlord portal maintenance desk) — the money block on a closed job.
+   It sits inside the job card, below the chips that describe the work, and it is the one thing on
+   that card the host still has to act on, so it takes the offer block's colour edge (the same edge
+   says "this is a number somebody pays") with the tile background that keeps it readable when the
+   card behind it is white. The figure itself rides `.cf-offer-amount`, because a price is a price. */
+.cf-invoice {
+  margin-top: var(--cf-space-3); padding: 10px 12px;
+  border-left: 4px solid var(--cf-primary); background: var(--cf-tile);
+  border-radius: 0 var(--cf-radius) var(--cf-radius) 0;
+}
+.cf-invoice .cf-chip { background: var(--cf-surface); }
+.cf-invoice p { margin: 0 0 var(--cf-space-2); }
+
 /* ---------- banner (spec page 16: 16 padding, 12 radius, 5px colour edge) and sheet/modal
    (page 19: 24 padding, 20 radius, actions 12 apart; page 20: sheet 8/16/16 with a 40×4 grab).
    The app's own class names are carried here so the shared layer owns the shape. */
@@ -825,4 +881,86 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
   /* The cover still ends on a timer, so nothing traps the page; only the motion goes. */
   .cf-boot { animation: cf-boot-away 1.2s ease-out forwards; }
   .cf-boot-dots i { animation: none; opacity: .85; }
+}
+
+/* ---------- hybrid pricing Phase 4: the desk's weighing, and §9's measures
+   `.cf-chip` is a clickable filter, so `cf-chip-best` opts that out — the desk prints it next to a
+   figure, it is not a control. The compare line is the sentence the machine produced when it picked a
+   winner, and the insight states are §9's data floors: green means the count reached the floor and the
+   figure is a rate, amber means the number is real but small, faint means nothing was recorded. */
+.cf-chip-best { cursor: default; background: var(--cf-green-tint); border-color: var(--cf-green-tint); color: var(--cf-green); }
+.cf-chip-best:hover, .cf-chip-best:active { background: var(--cf-green-tint); }
+.cf-offer-compare {
+  margin: var(--cf-space-2) 0 0; padding: 8px 10px;
+  background: var(--cf-canvas); border-left: 3px solid var(--cf-primary);
+  border-radius: 0 var(--cf-radius-sm) var(--cf-radius-sm) 0; color: var(--cf-text-2);
+}
+.cf-insight-spec dd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cf-insight-state-measured, .cf-insight-state-recorded { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-insight-state-thin { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-insight-state-none, .cf-insight-state-quiet, .cf-insight-state-no_date, .cf-insight-state-not_yet {
+  background: var(--cf-line-faint); color: var(--cf-text-2);
+}
+.cf-insight-words > div + div { margin-top: 4px; }
+.cf-insight-recent, .cf-insight-absent { margin-top: var(--cf-space-4); }
+.cf-insight-absent {
+  padding: var(--cf-space-3); background: var(--cf-canvas);
+  border-radius: var(--cf-radius); border: 1px dashed var(--cf-line);
+}
+
+/* ---------- hybrid pricing Phase 4 §5: the seeker's comparison
+   One ranked row per saved place: the place, its score over the weight it could be measured on, and
+   its four signals. A cell that could not be measured keeps its value (`1/1`, `—`) and its chip says
+   "not scored", because the number is a fact the seeker is owed even when it is too thin to rank on.
+   `.cf-compare-gap` is deliberately the faint chip rather than amber: amber would read as a warning
+   about the place, and the gap is a fact about our records. The row is a list item, not a table row —
+   six columns of mixed text is the first thing to break on a phone. */
+.cf-compare { padding-bottom: var(--cf-space-6); }
+.cf-compare-dest { margin-bottom: var(--cf-space-4); }
+.cf-compare-dest-head { margin: 0 0 4px; font-size: 15px; }
+.cf-compare-dest-pick { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: var(--cf-space-3) 0 var(--cf-space-2); }
+.cf-compare-dest-pick .cf-label { flex: 0 0 100%; margin: 0; }
+.cf-compare-dest-pick .cf-input { flex: 1 1 220px; min-width: 0; }
+.cf-compare-dest-pick .cf-place-picks { top: calc(100% - 26px); }
+.cf-compare-list { list-style: none; margin: 0 0 var(--cf-space-4); padding: 0; display: grid; gap: var(--cf-space-3); }
+.cf-compare-row {
+  display: grid; gap: var(--cf-space-3); padding: var(--cf-space-3);
+  background: var(--cf-surface); border: 1px solid var(--cf-line);
+  border-radius: var(--cf-radius-lg);
+}
+.cf-compare-row.is-top { border-color: var(--cf-primary); box-shadow: 0 0 0 1px var(--cf-primary-tint-2); }
+.cf-compare-place { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; }
+.cf-compare-place .cf-compare-title { margin: 0; font-size: 16px; }
+.cf-compare-place .cf-compare-title a { color: var(--cf-text); text-decoration: none; }
+.cf-compare-place .cf-compare-title a:hover, .cf-compare-place .cf-compare-title a:focus-visible { text-decoration: underline; }
+.cf-compare-rank {
+  flex: none; display: inline-grid; place-items: center;
+  width: 22px; height: 22px; border-radius: var(--cf-radius-pill);
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 800;
+}
+.cf-compare-row.is-top .cf-compare-rank { background: var(--cf-primary); color: var(--cf-on-primary); }
+.cf-compare-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.cf-compare-score-num {
+  font-size: 26px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+  color: var(--cf-text);
+}
+.cf-compare-signals { display: grid; gap: 8px; margin: 0; }
+.cf-compare-signal {
+  display: grid; grid-template-columns: 1fr; gap: 2px;
+  padding-top: 8px; border-top: 1px solid var(--cf-line-faint);
+}
+.cf-compare-signal dt { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
+.cf-compare-signal dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.cf-compare-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cf-compare-why { flex: 1 1 100%; color: var(--cf-text-2); }
+.cf-compare-gap { cursor: default; background: var(--cf-line-faint); color: var(--cf-text-2); }
+.cf-compare-work, .cf-compare-weights { margin-bottom: var(--cf-space-4); }
+.cf-compare-work-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cf-compare-work-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.cf-compare-work-list .small { flex: 1 1 100%; color: var(--cf-text-2); font-variant-numeric: tabular-nums; }
+.cf-compare-weights-list { margin-top: var(--cf-space-2); }
+.cf-compare-weights-list dd { font-variant-numeric: tabular-nums; }
+@media (min-width: 720px) {
+  .cf-compare-row { grid-template-columns: minmax(180px, 1fr) 128px minmax(280px, 1.4fr); align-items: start; }
+  .cf-compare-signal { grid-template-columns: 210px 1fr; gap: 8px 12px; }
 }

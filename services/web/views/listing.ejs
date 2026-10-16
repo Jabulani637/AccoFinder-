@@ -9,8 +9,21 @@
      the third photo goes in the strip under it, which is also the no-JS view. */
   const sideTiles = shots.length ? shots.slice(1, 3) : [null, null];
   const rest = shots.slice(3);
-  const canSave = false;                     /* saving has no table behind it yet */
+  /* The heart, now that §6's table exists. `canSave` arrives as a local from ListingController — the
+     same predicate DemandService uses to read a seeker's saves — so this button cannot be pressable on
+     this page and invisible on the results page the seeker came from. A visitor whose account cannot
+     hold a save simply does not get the slot: a disabled "Save" would only advertise what they cannot
+     have, which is what the old `canSave = false` line did to everybody. */
+  const thisSaved = Boolean(l.saved);
+  const maySave = typeof canSave !== 'undefined' && canSave === true && !l.isFixture;
   const canApplyNow = user && user.canApply && !mine && (!applyGate || applyGate.ready);
+  /* Hybrid pricing (brief §2): the button a unit gets is decided in ListingController, where the
+     row's own `pricing_mode`, §10's rollout keys and the profile gate are read together.
+     `offerBand` is portal's suggested range — built from the asking price, never from the landlord's
+     private floor, which is why it is the only pricing fact this page can print. */
+  const face = typeof offerFace !== 'undefined' && offerFace ? offerFace : null;
+  const offerBand = face && face.suggested ? face.suggested : null;
+  const offerAllowed = typeof canOfferNow !== 'undefined' && Boolean(canOfferNow);
   const tileAt = (i) => h.tileClass(`${l.tileSeed}:${i}`);
   const house = '<svg class="cf-house" aria-hidden="true"><use href="/static/icons.svg#i-house"></use></svg>';
 %>
@@ -208,14 +221,50 @@
     <!-- ============ price card: 400 wide, 24px padding, 52px primary buttons ==== -->
     <aside class="cf-detail-side">
       <div class="cf-price-card">
-        <p class="cf-price-lg"><%= l.price %> <span><%= l.periodLong %></span></p>
+        <p class="cf-price-lg"><%= l.price %> <span><%= l.periodLong %></span><% if (l.wasPrice) { %> <span class="cf-price-was">was <s><%= l.wasPrice %></s></span><% } %></p>
+        <% if (l.isDiscounted) { %>
+          <!-- The same two facts the card prints, in the place a seeker reads a price properly: what the
+               window is called, and the day it stops. The asking rent is not a second price on this page —
+               it is the struck figure, and portal only lets it be drawn after the price history says it
+               stood here for seven days. -->
+          <p class="cf-promo-line"><span class="cf-promo"><span class="cf-promo-label"><%= l.promoLabel || 'Discount' %></span><% if (l.promoWindow) { %><span class="cf-promo-when"><%= l.promoWindow %></span><% } %></span></p>
+        <% } %>
         <p class="cf-price-meta">Deposit <%= l.deposit %> · <%= l.leaseShort %></p>
 
-        <% if (canApplyNow) { %>
+        <% if (offerAllowed) { %>
+          <!-- §2's two buttons, in the order the brief puts them: the number is the new thing on this
+               page, so it is the primary; the listed price stays one click away for a seeker who would
+               rather not negotiate. A `negotiable` unit draws the offer alone. -->
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block cf-cta-primary"
+             href="/listing/<%= l.id %>/offer">Make an offer</a>
+          <p class="cf-offer-band small muted">
+            <% if (offerBand) { %>
+              On this place, offers of <%= h.money(offerBand.low) %> to <%= h.money(offerBand.high) %> a month
+              are taken seriously.
+              <% /* §4 gives a landlord two reply styles and they promise different waits, so the listing's
+                     own setting is the only thing that says which wait this seeker is walking into. The
+                     24-hour sentence was written before the window existed. */ %>
+              <% if (face.collect_hours > 0) { %>
+                This landlord collects offers for <%= face.collect_hours %> hour(s) before answering any of
+                them, so your number waits with the rest; the thread runs for <%= face.max_rounds %> offer(s).
+              <% } else { %>
+                The landlord answers within <%= face.turn_hours %> hour(s), and the thread runs for
+                <%= face.max_rounds %> offer(s).
+              <% } %>
+            <% } else { %>
+              The landlord will read a number of your own, not only the asking price.
+            <% } %>
+          </p>
+          <% if (canApplyNow) { %>
+            <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>?apply=1"
+               data-cf-apply-open>Apply at <%= l.price %></a>
+          <% } %>
+        <% } else if (canApplyNow) { %>
           <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block cf-cta-primary" href="/listing/<%= l.id %>?apply=1"
              data-cf-apply-open>Apply now</a>
         <% } else if (!user) { %>
-          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Log in to apply</a>
+          <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="<%= loginUrl %>">
+            <%= canOffer(l) ? 'Log in to apply or make an offer' : 'Log in to apply' %></a>
         <% } else if (mine) { %>
           <p class="cf-applied">
             <span>You applied</span>
@@ -238,9 +287,20 @@
           <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Message landlord</a>
         <% } %>
 
-        <div class="cf-btn-pair">
-          <button type="button" class="cf-btn cf-btn-quiet cf-btn-xl" <%= canSave ? '' : 'disabled' %>
-                  title="<%= canSave ? 'Save this place' : 'Saving is not available yet' %>">Save</button>
+        <div class="cf-btn-pair<%= maySave ? '' : ' cf-btn-pair-one' %>">
+          <% if (maySave) { %>
+            <!-- The same press as the card's heart, in the same two faces: this `<form>` posts, and
+                 `public/js/cards.js` turns it into one fetch() when it can. The hidden `save` says which
+                 state the press will produce, so reloading without JavaScript cannot invert it. -->
+            <form class="cf-save-form" method="post" action="/listing/<%= l.id %>/save"
+                  data-cf-save data-endpoint="/api/listings/<%= l.id %>/save" data-title="<%= l.title %>">
+              <input type="hidden" name="save" value="<%= thisSaved ? 'off' : 'on' %>">
+              <input type="hidden" name="next" value="<%= urls.listing(l.id) %>">
+              <button type="submit" class="cf-btn cf-btn-quiet cf-btn-xl cf-act-save"
+                      aria-pressed="<%= thisSaved ? 'true' : 'false' %>">
+                <%= thisSaved ? '♥ Saved' : '♡ Save' %></button>
+            </form>
+          <% } %>
           <button type="button" class="cf-btn cf-btn-quiet cf-btn-xl"
                   data-cf-share="<%= urls.listing(l.id) %>" data-title="<%= l.title %>">Share</button>
         </div>
@@ -260,7 +320,19 @@
     </aside>
   </div>
 
-  <% if (canApplyNow) { %>
+  <% if (offerAllowed) { %>
+    <!-- The phone's copy of the same choice. The card's offer button carries `.cf-cta-primary`,
+         which is display:none below 700px, so the two never show at once — the rule that already
+         holds for "Apply now" (§2's other button). -->
+    <div class="cf-sticky-cta">
+      <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>/offer">
+        Make an offer<%= offerBand ? ` · ${h.money(offerBand.low)}+` : ` · ${l.priceLabel}` %></a>
+      <% if (canApplyNow) { %>
+        <a class="cf-btn cf-btn-outline cf-btn-xl" href="/listing/<%= l.id %>?apply=1" data-cf-apply-open>
+          Apply at <%= l.price %></a>
+      <% } %>
+    </div>
+  <% } else if (canApplyNow) { %>
     <!-- D1's bottom bar. The card's own "Apply now" is display:none on a phone (see
          .cf-cta-primary), so the two copies of the same action never show at once. -->
     <div class="cf-sticky-cta">

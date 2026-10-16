@@ -121,6 +121,14 @@ class Config {
       notifyWeb: pick('CF_NOTIFY_WEB_URL', 'http://notify.accofinder.localhost').replace(/\/+$/, ''),
       /** Seeker site: links in notifications sent to a tenant point here, not at the portal. */
       web: pick('CF_WEB', 'http://accofinder.localhost').replace(/\/+$/, ''),
+      /**
+       * The billing site as a browser sees it — the link on the host's rent page that takes them to
+       * their own payouts and plan invoices, and the origin every payment link in the maintenance desk
+       * is made against. `pricing.payApi` below is the loopback this service calls; a link in a page
+       * cannot use it, so the pair is spelled the same way provider (`providerApi` / `providerWeb`) and
+       * notify already spell it. Unset, it falls back to the dev origin payments itself uses.
+       */
+      payWeb: pick('CF_PAY_URL', 'http://pay.accofinder.localhost').replace(/\/+$/, ''),
     };
 
     /** Shared dev secret for every internal account call (CONTRACTS §1/§8). */
@@ -241,6 +249,56 @@ class Config {
      * tolerance is a deployment decision — and a price **drop** never trips it, in either direction.
      */
     this.review = { priceRisePct: Number(pick('CF_PRICE_REVIEW_PCT', 20)) };
+
+    /**
+     * Hybrid pricing (docs/hybrid-pricing-brief.md) — §10's "rolled out behind a flag to a small
+     * group of landlords first", so it is one boolean and one list of names rather than a
+     * framework. Fail-closed on purpose: the flag on with an empty allowlist means **nobody**,
+     * because a rollout switch that opens the whole platform the moment it is typed true is the
+     * opposite of the sentence it came from. `web` reads the same two keys so a seeker cannot be
+     * offered "Make an offer" on a landlord who has not opted in — the two services have to agree
+     * or the button and the endpoint disagree.
+     */
+    this.pricing = {
+      hybrid: bool('CF_HYBRID_PRICING', false),
+      landlordIds: Config.landlordIds(pick('CF_HYBRID_LANDLORD_IDS', '')),
+      /** What taking a place off the market costs, in rand, while the paperwork finishes (§2). */
+      holdingFeeZar: Number(pick('CF_HOLDING_FEE_ZAR', 500)),
+      /** §4's "a cap on offers a seeker can have open at once". */
+      maxOpenOffers: Number(pick('CF_MAX_OPEN_OFFERS', 5)),
+      /**
+       * The money peer, which raises the holding fee. `CF_PAY_INTERNAL` is the same name notify and
+       * the Azure settings plan already use for this host, so one service's address cannot be
+       * spelled two ways across the platform. Loopback gets the landlord's whole budget.
+       */
+      payApi: pick('CF_PAY_INTERNAL', 'http://127.0.0.1:3500').replace(/\/+$/, ''),
+      payTimeoutMs: Number(pick('CF_PAY_TIMEOUT_MS', 5000)),
+    };
+  }
+
+  /**
+   * An allowlist of landlord ids, parsed so that a typo cannot grant one: `12x` is what an operator
+   * types when they meant `12` and a space, and reading it as 12 would open offers on a unit nobody
+   * reviewed. A token counts only when it is all digits. `services/web/src/core/Config.js` applies
+   * the identical rule to the identical key, because the rollout is one decision shared by two
+   * services — the page that draws the button and the endpoint that takes the number.
+   */
+  static landlordIds(raw) {
+    return new Set(String(raw === undefined || raw === null ? '' : raw)
+      .split(',')
+      .map((token) => token.trim())
+      .filter((token) => /^\d+$/.test(token))
+      .map((token) => Number.parseInt(token, 10))
+      .filter((id) => Number.isSafeInteger(id) && id > 0));
+  }
+
+  /**
+   * Is hybrid pricing live for this landlord? One function so the answer cannot drift between the
+   * page that renders a "Make an offer" button and the endpoint that accepts the offer.
+   */
+  hybridPricingFor(landlordId) {
+    const id = Number.parseInt(landlordId, 10);
+    return this.pricing.hybrid === true && this.pricing.landlordIds.has(id);
   }
 }
 

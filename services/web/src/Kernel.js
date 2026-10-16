@@ -10,6 +10,7 @@ const HttpClient = require('./core/HttpClient');
 const { CircuitBreaker } = require('./core/CircuitBreaker');
 const NotifyClient = require('./core/NotifyClient');
 const MapsClient = require('./core/MapsClient');
+const PortalClient = require('./core/PortalClient');
 const UrlBuilder = require('./core/UrlBuilder');
 const FlashStore = require('./core/FlashStore');
 const RequestBudget = require('./middleware/RequestBudget');
@@ -21,6 +22,7 @@ const EventRepository = require('./repositories/EventRepository');
 const TaxonomyRepository = require('./repositories/TaxonomyRepository');
 const ChatRepository = require('./repositories/ChatRepository');
 const NearbyCache = require('./repositories/NearbyCache');
+const DemandRepository = require('./repositories/DemandRepository');
 
 const FixtureLoader = require('./services/FixtureLoader');
 const TaxonomyService = require('./services/TaxonomyService');
@@ -30,6 +32,10 @@ const ConversationService = require('./services/ConversationService');
 const IssueService = require('./services/IssueService');
 const NotificationService = require('./services/NotificationService');
 const ProfileService = require('./services/ProfileService');
+const OfferService = require('./services/OfferService');
+const DemandService = require('./services/DemandService');
+const PromotionService = require('./services/PromotionService');
+const CompareService = require('./services/CompareService');
 
 const HomeController = require('./controllers/HomeController');
 const SearchController = require('./controllers/SearchController');
@@ -40,7 +46,9 @@ const AuthController = require('./controllers/AuthController');
 const IssueController = require('./controllers/IssueController');
 const NotificationController = require('./controllers/NotificationController');
 const ProfileController = require('./controllers/ProfileController');
+const OfferController = require('./controllers/OfferController');
 const MapsController = require('./controllers/MapsController');
+const CompareController = require('./controllers/CompareController');
 const StaticPageController = require('./controllers/StaticPageController');
 
 const WebApp = require('./WebApp');
@@ -93,6 +101,11 @@ class Kernel {
     // CONTRACTS §7: maps are a peer service, called over loopback with the internal token.
     // A page never holds a vendor token, and a dead map service costs a pin, not a search.
     this.maps = new MapsClient({ config: this.config, logger: this.logger });
+    // Brief §8: the offer state machine is portal's, not ours. A seeker's number travels as a
+    // loopback call carrying the internal token and the acting user, and the private floor travels
+    // nowhere — `pricingFor()` gives web `can_offer` and a suggested band built from the asking
+    // price, which is the only shape that keeps §2's "the floor is private" true by construction.
+    this.portal = new PortalClient({ config: this.config, logger: this.logger });
     /** `/api/maps/*` is a metered vendor behind a public route: a caller gets a minute's worth. */
     this.mapBudget = new RequestBudget({
       name: 'maps',
@@ -108,6 +121,9 @@ class Kernel {
     this.eventRepo = new EventRepository({ db: this.db, logger: this.logger });
     this.taxonomyRepo = new TaxonomyRepository({ db: this.db, logger: this.logger });
     this.chatRepo = new ChatRepository({ db: this.db, logger: this.logger });
+    // The seeker's own marks on a listing — a view and a save — which is brief §6's demand. The table
+    // is the landlord service's schema and this service's only write there; see DemandRepository.
+    this.demandRepo = new DemandRepository({ db: this.db, logger: this.logger });
     // Amenities are a five-bucket sweep at a geocoder's one request per second, so the
     // answer is kept for a day: the second seeker on a listing reads a row, not a vendor.
     this.nearbyCache = new NearbyCache({
@@ -124,10 +140,19 @@ class Kernel {
       listingRepo: this.listingRepo, userRepo: this.userRepo, fixtureLoader: this.fixtureLoader, logger: this.logger,
     });
     this.profileService = new ProfileService({ accountClient: this.accountClient, logger: this.logger });
+    // Brief §3's discounts are portal's arithmetic, so web only ever asks what a seeker may be shown.
+    // One service for every surface that prints a price — the card, the detail page, the apply page, the
+    // offer form and the JSON — because "one price at a time" fails the moment two of them ask
+    // separately and get an answer either side of a window opening. It is built before the applications
+    // because filing one has to record the figure the seeker was shown, and that answer exists only for
+    // the length of the window (§6).
+    this.promotionService = new PromotionService({
+      portal: this.portal, config: this.config, logger: this.logger,
+    });
     this.applicationService = new ApplicationService({
       applicationRepo: this.applicationRepo, listingService: this.listingService,
       eventRepo: this.eventRepo, profileService: this.profileService, logger: this.logger, config: this.config,
-      notify: this.notify,
+      notify: this.notify, promotionService: this.promotionService,
     });
     this.conversationService = new ConversationService({
       chatClient: this.chatClient, chatRepo: this.chatRepo, listingService: this.listingService,
@@ -137,6 +162,24 @@ class Kernel {
       providerClient: this.providerClient, applicationService: this.applicationService, logger: this.logger,
     });
     this.notificationService = new NotificationService({ notify: this.notify, config: this.config, logger: this.logger });
+    // An offer is an application with a number on it, and the number's rules are portal's. So this
+    // service holds no negotiation state of its own: it files the application web owns and asks
+    // portal to open or answer the thread (docs/hybrid-pricing-brief.md §8).
+    this.offerService = new OfferService({
+      portal: this.portal, applicationService: this.applicationService,
+      profileService: this.profileService, config: this.config, logger: this.logger,
+    });
+    // Demand is web's own: the acts being counted happen on web's pages, and §6's landlord reads the
+    // rows straight out of the shared schema rather than being told about them over HTTP.
+    this.demandService = new DemandService({ demandRepo: this.demandRepo, logger: this.logger });
+    // §5's comparison is the one page that needs three readers at once: the seeker's own bookmarks,
+    // portal's answer times, and the map service's trips. It holds no state of its own and every seat
+    // is optional, because a peer that is not answering costs a signal, not the page.
+    this.compareService = new CompareService({
+      demandService: this.demandService, listingRepo: this.listingRepo,
+      listingService: this.listingService, promotionService: this.promotionService,
+      portal: this.portal, maps: this.maps, logger: this.logger,
+    });
 
     // ---- controllers
     const shared = { template: this.template, config: this.config, logger: this.logger, sessionAuth: this.sessionAuth, urls: this.urls };
@@ -144,21 +187,26 @@ class Kernel {
       home: new HomeController({
         ...shared, listingService: this.listingService, applicationService: this.applicationService,
         taxonomyService: this.taxonomyService, issueService: this.issueService,
+        demandService: this.demandService, promotionService: this.promotionService,
       }),
       search: new SearchController({
         ...shared, listingService: this.listingService, applicationService: this.applicationService,
-        taxonomyService: this.taxonomyService,
+        taxonomyService: this.taxonomyService, demandService: this.demandService,
+        promotionService: this.promotionService,
       }),
       listing: new ListingController({
         ...shared, listingService: this.listingService, applicationService: this.applicationService,
         conversationService: this.conversationService, nearbyCache: this.nearbyCache,
+        offerService: this.offerService, demandService: this.demandService,
+        promotionService: this.promotionService,
       }),
       application: new ApplicationController({
         ...shared, applicationService: this.applicationService, conversationService: this.conversationService,
       }),
       api: new ApiListingController({
         ...shared, listingService: this.listingService, taxonomyService: this.taxonomyService,
-        applicationService: this.applicationService,
+        applicationService: this.applicationService, demandService: this.demandService,
+        promotionService: this.promotionService,
       }),
       auth: new AuthController({ ...shared, sessionAuth: this.sessionAuth }),
       issues: new IssueController({ ...shared, issueService: this.issueService }),
@@ -166,9 +214,14 @@ class Kernel {
       profile: new ProfileController({
         ...shared, profileService: this.profileService, applicationService: this.applicationService,
       }),
+      offers: new OfferController({
+        ...shared, offerService: this.offerService, listingService: this.listingService,
+        applicationService: this.applicationService, promotionService: this.promotionService,
+      }),
       maps: new MapsController({
         ...shared, mapsClient: this.maps, listingService: this.listingService, nearbyCache: this.nearbyCache,
       }),
+      compare: new CompareController({ ...shared, compareService: this.compareService }),
       pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, peers: () => this.peerStatus() }),
     };
 
@@ -203,6 +256,8 @@ class Kernel {
     }
     Object.assign(out, this.notify.peerStatus());
     Object.assign(out, this.maps.peerStatus());
+    // Portal has its own breaker (it is a client, not a Kernel-owned one), so it reports in apart.
+    Object.assign(out, this.portal.peerStatus());
     return out;
   }
 

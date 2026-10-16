@@ -1,0 +1,172 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const initial = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  // The filters are query strings, not a client-side script: the desk has to work with JS off, and
+  // a landlord arriving from a notice follows a plain link.
+  const qs = (overrides = {}) => {
+    const merged = { status: status === 'all' ? '' : status, listing: listingFilter === 'all' ? '' : listingFilter, ...overrides };
+    const params = new URLSearchParams();
+    Object.entries(merged).forEach(([key, value]) => { if (value) params.set(key, String(value)); });
+    const query = params.toString();
+    return `/negotiations${query ? `?${query}` : ''}`;
+  };
+  const WORDS = {
+    awaiting_landlord: 'waiting on you',
+    awaiting_applicant: 'waiting on the applicant',
+    accepted: 'agreed',
+    rejected: 'declined',
+    withdrawn: 'withdrawn',
+    expired: 'ran out',
+  };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Offers</h1>
+          <div class="small muted">
+            <%= total %> negotiation thread(s) shown.
+            <%= counts.awaiting_landlord %> waiting on you · <%= counts.awaiting_applicant %> waiting on the applicant ·
+            <%= counts.accepted %> agreed · <%= counts.rejected + counts.withdrawn + counts.expired %> closed.
+            <% /* Without this half of the sentence the headline over-states the work: those offers are
+                   in a window the landlord asked for, and no rule has looked at them yet. */ %>
+            <%= counts.collecting ? `${counts.collecting} of the ones waiting on you are still collecting offers.` : '' %>
+          </div>
+        </div>
+        <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!hybrid) { %>
+          <div class="cf-form-error">
+            Offers are not enabled on this account yet. A landlord who has not opted in still prices
+            every unit at a fixed rent, so seekers apply at the number on the page — there is nothing
+            to answer here.
+          </div>
+          <hr class="cf-divider">
+        <% } %>
+        <div class="row wrap">
+          <span class="cf-chip">status</span>
+          <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="<%= qs({ status: '' }) %>">all</a>
+          <% statuses.forEach(function (key) { %>
+            <a class="cf-chip <%= status === key ? 'selected' : '' %>" href="<%= qs({ status: key }) %>"><%= WORDS[key] || key %></a>
+          <% }); %>
+        </div>
+      </div>
+    </div>
+
+    <% groups.forEach(function (group) { %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= group.listing_title %></h2>
+            <div class="small muted">
+              <%= group.listing_city %> · asking <%= fmt.money(group.listing_rent) %> ·
+              <%= group.pricing_mode === 'fixed' ? 'fixed price' : `${group.pricing_mode} pricing` %>
+            </div>
+            <%
+              /* §4's collection style is per thread, because each offer's 48 hours starts when that
+                 offer lands: two seekers an hour apart are due an answer an hour apart. What the
+                 listing really needs — and what only the whole group can answer — is how many are
+                 ready now and which number is the best of them, so the landlord is not clicking into
+                 five pages to find out. The second half of that is NOT computed here any more:
+                 `group.comparison` is `NegotiationService.compareOffers`, the same order
+                 `dueForListing` decides in, and a page that sorted the queue by its own `Math.max`
+                 would be a page that names a winner the rule did not take. */
+              const ready = group.threads.filter((t) => t.status === 'awaiting_landlord' && !t.collecting);
+              const arriving = group.threads.filter((t) => t.collecting);
+              const nextWindow = arriving
+                .map((t) => new Date(t.collect_until).getTime()).sort((a, b) => a - b)[0] || null;
+            %>
+            <% if (group.threads.length > 1 || arriving.length) { %>
+              <div class="small muted">
+                <%= group.threads.length %> offer(s) on this listing<%
+                %><%= ready.length ? ` · ${ready.length} waiting on you` : '' %><%
+                %><%= arriving.length ? ` · ${arriving.length} still inside their collection window` : '' %><%
+                %><%= nextWindow ? ` (next closes ${fmt.datetime(new Date(nextWindow))})` : '' %>
+              </div>
+            <% } %>
+            <% /* Phase 4: what was weighed, in the machine's own words, and only when there was
+                  something to weigh. A one-thread unit gets no sentence — a ranking of one row reads
+                  like a rule nobody explained. It never names the floor or a seeker; the same
+                  sentence the notices were built from, from the rows already in hand. */ %>
+            <% if (group.comparison) { %>
+              <div class="small cf-offer-compare" data-best-negotiation="<%= group.comparison.best_negotiation_id %>"
+                   data-still-collecting="<%= group.comparison.still_collecting %>">
+                <%= group.comparison.sentence %>
+              </div>
+            <% } %>
+          </div>
+          <div class="row">
+            <a class="cf-btn cf-btn-sm" href="/listings/<%= group.listing_id %>/pricing">Pricing</a>
+          </div>
+        </div>
+        <div class="cf-card-body">
+          <% group.threads.forEach(function (thread) { %>
+            <div class="cf-tile cf-offer" data-negotiation-id="<%= thread.id %>">
+              <div class="row spread wrap">
+                <div class="row grow">
+                  <div class="cf-avatar"><%= initial(thread.applicant.name) %></div>
+                  <div class="grow">
+                    <div>
+                      <strong><%= thread.applicant.name || 'A seeker' %></strong>
+                      <% if (thread.seeker_area) { %><span class="small muted">· <%= thread.seeker_area %></span><% } %>
+                    </div>
+                    <div class="small muted">
+                      round <%= thread.rounds %> of <%= thread.max_rounds %> ·
+                      opened <%= fmt.ago(thread.created_at) %>
+                      <% if (thread.collecting) { %> · collecting until <%= fmt.datetime(thread.collect_until) %>
+                      <% } else if (thread.live) { %> · <%= thread.waiting_on %> to answer, <%= thread.hours_left %> h left<% } %>
+                    </div>
+                  </div>
+                </div>
+                <div class="row wrap">
+                  <% /* The thread's own number, from the field the comparison ranks by: a declined
+                        offer has no open offer left, and printing `open_offer.rent_zar` here showed
+                        every loser as R 0 — a figure that reads as an offer of nothing. */ %>
+                  <span class="cf-chip cf-offer-amount" data-negotiation-id="<%= thread.id %>"
+                        <% if (thread.is_best_offer !== undefined) { %>data-best-offer="<%= String(Boolean(thread.is_best_offer)) %>"<% } %>"><%= thread.amount_zar ? fmt.money(thread.amount_zar) : '—' %></span>
+                  <% /* A collecting thread really is `awaiting_landlord`, but "waiting on you" is the
+                         wrong words for one the landlord deliberately has not opened yet. */ %>
+                  <span class="cf-chip"><%= thread.collecting ? 'collecting' : (WORDS[thread.status] || thread.status) %></span>
+                  <% /* The label goes on the row the rule named, which is also how a landlord reading a
+                         declined thread learns the answer was a comparison rather than a mood: a queue
+                         with no marker is a refusal nobody explained. */ %>
+                  <% if (thread.is_best_offer) { %><span class="cf-chip cf-chip-best">highest of the offers</span><% } %>
+                  <a class="cf-btn cf-btn-sm cf-btn-primary" href="/negotiations/<%= thread.id %>">Open</a>
+                </div>
+              </div>
+              <% if (thread.open_offer && thread.open_offer.message) { %>
+                <div class="small"><%= fmt.truncate(thread.open_offer.message, 200) %></div>
+              <% } %>
+              <% if (thread.status === 'accepted') { %>
+                <div class="small muted">
+                  Agreed at <%= fmt.money(thread.application.agreed_rent_zar) %>
+                  <% if (thread.holding_fee.paid) { %> · holding fee raised (<%= fmt.money(thread.holding_fee.amount_zar) %>)<% } %>
+                  · the application itself is still decided on
+                  <a href="/applications/<%= thread.application_id %>">its own page</a>.
+                </div>
+              <% } %>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (!groups.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No offers yet</h2>
+        <p class="muted">
+          A thread appears the moment a seeker makes an offer on one of your units. Turn offers on for
+          a listing from its <strong>pricing</strong> screen.
+        </p>
+        <a class="cf-btn cf-btn-primary" href="/listings">My listings</a>
+      </div></div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

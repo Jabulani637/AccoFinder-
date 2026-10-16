@@ -17,6 +17,7 @@ const { CircuitBreaker } = require('./core/CircuitBreaker');
 const { SessionAuth } = require('./core/SessionAuth');
 const { IdentityClient } = require('./core/IdentityClient');
 const { NotifyClient } = require('./core/NotifyClient');
+const { PayClient } = require('./core/PayClient');
 const { InternalAuth } = require('./core/InternalAuth');
 const { App } = require('./core/App');
 
@@ -24,6 +25,9 @@ const { TaxonomyRepository } = require('./repositories/TaxonomyRepository');
 const { ListingRepository } = require('./repositories/ListingRepository');
 const { PhotoRepository } = require('./repositories/PhotoRepository');
 const { ApplicationRepository } = require('./repositories/ApplicationRepository');
+const { NegotiationRepository } = require('./repositories/NegotiationRepository');
+const { DemandRepository } = require('./repositories/DemandRepository');
+const { PromotionRepository } = require('./repositories/PromotionRepository');
 const { EventRepository } = require('./repositories/EventRepository');
 const { PropertyRepository } = require('./repositories/PropertyRepository');
 const { PropertyPhotoRepository } = require('./repositories/PropertyPhotoRepository');
@@ -34,20 +38,28 @@ const { ListingService } = require('./services/ListingService');
 const { PhotoService } = require('./services/PhotoService');
 const { ChatService } = require('./services/ChatService');
 const { ApplicationService } = require('./services/ApplicationService');
+const { NegotiationService } = require('./services/NegotiationService');
+const { PriceSuggestionService } = require('./services/PriceSuggestionService');
+const { PriceInsightService } = require('./services/PriceInsightService');
+const { PromotionService } = require('./services/PromotionService');
 const { AvailabilityService } = require('./services/AvailabilityService');
 const { PropertyService } = require('./services/PropertyService');
 const { PropertyPhotoService } = require('./services/PropertyPhotoService');
 const { DashboardService } = require('./services/DashboardService');
+const { RentLedger } = require('./services/RentLedger');
 const { MaintenanceService } = require('./services/MaintenanceService');
 
 const { PageController } = require('./controllers/PageController');
 const { ListingController } = require('./controllers/ListingController');
 const { PhotoController } = require('./controllers/PhotoController');
 const { ApplicationController } = require('./controllers/ApplicationController');
+const { NegotiationController } = require('./controllers/NegotiationController');
+const { PromotionController } = require('./controllers/PromotionController');
 const { PropertyController } = require('./controllers/PropertyController');
 const { PropertyPhotoController } = require('./controllers/PropertyPhotoController');
 const { AvailabilityController } = require('./controllers/AvailabilityController');
 const { MaintenanceController } = require('./controllers/MaintenanceController');
+const { RentController } = require('./controllers/RentController');
 const { SessionController } = require('./controllers/SessionController');
 const { NotificationController } = require('./controllers/NotificationController');
 const { InternalController } = require('./controllers/InternalController');
@@ -75,6 +87,17 @@ class Portal {
       listings: new ListingRepository(this.db),
       photos: new PhotoRepository(this.db),
       applications: new ApplicationRepository(this.db),
+      // Hybrid pricing: the thread and its offers. One SQL home, like every other table here.
+      negotiations: new NegotiationRepository(this.db),
+      // Phase 2: the discount windows over a listing's asking price, and the rows §3's struck-through
+      // figure is measured against (`ListingRepository.rentHistory`).
+      promotions: new PromotionRepository(this.db),
+      /**
+       * Phase 3's demand read: `listings.listing_demand_event`, the rows `services/web` writes when a
+       * signed-in seeker looks at or saves a unit. Read-only here on purpose — a suggestion tool that
+       * could feed its own input would be a number the platform grew rather than one it observed.
+       */
+      demand: new DemandRepository(this.db),
       events: new EventRepository(this.db),
       properties: new PropertyRepository(this.db),
       propertyPhotos: new PropertyPhotoRepository(this.db),
@@ -95,6 +118,18 @@ class Portal {
     });
     /** §6: every user-facing moment in this service is delivered by the notify engine. */
     this.notify = new NotifyClient({ config: this.config });
+    /**
+     * CONTRACTS §8.4 and brief §5: the only way this service makes money exist is by asking
+     * `services/payments` for a charge. `retries: 0` lives inside PayClient for a reason — a POST
+     * that is answered twice is a seeker charged twice — and the breaker here is what /api/ready
+     * reports when the money peer is failing fast.
+     */
+    const paymentsHttp = new HttpClient({
+      baseUrl: this.config.pricing.payApi, name: 'payments',
+      timeoutMs: Number(this.config.pricing.payTimeoutMs || this.config.httpTimeoutMs),
+      retries: 0, breaker: this.#breaker('payments'),
+    });
+    this.pay = new PayClient({ config: this.config, http: paymentsHttp });
     /** CONTRACTS §7: the only way this service reaches a map, and the only way a browser reaches one. */
     this.maps = new MapsClient({ config: this.config });
     /** §8: identity is an HTTP read — this service has no grant on the account schema. */
@@ -102,7 +137,10 @@ class Portal {
     this.services = {
       taxonomy: new TaxonomyService({ taxonomy: repos.taxonomy }),
       chat: new ChatService({ config: this.config, http: chatHttp }),
-      maintenance: new MaintenanceService({ config: this.config, http: providerHttp, notify: this.notify }),
+      /** §5/§8.6 plus the job invoice: the desk moves work orders through provider and bills them
+       *  through payments. `pay` is the same client the negotiation rail uses, so one service can
+       *  raise a charge in exactly one way. */
+      maintenance: new MaintenanceService({ config: this.config, http: providerHttp, notify: this.notify, pay: this.pay }),
       events: repos.events,
     };
     this.services.availability = new AvailabilityService({
@@ -141,6 +179,75 @@ class Portal {
       identity: this.identity,
       notify: this.notify,
       config: this.config,
+      // An acceptance opens the stay in the service that owns rent (CONTRACTS §8.4), so the same
+      // PayClient that raises a holding fee is the one that raises `lease`, and the landlord's /rent
+      // page reads back exactly what was written there. Both are optional by design: a service built
+      // without them still decides applications, it just cannot bill anyone.
+      pay: this.pay,
+      negotiations: repos.negotiations,
+    });
+    /**
+     * Hybrid pricing (docs/hybrid-pricing-brief.md). One module owns rounds, turn expiry, the
+     * auto-accept/auto-reject rules, the price lock into the application, the holding-fee call, the
+     * notices and the chat card — and it is reached by the landlord's pages here and by
+     * `services/web` over /internal/negotiations, so a seeker's counter and a landlord's counter
+     * cannot grow into two rule sets.
+     */
+    this.services.negotiation = new NegotiationService({
+      db: this.db,
+      negotiations: repos.negotiations,
+      applications: repos.applications,
+      events: repos.events,
+      notify: this.notify,
+      chat: this.services.chat,
+      pay: this.pay,
+      identity: this.identity,
+      config: this.config,
+      // Pricing settings are saved through the listing's own validator, which is the one path that
+      // knows a live unit's rent rise goes back for staff review.
+      listingService: this.services.listing,
+    });
+    /**
+     * Phase 2's discount windows (brief §3). A promotion never writes `rent_zar`: it is a dated window
+     * over it, and the price a seeker is allowed to read is decided here — against the landlord's own
+     * private floor for the live case, and against `listing_price_history` for whether the old figure
+     * may be struck through. Both the landlord's page and `services/web`'s card ask this one module.
+     */
+    this.services.promotion = new PromotionService({
+      db: this.db,
+      listings: repos.listings,
+      promotions: repos.promotions,
+      events: repos.events,
+      config: this.config,
+    });
+    /**
+     * Phase 3's suggestion tool (brief §6). It reads the seeker's own attention rows and the unit's own
+     * price history, works the documented arithmetic out in `models/PriceSuggestion`, and writes nothing
+     * at all except through `NegotiationService.savePricing` when a landlord presses apply — which is
+     * the same door the pricing screen uses, so a suggested rent meets the validator, the tier rules and
+     * the live-unit review transition exactly like a typed one, and `rent_zar` keeps one writer.
+     */
+    this.services.suggestion = new PriceSuggestionService({
+      config: this.config,
+      demand: repos.demand,
+      listings: repos.listings,
+      listingService: this.services.listing,
+      negotiationService: this.services.negotiation,
+    });
+    /**
+     * Phase 4's insight read (brief §9). It runs the same ownership door as the suggestion above, reads
+     * the unit's own offer outcomes, agreements, price trail and application statuses, and hands the
+     * pricing screen numbers about what has already happened rather than a price to move. It writes
+     * nothing, and it is given no repository that could make it do so — no `promotions`, no
+     * `negotiationService`, no `listingService` write path.
+     */
+    this.services.insights = new PriceInsightService({
+      config: this.config,
+      demand: repos.demand,
+      listings: repos.listings,
+      applications: repos.applications,
+      negotiations: repos.negotiations,
+      listingService: this.services.listing,
     });
     this.services.property = new PropertyService({
       properties: repos.properties,
@@ -166,6 +273,18 @@ class Portal {
       applications: this.services.application,
       events: repos.events,
       propertyService: this.services.property,
+    });
+    /**
+     * The host's rent page reads the ledger `services/payments` computes — never one portal builds
+     * from charge rows it has no grant on. Listing labels come from this service's own SQL (scoped to
+     * the host) and guest names from the identity API, so a stay reads as "Naledi · Flat 3" rather
+     * than two numbers.
+     */
+    this.services.rent = new RentLedger({
+      pay: this.pay,
+      listings: repos.listings,
+      identity: this.identity,
+      config: this.config,
     });
 
     this.auth = new SessionAuth({ config: this.config, cookies: this.cookies, identity: this.identity });
@@ -203,6 +322,25 @@ class Portal {
         listingService: this.services.listing,
         availabilityService: this.services.availability,
       }),
+      negotiations: new NegotiationController({
+        config: this.config,
+        negotiationService: this.services.negotiation,
+        listingService: this.services.listing,
+        // §6's suggestion panel is part of the pricing screen, so it hangs off the controller that
+        // renders that screen — one page, one render path, and the panel cannot be shown without the
+        // pricing rules it is measured against.
+        suggestionService: this.services.suggestion,
+        // §9's measures belong to the same screen as §6's suggestion, for the same reason: a landlord
+        // who is being told a price to consider is the reader who needs to see what their current price
+        // has already done. One read per page render, and the panel cannot appear without the pricing
+        // rules it is measured beside.
+        insightService: this.services.insights,
+      }),
+      promotions: new PromotionController({
+        config: this.config,
+        promotionService: this.services.promotion,
+        listingService: this.services.listing,
+      }),
       properties: new PropertyController({
         config: this.config,
         propertyService: this.services.property,
@@ -224,6 +362,13 @@ class Portal {
       availability: new AvailabilityController({
         propertyService: this.services.property,
         availabilityService: this.services.availability,
+      }),
+      rent: new RentController({
+        config: this.config,
+        rentLedger: this.services.rent,
+        // The retry that opens a stay lives with the application it belongs to, so it re-uses that
+        // service's ownership check instead of inventing a second one here.
+        applicationService: this.services.application,
       }),
       maintenance: new MaintenanceController({ maintenance: this.services.maintenance }),
       session: new SessionController({
@@ -365,12 +510,27 @@ class Portal {
     pages('/applications', c.pages, 'applications');
     pages('/applications/:id', c.pages, 'application');
 
+    // ---- hybrid pricing: the offers desk, one thread, one unit's pricing (brief §2–§4) --------
+    pages('/negotiations', c.negotiations, 'index');
+    pages('/negotiations/:id(\\d+)', c.negotiations, 'show');
+    pages('/listings/:id(\\d+)/pricing', c.negotiations, 'pricing');
+
+    // ---- phase 2: scheduled discounts on one unit (brief §3) --------------------------------
+    pages('/listings/:id(\\d+)/promotions', c.promotions, 'index');
+
+    // ---- rent: the host's ledger, and the retry that opens a stay ---------------------------
+    pages('/rent', c.rent, 'index');
+    api('/api/rent', c.rent, 'api');
+
     // ---- maintenance desk (§5 loop: approve -> assign -> confirm) ---------------------------
     pages('/maintenance', c.maintenance, 'index');
     pages('/providers', c.maintenance, 'directory');
     api('/api/maintenance', c.maintenance, 'api');
     form('/maintenance/:id/decide', c.maintenance, 'decide');
     form('/maintenance/:id/assign', c.maintenance, 'assign');
+    // Idempotent in payments (a job with an invoice reports that invoice), so the retry door a host
+    // sees when a close-out could not reach the billing service is safe to press twice.
+    form('/maintenance/:id(\\d+)/invoice', c.maintenance, 'invoice');
 
     // ---- HTML form actions (302 + flash, or the form re-rendered with .cf-form-error) --------
     form('/listings', c.listings, 'create');
@@ -384,6 +544,18 @@ class Portal {
     form('/property-photos/:id/delete', c.propertyPhotos, 'destroy');
     form('/applications/:id/decision', c.applications, 'decide');
     form('/applications/:id/chat', c.applications, 'chat');
+    // Idempotent by the lease's own unique pair, which is what makes a retry safe to offer a host.
+    form('/applications/:id(\\d+)/lease', c.rent, 'openLedger');
+    form('/negotiations/:id(\\d+)/decide', c.negotiations, 'decide');
+    form('/listings/:id(\\d+)/pricing', c.negotiations, 'savePricing');
+    // §6's apply, next to the screen that printed the figure. A different path from the pricing save on
+    // purpose: this one takes no rent from the browser — it recomputes the suggestion and writes that.
+    form('/listings/:id(\\d+)/pricing/suggestion', c.negotiations, 'applySuggestion');
+    form('/listings/:id(\\d+)/promotions', c.promotions, 'create');
+    // An edit and a cancel both key on the window, not on the unit: the landlord pressed a button on a
+    // row, and the row already knows which listing it discounts.
+    form('/promotions/:id(\\d+)/save', c.promotions, 'update');
+    form('/promotions/:id(\\d+)/cancel', c.promotions, 'cancel');
     form('/properties', c.properties, 'create');
     form('/properties/geocode', c.properties, 'geocode');
     form('/properties/:id/geocode', c.properties, 'geocode');
@@ -429,13 +601,27 @@ class Portal {
     api('/api/applications/:id', c.applications, 'show');
     api('/api/applications/:id/identity', c.applications, 'identity');
     api('/api/applications/:id/decision', c.applications, 'decide', 'put');
+    api('/api/negotiations', c.negotiations, 'mine');
+    api('/api/negotiations/:id(\\d+)', c.negotiations, 'showApi');
+    api('/api/negotiations/:id(\\d+)/decide', c.negotiations, 'decide', 'put');
+    api('/api/listings/:id(\\d+)/pricing', c.negotiations, 'savePricing', 'put');
+    api('/api/listings/:id(\\d+)/promotions', c.promotions, 'mine');
+    api('/api/listings/:id(\\d+)/promotions', c.promotions, 'create', 'post');
+    api('/api/promotions/:id(\\d+)', c.promotions, 'update', 'put');
+    api('/api/promotions/:id(\\d+)/cancel', c.promotions, 'cancel', 'post');
+    // §7's price trail, read back on the pricing screen and by a phone.
+    api('/api/listings/:id(\\d+)/price-history', c.listings, 'priceHistory');
+    // §6's arithmetic as data, and the same one press, for a phone. The read is a GET because the
+    // answer is recomputed on every call and nothing about looking at it changes a price.
+    api('/api/listings/:id(\\d+)/pricing/suggestion', c.negotiations, 'suggestion');
+    api('/api/listings/:id(\\d+)/pricing/suggestion/apply', c.negotiations, 'applySuggestion', 'post');
     api('/api/photos/:id', c.photos, 'destroy', 'delete');
     api('/api/property-photos/:id', c.propertyPhotos, 'destroy', 'delete');
 
     // ---- internal domain API (CONTRACTS §8.1/§8.3): token guard, never a cookie --------------
     /** Other services read and move listings through here — no listings SQL lives outside portal. */
-    const internal = (route, name, method = 'get') => {
-      router[method](route, Http.markApi, this.internalAuth.middleware(), handler(c.internal, name));
+    const internal = (route, name, method = 'get', controller = c.internal) => {
+      router[method](route, Http.markApi, this.internalAuth.middleware(), handler(controller, name));
     };
     internal('/internal/taxonomy', 'taxonomy');
     internal('/internal/listings', 'search');
@@ -443,6 +629,32 @@ class Portal {
     internal('/internal/listings/:id(\\d+)', 'show');
     internal('/internal/listings/:id(\\d+)/photos', 'uploadPhotos', 'post');
     internal('/internal/listings/:id(\\d+)/transition', 'transition', 'post');
+
+    /**
+     * Hybrid pricing's seeker-facing door (brief §4): `services/web` renders the cards and the
+     * offer form, and this service decides what an offer does. `X-Acting-User` is optional because
+     * the applicant id arrives in the body or the query, and every read is scoped by it — a guessed
+     * negotiation id answers 404 rather than revealing somebody else's thread.
+     */
+    internal('/internal/listings/:id(\\d+)/pricing', 'internalPricing', 'get', c.negotiations);
+    /**
+     * Phase 2's price answer for `services/web`: the live window's figure and whether the old rent may
+     * be struck through. One listing per request, and a batch form for a page of cards, so a search
+     * results screen does not fan out into one request per result (§8.1's own reasoning).
+     */
+    internal('/internal/listings/:id(\\d+)/promotions', 'internalListing', 'get', c.promotions);
+    internal('/internal/promotions', 'internalBatch', 'get', c.promotions);
+    /**
+     * Phase 4, §5's "landlord reply time" for a page of units — the seeker's comparison view asks once
+     * for all four. No actor is needed and no person is in the answer: it is counts of threads and
+     * hours about a unit, which is why it sits next to the promotions batch instead of with the reads
+     * a seeker's own threads go through.
+     */
+    internal('/internal/response-times', 'internalResponseTimes', 'get', c.negotiations);
+    internal('/internal/negotiations', 'internalMine', 'get', c.negotiations);
+    internal('/internal/negotiations', 'internalOpen', 'post', c.negotiations);
+    internal('/internal/negotiations/:id(\\d+)', 'internalShow', 'get', c.negotiations);
+    internal('/internal/negotiations/:id(\\d+)/respond', 'internalRespond', 'post', c.negotiations);
 
     this.app.use(router);
   }

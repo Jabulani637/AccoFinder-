@@ -5,9 +5,12 @@
  * Facebook-post shape the home screen asks for: byline, media, title over price,
  * address, fact row, copy, action row, footer bar.
  *
- * Like / comments / Saved are drawn but inert: no table behind them exists yet
- * (see DESIGN-ALIGNMENT-AUDIT "absent surfaces"), and a count we cannot read from
- * the database is a number we would have to invent.
+ * Like / comments stay inert: no table behind them exists yet (see DESIGN-ALIGNMENT-AUDIT
+ * "absent surfaces"), and a count we cannot read from the database is a number we would have to invent.
+ * Saved is not inert — `listings.listing_demand_event` holds it (§6), and this row is the same press as
+ * the heart on a Find card and the one on the listing page: one form, one endpoint, one state.
+ * It is drawn only when `canSave` says this visitor's account can hold a save, so the row never offers
+ * a bookmark that would be written nowhere.
  */
   const href = urls.listing(listing.id);
   const canApply = typeof user !== 'undefined' && user && user.canApply;
@@ -16,6 +19,9 @@
   const landlord = listing.landlord;
   const initials = landlord ? landlord.initials : (user ? user.initials : 'A');
   const applyHref = canApply ? `${href}#cf-apply` : urls.loginUrl(href);
+  const saveable = typeof canSave !== 'undefined' && canSave === true && !listing.isFixture;
+  // A no-JS press comes back to the same feed page; without the local it returns to the listing.
+  const saveBack = (typeof savedReturn !== 'undefined' && savedReturn) || href;
 %>
 <article class="cf-card cf-post" data-listing-id="<%= listing.id %>">
   <header class="cf-post-head">
@@ -52,7 +58,10 @@
       <h2 class="cf-post-title cf-truncate"><a href="<%= href %>"><%= listing.title %></a></h2>
       <div class="cf-post-price">
         <span class="cf-post-price-num"><%= listing.price %></span>
-        <span class="cf-post-price-per"><%= listing.periodLong %></span>
+        <% /* The feed's one price line, and the struck rent beside it only when §3's evidence exists —
+               the same rule and the same answer the card on /search draws, because both are the price
+               a seeker would be quoted if they opened this place. */ %>
+        <span class="cf-post-price-per"><%= listing.periodLong %><% if (listing.wasPrice) { %> · was <s><%= listing.wasPrice %></s><% } %></span>
       </div>
     </div>
 
@@ -81,8 +90,18 @@
       <button type="button" class="cf-btn cf-btn-quiet" data-cf-share="<%= href %>" data-title="<%= listing.title %>">
         <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-share"></use></svg>Share
       </button>
-      <button type="button" class="cf-btn cf-btn-quiet" disabled
-              title="Saving listings needs a saved_listings table that does not exist yet.">Saved</button>
+      <% if (saveable) { %>
+        <form class="cf-save-form" method="post" action="/listing/<%= listing.id %>/save"
+              data-cf-save data-endpoint="/api/listings/<%= listing.id %>/save" data-title="<%= listing.title %>">
+          <input type="hidden" name="save" value="<%= listing.saved ? 'off' : 'on' %>">
+          <input type="hidden" name="next" value="<%= saveBack %>">
+          <button type="submit" class="cf-btn cf-btn-quiet cf-act-save"
+                  aria-pressed="<%= listing.saved ? 'true' : 'false' %>"
+                  title="<%= listing.saved ? 'This place is saved; press to take it off your list' : 'Save this place for later' %>">
+            <span class="cf-act-ic" aria-hidden="true"><%= listing.saved ? '♥' : '♡' %></span><span class="cf-act-label"><%= listing.saved ? 'Saved' : 'Save' %></span>
+          </button>
+        </form>
+      <% } %>
     </div>
   </div>
 

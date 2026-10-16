@@ -609,6 +609,13 @@ function listingWriter(kase = null, { config = {}, availability = null } = {}) {
       this.found = { ...LISTING_ROW, ...VALID_LISTING, ...this.found, ...values };
       return this.found;
     },
+    // Mirrors ListingRepository.recordRent, which the real save calls inside the same transaction for
+    // every rent the save actually moved. Recorded as a write, so a test can assert the price history
+    // row exists with the reason the platform claims, rather than trusting that something was called.
+    async recordRent(listingId, { fromRent, rent, reason, note, by }) {
+      writes.push({ op: 'rent_history', listingId: String(listingId), fromRent, rent, reason, note, by });
+      return { listing_id: String(listingId), rent_zar: rent, reason };
+    },
     // Mirrors ListingRepository.transition:147 — read the row, refuse when its status is not one of
     // the `from` states, then move it. That refusal is the reason a save issues one transition, not
     // one per cause: the second call would find the row already `submitted` and throw.
@@ -659,8 +666,11 @@ test('L4’s select parents the unit it names, in the same save as the rest of t
   const w = listingWriter();
   const { listing } = await w.service.save(LANDLORD, { ...VALID_LISTING, property_id: '1' }, { mode: 'full' });
 
-  assert.equal(w.writes.length, 1);
+  assert.equal(w.writes.length, 2, 'the row and the first line of its price history, in one save');
   assert.equal(w.writes[0].values.property_id, 1, 'a BIGINT as a number, ready for the column');
+  assert.equal(w.writes[1].op, 'rent_history', 'and §3\u2019s "genuinely charged before" starts being provable now');
+  assert.equal(w.writes[1].reason, 'listed', 'a first price is listed, not edited');
+  assert.equal(w.writes[1].fromRent, null, 'there is nothing it moved from');
   assert.equal(listing.property_id, 1);
 });
 
@@ -837,8 +847,12 @@ test('a live unit whose rent rises 21 % is saved and then sent back for review',
   const w = liveEditor();
   const out = await w.service.save(LANDLORD, editOf({ rent_zar: '7865' }), EDIT);
 
-  assert.equal(w.writes.length, 1, 'the edit itself is written, not refused');
+  assert.equal(w.writes.length, 2, 'the edit itself is written, not refused — and its history moves with it');
   assert.equal(w.writes[0].op, 'update');
+  assert.equal(w.writes[1].op, 'rent_history');
+  assert.equal(w.writes[1].fromRent, 6500, 'the figure a seeker was shortlisted on is kept');
+  assert.equal(w.writes[1].rent, 7865);
+  assert.equal(w.writes[1].reason, 'landlord', 'who moved the price is on the row, not only in the review reason');
   assert.equal(w.listings.found.rent_zar, 7865);
   assert.equal(w.listings.found.status, 'submitted', 'and the row moved');
 

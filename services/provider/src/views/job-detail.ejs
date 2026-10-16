@@ -143,6 +143,55 @@
   </div>
 </div>
 
+<% const ms = fmt.moneyState(money.state); %>
+<div class="cf-card">
+  <div class="cf-card-head">
+    <h2>Payment for this job</h2>
+    <span class="<%= ms.cls %>"><%= ms.label %></span>
+  </div>
+  <% if (money.available) { %>
+    <div class="cf-kv">
+      <% if (money.state === 'not_invoiced') { %>
+        <div>
+          <dt>You quoted</dt>
+          <dd><%= money.quoted_zar === null ? 'no price on this job yet' : fmt.money(money.quoted_zar) %></dd>
+        </div>
+      <% } else if (money.billed_zar !== null) { %>
+        <div>
+          <dt>Billed to the landlord</dt>
+          <dd><%= fmt.money(money.billed_zar) %></dd>
+        </div>
+      <% } %>
+      <% if (money.net_zar !== null) { %>
+        <div>
+          <dt>AccoFinder fee<%= money.fee_pct === null ? '' : ` (${money.fee_pct}%)` %></dt>
+          <dd><%= fmt.money(money.fee_zar) %></dd>
+        </div>
+        <div>
+          <dt>You receive</dt>
+          <dd class="pf-money-net"><%= fmt.money(money.net_zar) %></dd>
+        </div>
+      <% } %>
+      <% if (money.payout_id) { %>
+        <div>
+          <dt>Transfer</dt>
+          <dd>Payout #<%= money.payout_id %><%= money.payout_ref ? ` · ${money.payout_ref}` : '' %></dd>
+        </div>
+      <% } %>
+      <% if (money.invoice_url) { %>
+        <div>
+          <dt>Invoice</dt>
+          <dd><a href="<%= money.invoice_url %>" rel="noopener">#<%= money.charge_id %> &middot; <%= fmt.label(money.invoice_status, 'status unknown') %></a></dd>
+        </div>
+      <% } %>
+    </div>
+  <% } %>
+  <p class="pf-money-note"><%= ms.line %></p>
+  <% if (money.problem) { %>
+    <div class="pf-callout"><div class="cf-warning grow"><%= money.problem %></div></div>
+  <% } %>
+</div>
+
 <%- include('partials/evidence') %>
 
 <div class="cf-card">

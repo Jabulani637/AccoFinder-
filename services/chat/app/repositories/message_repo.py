@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
+
+from psycopg.types.json import Jsonb
 
 from app.core.db import Database, Row, placeholders
 from app.core.errors import DbError, NotFoundError
@@ -15,6 +17,10 @@ MAX_PAGE = 200
 DEFAULT_PAGE = 100
 MAX_REPLAY = 200
 
+#: Columns read back for every ``Message.from_row`` (kept in sync with the model).
+_MESSAGE_COLUMNS = ("id, conversation_id, sender_id, seq, body, status, kind, payload, "
+                    "created_at, delivered_at, read_at")
+
 
 class MessageRepository:
     """Message persistence. Only ever parameterised SQL — no string interpolation."""
@@ -23,11 +29,16 @@ class MessageRepository:
         self.db = db
 
     # ------------------------------------------------------------- persistence
-    def create(self, conversation_id: int, sender_id: int, body: str) -> Message:
+    def create(self, conversation_id: int, sender_id: int, body: str,
+               kind: str = "text", payload: dict[str, Any] | None = None) -> Message:
         """Allocates ``seq`` atomically (``last_seq + 1``) and inserts the message.
 
         Both statements share one transaction, so two concurrent senders can never
         claim the same ``seq`` (``message (conversation_id, seq)`` is UNIQUE).
+
+        ``kind``/``payload`` default to prose so the WebSocket path and the internal
+        card path share one seq/last_seq machine — a card is a message and bumps
+        ``conversation.last_seq`` exactly like prose, or readers' unread counts break.
         """
         with self.db.transaction() as conn:
             head: Row | None = conn.execute(
@@ -38,13 +49,12 @@ class MessageRepository:
                 raise NotFoundError("Conversation not found", code="conversation_not_found")
             seq = int(head["last_seq"])
             row: Row = conn.execute(
-                """
-                INSERT INTO chat.message (conversation_id, sender_id, seq, body, status)
-                VALUES (%s, %s, %s, %s, 'sent')
-                RETURNING id, conversation_id, sender_id, seq, body, status,
-                          created_at, delivered_at, read_at
+                f"""
+                INSERT INTO chat.message (conversation_id, sender_id, seq, body, status, kind, payload)
+                VALUES (%s, %s, %s, %s, 'sent', %s, %s)
+                RETURNING {_MESSAGE_COLUMNS}
                 """,
-                (conversation_id, sender_id, seq, body),
+                (conversation_id, sender_id, seq, body, kind, Jsonb(payload or {})),
             ).fetchone()  # type: ignore[assignment]
         message = Message.from_row(row)
         if message is None:  # pragma: no cover - defensive
@@ -54,10 +64,7 @@ class MessageRepository:
     # ------------------------------------------------------------------- reads
     def get(self, message_id: str) -> Message | None:
         row: Row | None = self.db.query_one(
-            """
-            SELECT id, conversation_id, sender_id, seq, body, status, created_at, delivered_at, read_at
-            FROM chat.message WHERE id = %s::uuid
-            """,
+            f"SELECT {_MESSAGE_COLUMNS} FROM chat.message WHERE id = %s::uuid",
             (message_id,),
         )
         return Message.from_row(row)
@@ -68,8 +75,8 @@ class MessageRepository:
         limit = max(1, min(int(limit or DEFAULT_PAGE), MAX_PAGE))
         if before_seq is not None:
             rows: Sequence[Row] = self.db.query(
-                """
-                SELECT id, conversation_id, sender_id, seq, body, status, created_at, delivered_at, read_at
+                f"""
+                SELECT {_MESSAGE_COLUMNS}
                 FROM chat.message
                 WHERE conversation_id = %s AND seq < %s
                 ORDER BY seq DESC LIMIT %s
@@ -78,8 +85,8 @@ class MessageRepository:
             )
             return list(reversed([Message.from_row(r) for r in rows]))  # type: ignore[misc]
         rows = self.db.query(
-            """
-            SELECT id, conversation_id, sender_id, seq, body, status, created_at, delivered_at, read_at
+            f"""
+            SELECT {_MESSAGE_COLUMNS}
             FROM chat.message
             WHERE conversation_id = %s AND seq > %s
             ORDER BY seq ASC LIMIT %s
@@ -91,8 +98,8 @@ class MessageRepository:
     def undelivered(self, conversation_id: int, user_id: int) -> list[Message]:
         """Messages addressed to ``user_id`` that never reached a device (status ``sent``)."""
         rows: Sequence[Row] = self.db.query(
-            """
-            SELECT id, conversation_id, sender_id, seq, body, status, created_at, delivered_at, read_at
+            f"""
+            SELECT {_MESSAGE_COLUMNS}
             FROM chat.message
             WHERE conversation_id = %s AND sender_id <> %s AND status = 'sent'
             ORDER BY seq ASC LIMIT %s
@@ -109,7 +116,7 @@ class MessageRepository:
         rows: Sequence[Row] = self.db.query(
             f"""
             SELECT DISTINCT ON (conversation_id)
-                   conversation_id, id, sender_id, seq, body, status, created_at, delivered_at, read_at
+                   conversation_id, {_MESSAGE_COLUMNS}
             FROM chat.message
             WHERE conversation_id IN {clause}
             ORDER BY conversation_id, seq DESC
@@ -169,7 +176,7 @@ class MessageRepository:
                    AND p.user_id = %s
                    AND m.sender_id <> %s
                    AND %s > CASE m.status WHEN 'sent' THEN 0 WHEN 'delivered' THEN 1 ELSE 2 END
-                RETURNING m.id, m.conversation_id, m.sender_id, m.seq, m.body, m.status,
+                RETURNING m.id, m.conversation_id, m.sender_id, m.seq, m.body, m.status, m.kind, m.payload,
                           m.created_at, m.delivered_at, m.read_at
                 """,
                 (status, status, message_id, by_user_id, by_user_id, rank),
@@ -193,7 +200,7 @@ class MessageRepository:
                 UPDATE chat.message
                    SET status = 'delivered', delivered_at = COALESCE(delivered_at, now())
                  WHERE id = %s::uuid AND status = 'sent'
-                RETURNING id, conversation_id, sender_id, seq, body, status,
+                RETURNING id, conversation_id, sender_id, seq, body, status, kind, payload,
                           created_at, delivered_at, read_at
                 """,
                 (message_id,),

@@ -1,0 +1,521 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const val = (key) => {
+    const raw = values[key];
+    return raw === null || raw === undefined ? '' : String(raw);
+  };
+  const MODES = [
+    { key: 'fixed', label: 'Fixed rent', hint: 'Seekers apply at the price on the page. Nothing is negotiated.' },
+    { key: 'negotiable', label: 'Offers only', hint: 'The page shows a rent, and seekers make offers against it.' },
+    { key: 'both', label: 'Apply or offer', hint: 'Both buttons: apply at the asking price, or offer a number.' },
+  ];
+  // Brief §3's tiers arrive as the specs themselves, so the words the select offers and the words
+  // under it are one list and cannot drift apart.
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Pricing — <%= listing.title %></h1>
+          <div class="small muted">
+            <%= listing.city %> · asking <%= fmt.money(listing.rent_zar) %>/<%= listing.period %> ·
+            <%= listing.status %> · <%= openThreads %> open offer thread(s)
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit listing</a>
+          <a class="cf-btn cf-btn-sm" href="/negotiations?listing=<%= listing.id %>">Offers on this unit</a>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/promotions">Scheduled discounts</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <% if (typeof flashError !== 'undefined' && flashError) { %>
+          <div class="cf-form-error"><%= flashError %></div>
+          <hr class="cf-divider">
+        <% } %>
+        <% if (!hybrid) { %>
+          <div class="cf-form-error">
+            Offers are not switched on for this account yet, so this unit will be saved as a fixed
+            rent whatever is chosen below. Nothing else about the listing changes.
+          </div>
+          <hr class="cf-divider">
+        <% } %>
+
+        <form method="post" action="/listings/<%= listing.id %>/pricing" data-portal="pricing-form">
+          <% // The floor's own rule is measured against the asking price, so the number the seeker
+             // reads has to travel with this section's save.
+          %>
+          <input type="hidden" name="rent_zar" value="<%= val('rent_zar') || String(Number(listing.rent_zar) || 0) %>">
+
+          <fieldset class="cf-field">
+            <legend class="cf-label">How do you want this unit priced?</legend>
+            <% MODES.forEach(function (mode) { %>
+              <label class="cf-choice">
+                <input type="radio" name="pricing_mode" value="<%= mode.key %>" <%= val('pricing_mode') === mode.key ? 'checked' : '' %>>
+                <span><strong><%= mode.label %></strong> — <%= mode.hint %></span>
+              </label>
+            <% }); %>
+            <div class="cf-form-error"><%= errors.pricing_mode || '' %></div>
+          </fieldset>
+
+          <div class="cf-field">
+            <label class="cf-label" for="pricing_tier">Pricing tier</label>
+            <select class="cf-select" id="pricing_tier" name="pricing_tier">
+              <% tiers.forEach(function (spec) { %>
+                <option value="<%= spec.tier %>" <%= val('pricing_tier') === spec.tier ? 'selected' : '' %>>
+                  <%= spec.label %> — <%= spec.windowPct %>% window<%= spec.requiresVerification ? ', verified landlords only' : '' %><%= spec.allowsPromotion ? ', scheduled discounts' : '' %>
+                </option>
+              <% }); %>
+            </select>
+            <div class="small muted"><%= tierHint %></div>
+            <% // §3 makes the top tier conditional, so the condition is printed rather than being
+               // discovered as a refusal after a press.
+            %>
+            <% if (tier.requiresVerification) { %>
+              <div class="small muted">
+                Premium is for a verified landlord account with at least <%= tier.minPhotos %> photographs
+                of this unit — this one has <%= Number(listing.photo_count) || 0 %>.
+              </div>
+            <% } %>
+            <% if (tierNote) { %>
+              <div class="cf-form-error"><%= tierNote %></div>
+            <% } %>
+            <div class="cf-form-error"><%= errors.pricing_tier || '' %></div>
+          </div>
+
+          <hr class="cf-divider">
+          <h2>Your floor and your rules</h2>
+          <p class="small muted">
+            Leave a box empty and the machine uses the documented fallback: no automatic accept means
+            an offer at the asking price (<%= fmt.money(effective.asking) %>) needs no discussion, and
+            no automatic reject means your floor.
+          </p>
+
+          <div class="cf-field">
+            <label class="cf-label" for="price_floor_zar">Lowest rent you would take (private)</label>
+            <input class="cf-input" id="price_floor_zar" name="price_floor_zar" type="number" min="0" step="1"
+                   value="<%= val('price_floor_zar') %>" placeholder="e.g. 5800">
+            <div class="small muted">
+              Never shown to a seeker, and never quoted back to one: an offer below this is declined as
+              "outside the landlord's range". It is also what your automatic reject falls back to, and
+              the line no scheduled discount may advertise a figure under.
+            </div>
+            <div class="cf-form-error"><%= errors.price_floor_zar || '' %></div>
+          </div>
+
+          <div class="cf-field">
+            <label class="cf-label" for="price_cap_zar">Highest rent the suggestion tool may put to you</label>
+            <input class="cf-input" id="price_cap_zar" name="price_cap_zar" type="number" min="0" step="1"
+                   value="<%= val('price_cap_zar') %>" placeholder="e.g. 6800">
+            <div class="small muted">
+              Brief §6's ceiling, and it binds only the suggestion tool: a price above it is never
+              proposed for this unit, whatever the demand looks like. It is not shown to a seeker and
+              it does not cap the rent you set yourself — you stay the one who prices your own room.
+            </div>
+            <div class="cf-form-error"><%= errors.price_cap_zar || '' %></div>
+          </div>
+
+          <% // The tick is the only way a tier puts a number on this screen, so what it would write is
+             // printed before the press and named again after it.
+          %>
+          <div class="cf-field">
+            <label class="cf-choice">
+              <input type="checkbox" id="tier_defaults" name="tier_defaults" value="on"
+                     <%= tierDefaultsAsked ? 'checked' : '' %>>
+              <span>
+                <strong>Fill my empty boxes from the <%= tier.label %> tier.</strong>
+                <% if (tierFills.applied.length) { %>
+                  It would write <%= tierFills.applied.join(' and ') %>.
+                <% } else { %>
+                  Both boxes already have your own numbers in them, so this would change nothing —
+                  a tier never overwrites what you typed.
+                <% } %>
+              </span>
+            </label>
+            <% if (tierApplied.length) { %>
+              <div class="small">
+                This save filled: <%= tierApplied.join('; ') %>.
+              </div>
+            <% } %>
+          </div>
+
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="auto_accept_zar">Accept automatically at or above</label>
+              <input class="cf-input" id="auto_accept_zar" name="auto_accept_zar" type="number" min="0" step="1"
+                     value="<%= val('auto_accept_zar') %>" placeholder="<%= fmt.money(effective.asking) %>">
+              <div class="small muted">Currently answered by the machine: <%= fmt.money(effective.autoAccept) %></div>
+              <div class="cf-form-error"><%= errors.auto_accept_zar || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="auto_reject_zar">Decline automatically below</label>
+              <input class="cf-input" id="auto_reject_zar" name="auto_reject_zar" type="number" min="0" step="1"
+                     value="<%= val('auto_reject_zar') %>" placeholder="<%= effective.floor === null ? 'your floor' : fmt.money(effective.floor) %>">
+              <% // A landlord who set neither a floor nor a reject has no automatic refusal at all, and
+                 // "below R 0" would read as if one existed. Say the absence instead.
+              %>
+              <div class="small muted">
+                Currently answered by the machine:
+                <% if (effective.autoReject === null) { %>nothing — with no floor and no separate figure,
+                every offer comes to you<% } else { %>below <%= fmt.money(effective.autoReject) %><% } %>
+              </div>
+              <div class="cf-form-error"><%= errors.auto_reject_zar || '' %></div>
+            </div>
+          </div>
+
+          <% // Reject is tested before accept, and the floor before both, so a landlord who sets the
+             // two bands the wrong way round is refused here rather than finding out from a seeker.
+          %>
+          <div class="cf-field">
+            <label class="cf-label" for="max_offer_rounds">Rounds per thread</label>
+            <input class="cf-input" id="max_offer_rounds" name="max_offer_rounds" type="number" min="1" max="3" step="1"
+                   value="<%= val('max_offer_rounds') %>">
+            <div class="small muted">
+              Counts <strong>offers</strong>, not exchanges: three means you, the seeker, and one more
+              each way at most. The cap is also a database constraint, so a thread cannot exceed it
+              because a screen forgot to check.
+            </div>
+            <div class="cf-form-error"><%= errors.max_offer_rounds || '' %></div>
+          </div>
+
+          <div class="row wrap">
+            <div class="cf-field grow">
+              <label class="cf-label" for="offer_turn_hours">Hours each side gets to answer</label>
+              <input class="cf-input" id="offer_turn_hours" name="offer_turn_hours" type="number" min="1" max="168" step="1"
+                     value="<%= val('offer_turn_hours') %>">
+              <div class="small muted">A turn that runs out closes the thread as <em>expired</em>, on read, without a job.</div>
+              <div class="cf-form-error"><%= errors.offer_turn_hours || '' %></div>
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="offer_collect_hours">Collect offers for (hours)</label>
+              <input class="cf-input" id="offer_collect_hours" name="offer_collect_hours" type="number" min="0" max="72" step="1"
+                     value="<%= val('offer_collect_hours') %>" placeholder="0">
+              <div class="small muted">
+                <strong>0</strong> means an offer comes to you as it arrives and your automatic rules run
+                the moment it lands. Any other number collects them instead: the rules wait, the thread
+                carries no answer deadline while it is collecting, and the window is measured from the
+                instant each seeker's offer lands — so two offers an hour apart are due an answer an hour
+                apart. Your <a href="/negotiations">offers page</a> groups them per unit and says which
+                ones are ready to decide. A thread already open keeps the window it was promised when the
+                offer landed; changing this number only reaches offers made after it.
+              </div>
+              <div class="cf-form-error"><%= errors.offer_collect_hours || '' %></div>
+            </div>
+          </div>
+
+          <hr class="cf-divider">
+          <div class="cf-card-body">
+            <p class="small muted">
+              When a seeker's offer lands in the agree band, the price is locked onto their application
+              and a <%= fmt.money(holdingFeeZar) %> holding fee is raised against them by the payments
+              service. Agreeing a price does not accept the tenancy — you still decide the application
+              itself, on its page.
+            </p>
+            <button class="cf-btn cf-btn-primary" type="submit">Save pricing</button>
+            <a class="cf-btn" href="/listings">Back to listings</a>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Suggested opening for a seeker</h2></div>
+      <div class="cf-card-body">
+        <p class="small">
+          The offer form hints <%= fmt.money(suggested.low) %> to <%= fmt.money(listing.rent_zar) %>.
+          That hint is built from the asking price and never from your floor — quoting the floor would
+          teach a seeker exactly how low to bid.
+        </p>
+      </div>
+    </div>
+
+    <% // Brief §6's suggestion tool, and §7's rule that governs it: the working is printed next to the
+       // number, because advice about somebody's rent that cannot be interrogated is a surge wearing the
+       // clothes of advice. Nothing here moves a price by itself — the button is the only write, and the
+       // service recomputes the figure before it saves it rather than trusting this page.
+    %>
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Suggested rent for this unit</h2>
+        <% if (suggestion && suggestion.changed) { %>
+          <span class="cf-chip"><%= suggestion.percent > 0 ? '+' : '' %><%= suggestion.percent %>% suggested</span>
+        <% } %>
+      </div>
+      <div class="cf-card-body">
+        <% if (!suggestion) { %>
+          <p class="small muted">
+            The suggestion tool could not read this unit's demand just now, so it has no number to put
+            to you. Nothing else on this page is affected — your own pricing is saved as you set it.
+          </p>
+        <% } else { %>
+          <p>
+            <% if (suggestion.changed) { %>
+              <%= fmt.money(suggestion.current_zar) %> → <strong><%= fmt.money(suggestion.suggested_zar) %></strong>
+            <% } else { %>
+              <%= fmt.money(suggestion.current_zar) %> — the tool works out the price you are already asking
+            <% } %>
+          </p>
+          <div class="cf-tile">
+            <% suggestion.lines.forEach(function (line) { %>
+              <div class="small"><%= line %></div>
+            <% }); %>
+          </div>
+          <p class="small muted">
+            Three things this can only ever count, and what each one means:
+            <strong>demand</strong> is signed-in seekers only — a view once per person per day, the saves
+            people are holding right now, and the applications filed in the last
+            <%= suggestion.window_days %> days, so an anonymous refresh changes nothing;
+            <strong>vacancy</strong> is measured from the move-in date you advertise on this unit, because
+            AccoFinder does not get told who is living there;
+            and <strong>season</strong> is the written-down student-letting calendar in
+            <code>models/PriceSuggestion.js</code> — the same table for every unit, with no learning and
+            no peer set behind it.
+          </p>
+          <% if (suggestion.changed) { %>
+            <% // §edits: applying a rise to a live unit is a material edit, and the landlord hears that
+               // from the page before the press rather than from a flash after it.
+            %>
+            <% if (listing.status === 'live' && suggestion.suggested_zar > suggestion.current_zar) { %>
+              <div class="cf-form-error">
+                This unit is live. Applying a higher rent sends it back to AccoFinder staff for a look at
+                the new price — seekers keep seeing the listing while that review runs, and your asking
+                rent does not reach them until it clears.
+              </div>
+            <% } %>
+            <% if (!hybrid) { %>
+              <p class="small muted">
+                Nothing is offered here while hybrid pricing is off for this account: the arithmetic is
+                shown so you can read it, and your rent stays where you left it.
+              </p>
+            <% } else { %>
+              <form method="post" action="/listings/<%= listing.id %>/pricing/suggestion"
+                    data-portal="apply-suggestion" class="row wrap">
+                <button class="cf-btn cf-btn-primary" type="submit">
+                  Apply <%= fmt.money(suggestion.suggested_zar) %>
+                </button>
+                <span class="small muted">
+                  This is the only button in AccoFinder that moves your rent on the platform's advice.
+                  It writes the figure the tool works out <em>when you press it</em>, not the one printed
+                  above — if the interest or the dates have moved since this page loaded, it saves the new
+                  number and says so. Your price trail records that a suggestion set it, and why.
+                </span>
+              </form>
+            <% } %>
+          <% } %>
+        <% } %>
+      </div>
+    </div>
+
+    <% // Brief §7's "show how every price was worked out", and the evidence a discount is measured
+       // against: a seeker only ever sees a crossed-out rent that genuinely stood for a week first.
+    %>
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Your price trail</h2>
+        <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/promotions">Discounts</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!priceHistory.length) { %>
+          <p class="small muted">
+            AccoFinder has no record of this unit's rents changing, which means it also has no record of
+            when the current one became the price — so a scheduled discount on this listing will not be
+            allowed to cross a figure out.
+          </p>
+        <% } else { %>
+          <p class="small muted">
+            <%= fmt.money(listing.rent_zar) %> has been your asking rent for
+            <%= priceHistoryDays === null ? 'an unmeasured time' : `${priceHistoryDays} day${priceHistoryDays === 1 ? '' : 's'}` %>.
+            A struck-through price on a discount needs <%= genuineDays %> — that is the only way the
+            crossed-out figure is a price a seeker was actually asked to pay.
+          </p>
+          <% priceHistory.forEach(function (row) { %>
+            <div class="cf-tile">
+              <div class="row spread wrap">
+                <div class="grow">
+                  <strong><%= fmt.money(row.rent_zar) %></strong>
+                  <% if (row.from_rent_zar !== null && row.from_rent_zar !== undefined) { %>
+                    <span class="small muted">from <%= fmt.money(row.from_rent_zar) %></span>
+                  <% } else { %>
+                    <span class="small muted">first price this unit was listed at</span>
+                  <% } %>
+                </div>
+                <div class="small muted">
+                  <%= fmt.datetime(row.valid_from) %><%= row.valid_until ? ` until ${fmt.datetime(row.valid_until)}` : ' · current' %>
+                </div>
+              </div>
+              <div class="small muted">
+                <%= row.reason %><%= row.note ? ` — ${row.note}` : '' %>
+              </div>
+            </div>
+          <% }); %>
+        <% } %>
+        <% if (!promotionAllowed) { %>
+          <p class="small muted">
+            Scheduled discounts belong to the Promotion tier (<a href="/listings/<%= listing.id %>/promotions">schedule one</a>);
+            this tier is <%= tier.label %>, so a window here would be refused until you choose Promotion above.
+          </p>
+        <% } else { %>
+          <p class="small muted">
+            This tier takes scheduled discounts. A discount is a dated window over
+            <%= fmt.money(listing.rent_zar) %>, never a change to it, and it may not advertise a figure
+            below the minimum you set on this screen.
+          </p>
+        <% } %>
+      </div>
+    </div>
+
+    <% // Brief §9's success measures, put in front of the one person who can act on them, on the screen
+       // where their subject is priced. Four of §9's six numbers are arithmetic over rows this platform
+       // already writes — and each is shown with the count it was worked out of and the floor at which
+       // that count becomes a rate. The other two are printed as named absences with the reason, because
+       // a panel that shows only the measures it happens to have is how a dashboard stops being evidence.
+       // Nothing here can move a price, and it reads neither your floor nor your two automatic lines,
+       // so this screen can be shown to somebody else without handing them the number you said you
+       // would not take.
+    %>
+    <% const stateWord = (st) => (
+      st === 'measured' ? 'measured'
+        : st === 'recorded' ? 'recorded'
+          : st === 'thin' ? 'a small count'
+            : st === 'quiet' ? 'nothing recorded'
+              : st === 'no_date' ? 'no move-in date'
+                : st === 'not_yet' ? 'not empty yet' : 'nothing yet'
+    ); %>
+    <div class="cf-card" data-portal="price-insights">
+      <div class="cf-card-head row spread">
+        <h2>What this unit's record says</h2>
+        <span class="small muted">Read-only · nothing here changes your rent</span>
+      </div>
+      <div class="cf-card-body">
+        <% if (!insights) { %>
+          <p class="small muted">
+            AccoFinder could not read this unit's offers and applications just now, so the measures are
+            not shown. Your own pricing on this page is unaffected: this panel only ever reports what has
+            already happened to this listing, and it would rather say nothing than print a zero that
+            looks like a measurement.
+          </p>
+        <% } else { %>
+          <dl class="cf-spec cf-insight-spec">
+            <div>
+              <dt>Days vacant</dt>
+              <dd>
+                <%= insights.vacant.days_text %>
+                <span class="cf-status cf-insight-state-<%= insights.vacant.state %>"><%= stateWord(insights.vacant.state) %></span>
+              </dd>
+              <div class="small muted">From <%= insights.vacant.from || 'no date on the listing' %></div>
+            </div>
+            <div>
+              <dt>Offer acceptance</dt>
+              <dd>
+                <%= insights.acceptance.rate_text %>
+                <span class="cf-status cf-insight-state-<%= insights.acceptance.state %>"><%= stateWord(insights.acceptance.state) %></span>
+              </dd>
+              <div class="small muted">
+                <%= insights.acceptance.agreed %> of <%= insights.acceptance.decided %> decided ·
+                <%= insights.acceptance.open %> still on the table
+              </div>
+            </div>
+            <div>
+              <dt>Gap to the asking price</dt>
+              <dd>
+                <%= insights.gap.avg_text %>
+                <span class="cf-status cf-insight-state-<%= insights.gap.state %>"><%= stateWord(insights.gap.state) %></span>
+              </dd>
+              <div class="small muted">
+                <%= insights.gap.counted %> of <%= insights.gap.agreements %> agreement(s) the trail covers
+              </div>
+            </div>
+            <div>
+              <dt>Applications decided</dt>
+              <dd>
+                <%= insights.decisions.rate_text %>
+                <span class="cf-status cf-insight-state-<%= insights.decisions.state %>"><%= stateWord(insights.decisions.state) %></span>
+              </dd>
+              <div class="small muted">
+                <%= insights.decisions.decided %> of <%= insights.decisions.filed %> filed ·
+                <%= insights.decisions.pending %> waiting on you
+              </div>
+            </div>
+            <div>
+              <dt>Seeker interest</dt>
+              <dd>
+                <%= insights.interest.views %> view-day(s)
+                <span class="cf-status cf-insight-state-<%= insights.interest.state %>"><%= stateWord(insights.interest.state) %></span>
+              </dd>
+              <div class="small muted">
+                Over <%= insights.interest.window_days %> days · <%= insights.interest.saves %> save(s),
+                <%= insights.interest.applications %> application(s), <%= insights.interest.offers %> offer(s)
+              </div>
+            </div>
+          </dl>
+          <div class="cf-tile cf-insight-words">
+            <% insights.lines.forEach(function (line) { %>
+              <div class="small"><%= line %></div>
+            <% }); %>
+          </div>
+          <p class="small muted">
+            Where each figure comes from, so a landlord can argue with one: <strong>vacancy</strong> is
+            counted from the move-in date on this listing, because AccoFinder is never told who actually
+            lives there; <strong>offer acceptance</strong> divides the offers that reached an end by those
+            agreed, and an offer still on the table is counted beside the rate rather than inside it;
+            <strong>the gap</strong> compares an agreed rent to the asking price that stood on the day it
+            was agreed, read off your own price trail, and an agreement the trail does not cover is left
+            out and named; <strong>applications decided</strong> counts rows seekers filed; and
+            <strong>interest</strong> is signed-in seekers over <%= insights.window_days %> days, a view
+            once per person per day, so an anonymous refresh is not demand.
+          </p>
+          <p class="small muted">
+            This card is the part of the screen you can show somebody: it quotes asking prices, agreed
+            rents and counts, and never prints your undisclosed floor or your two automatic lines.
+          </p>
+          <% if (insights.gap.recent.length) { %>
+            <div class="cf-insight-recent">
+              <div class="cf-label">The agreements the gap is measured from</div>
+              <% insights.gap.recent.forEach(function (row) { %>
+                <div class="cf-tile">
+                  <div class="row spread wrap">
+                    <div class="grow">
+                      <strong><%= fmt.money(row.agreed_zar) %></strong>
+                      <span class="small muted">
+                        asked <%= fmt.money(row.listed_zar) %> that day · <%= row.diff_text %>
+                      </span>
+                    </div>
+                    <div class="small muted">
+                      <%= row.pct_text %> · agreed <%= fmt.datetime(row.accepted_at) %>
+                    </div>
+                  </div>
+                </div>
+              <% }); %>
+              <% if (insights.gap.unknown) { %>
+                <p class="small muted">
+                  <%= insights.gap.unknown %> agreement(s) on this unit are not listed above: no row of
+                  your price trail covers the day they were struck, and this page will not measure one
+                  against a price that was never open then.
+                </p>
+              <% } %>
+            </div>
+          <% } %>
+          <div class="cf-insight-absent">
+            <div class="cf-label">What §9 asks for that AccoFinder cannot show</div>
+            <% insights.absent.forEach(function (row) { %>
+              <p class="small muted"><strong><%= row.measure %></strong> — <%= row.because %></p>
+            <% }); %>
+          </div>
+          <% if (insights.acceptance.by_rule) { %>
+            <p class="small muted">
+              <%= insights.acceptance.by_rule %> of the agreements above were made by your own
+              auto-accept line rather than by you answering. The rate counts both, and says which is
+              which — a rule you set once is still a rule deciding your prices.
+            </p>
+          <% } %>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

@@ -265,6 +265,185 @@ ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS approval_letter TEXT NOT N
 -- engine still narrows it by plan entitlement, the applicant's preferences and quota.
 ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS approval_channels TEXT[] NOT NULL DEFAULT '{inapp}';
 
+-- ============ hybrid pricing (docs/hybrid-pricing-brief.md §2–§4) ============
+-- How the landlord wants THIS listing priced. `fixed` is what every existing listing already
+-- did, so the default keeps the whole catalogue behaving as it does today; a listing only
+-- becomes negotiable when the landlord opts in. `both` is the third mode in the brief's table:
+-- the seeker is offered "Apply at R6,500 now" AND "Make an offer".
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS pricing_mode TEXT NOT NULL DEFAULT 'fixed'
+  CHECK (pricing_mode IN ('fixed','negotiable','both'));
+-- Stored now, acted on in Phase 2 (the brief's §3 tier defaults and promotion rules). It is in
+-- Phase 1's schema because a tier is a property of the listing, and adding the column later
+-- means every deploy ordering a migration behind a feature it gates.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS pricing_tier TEXT NOT NULL DEFAULT 'standard'
+  CHECK (pricing_tier IN ('premium','standard','budget','flexible','promo'));
+-- The landlord's PRIVATE floor. It is never sent to a browser and never rendered: an offer
+-- below it is declined as "outside the landlord's range" without naming a number, because
+-- showing the floor teaches a seeker how to bid against it.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS price_floor_zar NUMERIC(12,2);
+-- Automatic rules, which run before any human turn (brief §4). NULL means "no rule": auto-accept
+-- falls back to the list price (an offer at the asking price needs no discussion) and
+-- auto-reject falls back to the floor.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS auto_accept_zar NUMERIC(12,2);
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS auto_reject_zar NUMERIC(12,2);
+-- Negotiation limits, per listing rather than global, because a landlord who prices a room at
+-- R2 500 and one who prices a house at R25 000 do not want the same clock. `max_offer_rounds`
+-- counts OFFERS, not exchanges: with the default of 3 the path is seeker → landlord counter →
+-- seeker counter, and a fourth offer is refused by the UNIQUE index on offer (negotiation_id,
+-- round) rather than by application code remembering to stop.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS max_offer_rounds INT NOT NULL DEFAULT 3
+  CHECK (max_offer_rounds BETWEEN 1 AND 3);
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS offer_turn_hours INT NOT NULL DEFAULT 24
+  CHECK (offer_turn_hours BETWEEN 1 AND 168);
+-- The §4 reply style: 0 means "reply as offers arrive"; 48 means "collect for two days and
+-- choose the best". Collecting is a property of the listing because it is a property of how the
+-- landlord runs that property, and a seeker's offer must say which of the two it walked into.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS offer_collect_hours INT NOT NULL DEFAULT 0
+  CHECK (offer_collect_hours BETWEEN 0 AND 72);
+-- Two limits that can only be checked across columns, so they are a table constraint. Named, and
+-- dropped-and-readded below the same way review_log's decision check is, so an existing dev box
+-- picks the rule up by re-running this file instead of failing on a duplicate constraint.
+ALTER TABLE listings.listing DROP CONSTRAINT IF EXISTS listing_pricing_limits_check;
+ALTER TABLE listings.listing ADD CONSTRAINT listing_pricing_limits_check CHECK (
+  -- An auto-accept at or below the floor is not a rule, it is a way for the landlord to
+  -- accidentally hand over the property at the worst price they said they would take.
+  (auto_accept_zar IS NULL OR price_floor_zar IS NULL OR auto_accept_zar >= price_floor_zar)
+  AND
+  -- If auto-reject is at or above auto-accept, every offer is decided the moment it arrives and
+  -- the negotiation the landlord asked for cannot happen.
+  (auto_reject_zar IS NULL OR auto_accept_zar IS NULL OR auto_reject_zar < auto_accept_zar)
+);
+
+-- ============ hybrid pricing, phases 2 and 3 (docs/hybrid-pricing-brief.md §3, §6) ============
+-- The ceiling a landlord will advertise up to. `price_floor_zar` (§2, phase 1) is the least they
+-- would take; this is the most, and §6's suggested price is clamped between the two — "adjusted for
+-- demand … clamped between the landlord's floor and cap" is unreadable without a cap. Nullable on
+-- purpose: a landlord who named no ceiling gets no clamp from above, because a suggestion that had to
+-- invent one would be pricing somebody's unit by guessing.
+ALTER TABLE listings.listing ADD COLUMN IF NOT EXISTS price_cap_zar NUMERIC(12,2);
+
+ALTER TABLE listings.listing DROP CONSTRAINT IF EXISTS listing_price_band_check;
+ALTER TABLE listings.listing ADD CONSTRAINT listing_price_band_check CHECK (
+  price_cap_zar IS NULL OR price_floor_zar IS NULL OR price_cap_zar >= price_floor_zar
+);
+
+-- What this unit's own rent was, and when it stood. One row per change, written by
+-- `services/portal/src/services/ListingService.js` wherever `rent_zar` moves, and the open row
+-- (`valid_until IS NULL`) is the current price.
+--
+-- The table exists for one sentence of §3: "a struck-through price is only shown if it was genuinely
+-- charged before". Without a record of what the rent used to be, that sentence can only be asserted by
+-- the person advertising the discount — and the cheapest way to fake one is to raise the rent on
+-- Monday and promote it on Tuesday. So `services/web` will not draw a line through a figure unless
+-- this table says that figure was the price for at least `Promotion.GENUINE_MIN_DAYS` days before the
+-- promotion opened. §7's "show how every price was worked out" reads the same rows for the other half:
+-- a landlord's price history, with the reason each one moved.
+CREATE TABLE IF NOT EXISTS listing_price_history (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id     BIGINT NOT NULL REFERENCES listing(id) ON DELETE CASCADE,
+  rent_zar       NUMERIC(12,2) NOT NULL CHECK (rent_zar >= 0),
+  from_rent_zar  NUMERIC(12,2),
+  -- `listed` is the row every listing gets when it is first priced (including one seeded before this
+  -- table existed). `landlord` and `staff` are who moved it. `suggestion` is a landlord applying one
+  -- of §6's numbers, which is the same write through the same path with a different reason on it —
+  -- the tool proposes, the landlord's own click is what changes a price.
+  reason         TEXT NOT NULL DEFAULT 'listed'
+                 CHECK (reason IN ('listed','landlord','staff','suggestion')),
+  note           TEXT NOT NULL DEFAULT '',
+  changed_by     BIGINT,
+  valid_from     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  valid_until    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS listing_price_history_listing_idx
+  ON listing_price_history (listing_id, valid_from DESC);
+-- One open window per listing, so "what does this unit cost" cannot have two answers. A second
+-- writer that forgets to close the row it moved gets an error rather than a price history that
+-- contradicts itself the first time somebody asks how long a discount has been real.
+CREATE UNIQUE INDEX IF NOT EXISTS listing_price_history_one_open
+  ON listing_price_history (listing_id) WHERE valid_until IS NULL;
+
+-- A scheduled discount (§3's third tier: "move-in specials, long-vacancy discounts, student-season
+-- deals"). It does NOT touch `listing.rent_zar`: the asking price stays the price, and the promotion
+-- is a window over it. That is what makes the struck-through figure honest — the line goes through a
+-- number the platform can prove was charged, not through a number raised for the occasion.
+CREATE TABLE IF NOT EXISTS promotion (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id   BIGINT NOT NULL REFERENCES listing(id) ON DELETE CASCADE,
+  -- The three kinds the brief names, plus `custom` for a discount that is none of them. The kind is
+  -- not decoration: it decides who may believe the reason (`vacancy` claims the unit has stood empty,
+  -- and `Promotion.vacancy()` is checked against the listing's own `available_from`, for at least
+  -- `Promotion.MIN_VACANCY_DAYS` of it).
+  kind         TEXT NOT NULL DEFAULT 'custom'
+               CHECK (kind IN ('move_in','vacancy','student_season','custom')),
+  label        TEXT NOT NULL DEFAULT '',
+  -- Exactly one way to discount. Both at once would make the advertised price depend on the order the
+  -- two were applied, and neither would make the row a promotion with no number in it.
+  off_zar      NUMERIC(12,2),
+  off_pct      NUMERIC(5,2),
+  starts_on    DATE NOT NULL,
+  ends_on      DATE NOT NULL,
+  -- Cancelling is the only state a promotion *stores*. Scheduled, live and over are questions about
+  -- today's date, and phase 1 settled the doctrine for the whole feature (see turn_expires_at on
+  -- applications.negotiation): expiry is evaluated on read, because this deployment is one sleeping
+  -- B1 instance with no cron, and a `status` column nobody's job is to update would simply be wrong
+  -- the morning after a quiet weekend.
+  cancelled_at TIMESTAMPTZ,
+  created_by   BIGINT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT promotion_window_check CHECK (ends_on > starts_on),
+  CONSTRAINT promotion_amount_check CHECK (
+    (off_zar IS NULL) <> (off_pct IS NULL)
+    AND (off_zar IS NULL OR off_zar > 0)
+    -- Half off is a promotion; 90% off is an advertising error somebody's rent depends on. The number
+    -- is deliberately below the floor's reach too: a discount that went past the landlord's private
+    -- floor would let a promo hand over the unit at a price they said they would not take.
+    AND (off_pct IS NULL OR (off_pct > 0 AND off_pct <= 50))
+  )
+);
+CREATE INDEX IF NOT EXISTS promotion_listing_window_idx ON promotion (listing_id, starts_on, ends_on);
+
+-- Demand, as §6 measures it: views and saves. Applications are not here — `applications.application`
+-- already is one, and a second copy of a fact is a second way to disagree about it.
+--
+-- `user_id` is NOT NULL, so an anonymous visitor is not recorded. Without an id there is nothing to
+-- deduplicate on, and a figure that counts refreshes is worse than no figure, because a landlord is
+-- going to change a price because of it. `services/web/src/services/DemandService.js` says so on the
+-- suggestion panel rather than hiding the gap.
+CREATE TABLE IF NOT EXISTS listing_demand_event (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id BIGINT NOT NULL REFERENCES listing(id) ON DELETE CASCADE,
+  user_id    BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('view','save')),
+  -- The view's date, stored rather than derived from created_at: the deduplication below is per
+  -- calendar day, and a generated expression on two indexes would make "today" mean the server's
+  -- timezone in one place and the app's in another.
+  day        DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- A view counts once per seeker per listing per day. Someone who browses back through six cards in one
+-- evening is one interested seeker, and demand that measures session length is a surge the landlord
+-- watches happen through a number they cannot interpret.
+CREATE UNIQUE INDEX IF NOT EXISTS listing_demand_view_once_per_day
+  ON listing_demand_event (listing_id, user_id, day) WHERE kind = 'view';
+-- A save is a state, not an event: saving twice is one save, and un-saving deletes the row. This is
+-- the table the heart on a card has been waiting for — `views/partials/listing-card.ejs` has had the
+-- control disabled with the comment "saving has no table behind it yet" since the cards were built.
+CREATE UNIQUE INDEX IF NOT EXISTS listing_demand_save_once
+  ON listing_demand_event (listing_id, user_id) WHERE kind = 'save';
+CREATE INDEX IF NOT EXISTS listing_demand_listing_kind_idx ON listing_demand_event (listing_id, kind, day);
+CREATE INDEX IF NOT EXISTS listing_demand_user_idx ON listing_demand_event (user_id, kind);
+
+-- Every listing priced before this table existed gets its open row. Without this, the first rent
+-- change after an apply would find nothing to close and the unit's current price would have no
+-- history — and a listing with no history is a listing whose promotion can never show a struck price,
+-- because there is nothing to prove was charged. Idempotent, and dated from the listing itself so a
+-- backfilled unit does not look like it has only been on the market since the migration.
+INSERT INTO listing_price_history (listing_id, rent_zar, from_rent_zar, reason, valid_from)
+SELECT l.id, l.rent_zar, NULL, 'listed', l.created_at
+  FROM listings.listing l
+ WHERE NOT EXISTS (SELECT 1 FROM listing_price_history h WHERE h.listing_id = l.id);
+
 CREATE TABLE IF NOT EXISTS listing_amenity (
   listing_id BIGINT REFERENCES listing(id) ON DELETE CASCADE,
   amenity_id INT REFERENCES amenity(id),
@@ -417,6 +596,115 @@ CREATE INDEX IF NOT EXISTS application_listing_idx ON application (listing_id);
 -- the applicant's application page shows this text rather than the notification's excerpt.
 ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS decision_letter TEXT NOT NULL DEFAULT '';
 
+-- The price the seeker was actually shown when they applied, and the price a negotiation ended
+-- on (docs/hybrid-pricing-brief.md §6: "every seeker sees one price at a time, and it is locked
+-- for 48 hours once they apply"). A listing's rent is allowed to move after an application
+-- exists — that is what §6's suggestion tool is for — so an application must not read the
+-- listing's current rent when it says what was agreed. `price_source` is how the acceptance
+-- letter and the applicant's own page know which figure to quote, and it is the row a dispute
+-- about "the price I applied at" is settled with.
+ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS quoted_rent_zar NUMERIC(12,2);
+ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS agreed_rent_zar NUMERIC(12,2);
+ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS price_source TEXT NOT NULL DEFAULT 'listed';
+ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS price_locked_at TIMESTAMPTZ;
+-- The CHECK is dropped and re-added rather than written inline, because a column that already exists is
+-- never re-checked by `ADD COLUMN IF NOT EXISTS`: the constraint is the thing that has to move. It now
+-- carries a third source — a plain Apply filed while a §3 discount window is running is neither the
+-- listing's asking rent nor a number somebody negotiated, and the acceptance letter and the seeker's own
+-- page both have to know which figure they are quoting. Without this spelling the row can only say
+-- 'listed' while `quoted_rent_zar` holds the discounted one, and the words disagree with the number.
+ALTER TABLE applications.application DROP CONSTRAINT IF EXISTS application_price_source_check;
+ALTER TABLE applications.application ADD CONSTRAINT application_price_source_check
+  CHECK (price_source IN ('listed','offer','promotion'));
+
+-- ============ negotiation (hybrid pricing Phase 1) ============
+-- One thread per (listing, applicant), holding the counters. The application is NOT duplicated
+-- here: a negotiation always hangs off a real application row, created at the same moment the
+-- seeker's first offer is. That is deliberate — the consent freeze, the duplicate guard
+-- (UNIQUE listing_id/applicant_id), the landlord's existing application list and the decision
+-- letter all already work on an application, and a parallel "offer-only" entity would have to
+-- reimplement every one of them and would drift on the first change.
+CREATE TABLE IF NOT EXISTS negotiation (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id     BIGINT NOT NULL REFERENCES listings.listing(id),
+  applicant_id   BIGINT NOT NULL REFERENCES account.users(id),
+  landlord_id    BIGINT NOT NULL REFERENCES account.users(id),
+  application_id BIGINT NOT NULL REFERENCES application(id),
+  status         TEXT NOT NULL DEFAULT 'awaiting_landlord'
+                 CHECK (status IN ('awaiting_landlord','awaiting_applicant','accepted',
+                                   'rejected','withdrawn','expired')),
+  rounds         INT NOT NULL DEFAULT 1 CHECK (rounds >= 1),
+  -- Whose turn it is, and when that turn dies. Expiry is evaluated on read (see
+  -- services/portal/src/services/NegotiationService.js) rather than by a scheduler: a B1 App
+  -- Service plan sleeps between requests and has no cron, so "expired" must be a fact the data
+  -- can answer at any moment, not the residue of a job that may not have run.
+  turn_expires_at TIMESTAMPTZ,
+  -- §4's other reply style, on the thread rather than read off the listing: "reply as offers arrive"
+  -- or "collect offers for 48 hours and choose the best". Set at opening from the listing's
+  -- `offer_collect_hours` and never moved afterwards, because the listing's window is a setting the
+  -- landlord can change tomorrow and a seeker's offer has to say which of the two it walked into.
+  -- NULL means the landlord wanted immediate replies, so the automatic rules run the moment the offer
+  -- lands; a timestamp means they do not run until this instant passes — and then they are evaluated
+  -- on read, exactly like `turn_expires_at` above.
+  collect_until  TIMESTAMPTZ,
+  -- payments owns this row; a plain id with no FK is the house rule for cross-schema money
+  -- references (see payments.charge's own listing_id). Set once, when the price is agreed.
+  holding_fee_charge_id BIGINT,
+  -- §4: "Landlords see the seeker's commute area or suburb, never the exact home address."
+  -- A coarse label captured at offer time from the seeker's own profile. The negotiation never
+  -- reads account.tenant_profiles — that table is revoked from acco_service on purpose, and the
+  -- share-snapshot path hands the landlord a sealed document set, not a field for a card.
+  seeker_area    TEXT NOT NULL DEFAULT '',
+  accepted_at    TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Idempotent for a database created before §4's collection window existed: the column is in the
+-- CREATE above for a fresh one, and `CREATE TABLE IF NOT EXISTS` is a no-op on a table that is
+-- already there — which is exactly how the first apply of this block failed, building an index over
+-- a column the skipped CREATE never added.
+ALTER TABLE applications.negotiation ADD COLUMN IF NOT EXISTS collect_until TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS negotiation_status_idx ON negotiation (status);
+CREATE INDEX IF NOT EXISTS negotiation_landlord_idx ON negotiation (landlord_id, status);
+CREATE INDEX IF NOT EXISTS negotiation_applicant_idx ON negotiation (applicant_id, status);
+-- The landlord's "choose the best" page asks one question: which threads on this listing are still
+-- inside their collection window. Partial, because the overwhelming majority never were.
+CREATE INDEX IF NOT EXISTS negotiation_collecting_idx ON negotiation (listing_id, collect_until)
+  WHERE collect_until IS NOT NULL;
+-- "One live negotiation per seeker per listing" (brief §4) — partial, so a rejected or lapsed
+-- thread stays as history while a new one can still be opened. A plain UNIQUE on the pair would
+-- have made one bad offer a permanent bar to ever applying again.
+CREATE UNIQUE INDEX IF NOT EXISTS negotiation_one_live_per_pair ON negotiation (listing_id, applicant_id)
+  WHERE status IN ('awaiting_landlord','awaiting_applicant');
+
+-- Every offer in a thread, including the ones that were declined. The brief's §4 asks for an
+-- accepted price to be "shown with its history", and the history is this table — so an offer row
+-- is never updated to say anything about its own terms, only its outcome, and never deleted.
+CREATE TABLE IF NOT EXISTS offer (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  negotiation_id BIGINT NOT NULL REFERENCES negotiation(id) ON DELETE CASCADE,
+  round          INT NOT NULL CHECK (round >= 1),
+  author_role    TEXT NOT NULL CHECK (author_role IN ('applicant','landlord')),
+  author_id      BIGINT NOT NULL REFERENCES account.users(id),
+  rent_zar       NUMERIC(12,2) NOT NULL CHECK (rent_zar > 0),
+  -- The four things a seeker may put on the table (brief §2). Each is optional except the rent,
+  -- and a counter from the landlord may move any of them: the offer IS the message.
+  deposit_zar    NUMERIC(12,2),
+  lease_months   INT CHECK (lease_months IS NULL OR lease_months >= 0),
+  move_in_date   DATE,
+  message        TEXT NOT NULL DEFAULT '',
+  outcome        TEXT NOT NULL DEFAULT 'open'
+                 CHECK (outcome IN ('open','accepted','countered','rejected','withdrawn',
+                                    'auto_accepted','auto_rejected','expired')),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- The round cap, enforced where it cannot be forgotten: the fourth offer in a thread capped at
+  -- 3 has nowhere to be written. Code still checks the cap to produce a readable error, but this
+  -- is what makes a bug in that check impossible to ship.
+  UNIQUE (negotiation_id, round)
+);
+CREATE INDEX IF NOT EXISTS offer_negotiation_idx ON offer (negotiation_id, round);
+CREATE INDEX IF NOT EXISTS offer_open_idx ON offer (outcome) WHERE outcome = 'open';
+
 -- Seeker wants, powering cheaper-first sorting + recommendations + the
 -- "how far is my work/school/mall" map panel (CONTRACTS §4 services/web).
 CREATE TABLE IF NOT EXISTS seeker_preference (
@@ -469,6 +757,20 @@ CREATE TABLE IF NOT EXISTS message (
   UNIQUE (conversation_id, seq)
 );
 CREATE INDEX IF NOT EXISTS message_conv_idx ON message (conversation_id, seq);
+
+-- A message that is not prose. `chat.message` was text-only, which meant anything structured had
+-- to be written into a sentence — and a sentence cannot be rendered as a card with buttons on it,
+-- or re-read by a client that needs the numbers rather than the phrasing.
+-- `body` stays NOT NULL and stays the whole story on its own: a card's text line is what an old
+-- client, a notification excerpt, and a search of the thread all show. `payload` is the same facts
+-- in fields. That is why an offer card can be added without breaking a phone that has not updated.
+ALTER TABLE chat.message ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text'
+  CHECK (kind IN ('text','offer','offer_outcome'));
+-- The shape is the offer's own: {negotiation_id, offer_id, round, rent_zar, deposit_zar,
+-- lease_months, move_in_date, message, outcome, by_role}. Kept as a snapshot rather than a set of
+-- foreign keys into applications.*, because a chat thread outlives the negotiation it was written
+-- about and must still be readable afterwards.
+ALTER TABLE chat.message ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS presence (
   user_id     BIGINT PRIMARY KEY REFERENCES account.users(id),
@@ -702,6 +1004,24 @@ CREATE TABLE IF NOT EXISTS charge (
 );
 CREATE INDEX IF NOT EXISTS charge_user_idx ON charge (user_id, status);
 
+-- `holding_fee`: the money that takes a place off the market while the paperwork finishes, raised
+-- the moment one side accepts a price (docs/hybrid-pricing-brief.md §2). It is a new kind rather
+-- than a second `deposit` because the two are different promises — a deposit is refundable
+-- damage cover handed to the landlord, a holding fee is what the seeker pays AccoFinder to keep
+-- the listing advertised and the application queued — and a ledger whose kinds cannot tell those
+-- apart cannot answer "show all fees up front" (§7) or a refund dispute. The CHECK is dropped and
+-- re-added by name so a database that already has the constraint picks up the new value from a
+-- plain re-run of this file, the way review_log's decision check does.
+-- `rent` and `booking_fee` join for the rent-and-fees feature (docs/rent-payments-brief.md): `rent` is
+-- money a resident pays against a lease bill — ONE kind for the whole bill, because a single payment
+-- commonly covers rent plus a water or electricity line and `payment_allocation` is what says which
+-- lines it settled; a per-line kind would force one charge per line and make a part-payment a lie.
+-- `booking_fee` is the guest-facing confirmation charge the booking flow raises; it carries the
+-- add-on platform fee (Charge.feePolicy), which is why it is a kind and not a bill line.
+ALTER TABLE payments.charge DROP CONSTRAINT IF EXISTS charge_kind_check;
+ALTER TABLE payments.charge ADD CONSTRAINT charge_kind_check
+  CHECK (kind IN ('application_fee','deposit','holding_fee','plan','invoice','usage','rent','booking_fee'));
+
 CREATE TABLE IF NOT EXISTS payout (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id       BIGINT NOT NULL REFERENCES account.users(id),   -- who gets paid (landlord/provider)
@@ -752,6 +1072,250 @@ INSERT INTO plan (code, name, amount_zar, period, perks) VALUES
  ('landlord_pro','Pro',199,'month','{"max_listings": 25, "email_sms": true}'),
  ('landlord_agency','Agency',599,'month','{"max_listings": -1, "email_sms": true}')
 ON CONFLICT (code) DO NOTHING;
+
+-- ---------- rent, bills and DebiCheck mandates (docs/rent-payments-brief.md) ----------
+-- Everything above models money as it MOVES: a charge, a payout, a subscription renewal. Nothing above
+-- answers "what does this resident owe, and how much of it has arrived", because a rent obligation is not
+-- a transaction — it is a standing debt that transactions settle. So the obligation gets its own rows:
+-- `lease` (the agreement a debt exists under) → `lease_line` (the host's standing extras on top of rent)
+-- → `bill` (one period) → `bill_item` (one line of it) → `payment_allocation` (which lines a payment
+-- settled). The alternative — subtracting charges from `listing.rent_zar` at read time — is wrong the
+-- first time someone pays part of two lines in one checkout, and a host's outstanding balance is exactly
+-- the number they will argue about.
+--
+-- Vocabulary: these tables are written in the product's new words, before the repo-wide rename pass.
+-- `host_user_id` is who is owed (the word the codebase still spells `landlord`), `resident_user_id` is
+-- the occupant who owes (still spelled `tenant`), and every sentence a user reads calls that person a
+-- guest. Deliberately NOT `guest_user_id`: the account role that books and applies and the person living
+-- under a lease are two stages, and collapsing them here would lose the distinction the offer state
+-- machine already depends on.
+CREATE TABLE IF NOT EXISTS lease (
+  id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id       BIGINT NOT NULL,                    -- plain id, no FK (the `charge` table's rule)
+  resident_user_id BIGINT NOT NULL REFERENCES account.users(id),   -- who owes (was: tenant)
+  host_user_id     BIGINT NOT NULL REFERENCES account.users(id),   -- who is owed (was: landlord)
+  negotiation_id   BIGINT,                            -- the thread that produced this, so money ties to a price
+  base_rent_zar    NUMERIC(12,2) NOT NULL CHECK (base_rent_zar >= 0),
+  period           TEXT NOT NULL DEFAULT 'month' CHECK (period IN ('week','month')),
+  billing_day      SMALLINT NOT NULL DEFAULT 1 CHECK (billing_day BETWEEN 1 AND 28),
+  start_date       DATE NOT NULL,
+  end_date         DATE,
+  collect          TEXT NOT NULL DEFAULT 'manual'
+                   CHECK (collect IN ('mandate','manual')),   -- auto through DebiCheck, or the guest pays
+  status           TEXT NOT NULL DEFAULT 'active'
+                   CHECK (status IN ('active','paused','ended','canceled')),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1-28, not 1-31: a billing day of 31 silently becomes 28/29/30 in the short months, which means the
+-- rent is due on a different date depending on the calendar and the mandate authorises a schedule the
+-- guest never agreed to. A host who wants "end of month" picks 28 and the pass treats it as last-day.
+CREATE UNIQUE INDEX IF NOT EXISTS lease_one_per_pair ON lease (listing_id, resident_user_id)
+  WHERE status IN ('active','paused');
+CREATE INDEX IF NOT EXISTS lease_billable_idx ON lease (billing_day, id) WHERE status = 'active';
+
+-- The host's standing charges on top of rent. `kind <> 'rent'` is not tidiness: rent lives on
+-- `lease.base_rent_zar` and the bill pass always emits it, so a rent row here would be a second copy of
+-- one number, free to drift the first time the rent is negotiated up.
+CREATE TABLE IF NOT EXISTS lease_line (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  lease_id    BIGINT NOT NULL REFERENCES lease(id),
+  kind        TEXT NOT NULL CHECK (kind IN ('water','electricity','wifi','cleaning','rates','levy',
+                                            'insurance','security','parking','other')),
+  label       TEXT NOT NULL,                    -- printed on the bill: "Water and electricity, shared"
+  amount_zar  NUMERIC(12,2) NOT NULL CHECK (amount_zar >= 0),
+  every       TEXT NOT NULL DEFAULT 'month' CHECK (every IN ('once','week','month')),
+  from_date   DATE,
+  to_date     DATE,
+  active      BOOLEAN NOT NULL DEFAULT true,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS lease_line_lease_idx ON lease_line (lease_id, active);
+
+-- One statement per lease per period. `UNIQUE (lease_id, period_from)` is the idempotence key the monthly
+-- pass writes against — run it twice on the same morning and the second run must find the bill already
+-- there, exactly the way `gateway_event UNIQUE (source, event_id)` stops a replayed webhook from paying
+-- for a charge twice.
+CREATE TABLE IF NOT EXISTS bill (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  lease_id    BIGINT NOT NULL REFERENCES lease(id),
+  period_from DATE NOT NULL,
+  period_to   DATE NOT NULL,
+  due_date    DATE NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'open'
+              CHECK (status IN ('draft','open','partial','paid','void','refunded')),
+  issued_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at   TIMESTAMPTZ,
+  note        TEXT DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (lease_id, period_from)
+);
+CREATE INDEX IF NOT EXISTS bill_due_idx ON bill (due_date, id) WHERE status IN ('open','partial');
+
+-- `amount_zar` is what was agreed for the line; what has been paid against it is the sum of
+-- `payment_allocation`, never a second column that has to be kept in step by every writer. `status` is a
+-- coarse label for filters and is derived on write; the statement prints the arithmetic.
+CREATE TABLE IF NOT EXISTS bill_item (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  bill_id     BIGINT NOT NULL REFERENCES bill(id),
+  kind        TEXT NOT NULL CHECK (kind IN ('rent','water','electricity','wifi','cleaning','rates',
+                                            'levy','insurance','security','parking','other')),
+  label       TEXT NOT NULL,
+  amount_zar  NUMERIC(12,2) NOT NULL CHECK (amount_zar >= 0),
+  status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','partial','paid','void')),
+  from_line_id BIGINT,                          -- the lease_line this came from, so an edit shows up
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bill_item_bill_idx ON bill_item (bill_id, id);
+
+-- Which lines a payment settled. One charge can cover rent and water at once; one line can be settled by
+-- two charges (a part-payment then the balance). Anything that answers "what is still owed" has to go
+-- through here, which is why the sum cannot exceed the charge: that rule is arithmetic across two tables,
+-- so it lives in AllocationService, and the CHECK that could not express it is not a gap in the schema.
+CREATE TABLE IF NOT EXISTS payment_allocation (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  charge_id    BIGINT NOT NULL REFERENCES charge(id),
+  bill_item_id BIGINT NOT NULL REFERENCES bill_item(id),
+  amount_zar   NUMERIC(12,2) NOT NULL CHECK (amount_zar > 0),
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (charge_id, bill_item_id)
+);
+CREATE INDEX IF NOT EXISTS allocation_item_idx ON payment_allocation (bill_item_id);
+CREATE INDEX IF NOT EXISTS allocation_charge_idx ON payment_allocation (charge_id);
+
+-- A DebiCheck mandate: the guest's authenticated instruction to their bank to let a fixed amount be
+-- collected on a schedule. Since 2019 no new AED/NAED mandates are accepted, so this — authenticated in
+-- the customer's own banking app — is the only way to pull money from a South African account, and the
+-- rules that shape the columns are its: a completed collection cannot be reversed, the customer can
+-- cancel future collections at their bank without asking us, and a changed amount needs fresh consent.
+-- Hence `authorised_amount_zar`: it is the fixed base rent and nothing else, so variable extras stay
+-- checkout-only instead of requiring a new mandate every time the water bill moves.
+--
+-- NO BANK ACCOUNT NUMBER IS STORED HERE. The provider holds the account and returns a reference; what
+-- we keep is enough to talk to a guest about their own mandate — bank, account type, the last four
+-- digits — because a platform that copies a customer's account number into its own database has taken on
+-- a POPIA responsibility it does not need, and the encryption this project does have (account service's
+-- Crypto) is for identity documents the disclosure flow actually shows.
+CREATE TABLE IF NOT EXISTS mandate (
+  id                    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  lease_id              BIGINT NOT NULL REFERENCES lease(id),
+  user_id               BIGINT NOT NULL REFERENCES account.users(id),   -- the guest whose bank is debited
+  provider              TEXT NOT NULL DEFAULT 'stitch',                 -- 'stitch' | 'stub'
+  mandate_ref           TEXT,                         -- the provider's id; we collect against THIS
+  bank_id               TEXT,                         -- SA bank code, not a name: the provider needs the code
+  account_type          TEXT NOT NULL DEFAULT 'cheque'
+                        CHECK (account_type IN ('cheque','savings','business')),
+  masked_account        TEXT,                         -- last four digits only, for display and disputes
+  account_holder_name   TEXT NOT NULL DEFAULT '',
+  authorised_amount_zar NUMERIC(12,2) NOT NULL CHECK (authorised_amount_zar >= 0),
+  frequency             TEXT NOT NULL DEFAULT 'monthly' CHECK (frequency IN ('weekly','monthly')),
+  status                TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending','authenticating','active','paused','cancelled','declined','expired')),
+  authentication_url    TEXT,                         -- where the guest goes to approve it in their bank app
+  pending_since         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  authenticated_at      TIMESTAMPTZ,
+  cancelled_at          TIMESTAMPTZ,
+  cancel_reason         TEXT DEFAULT '',              -- 'at_bank' | 'by_guest' | 'revoked' | 'expired' | 'declined' (Mandate.CANCEL_REASONS)
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- One live mandate per lease, at any point in its life: pending → authenticating → active is one journey,
+-- and two pending mandates would mean the guest was asked to authenticate the same rent twice. `paused`
+-- counts as live because the bank can hand the same mandate back to us; replacing it would mean asking the
+-- guest to authenticate the same rent a second time.
+-- Dropped and rebuilt rather than `CREATE INDEX IF NOT EXISTS`: an index that already exists keeps its OLD
+-- predicate no matter what the file now says, so a lease with a paused mandate would be free to open a
+-- second one on a database that was created before `paused` existed.
+DROP INDEX IF EXISTS payments.mandate_one_live_per_lease;
+CREATE UNIQUE INDEX mandate_one_live_per_lease ON mandate (lease_id)
+  WHERE status IN ('pending','authenticating','active','paused');
+CREATE INDEX IF NOT EXISTS mandate_collect_idx ON mandate (lease_id) WHERE status = 'active';
+
+-- Stitch speaks DebiCheck in two ids and we have to keep both: `provider_consent_ref` is the consent
+-- request we created (cancel it, poll it, and match a `payment-consent-request` webhook back to this row),
+-- while `mandate_ref` holds the BANK-issued mandate reference the debit order is written against.
+-- `contract_ref` is the creditor contract number we supplied: it is what the guest sees on their own bank
+-- statement, it is immutable once a collection has run, and a guest who phones their bank quotes it — so
+-- it is data, not a detail, and a re-issued mandate must not silently invent a new one.
+ALTER TABLE payments.mandate ADD COLUMN IF NOT EXISTS provider_consent_ref TEXT;
+ALTER TABLE payments.mandate ADD COLUMN IF NOT EXISTS contract_ref TEXT;
+
+-- The consent status list grows a `paused` member because Stitch publishes `PaymentConsentPaused` as a
+-- state a DebiCheck consent can sit in, and a bank-side pause is not a cancellation — the guest does not
+-- need to authenticate again when it resumes. An inline column CHECK cannot be altered, so it is dropped
+-- and re-added under the name Postgres itself gives it, so a re-run replaces the same constraint instead of
+-- piling a second one next to it (see `money_history_table_check` below for what the other choice costs).
+ALTER TABLE payments.mandate DROP CONSTRAINT IF EXISTS mandate_status_check;
+ALTER TABLE payments.mandate ADD CONSTRAINT mandate_status_check
+  CHECK (status IN ('pending','authenticating','active','paused','cancelled','declined','expired'));
+
+-- One attempt to collect one bill through one mandate. This table exists because DebiCheck is not an API
+-- call: Stitch takes a batch file at least three business days before the day the bank may debit, the
+-- answer comes back in a file the next morning, and "it failed — insufficient funds" is a fact that
+-- arrives days after we asked. Without a row per attempt there is nowhere to park a submitted-but-
+-- unanswered collection, and a re-run would submit the same debit twice.
+-- A failure must be retryable, so the unique key is partial: one LIVE attempt per bill, and a failed or
+-- cancelled row frees the way for the next one (the fresh row is what carries the new nonce).
+CREATE TABLE IF NOT EXISTS mandate_collection (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  mandate_id      BIGINT NOT NULL REFERENCES mandate(id),
+  bill_id         BIGINT NOT NULL REFERENCES bill(id),
+  lease_id        BIGINT NOT NULL,                    -- plain id, for the "show me this lease's pulls" read
+  action_date     DATE NOT NULL,                      -- the day the bank is told to debit
+  amount_zar      NUMERIC(12,2) NOT NULL CHECK (amount_zar > 0),
+  status          TEXT NOT NULL DEFAULT 'scheduled'
+                  CHECK (status IN ('scheduled','submitted','success','failed','cancelled')),
+  provider        TEXT NOT NULL DEFAULT 'stitch',
+  batch_ref       TEXT,                               -- which file carried it out
+  collection_ref  TEXT,                               -- the provider's per-row id, so a webhook finds us
+  failure_reason  TEXT DEFAULT '',                    -- 'insufficientFunds' | 'cancelled' | … verbatim
+  note            TEXT DEFAULT '',
+  scheduled_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  submitted_at    TIMESTAMPTZ,
+  settled_at      TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mandate_collection_one_live_per_bill
+  ON mandate_collection (bill_id) WHERE status IN ('scheduled','submitted');
+CREATE INDEX IF NOT EXISTS mandate_collection_batch_idx
+  ON mandate_collection (status, action_date) WHERE status IN ('scheduled','submitted');
+CREATE INDEX IF NOT EXISTS mandate_collection_lease_idx ON mandate_collection (lease_id, action_date);
+
+-- The link the statement needs from the other side: a charge that settled a bill knows which bill, and a
+-- payout knows which money funded it (so a transfer can never exceed what actually arrived after the
+-- platform's share). Both are nullable plain ids rather than FKs because most charges are not bill
+-- payments and most payouts are not funded by one charge — a NOT NULL would be a fiction the writers
+-- would work around.
+ALTER TABLE payments.charge  ADD COLUMN IF NOT EXISTS bill_id BIGINT;
+ALTER TABLE payments.payout  ADD COLUMN IF NOT EXISTS charge_id BIGINT;
+CREATE INDEX IF NOT EXISTS charge_bill_idx  ON payments.charge (bill_id) WHERE bill_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS payout_charge_idx ON payments.payout (charge_id) WHERE charge_id IS NOT NULL;
+
+-- A charge funds at most one payout. This is the constraint that makes a redelivered `charge.success`
+-- harmless rather than expensive: without it, two deliveries of the same "the host paid the invoice"
+-- webhook would create two transfers to the provider, and a duplicate INBOUND charge is merely
+-- confusing while a duplicate OUTBOUND transfer is money the platform has to chase. It is partial
+-- because a payout that was not funded by one of our charges (a peer calling POST /internal/payouts
+-- directly) has NULL here and must be allowed as many of its own rows as it likes — and the writer
+-- matches this exact predicate, because ON CONFLICT only recognises a partial index when the arbiter
+-- inference names it.
+DROP INDEX IF EXISTS payout_charge_idx;
+CREATE UNIQUE INDEX IF NOT EXISTS payout_one_per_charge
+  ON payments.payout (charge_id) WHERE charge_id IS NOT NULL;
+
+-- The ledger trail has to be able to name these rows, or a mandate cancelled at the bank leaves no trace
+-- of who knew and when. Dropped and re-added by name like `charge_kind_check`, so a database that already
+-- has the old list picks up the new one from a plain re-run.
+-- BOTH names are dropped on purpose. Postgres names an inline column CHECK after the column
+-- (`money_history_table_name_check`), and the first time this block ran on a live database it replaced
+-- that with the explicit one below. A re-run that only drops the old name then fails with "constraint
+-- already exists" — which is how a schema file that is meant to be re-applied becomes a deploy blocker.
+ALTER TABLE payments.money_history DROP CONSTRAINT IF EXISTS money_history_table_check;
+ALTER TABLE payments.money_history DROP CONSTRAINT IF EXISTS money_history_table_name_check;
+ALTER TABLE payments.money_history ADD CONSTRAINT money_history_table_check
+  CHECK (table_name IN ('charge','payout','subscription','lease','bill','mandate'));
 
 -- ============ notifications (owned by services/notify — notify.accofinder.localhost, Phase 5 brief) ============
 CREATE SCHEMA IF NOT EXISTS notify;

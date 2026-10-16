@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import pages, rest, ws
+from app.api import internal, pages, rest, ws
 from app.core.config import Config
 from app.core.db import Database
 from app.core.errors import ApiError
@@ -107,6 +107,7 @@ class ChatApplication:
         self.register_error_handlers(app)
         self.mount_static(app)
         app.include_router(rest.router)
+        app.include_router(internal.router)
         app.include_router(pages.router)
         app.include_router(ws.router)
         return app
