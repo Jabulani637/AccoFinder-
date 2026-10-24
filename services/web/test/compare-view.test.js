@@ -869,7 +869,11 @@ function stack(over = {}) {
   for (const key of ['demandService', 'listingRepo', 'listingService', 'promotionService', 'portal', 'maps']) {
     if (key in over) seats[key] = over[key];
   }
-  const compareService = over.compareService || service(seats);
+  const built = over.compareService || service(seats);
+  // The controller asks the service for the page and lets `forUser` fall back to `new Date()`, which is
+  // right in production and wrong here: a score of 73 is a move-in date 16 days away, and the wall clock
+  // moves every day the fixture does not. `index` is the only method this harness calls.
+  const compareService = { forUser: (user, opts = {}) => built.forUser(user, { ...opts, today: TODAY }) };
   const controller = new CompareController({ template, config, urls, compareService });
 
   const req = (opts = {}) => {
