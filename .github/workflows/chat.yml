@@ -74,6 +74,13 @@ jobs:
         && vars.CHAT_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    # The same single-core worker, so the same lock: see the note in _service-node.yml. This service is
+    # the one that still lets Oryx install its dependencies (psycopg/fastapi/uvicorn wheels built for the
+    # app's own Python image, not for the runner) — it now gets the core to itself instead of sharing it
+    # with five npm installs, which is what turned the 2026-10-24 pushes into /api/publish timeouts.
+    concurrency:
+      group: accofinder-deploy
+      cancel-in-progress: false
     steps:
       # `uses: ./.github/actions/azure-oidc-login` is a *local* action, read off the runner's disk, so
       # the repository has to be checked out in this job too -- the download-artifact-only shape that

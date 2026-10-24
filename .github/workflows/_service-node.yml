@@ -87,8 +87,17 @@ jobs:
           cp -R shared/ui/. services/${{ inputs.service }}/shared/ui
           test -f services/${{ inputs.service }}/shared/ui/accofinder.css
 
-      # node_modules stays out: the App Service Linux node stack installs production deps at
-      # deploy time, and a zip of a Linux tree is not portable to its runner anyway. The *.out and
+      # node_modules travels INSIDE the zip, which is the opposite of the first plan for this file.
+      # The reason is measured, not theoretical: excluding it left `SCM_DO_BUILD_DURING_DEPLOYMENT=true`
+      # to run `npm install` on the App Service worker, and every app on this subscription shares one B1
+      # core. Seven services pushed at once on 2026-10-24, the worker sat at 99% CPU, and every one of
+      # them died the same way — `Failed to deploy web package using OneDeploy … Request timeout:
+      # /api/publish` — after roughly 26 minutes, so not one app received its code. Installing the
+      # dependencies here, on a runner with a core to itself, costs CI about ten seconds and costs the
+      # worker nothing. These seven services have no devDependencies, so what `npm ci` leaves behind is
+      # exactly the production tree. The runner is Linux and the app runs Linux on the same Node major,
+      # so there is no cross-platform native build to worry about either.
+      # The *.out and
       # *.err patterns are the console logs some of these services have been committed with — they
       # are machine state from a developer's box, and a deployed docroot should not carry them.
       # `.env` is the one exclusion that is about a person rather than a tidy artefact: CI checks the
@@ -101,7 +110,11 @@ jobs:
       - name: Build the deployment artefact
         run: |
           cd services/${{ inputs.service }}
-          zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'node_modules/*' 'logs/*' '*.log' '*.out' '*.err' '.env' '.env.*' 'storage/*' 'tmp/*'
+          zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'logs/*' '*.log' '*.out' '*.err' '.env' '.env.*' 'storage/*' 'tmp/*'
+          # Fail here rather than in Azure: with the dependency tree now being the app's only copy, an
+          # artefact that quietly lacks it deploys as a docroot that cannot boot (`Cannot find module
+          # 'express'`), which looks like a broken app and not like a broken build.
+          unzip -l "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" | grep -q 'node_modules/express/'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.service }}-dist
@@ -116,6 +129,14 @@ jobs:
         && inputs.app_name != '' && vars[inputs.deploy_flag] == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    # One deploy at a time, across every service. `environment: production` does not serialize jobs by
+    # itself — with no required reviewer it is a label, not a lock — so on 2026-10-24 six services were
+    # pushing into the same single-core worker simultaneously and all six timed out. This group is the
+    # lock that was assumed and never existed. `cancel-in-progress: false` because a deploy that has
+    # reached Azure is not a stale build to throw away; it is half a release.
+    concurrency:
+      group: accofinder-deploy
+      cancel-in-progress: false
     steps:
       # This job's only other input is a downloaded artefact, so it looks like a job that needs no
       # source. It does: `uses: ./.github/actions/azure-oidc-login` is a *local* action and the runner

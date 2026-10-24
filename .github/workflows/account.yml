@@ -237,6 +237,12 @@ jobs:
         && vars.ACCOUNT_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    # The same lock as the zip services: this job rewrites the app's image reference while the worker is
+    # booting whatever it replaced, and a concurrent push to another app is what starved the 2026-10-24
+    # deploys. See _service-node.yml.
+    concurrency:
+      group: accofinder-deploy
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 

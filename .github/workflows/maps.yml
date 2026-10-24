@@ -79,6 +79,11 @@ jobs:
         && vars.MAPS_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
+    # One deploy at a time across every service on this worker; see _service-node.yml for the measurement
+    # that made the lock necessary.
+    concurrency:
+      group: accofinder-deploy
+      cancel-in-progress: false
     steps:
       # The repository has to be on disk before a *local* action can be used: `uses: ./...` is read
       # from the runner's filesystem, not from the workflow reference, and the first deploy of this
