@@ -129,13 +129,16 @@ jobs:
         && inputs.app_name != '' && vars[inputs.deploy_flag] == 'true' }}
     runs-on: ubuntu-latest
     environment: production
-    # One deploy at a time, across every service. `environment: production` does not serialize jobs by
-    # itself — with no required reviewer it is a label, not a lock — so on 2026-10-24 six services were
-    # pushing into the same single-core worker simultaneously and all six timed out. This group is the
-    # lock that was assumed and never existed. `cancel-in-progress: false` because a deploy that has
-    # reached Azure is not a stale build to throw away; it is half a release.
+    # `environment: production` is not a lock — with no required reviewer it is only a label — so the six
+    # services that reuse this file all pushed into one single-core worker at once on 2026-10-24.
+    # One deploy at a time *for this app* is the group that fixes the retry-overlap case. It deliberately
+    # is not one group shared by all eight services: only one job may sit queued in a group, so eight
+    # jobs arriving on the same push replace one another and GitHub reports the replaced ones as
+    # `cancelled` (measured on 2d75604, where every service cancelled).
+    # `cancel-in-progress: false` because a deploy that has reached Azure is not a stale build to throw
+    # away; it is half a release.
     concurrency:
-      group: accofinder-deploy
+      group: deploy-${{ inputs.app_name }}
       cancel-in-progress: false
     steps:
       # This job's only other input is a downloaded artefact, so it looks like a job that needs no
