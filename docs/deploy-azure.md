@@ -1270,6 +1270,43 @@ address. No third party received anything.
 
 ---
 
+## 11C. 2026-10-25 — the demo-data removal push, and why its deploys timed out
+
+Commit `5409452` deleted `db/seeds/demo.sql`, removed the four dev-account passwords `/login` used to
+print, and made `services/web` refuse `CF_FIXTURES=1` when **either** `CF_ENV` or `NODE_ENV` says
+production (`Config.isProduction`, proved by `test/fixtures.test.js`). One edit in `shared/ui/` is in
+every workflow's `paths` filter, so the push started **seven** deploy jobs at once: `web`, `portal`,
+`notify`, `payments`, `provider`, `staff`, `account`.
+
+What came back, measured from the job logs:
+
+| app | in Azure | deploy job |
+| --- | --- | --- |
+| `acco-portal` | Running | success (≈7 min) |
+| `acco-web` | Running | **failure** — OneDeploy `/api/publish` request timeout at 27 min |
+| `acco-notify`, `acco-pay`, `acco-staff` | **Stopped** | **failure** — the same OneDeploy timeout |
+| `acco-provider` | **Stopped** | cancelled while still waiting on the same publish |
+| `acco-account` | Running | skipped (`ACCOUNT_DEPLOY` was false) |
+
+One cause, not six: **a deploy switch left `true` for an app that is Stopped is a publish nobody can
+answer**. The zip goes to that app's Kudu, the worker is not running, and the action waits out its full
+27-minute timeout — five of those at once on a single B1 core is also what starved the *running*
+`acco-web` publish. The fix is the state of the switches, not a retry:
+
+- `MAPS_DEPLOY`, `NOTIFY_DEPLOY`, `PAYMENTS_DEPLOY`, `PROVIDER_DEPLOY`, `STAFF_DEPLOY` → **false**,
+  because §11B keeps those apps Stopped to keep the core usable. They go back to `true` in §6.6's order,
+  in the same action that starts the app.
+- `WEB_DEPLOY`, `PORTAL_DEPLOY` → `true`; `ACCOUNT_DEPLOY` → `true` for this change.
+- **A `*_DEPLOY` switch must only ever be `true` for an app that is Running.** `node
+  Desktop/accofinder-azure/set-var.mjs <NAME> <value>` writes and reads it back; a rerun
+  (`POST /actions/runs/<id>/rerun`) re-evaluates `vars` on the *same tested commit*, so no new push is
+  needed. Then rerun the apps **one at a time**, waiting for `/api/health` 200 between them.
+
+A failed publish leaves the app untouched: `acco-web` answered `/api/health` 200 with
+`uptime_s` 9 048 the whole way through, so the old build kept serving while the new one never landed.
+
+---
+
 ## 12. Stage 9 — the phone app
 
 **This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.
