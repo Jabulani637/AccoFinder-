@@ -1,0 +1,93 @@
+<%
+  /*
+    Hi-fi 14 — the notification page.
+
+    Everything here is the bell's own data, read from the same engine through the same
+    service, so a row cannot be unread on one surface and read on the other. What the mock
+    draws that the platform cannot actually produce is left out rather than faked, and each
+    absence is named below:
+
+      · The `x` at the right of every mock row is a dismiss. There is no delete or dismiss
+        route in the notification engine, and `notify.notification` has no column for it —
+        a notice is a record that something happened to the recipient's account, not junk
+        mail. Marking read is the control that does exist, and it is in the page header.
+      · A "Community" band with a "…replied to your comment" row: there is no posts or
+        comments table on this platform, so no kind could ever have produced that row.
+      · "New place in Rondebosch — matches your saved search": there is no saved-search
+        table, and the engine has no `search.*` kind.
+      · "Viewing confirmed": `applications.application` records no viewing.
+      · The reference `ACC-OBS-48219` in the mock's copy: notify's catalogue writes a
+        receipt reference only when a caller supplies one, and the only callers that do are
+        payments' own kinds. Nothing here invents an identifier.
+
+    The bands are `NotificationService.GROUPS` over the kinds `services/notify` can render,
+    and a band is offered as a chip only if the feed has a row in it.
+  */
+  const feedTitle = 'Notifications';
+  const markAllLabel = feed.unreadOnPage === feed.unread ? 'Mark all read' : 'Mark these read';
+  const rowsByGroup = feed.groups.map((g) => ({
+    slug: g.slug,
+    label: g.label,
+    count: g.count,
+    rows: feed.items.filter((item) => item.group === g.slug),
+  }));
+%>
+<main class="cf-container cf-narrow cf-notifs">
+  <header class="cf-notifs-head">
+    <h1><%= feedTitle %></h1>
+    <% if (feed.unreadOnPage) { %>
+      <form method="post" action="/notifications/read" class="cf-inline-form">
+        <% if (feed.active) { %><input type="hidden" name="group" value="<%= feed.active %>"><% } %>
+        <% feed.items.filter((item) => item.unread).forEach((item) => { %>
+          <input type="hidden" name="ids" value="<%= item.id %>">
+        <% }) %>
+        <button class="cf-link-btn" type="submit"><%= markAllLabel %></button>
+      </form>
+    <% } %>
+  </header>
+
+  <% if (feed.groups.length > 1) { %>
+    <nav class="cf-chip-row cf-notifs-filter" aria-label="Filter notifications">
+      <a class="cf-chip<%= feed.active ? '' : ' selected' %>" href="/notifications">All</a>
+      <% feed.groups.forEach((g) => { %>
+        <a class="cf-chip<%= feed.active === g.slug ? ' selected' : '' %>" href="/notifications?group=<%= g.slug %>"><%= g.label %> <span class="muted"><%= g.count %></span></a>
+      <% }) %>
+    </nav>
+  <% } %>
+
+  <% if (feed.problem) { %>
+    <div class="cf-card cf-empty">
+      <h2>Your notifications are unavailable</h2>
+      <p>The notification engine did not answer, so this page cannot say what you have — or have not — read. Nothing is lost; try again in a moment.</p>
+    </div>
+  <% } else if (!feed.items.length) { %>
+    <div class="cf-card cf-empty">
+      <h2>Nothing here yet</h2>
+      <p><%= feed.active ? 'No notifications in this band. Clear the filter to see everything you have.' : 'Apply for a place, send an offer, or pay a bill and the answer will appear here.' %></p>
+      <a class="cf-btn cf-btn-primary" href="/">Browse live listings</a>
+    </div>
+  <% } else { %>
+    <div class="cf-card cf-notifs-card">
+      <% rowsByGroup.forEach((band) => { %>
+        <section class="cf-notif-band">
+          <h2 class="cf-notif-group"><%= band.label %></h2>
+          <% band.rows.forEach((item) => { %>
+            <a class="cf-notif-row<%= item.unread ? ' is-unread' : '' %>" href="<%= item.href %>">
+              <span class="cf-notif-icon" aria-hidden="true">
+                <svg class="cf-ic cf-ic-sm"><use href="/static/icons.svg#<%= item.icon %>"></use></svg>
+              </span>
+              <span class="cf-notif-body">
+                <span class="cf-notif-title"><%= item.title %></span>
+                <span class="cf-notif-text"><%= item.body %></span>
+                <span class="cf-notif-ago"><%= item.ago || '' %></span>
+              </span>
+            </a>
+          <% }) %>
+        </section>
+      <% }) %>
+    </div>
+    <% if (feed.truncated) { %>
+      <p class="small muted cf-notifs-note">These are the 50 newest notifications on your account.</p>
+    <% } %>
+  <% } %>
+</main>

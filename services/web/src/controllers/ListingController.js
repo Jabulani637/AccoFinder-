@@ -166,7 +166,7 @@ class ListingController extends Controller {
 
     return this.render(req, res, 'apply', {
       ...data,
-      title: `Apply for ${listing.title} — AccoFinder`,
+      title: `Apply to ${listing.title} — AccoFinder`,
       description: `Send your details to the landlord of ${listing.title}.`,
       canonical: '',
       activeNav: 'find',

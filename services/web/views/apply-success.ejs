@@ -9,6 +9,15 @@
   const decided = app.status === 'accepted' || app.status === 'declined';
   const closed = decided || app.status === 'withdrawn';
   const when = (value) => h.timeAgo(value) || (value ? String(value).slice(0, 10) : '');
+  /* 12-sent prints this line under the heading on the canvas; 13-track prints it under
+     the rail. It is one sentence, so it is written once — and it is a literal, so the
+     unescaped print that outputs it carries no reader-supplied text. */
+  const notice = sent
+    ? 'This is a <strong>sample (fixture) listing</strong>, so your application is held in this process only —' +
+      ' nothing was written to the database and no landlord was notified. Turn <code>CF_FIXTURES</code> off once' +
+      ' real listings exist.'
+    : 'The landlord sees you in their portal now. Their answer lands in your bell, and an acceptance can' +
+      ' also reach you by email or SMS — however this landlord sends their letter.';
   const steps = [
     { label: 'Application received', desc: 'The landlord can now see your details', state: 'done', when: when(app.createdAt) },
     {
@@ -24,29 +33,58 @@
       when: decided ? when(app.decidedAt) : (app.status === 'withdrawn' ? 'no date recorded' : 'when the landlord answers'),
     },
   ];
+  /* 13-track's heading is not the page's name — it is the step you are on, printed as a
+     sentence ("Application received"). The rail below repeats the same words in smaller
+     type; the heading is the one line a seeker reads first. Once the landlord has answered
+     there is no live step, so the last one stands in. */
+  const headline = (steps.find(function (s) { return s.state === 'now'; }) || steps[steps.length - 1]).label;
 %>
 <% /* 12-sent is one narrow column; 13-track is a wide pair with the place beside the
        rail. The rail's second line is desktop-only because E7 draws the steps without
        it. The mock's map and its "3.2 km from you" have no geocoder behind them, and
        "Replies within a day" has no column, so the side column is the listing itself. */ %>
-<main class="cf-container <%= justApplied ? 'cf-narrow' : 'cf-container-wide' %> cf-track">
+<main class="cf-container <%= justApplied ? 'cf-narrow cf-sent' : 'cf-container-wide' %> cf-track">
   <div class="cf-track-grid">
+  <% /* E6's green tick belongs to the moment of sending. Once the landlord has
+         answered, the same disc over a "Declined" heading would be a lie, so 12-sent
+         draws it — and the heading and the sentence with it — on the grey canvas above
+         the card. The card is the receipt. The status pill is 13-track's: here the disc
+         has already said what happened. */ %>
+  <% if (justApplied) { %>
+    <header class="cf-sent-head">
+      <div class="cf-success-mark" aria-hidden="true">✓</div>
+      <h1>Application sent</h1>
+      <p class="muted"><%- notice %></p>
+    </header>
+  <% } %>
   <div class="cf-card cf-success-card">
     <div class="cf-card-body">
-      <% /* E6's green tick belongs to the moment of sending. Once the landlord has
-             answered, the same disc over a "Declined" heading would be a lie. */ %>
       <% if (justApplied) { %>
-        <div class="cf-success-mark" aria-hidden="true">✓</div>
-      <% } %>
-      <div class="cf-track-head">
-        <% if (justApplied) { %>
-          <h1>Application sent</h1>
-        <% } else { %>
-          <h1>Track application <span class="cf-ref">#<%= app.id %></span></h1>
-        <% } %>
-        <span class="cf-status cf-status-<%= app.status %>"><%= app.statusLabel %></span>
-      </div>
-      <% if (!justApplied) { %>
+        <% /* The mock prints an invented "ACC-OBS-48219". The number this row can show is
+               the one the applications table actually issued, and it is the same number the
+               tracker and the landlord's portal both quote. */ %>
+        <div class="cf-app-ref">
+          <span class="cf-app-ref-label">Application number</span>
+          <span class="cf-app-ref-value cf-mono">#<%= app.id %></span>
+        </div>
+      <% } else { %>
+        <% /* 13-track puts the reference on a line of its own above the heading, with the
+               status pill on that same line at the right, the one sentence of explanation
+               under the heading, and the rail below that — before the receipt detail, not
+               after it. The pill is dropped when it would print the heading's own word:
+               the mock's "Submitted" beside "Application received" is two different
+               readings of the same state, and once the landlord has answered the two
+               strings collapse into one. */ %>
+        <div class="cf-track-head">
+          <div class="cf-track-eyebrow">
+            <span class="cf-ref">Application #<%= app.id %></span>
+            <% if (app.statusLabel !== headline) { %>
+              <span class="cf-status cf-status-<%= app.status %>"><%= app.statusLabel %></span>
+            <% } %>
+          </div>
+          <h1><%= headline %></h1>
+        </div>
+        <p class="muted"><%- notice %></p>
         <ol class="cf-timeline">
           <% steps.forEach(function (s) { %>
             <li class="cf-tl-step is-<%= s.state %>">
@@ -60,16 +98,6 @@
           <% }); %>
         </ol>
       <% } %>
-      <p class="muted">
-        <% if (sent) { %>
-          This is a <strong>sample (fixture) listing</strong>, so your application is held in this process only —
-          nothing was written to the database and no landlord was notified. Turn <code>CF_FIXTURES</code> off once
-          real listings exist.
-        <% } else { %>
-          The landlord sees you in their portal now. Their answer lands in your bell, and an acceptance can
-          also reach you by email or SMS — however this landlord sends their letter.
-        <% } %>
-      </p>
 
       <dl class="cf-spec">
         <div><dt>Listing</dt><dd><a href="<%= app.listingHref %>"><%= app.listingTitle %></a></dd></div>
@@ -102,23 +130,6 @@
         </div>
       <% } %>
 
-      <div class="row wrap">
-        <% if (justApplied) { %>
-          <a class="cf-btn cf-btn-primary" href="/applications/<%= app.id %>">Track my application</a>
-          <a class="cf-btn" href="/applications">All my applications</a>
-        <% } else { %>
-          <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
-        <% } %>
-        <% if (!sent) { %>
-          <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message landlord</a>
-        <% } %>
-        <% if (app.canWithdraw) { %>
-          <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
-            <button class="cf-btn cf-btn-danger" type="submit">Withdraw application</button>
-          </form>
-        <% } %>
-        <a class="cf-btn" href="/">Keep browsing</a>
-      </div>
     </div>
     <div class="cf-card-foot">
       <span class="small muted">Every decision lands in your bell first. An acceptance letter may also go out by
@@ -140,5 +151,25 @@
       </div>
     </aside>
   <% } %>
+
+  <% /* Both mocks put the actions under the card, on the page rather than in the
+         receipt's own frame — so this is a row of the grid, not of the card body. */ %>
+  <div class="row wrap cf-track-actions">
+    <% if (justApplied) { %>
+      <a class="cf-btn cf-btn-primary" href="/applications/<%= app.id %>">Track my application</a>
+      <a class="cf-btn" href="/applications">All my applications</a>
+    <% } else { %>
+      <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
+    <% } %>
+    <% if (!sent) { %>
+      <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+    <% } %>
+    <% if (app.canWithdraw) { %>
+      <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">
+        <button class="cf-btn cf-btn-danger" type="submit">Withdraw application</button>
+      </form>
+    <% } %>
+    <a class="cf-btn" href="/">Keep browsing</a>
+  </div>
   </div>
 </main>

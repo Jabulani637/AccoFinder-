@@ -227,6 +227,11 @@ class WebApp {
     // §5's comparison of the seeker's own saved places. Logged-in rather than verified: a bookmark list
     // belongs to whoever made it, and the page writes nothing.
     app.get('/compare', loggedIn, this.h(compare.index));
+    // Screen 14. The bell can only show twelve rows, so the seeker needs a page to read the rest
+    // of them on — and the write is a `<form>`, not only the bell's fetch, because read state is
+    // the one thing on this page that changes anything.
+    app.get('/notifications', loggedIn, this.h(notifications.page));
+    app.post('/notifications/read', loggedIn, this.h(notifications.readForm));
     // A member's own record. The data is account's; www only ever renders and forwards it.
     app.get('/profile', loggedIn, this.h(profile.index));
     app.post('/profile', loggedIn, this.h(profile.updateForm));

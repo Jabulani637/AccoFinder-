@@ -118,6 +118,8 @@
   const bellOn = Boolean(mount.dataset.bell);
   const BELL_FEED = mount.dataset.notificationsUrl || '/api/notifications';
   const BELL_READ = mount.dataset.notificationsReadUrl || '/api/notifications/read';
+  /** Only services/web has a page for the whole feed; other surfaces live in notify's own inbox. */
+  const BELL_PAGE = mount.dataset.notificationsPage || '';
   const BELL_MS = 20000;
   const bellMarkup = `
         <div class="cf-bell">
@@ -177,7 +179,9 @@
       if (!menu || !button) return;
       const items = (data && data.items) || [];
       menu.innerHTML = items.length
-        ? '<div class="cf-bell-head"><span>Notifications</span><button type="button" class="small muted" data-bell-read="1">Mark all read</button></div>'
+        ? '<div class="cf-bell-head"><span>Notifications</span><span class="cf-bell-head-actions">'
+          + (BELL_PAGE ? `<a href="${esc(BELL_PAGE)}">View all</a>` : '')
+          + '<button type="button" class="small muted" data-bell-read="1">Mark all read</button></span></div>'
           + items.map((n) => `<a class="cf-bell-item${n.unread ? ' unread' : ''}" data-id="${esc(n.id)}" href="${esc(n.href)}">`
             + `<span aria-hidden="true"><svg class="cf-ic cf-ic-sm"><use href="/static/icons.svg#${esc(n.icon || 'i-bell')}"></use></svg></span>`
             + `<span class="cf-bell-body"><span class="cf-bell-title">${esc(n.title)}</span>`

@@ -37,6 +37,10 @@
                 .filter(Boolean).join(' · ') %></dd></div>
           <% } %>
           <div class="cf-fee-row"><dt>Deposit</dt><dd><%= l.deposit %></dd></div>
+          <% /* 08-details.png prints this row, and it is the one fee figure this platform can state
+                 as a fact: the brief takes no application fee, which is what the tile below already
+                 promises. Printing it as a row means the seeker reads it where they read the rent. */ %>
+          <div class="cf-fee-row"><dt>Application fee</dt><dd>R0</dd></div>
           <% if (dueOnApproval) { %>
             <div class="cf-fee-row cf-fee-total"><dt>Due on approval</dt><dd><%= h.money(dueOnApproval) %></dd></div>
           <% } %>

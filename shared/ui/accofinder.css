@@ -706,6 +706,8 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-bell-snip { font-size: var(--af-type-label-size); line-height: var(--af-type-label-line); color: var(--cf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-bell-empty, .cf-bell-head { padding: var(--cf-space-2) 10px; color: var(--cf-text-2); font-size: var(--af-type-label-size); }
 .cf-bell-head { display: flex; justify-content: space-between; align-items: center; }
+.cf-bell-head-actions { display: flex; align-items: center; gap: var(--cf-space-3); }
+.cf-bell-head-actions a { color: var(--cf-primary); }
 
 /* Acceptance letter (§10) — the landlord's own wording, shown to both sides.
    web.css and portal views both load this file, so the card looks identical there.

@@ -748,13 +748,16 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-facts span { color: var(--cf-text-2); }
 .cf-prose { line-height: 1.55; }
 
+/* 06-listing.png: four 188px tiles to the row, 74px tall, each a white card with a 1px
+   line, a 20px icon and its label under it. The border is what separates two adjacent
+   tiles — without it the row reads as one panel with four words in it. */
 .cf-included { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; }
 .cf-include {
-  display: flex; flex-direction: column; gap: 10px; min-height: 72px;
-  background: var(--cf-surface); border-radius: var(--cf-radius-lg); padding: 14px 16px 10px;
-  font-weight: 600;
+  display: flex; flex-direction: column; gap: 6px; min-height: 50px;
+  background: var(--cf-surface); border: 1px solid var(--cf-line-faint);
+  border-radius: var(--cf-radius-lg); padding: 12px 14px; font-weight: 600;
 }
-.cf-include .cf-ic { color: var(--cf-primary); }
+.cf-include .cf-ic { width: 20px; height: 20px; color: var(--cf-primary); }
 
 .cf-qa { background: var(--cf-surface); border-radius: var(--cf-radius-lg); padding: 16px; }
 .cf-qa-empty { margin: 0 0 12px; color: var(--cf-text-2); }
@@ -787,7 +790,10 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-btn-pair .cf-btn { height: var(--cf-btn-h); font-size: 15px; font-weight: 700; }
 .cf-price-card .cf-divider { margin: 20px 0; }
 .cf-applied { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; font-weight: 600; }
-.cf-landlord { display: flex; gap: 12px; align-items: flex-start; }
+.cf-landlord { display: flex; gap: 12px; align-items: center; }
+/* The avatar is a 40px circle in 06-listing.png. In a flex row it otherwise takes the
+   width the landlord's own line leaves it, which draws an ellipse. */
+.cf-landlord .cf-avatar { flex: none; }
 .cf-landlord-who { display: grid; gap: 2px; min-width: 0; }
 .cf-report { display: block; margin-top: 16px; text-align: center; font-weight: 700; }
 
@@ -814,7 +820,7 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-step-label { font-size: 15px; font-weight: 600; color: var(--cf-text-2); white-space: nowrap; }
 .cf-step-active .cf-step-label { color: var(--cf-text); }
 
-.cf-wizard-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--cf-gap); align-items: start; }
+.cf-wizard-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--cf-gap); }
 .cf-wizard-card, .cf-summary-card {
   background: var(--cf-surface); border-radius: var(--cf-radius-xl);
   box-shadow: var(--cf-shadow); padding: 32px;
@@ -827,8 +833,10 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 
 .cf-summary-card h2 { font-size: 17px; font-weight: 700; margin: 0 0 16px; }
 .cf-summary-head { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+/* 08-details.png draws the summary tile as a 64px square, not the 64x70 the listing
+   cards use — the same figure the mock's own apply sheet repeats. */
 .cf-summary-tile {
-  flex: none; width: 64px; height: 70px; border-radius: var(--cf-radius-lg);
+  flex: none; width: 64px; height: 64px; border-radius: var(--cf-radius-lg);
   display: grid; place-content: center; background: var(--cf-tile); color: var(--cf-primary);
 }
 .cf-summary-tile .cf-ic { width: 28px; height: 28px; }
@@ -858,13 +866,15 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
   border-radius: var(--cf-radius-xl); box-shadow: var(--cf-shadow); color: var(--cf-text);
 }
 .cf-apply-sheet::backdrop { background: rgba(28, 30, 33, .55); }
-.cf-sheet-head { display: flex; align-items: flex-start; gap: var(--cf-space-4); padding: var(--cf-space-5) var(--cf-space-5) 0; }
+.cf-sheet-head { display: flex; align-items: flex-start; gap: var(--cf-space-4); padding: var(--cf-space-6) var(--cf-space-6) 0; }
 .cf-sheet-head h2 { margin: 0 0 2px; font-size: var(--af-type-heading-size); line-height: var(--af-type-heading-line); font-weight: 700; }
 .cf-sheet-x { position: relative; margin-left: auto; flex: none; color: var(--cf-text-2); display: grid; place-content: center; width: 32px; height: 32px; border-radius: var(--cf-radius-full); }
 .cf-sheet-x::after { content: ""; position: absolute; inset: -8px; border-radius: inherit; }
 .cf-sheet-x:hover { background: var(--cf-canvas); text-decoration: none; }
-.cf-apply-sheet form { padding: 0 24px 24px; }
-.cf-sheet-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* 07-apply.png measures the dialog's inner padding at 30-32px on all four sides, which
+   is --cf-space-6 rather than the 24 the rest of the sheet's cards use. */
+.cf-apply-sheet form { padding: 0 var(--cf-space-6) var(--cf-space-6); }
+.cf-sheet-cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--cf-space-4); }
 .cf-apply-sheet .cf-label:first-child { margin-top: 20px; }
 
 @media (max-width: 1080px) {
@@ -1010,36 +1020,144 @@ a.cf-row:hover strong { color: var(--cf-primary); }
   padding: 12px; font-size: 13px; overflow-x: auto; white-space: pre;
 }
 
+/* ---------- 12-sent: the receipt, drawn on the canvas ----------------------
+   Desktop 12 measures an 84px solid-green disc centred 34px below the header, the
+   heading and its one line under it, and then a 760px card that opens with the
+   application's own number and lists what was sent as label-left / value-right rows
+   with no rules between them. The tracker (13) keeps its head inside the card and
+   stays left-aligned, so every rule here hangs off .cf-sent, which the view only sets
+   in the moment after a send. */
+/* The grid already puts 24px between the head and the card, so the head carries no
+   bottom margin of its own — 12-sent measures that gap at 28px, not 48. */
+.cf-sent .cf-sent-head { text-align: center; margin: var(--cf-space-6) 0 0; }
+.cf-sent .cf-sent-head h1 { margin: 0 0 var(--cf-space-2); }
+.cf-sent .cf-sent-head .muted { margin: 0; }
+.cf-sent .cf-success-mark {
+  width: 84px; height: 84px; margin: 0 auto var(--cf-space-5);
+  background: var(--cf-green); color: var(--cf-on-primary); font-size: 40px;
+}
+.cf-app-ref { padding: 2px 0 var(--cf-space-3); }
+.cf-app-ref-label {
+  display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2);
+}
+.cf-app-ref-value { display: block; font-size: var(--af-type-title-size); line-height: var(--af-type-title-line); font-weight: 800; }
+.cf-sent .cf-spec { grid-template-columns: 1fr; gap: 0; }
+.cf-sent .cf-spec > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-4);
+  border-bottom: 0; padding: 4px 0;
+}
+/* 12 prints "Place" at the same size as its value, in sentence case — the small
+   uppercase label is the tracker's and the listing page's, not the receipt's. */
+.cf-sent .cf-spec dt {
+  font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
+  text-transform: none; letter-spacing: 0; color: var(--cf-text-2);
+}
+.cf-sent .cf-spec dd { margin: 0; text-align: right; }
+.cf-sent .cf-track-actions { justify-content: center; }
+
 /* ---------- track: the rail E7 and desktop 13 draw ------------------------
    A dot per step, joined by a line, with the time on the right. Done steps are
    filled, the step you are on is a ring, the step that has not happened is a grey
    ring and grey text — so the rail can be read without a legend. */
-.cf-track-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; justify-content: space-between; }
-.cf-track-head .cf-status { flex: none; }
-.cf-timeline { list-style: none; margin: 18px 0 20px; padding: 0; }
-.cf-tl-step { position: relative; display: flex; align-items: baseline; gap: 12px; padding: 0 0 18px 30px; }
-.cf-tl-step::before { content: ""; position: absolute; left: 6px; top: 20px; bottom: 0; width: 2px; background: var(--cf-line); }
+/* 13-track prints the number and the status on a line of their own above the heading —
+   an eyebrow, not a peer of the h1 — so the head is a block and only this row is a flex
+   pair. The mock's reference is 12px grey monospace, the caption rung, and its pill sits
+   flush right on the card's own content edge. */
+.cf-track-head { display: block; }
+.cf-track-eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; justify-content: space-between; }
+.cf-track-eyebrow .cf-ref { color: var(--cf-text-2); font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); font-weight: 600; }
+.cf-track-eyebrow .cf-status { flex: none; }
+.cf-track-head h1 { margin: 6px 0 0; }
+.cf-track-head + .muted { margin: 8px 0 0; }
+.cf-timeline { list-style: none; margin: var(--cf-space-5) 0 20px; padding: 0; }
+/* The mock's text column starts 40px from the dot's left edge: the 20px marker plus one
+   space-5 gutter. The connector runs from the ring's own bottom edge, not below it. */
+.cf-tl-step { position: relative; display: flex; align-items: baseline; gap: 12px; padding: 0 0 18px 40px; }
+.cf-tl-step::before { content: ""; position: absolute; left: 9px; top: 22px; bottom: 0; width: 2px; background: var(--cf-line); }
 .cf-tl-step:last-child { padding-bottom: 0; }
 .cf-tl-step:last-child::before { display: none; }
+/* 13-track's dot is a 22px marker in the mock; `--af-icon-sm` is the size rung it
+   belongs to, and at 20px with a 2px ring its 16px interior is the mock's exactly. The
+   ring is the control border, not the hairline: the mock's connector is #CED0D4 and its
+   ring is #767A80, and both are tokens — using one colour for both, as this rule used
+   to, hides the ring inside the line it hangs on. */
 .cf-tl-dot {
-  position: absolute; left: 0; top: 3px; width: 14px; height: 14px; border-radius: 50%;
-  background: var(--cf-surface); border: 2px solid var(--cf-line);
+  position: absolute; left: 0; top: 2px; width: var(--af-icon-sm); height: var(--af-icon-sm); border-radius: 50%;
+  background: var(--cf-surface); border: 2px solid var(--cf-border-control);
 }
 .cf-tl-step.is-done .cf-tl-dot { background: var(--cf-primary); border-color: var(--cf-primary); }
 .cf-tl-step.is-now .cf-tl-dot { border-color: var(--cf-primary); box-shadow: 0 0 0 3px var(--cf-tile); }
 .cf-tl-label { font-weight: 700; }
 .cf-tl-step.is-todo .cf-tl-label { color: var(--cf-text-2); font-weight: 600; }
-.cf-tl-when { margin-left: auto; color: var(--cf-text-2); font-size: var(--af-type-supporting-size); }
+.cf-tl-when { margin-left: auto; color: var(--cf-text-2); font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); }
 .cf-tl-text { display: grid; gap: 2px; min-width: 0; }
-.cf-tl-desc { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+.cf-tl-desc { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); color: var(--cf-text-2); }
 .cf-track-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
-.cf-track-place { margin: 0 0 2px; font-size: 17px; }
+.cf-track-place { margin: 0 0 2px; font-size: var(--af-type-body-size); line-height: var(--af-type-body-line); }
 .cf-track-place a { color: var(--cf-text); }
 .cf-track-place a:hover { color: var(--cf-primary); text-decoration: none; }
 .cf-track-side .cf-btn { margin-top: 12px; }
 @media (min-width: 1080px) {
-  /* 13-track is the wide pair; 12-sent stays a single narrow column. */
-  .cf-container-wide.cf-track .cf-track-grid { grid-template-columns: minmax(0, 1fr) 360px; }
+  /* 13-track is the wide pair; 12-sent stays a single narrow column. The mock's side
+     column is 440px against a 652px card, so the rail is the fixed measure and the card
+     takes whatever the container leaves — the same shape .cf-wizard-grid gives its
+     summary column. */
+  .cf-container-wide.cf-track .cf-track-grid { grid-template-columns: minmax(0, 1fr) 440px; }
+}
+
+/* ---------- 14-notifications: the feed the bell only shows twelve of --------
+   One card, banded, each band labelled. The mock's column measures 820 CSS px and the
+   house has one narrow measure — .cf-narrow at 760 — so the page takes that rather than
+   adding a fourth container width for a list. Row rhythm is the mock's: a 91px row of
+   16/20/16 text lines over 16px of padding, a 44px icon tile inset 24px, and a hairline
+   between rows that runs the full card width instead of stopping at the text column.
+   The mock tints an unread row #F0F7FF; no token is that colour and --cf-tile is what
+   every other unread surface on the platform already paints with (.cf-bell-item.unread),
+   so the page and the bell agree. The mock's per-row dismiss `x` is not built: the engine
+   has no delete or dismiss route and notify.notification has no column for one — see the
+   header comment of views/notifications.ejs for that and the four rows it cannot produce. */
+.cf-notifs-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-4); margin-bottom: var(--cf-space-4); }
+.cf-notifs-head h1 { margin: 0; }
+.cf-link-btn {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--cf-primary); font-family: inherit;
+  font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line);
+}
+.cf-link-btn:hover { text-decoration: underline; }
+.cf-notifs-filter { margin-bottom: var(--cf-space-4); }
+.cf-notifs-card { padding: 0 }
+.cf-notif-band { padding: 0 }
+.cf-notif-group {
+  margin: 0; padding: var(--cf-space-3) var(--cf-space-5) var(--cf-space-2);
+  font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line);
+  font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cf-text-2);
+}
+.cf-notif-row {
+  display: flex; align-items: flex-start; gap: var(--cf-space-4);
+  padding: var(--cf-space-4) var(--cf-space-5); color: var(--cf-text); text-decoration: none;
+}
+.cf-notif-row + .cf-notif-row { border-top: 1px solid var(--cf-line-faint); }
+.cf-notif-row:not(.is-unread):hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-notif-row.is-unread { background: var(--cf-tile); }
+.cf-notif-icon {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: var(--af-radius-control); background: var(--cf-tile); color: var(--cf-text);
+}
+/* On a tinted row the tile has to keep its own edge, so the fills swap rather than the
+   row losing its icon. */
+.cf-notif-row.is-unread .cf-notif-icon { background: var(--cf-surface); }
+/* No gaps: the mock's three lines are their own line boxes — 22 + 20 + 16 = the 58 CSS px
+   of text that makes its 91px row once the 16px padding and the hairline are added. */
+.cf-notif-body { display: grid; min-width: 0; }
+/* 16/22 rather than the subheading rung: the mock's row title measures a 12 CSS px cap,
+   which is 16px, while --af-type-subheading-size steps up to 18 at 1024 and would put
+   three pixels on every row height in the list. */
+.cf-notif-title { font-size: 16px; line-height: 22px; font-weight: 700; }
+.cf-notif-text { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); color: var(--cf-text-2); }
+.cf-notif-ago { font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); color: var(--cf-text-2); }
+.cf-notifs-note { margin: var(--cf-space-3) 0 0; text-align: center; }
+@media (max-width: 700px) {
+  .cf-notif-icon { width: 40px; height: 40px; }
 }
 
 /* ---------- error pages -------------------------------------------------- */
