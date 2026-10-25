@@ -1,44 +1,66 @@
 <?php
 
 /**
- * GET /verify — the step a new account lands on when CF_AUTO_VERIFY_ON_REGISTER is
- * off: the code went to the email (and phone) given at sign-up, entering it here
- * marks the account verified and mints the cf_session cookie.
- * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail.
+ * GET /verify — hi-fi desktop 03, "STEP 2 OF 2". The step a new account lands on when
+ * CF_AUTO_VERIFY_ON_REGISTER is off: the code went to the email (and phone) given at
+ * sign-up, entering it here marks the account verified and mints the cf_session cookie.
+ * The screen draws the address as a statement rather than a field, so when we know it
+ * (arriving from /register) the input is hidden and only "Change" leads back.
+ * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail, $isDev.
  */
 ?>
 <main class="cf-auth-wrap">
-    <div class="cf-auth-card">
-        <div class="cf-auth-brand">accofinder</div>
-        <p class="cf-auth-tag">Last step: confirm it is really you.</p>
+    <div class="cf-auth-solo cf-auth-centered">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
 
         <div class="cf-card">
-            <div class="cf-card-body">
-                <form id="verify-form" autocomplete="on">
-                    <label class="cf-label" for="email">Email</label>
+            <p class="cf-auth-step">Step 2 of 2</p>
+            <h1>Enter your 6-digit code</h1>
+            <?php if (($prefillEmail ?? '') !== ''): ?>
+                <p class="cf-auth-sub">We sent a code to <strong><?= e($prefillEmail) ?></strong>.
+                    <a class="cf-auth-link" href="/register<?= e($nextParam ?? '') ?>">Change</a>
+                </p>
+            <?php else: ?>
+                <p class="cf-auth-sub">We sent a code to the email address you signed up with.</p>
+            <?php endif; ?>
+
+            <form id="verify-form" autocomplete="on">
+                <label class="cf-label" for="email">Email address</label>
+                <span class="cf-field-inline" data-cf-validate="email">
                     <input class="cf-input" id="email" name="email" type="email" autocomplete="username"
-                           value="<?= e($prefillEmail ?? '') ?>" required autofocus>
+                           value="<?= e($prefillEmail ?? '') ?>"<?= ($prefillEmail ?? '') !== '' ? ' readonly' : ' required' ?>>
+                    <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
+                </span>
 
-                    <label class="cf-label" for="code">6-digit code</label>
-                    <input class="cf-input" id="code" name="code" type="text" inputmode="numeric"
-                           pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" required>
+                <label class="cf-label" for="code">6-digit code</label>
+                <div class="cf-otp" data-cf-otp>
+                    <input id="code" name="code" type="text" inputmode="numeric"
+                           pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
+                    <?php for ($digit = 0; $digit < 6; $digit++): ?>
+                        <span class="cf-otp-cell" aria-hidden="true"></span>
+                    <?php endfor; ?>
+                </div>
 
-                    <div class="cf-form-error" id="form-error" role="alert"></div>
-                    <div class="cf-form-note small muted" id="dev-hint" hidden></div>
+                <div class="cf-form-error" id="form-error" role="alert"></div>
+                <p class="cf-help" id="dev-hint" hidden></p>
 
-                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Confirm and continue</button>
+                <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Verify</button>
 
-                    <hr class="cf-divider">
-                    <div class="row spread wrap">
-                        <button class="cf-btn cf-btn-sm" type="button" id="resend">Send a new code</button>
-                        <a class="small" href="/login<?= e($nextParam ?? '') ?>">Back to log in</a>
-                    </div>
-                </form>
-            </div>
+                <p class="cf-auth-foot">
+                    <button class="cf-auth-linkbtn" type="button" id="resend">Send a new code</button>
+                    <?php /* the design's countdown needs a server-side resend window; there isn't one yet */ ?>
+                    · <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Back to log in</a>
+                </p>
+            </form>
         </div>
 
-        <p class="small muted">In dev the transports print the code to logs/account.log, and
-            CF_DEV_REVEAL_OTP echoes it back here so the flow can be walked without a mailbox.</p>
+        <?php if (!empty($isDev)): ?>
+            <p class="small muted">In dev the transports print the code to logs/account.log, and
+                CF_DEV_REVEAL_OTP echoes it back here so the flow can be walked without a mailbox.</p>
+        <?php endif; ?>
     </div>
 </main>
 

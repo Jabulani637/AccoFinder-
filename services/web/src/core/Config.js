@@ -226,7 +226,14 @@ class Config {
   }
 
   get env() { return this.get('CF_ENV'); }
-  get isProduction() { return this.env === 'production'; }
+  /**
+   * Either spelling of "this is a live host" counts. The fixture guard below is only
+   * as strong as the signal it reads, and an operator who sets NODE_ENV and forgets
+   * CF_ENV would otherwise be handed demo listings in front of a member.
+   */
+  get isProduction() {
+    return this.env === 'production' || this.get('NODE_ENV').toLowerCase() === 'production';
+  }
   get port() { return this.getInt('CF_PORT', 3020); }
   get host() { return this.get('CF_HOST', '0.0.0.0'); }
   get publicUrl() { return this.url('CF_PUBLIC_URL'); }

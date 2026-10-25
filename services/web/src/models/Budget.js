@@ -4,24 +4,25 @@ const Money = require('./Money');
 
 /**
  * Budget — the ZAR rent bands shown as chips on the home sidebar and in the
- * /search filter panel. South African long-term market: a room in a share is
- * R2–R4.5k, a 1-bed apartment R5–R9k, nicer areas R12k+.
+ * /search filter panel. The three bands and their labels are the ones the hi-fi
+ * home screen prints (desktop/04-home.png); the boundaries follow the South
+ * African long-term market: a room in a share under R5k, a 1-bed apartment
+ * R5–R10k, nicer areas and whole houses above it.
  *
  * Chips are links (not JS state) so the filters survive without JavaScript.
  */
 class Budget {
   static RANGES = [
-    { slug: '0-3500', min: 0, max: 3500 },
-    { slug: '3500-7000', min: 3500, max: 7000 },
-    { slug: '7000-15000', min: 7000, max: 15000 },
-    { slug: '15000-any', min: 15000, max: null },
+    { slug: 'under-5000', min: 0, max: 5000, label: 'Under R5k' },
+    { slug: '5000-10000', min: 5000, max: 10000, label: 'R5k to R10k' },
+    { slug: '10000-any', min: 10000, max: null, label: 'R10k+' },
   ];
 
   /** @returns {{slug:string,min:number|null,max:number|null,label:string,hrefParams:{min:number,max:number}}[]} */
   static chips() {
     return Budget.RANGES.map((r) => ({
       ...r,
-      label: Money.range(r.min, r.max),
+      label: r.label || Money.range(r.min, r.max),
       hrefParams: { min: r.min, max: r.max === null ? '' : r.max },
     }));
   }

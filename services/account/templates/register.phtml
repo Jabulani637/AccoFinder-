@@ -1,70 +1,103 @@
 <?php
 
 /**
- * GET /register — accounts-style sign-up card with the role picker
- * ("A tenant" / "A property owner" / "A service provider" / "Staff"). One field set
- * for every role; the chosen value is what lands in account.users.role, and
- * $roleLanding sends the new member to the portal that role owns.
- * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding.
+ * GET /register — hi-fi desktop 02, "STEP 1 OF 2". The role picker is the design's
+ * three cards (Seeker / Landlord / Provider); the submit button says "Send me a code"
+ * because that is what this step does — /verify is step 2.
+ * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding, $isDev.
  */
 ?>
 <main class="cf-auth-wrap">
-    <div class="cf-auth-card">
-        <div class="cf-auth-brand">accofinder</div>
-        <p class="cf-auth-tag">Find a room or rent out a room — signup takes a minute.</p>
+    <div class="cf-auth-solo">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
 
         <div class="cf-card">
-            <div class="cf-card-body">
-                <?php if (!empty($user)): ?>
-                    <h2>Already signed in as <?= e($user['full_name']) ?></h2>
-                    <p class="muted small"><?= e($user['email']) ?> · role <?= e($user['role']) ?></p>
-                    <div class="row">
-                        <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
-                        <a class="cf-btn" href="/login<?= e($nextParam ?? '') ?>">Log in as someone else</a>
+            <?php if (!empty($user)): ?>
+                <h2>Already signed in as <?= e($user['full_name']) ?></h2>
+                <p class="cf-auth-sub"><?= e($user['email']) ?> · role <?= e($user['role']) ?></p>
+                <div class="row">
+                    <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
+                    <a class="cf-btn" href="/login<?= e($nextParam ?? '') ?>">Log in as someone else</a>
+                </div>
+            <?php else: ?>
+                <p class="cf-auth-step">Step 1 of 2</p>
+                <h1>Create your account</h1>
+                <p class="cf-auth-sub">It is quick and easy.</p>
+
+                <form id="register-form" autocomplete="on" novalidate>
+                    <span class="cf-label">I am a</span>
+                    <div class="cf-auth-roles" id="role-pick">
+                        <?php foreach ($roles as $index => $role): ?>
+                            <label class="cf-auth-role<?= $index === 0 ? ' selected' : '' ?>" for="role-<?= e($role['value']) ?>">
+                                <input type="radio" name="role" id="role-<?= e($role['value']) ?>"
+                                       value="<?= e($role['value']) ?>"<?= $index === 0 ? ' checked' : '' ?> hidden>
+                                <span class="cf-auth-role-tile">
+                                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#<?= e($role['icon']) ?>"></use></svg>
+                                </span>
+                                <b><?= e($role['label']) ?></b>
+                                <small><?= e($role['hint']) ?></small>
+                            </label>
+                        <?php endforeach; ?>
                     </div>
-                <?php else: ?>
-                    <form id="register-form" autocomplete="on">
-                        <span class="cf-label">Choose what you are here for</span>
-                        <div class="cf-role-pick" id="role-pick">
-                            <?php foreach ($roles as $index => $role): ?>
-                                <label class="cf-chip<?= $index === 0 ? ' selected' : '' ?>" for="role-<?= e($role['value']) ?>">
-                                    <input type="radio" name="role" id="role-<?= e($role['value']) ?>"
-                                           value="<?= e($role['value']) ?>"<?= $index === 0 ? ' checked' : '' ?> hidden>
-                                    <span><?= e($role['label']) ?></span>
-                                </label>
-                            <?php endforeach; ?>
-                        </div>
 
-                        <label class="cf-label" for="full_name">Full name</label>
-                        <input class="cf-input" id="full_name" name="full_name" type="text" autocomplete="name" required>
+                    <div class="cf-auth-row">
+                        <span>
+                            <label class="cf-label" for="full_name">Full name</label>
+                            <span class="cf-field-inline" data-cf-validate="name">
+                                <input class="cf-input" id="full_name" name="full_name" type="text" autocomplete="name" required>
+                                <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
+                            </span>
+                        </span>
+                        <span>
+                            <label class="cf-label" for="phone">Mobile number</label>
+                            <span class="cf-field-inline" data-cf-validate="phone">
+                                <input class="cf-input" id="phone" name="phone" type="tel" autocomplete="tel" placeholder="082 555 0148">
+                                <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
+                            </span>
+                            <p class="cf-help">Optional. Codes and application updates can go here.</p>
+                        </span>
+                    </div>
 
-                        <label class="cf-label" for="email">Email</label>
+                    <label class="cf-label" for="email">Email address</label>
+                    <span class="cf-field-inline" data-cf-validate="email">
                         <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required>
+                        <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
+                    </span>
 
-                        <label class="cf-label" for="phone">Phone <span class="muted">(optional, for verification codes)</span></label>
-                        <input class="cf-input" id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+27…">
+                    <label class="cf-label" for="password">Password</label>
+                    <span class="cf-field-inline">
+                        <input class="cf-input" id="password" name="password" type="password" autocomplete="new-password"
+                               required minlength="8" data-cf-strength>
+                        <button class="cf-show" type="button" aria-pressed="false">Show</button>
+                    </span>
+                    <div class="cf-strength" data-score="0" aria-hidden="true"><i></i><i></i><i></i></div>
+                    <p class="cf-help" data-cf-strength-help></p>
 
-                        <label class="cf-label" for="password">New password</label>
-                        <input class="cf-input" id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+                    <label class="cf-check-row">
+                        <input type="checkbox" name="terms" required>
+                        <span>I agree to the AccoFinder terms of use and privacy notice.</span>
+                    </label>
 
-                        <div class="cf-form-error" id="form-error" role="alert"></div>
-                        <div class="small muted" id="form-hint">Passwords need at least 8 characters.</div>
+                    <div class="cf-form-error" id="form-error" role="alert"></div>
+                    <p class="cf-help" id="form-hint" hidden></p>
 
-                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Create account</button>
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send me a code</button>
 
-                        <hr class="cf-divider">
-                        <div class="row spread">
-                            <span class="small muted">Have an account already?</span>
-                            <a class="cf-btn cf-btn-sm" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
-                        </div>
-                    </form>
-                <?php endif; ?>
-            </div>
+                    <p class="cf-auth-foot">Already have an account?
+                        <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
+                    </p>
+                </form>
+            <?php endif; ?>
         </div>
 
-        <p class="small muted">While CF_AUTO_VERIFY_ON_REGISTER is true a new account is active straight
-            away; turn it off and sign-up ends at /verify until you enter the emailed or texted code
-            (the dev transports print it to logs/account.log).</p>
+        <?php if (!empty($isDev)): ?>
+            <p class="small muted">While CF_AUTO_VERIFY_ON_REGISTER is true a new account is active straight
+                away; turn it off and sign-up ends at /verify until you enter the emailed or texted code
+                (the dev transports print it to logs/account.log).</p>
+        <?php endif; ?>
     </div>
 </main>
 
@@ -80,8 +113,8 @@
 
         const pick = document.getElementById('role-pick');
         pick.addEventListener('change', function () {
-            pick.querySelectorAll('.cf-chip').forEach(function (chip) {
-                chip.classList.toggle('selected', chip.querySelector('input').checked);
+            pick.querySelectorAll('.cf-auth-role').forEach(function (card) {
+                card.classList.toggle('selected', card.querySelector('input').checked);
             });
         });
 
@@ -100,13 +133,19 @@
             };
 
             errorBox.textContent = '';
+            if (!form.terms.checked) {
+                // novalidate means the browser will not police the consent box for us.
+                errorBox.textContent = 'Please agree to the terms of use and privacy notice.';
+                return;
+            }
             button.disabled = true;
             try {
                 const created = await cfAuth('/api/register', payload) || {};
                 const verification = created.verification || null;
                 if (verification && verification.required) {
                     // No session yet: the code goes to the email/phone just given.
-                    hint.textContent = 'Account created — enter the code we sent you…';
+                    hint.hidden = false;
+                    hint.textContent = 'Account created — sending your code…';
                     const target = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
                     location.href = '/verify?email=' + encodeURIComponent(payload.email)
                         + '&next=' + encodeURIComponent(target);
@@ -119,6 +158,7 @@
                 } catch (ignored) {
                     /* the user can still log in manually */
                 }
+                hint.hidden = false;
                 hint.textContent = 'Account created — taking you to AccoFinder…';
                 location.href = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
             } catch (err) {

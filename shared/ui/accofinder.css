@@ -75,6 +75,8 @@
   --cf-space-4: var(--af-space-4);
   --cf-space-5: var(--af-space-5);
   --cf-space-6: var(--af-space-6);
+  --cf-space-7: var(--af-space-7);
+  --cf-space-8: var(--af-space-8);
 
   /* Desktop layout, measured from PROJECT-DESIGN/.../3-high-fidelity-screens/desktop
      at the 1440px design canvas. Every sticky rail derives its offset from
@@ -558,6 +560,122 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 /* hi-fi 01: guest browsing is a centred text link under the primary button, not a second button. */
 .cf-auth-guest { text-align: center; margin: var(--cf-space-3) 0 0; font-size: var(--af-type-button-size); }
 .cf-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cf-space-2); }
+
+/* ---------- hi-fi desktop 01/02/03: the account service's own shell
+   01 is a two-panel screen (brand story left, form right); 02 and 03 are one card
+   centred on the canvas with the mark above it. Neither carries the product navbar,
+   so .cf-auth-bare drops it and each page draws the mark where its screen puts it. */
+.cf-auth-bare { background: var(--cf-canvas); }
+.cf-auth-bare .cf-auth-wrap { min-height: 100dvh; }
+.cf-auth-split { display: grid; grid-template-columns: 1fr; min-height: 100dvh; background: var(--cf-surface); }
+@media (min-width: 1024px) {
+  .cf-auth-split { grid-template-columns: 1.05fr 1fr; }
+}
+.cf-auth-story {
+  display: none;
+  background: var(--cf-tile);
+  padding: var(--cf-space-8) var(--cf-space-7);
+  align-content: start;
+  gap: var(--cf-space-5);
+  overflow: hidden;
+}
+@media (min-width: 1024px) {
+  .cf-auth-story { display: grid; }
+}
+.cf-auth-story .cf-auth-hero { font-size: var(--af-type-display-size); line-height: var(--af-type-display-line); font-weight: var(--af-type-display-weight); letter-spacing: var(--af-type-display-tracking); color: var(--cf-text); margin: 0 0 var(--cf-space-4); }
+.cf-auth-story p { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line); color: var(--cf-text-2); max-width: 34ch; margin: 0; }
+.cf-auth-form { padding: var(--cf-space-7) var(--cf-space-5); display: grid; place-content: center; }
+.cf-auth-form .cf-auth-inner { width: 100%; max-width: 420px; }
+.cf-auth-form h1, .cf-auth-form h2 { font-size: var(--af-type-title-size); line-height: var(--af-type-title-line); font-weight: var(--af-type-title-weight); letter-spacing: var(--af-type-title-tracking); color: var(--cf-text); margin: 0 0 var(--cf-space-2); }
+.cf-auth-sub { color: var(--cf-text-2); margin: 0 0 var(--cf-space-5); }
+/* the mark: blue disc + wordmark, as drawn on all three screens */
+.cf-auth-mark { display: inline-flex; align-items: center; gap: var(--cf-space-3); text-decoration: none; }
+.cf-auth-mark-disc {
+  width: var(--cf-icon-lg); height: var(--cf-icon-lg); border-radius: var(--cf-radius-full);
+  background: var(--cf-primary); color: var(--cf-on-primary);
+  display: grid; place-items: center; font-weight: 800; font-size: var(--af-type-heading-size);
+}
+@media (min-width: 1024px) {
+  .cf-auth-mark-disc { width: 48px; height: 48px; font-size: var(--af-type-title-size); }
+}
+.cf-auth-mark-word { font-weight: 800; font-size: var(--af-type-heading-size); letter-spacing: -.02em; color: var(--cf-primary); }
+/* 02/03: centred card on the canvas, mark above it */
+.cf-auth-solo { width: 100%; max-width: 560px; display: grid; justify-items: center; gap: var(--cf-space-5); }
+.cf-auth-solo .cf-card { width: 100%; padding: var(--cf-space-6); text-align: left; box-shadow: var(--cf-shadow-raised); }
+.cf-auth-step { font-size: var(--af-type-label-size); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--cf-text-2); margin: 0 0 var(--cf-space-1); }
+.cf-auth-solo h1 { font-size: var(--af-type-title-size); line-height: var(--af-type-title-line); font-weight: var(--af-type-title-weight); letter-spacing: var(--af-type-title-tracking); color: var(--cf-text); margin: 0 0 var(--cf-space-1); }
+.cf-auth-centered { text-align: center; }
+.cf-auth-centered .cf-card-head-lead { justify-items: center; }
+/* 01: the story panel's three props — decoration, never a control */
+.cf-auth-props { display: grid; gap: var(--cf-space-5); }
+.cf-auth-prop { position: relative; display: grid; gap: var(--cf-space-1); background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow-raised); padding: var(--cf-space-4); }
+.cf-auth-prop-post { display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); max-width: 380px; justify-self: end; }
+.cf-auth-prop-post strong { color: var(--cf-text); }
+.cf-auth-prop-post span { color: var(--cf-text-2); font-size: var(--af-type-body-size); }
+.cf-auth-prop-place { max-width: 420px; padding: 0; overflow: visible; }
+.cf-auth-prop-photo { height: 200px; display: grid; place-items: center; background: var(--cf-tile); border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 0 0; }
+.cf-auth-prop-photo .cf-ic { width: 96px; height: 96px; color: var(--cf-primary); }
+.cf-auth-prop-body { display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-3); padding: var(--cf-space-4); }
+.cf-auth-prop-body small { color: var(--cf-text-2); display: block; }
+.cf-auth-prop-price { font-size: var(--af-type-price-size); font-weight: var(--af-type-price-weight); color: var(--cf-text); }
+.cf-auth-prop-verify { position: absolute; right: calc(var(--cf-space-4) * -1); bottom: var(--cf-space-4); display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); align-items: center; padding: var(--cf-space-3) var(--cf-space-4); }
+.cf-auth-prop-verify .cf-ic { width: var(--cf-icon); height: var(--cf-icon); color: var(--cf-green); }
+.cf-auth-prop-verify small { color: var(--cf-text-2); }
+/* inputs with the hi-fi's inline affordances: valid tick, Show button, strength bars */
+.cf-field-inline { position: relative; display: block; }
+.cf-field-inline .cf-input { padding-right: 88px; }
+.cf-field-inline .cf-input.cf-input-plain { padding-right: var(--cf-space-3); }
+.cf-valid-tick { position: absolute; right: var(--cf-space-4); top: 50%; translate: 0 -50%; width: var(--cf-icon-sm); height: var(--cf-icon-sm); color: var(--cf-green); opacity: 0; transition: opacity var(--cf-motion-fast); pointer-events: none; }
+.cf-field-inline.is-valid .cf-valid-tick { opacity: 1; }
+.cf-field-inline.is-valid .cf-input { border-color: var(--cf-green); }
+.cf-show { position: absolute; right: var(--cf-space-2); top: 50%; translate: 0 -50%; border: 0; background: none; color: var(--cf-primary); font: var(--af-type-button-weight) var(--af-type-button-size)/var(--af-type-button-line) var(--cf-font); padding: var(--cf-space-2); cursor: pointer; }
+.cf-show:hover { text-decoration: underline; }
+.cf-strength { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cf-space-2); margin-top: var(--cf-space-2); }
+.cf-strength i { height: 4px; border-radius: var(--cf-radius-full); background: var(--cf-line); }
+.cf-strength i.on { background: var(--cf-green); }
+.cf-strength[data-score="1"] i:nth-child(-n+1) { background: var(--cf-red); }
+.cf-strength[data-score="2"] i:nth-child(-n+2) { background: var(--cf-amber); }
+.cf-strength[data-score="3"] i:nth-child(-n+3) { background: var(--cf-green); }
+.cf-help { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); margin: var(--cf-space-2) 0 0; }
+/* 02: the "I am a" role cards — icon tile, name, what the role does */
+.cf-auth-roles { display: grid; grid-template-columns: 1fr; gap: var(--cf-space-3); }
+@media (min-width: 640px) {
+  .cf-auth-roles { grid-template-columns: repeat(3, 1fr); }
+}
+.cf-auth-role {
+  display: grid; gap: var(--cf-space-3); align-content: start;
+  min-height: 120px; padding: var(--cf-space-4); cursor: pointer;
+  background: var(--cf-surface); border: 1px solid var(--cf-border-control);
+  border-radius: var(--cf-radius); transition: background var(--cf-motion), border-color var(--cf-motion);
+}
+.cf-auth-role:hover { background: var(--cf-canvas); }
+.cf-auth-role .cf-ic { width: var(--cf-icon); height: var(--cf-icon); color: var(--cf-primary); }
+.cf-auth-role-tile { width: 40px; height: 40px; border-radius: var(--cf-radius-sm); background: var(--cf-tile); display: grid; place-items: center; }
+.cf-auth-role b { font-size: var(--af-type-subheading-size); font-weight: 700; color: var(--cf-text); }
+.cf-auth-role small { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+.cf-auth-role.selected { border: 2px solid var(--cf-primary); background: var(--cf-tile); padding: calc(var(--cf-space-4) - 1px); }
+/* the tile only reads as a tile on a tinted card — on a selected one it flips to surface */
+.cf-auth-role.selected .cf-auth-role-tile { background: var(--cf-surface); }
+/* 02: two fields side by side, as measured on the screen */
+.cf-auth-row { display: grid; grid-template-columns: 1fr; gap: var(--cf-space-4); }
+@media (min-width: 640px) {
+  .cf-auth-row { grid-template-columns: 1fr 1fr; }
+}
+/* 03: six single-character boxes over one real input, so autofill and the keyboard stay intact */
+.cf-otp { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--cf-space-3); max-width: 380px; margin: 0 auto var(--cf-space-5); }
+.cf-otp input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.cf-otp-cell { height: 64px; border: 1px solid var(--cf-border-control); border-radius: var(--cf-radius); display: grid; place-items: center; font-size: var(--af-type-title-size); font-weight: 700; color: var(--cf-text); background: var(--cf-surface); }
+.cf-otp-cell.filled { border-color: var(--cf-text-2); }
+.cf-otp-cell.caret { border: 2px solid var(--cf-primary); box-shadow: 0 0 0 3px var(--cf-tile); }
+.cf-otp:focus-within .cf-otp-cell.caret { outline: 3px solid var(--cf-focus); outline-offset: 2px; }
+/* 01/02/03: the trailing line under the primary button is centred text + one link */
+.cf-auth-foot { text-align: center; margin: var(--cf-space-4) 0 0; color: var(--cf-text-2); }
+.cf-auth-link { color: var(--cf-primary); font-weight: 700; text-decoration: none; }
+.cf-auth-linkbtn { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--cf-primary); cursor: pointer; }
+.cf-auth-link:hover, .cf-auth-linkbtn:hover { text-decoration: underline; }
+.cf-auth-link:hover { text-decoration: underline; }
+.cf-auth-forgot { display: block; text-align: right; margin: var(--cf-space-2) 0 var(--cf-space-5); color: var(--cf-primary); font-weight: 700; font-size: var(--af-type-button-size); text-decoration: none; }
+.cf-auth-forgot:hover { text-decoration: underline; }
 
 /* ---------- navbar bell: one component, every surface (CONTRACTS §9)
    The bell is an icon button, so it takes the 48 target and the canvas fill page 13

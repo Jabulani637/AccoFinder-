@@ -43,6 +43,7 @@ final class PageController
     {
         $vars = $this->baseVars($request);
         $vars['title'] = 'Confirm your AccoFinder account';
+        $vars['bare'] = true;
         $vars['prefillEmail'] = (string) $request->queryParam('email', '');
 
         return Response::html($this->view->render('verify', $vars));
@@ -62,6 +63,7 @@ final class PageController
     {
         $vars = $this->baseVars($request);
         $vars['title'] = 'Choose a new password';
+        $vars['bare'] = true;
         $vars['resetToken'] = (string) $request->queryParam('token', '');
 
         return Response::html($this->view->render('reset', $vars));
@@ -142,6 +144,7 @@ final class PageController
     {
         $vars = $this->baseVars($request);
         $vars['title'] = $title;
+        $vars['bare'] = true;
 
         return Response::html($this->view->render($template, $vars));
     }
@@ -181,13 +184,13 @@ final class PageController
             ],
             'selfPath' => $request->path,
             'cookieName' => $this->config->sessionCookieName(),
+            'isDev' => $this->config->string('CF_APP_ENV', 'production') !== 'production',
             'roles' => [
-                // The value is the internal slug every role gate checks; the label is
-                // what the member calls themselves.
-                ['value' => 'seeker', 'label' => 'A tenant'],
-                ['value' => 'landlord', 'label' => 'A property owner'],
-                ['value' => 'provider', 'label' => 'A service provider'],
-                ['value' => 'staff', 'label' => 'Staff'],
+                // hi-fi 02 "I am a": the card names what the member is and says what they
+                // came to do. The value stays the internal slug every role gate checks.
+                ['value' => 'seeker', 'label' => 'Seeker', 'hint' => 'Looking to rent', 'icon' => 'i-search'],
+                ['value' => 'landlord', 'label' => 'Landlord', 'hint' => 'Listing a place', 'icon' => 'i-home'],
+                ['value' => 'provider', 'label' => 'Provider', 'hint' => 'Maintenance services', 'icon' => 'i-wrench'],
             ],
         ];
     }

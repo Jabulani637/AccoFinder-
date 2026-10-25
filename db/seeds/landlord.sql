@@ -4,12 +4,13 @@
 -- is written against, so "it works" means the same thing to whoever runs it. It is a single
 -- idempotent DO block: run it twice and the second run inserts nothing.
 --
--- Deliberately NOT grouped here: the six listings db/seeds/demo.sql already inserts. The plan
+-- Deliberately not grouped here: any listing this seed does not own. The plan
 -- (4-build-plan.md, P1) says assigning property_id for existing rows is the landlord's own action
 -- through POST /api/listings/:id/property, and that guessing a building from an address string is
--- off limits. Leaving them unassigned is what makes L1's "N units have no property yet" row real.
+-- off limits. A unit that arrives unassigned stays unassigned, which is what makes L1's
+-- "N units have no property yet" row real.
 --
--- No \set here, unlike demo.sql: tools/db-apply.js --seed runs these statements through pg
+-- No \set here: tools/db-apply.js --seed runs these statements through pg
 -- directly, and a psql meta-command is not SQL to that driver. Either runner gets the same rows.
 
 DO $$

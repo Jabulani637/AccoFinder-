@@ -17,10 +17,16 @@
     : null;
   const minRent = slider ? (s.min === null ? slider.lo : Math.max(slider.lo, Math.min(s.min, slider.hi))) : s.min;
   const maxRent = slider ? (s.max === null ? slider.hi : Math.max(slider.lo, Math.min(s.max, slider.hi))) : s.max;
-  /* The three sorts the backend actually implements. The hi-fi rail also draws
-     "Relevance" and "Closest to me"; neither has a ranking or a geocoder behind it
-     yet, so they are left out rather than rendered as radios that quietly do nothing. */
-  const sorts = [['recent', 'Newest first'], ['price_asc', 'Price, low to high'], ['price_desc', 'Price, high to low']];
+  /* The sorts the backend implements, in the order the hi-fi rail draws them. It leads with
+     "Relevance", which has no ranking model behind it, so Newest is the default instead — and
+     "Closest to me" only lights up once a pin is in play, because SearchQuery drops a distance
+     sort without one rather than pretending to rank by it. */
+  const sorts = [
+    ['price_asc', 'Price, low to high', false],
+    ['recent', 'Newest first', false],
+    ['distance', 'Closest to me', true],
+    ['price_desc', 'Price, high to low', false],
+  ];
   const bedroomOpts = [['', 'Any'], ['1', '1'], ['2', '2'], ['3', '3+']];
   const pinned = listings.filter((l) => l.lat !== null && l.lng !== null);
 %>
@@ -38,11 +44,14 @@
         <fieldset class="cf-filter-group">
           <legend>Sort by</legend>
           <% sorts.forEach(function (opt) { %>
-            <label class="cf-choice">
-              <input type="radio" name="sort" value="<%= opt[0] %>" <%= s.sort === opt[0] ? 'checked' : '' %>>
+            <% const needsPin = opt[2] && !s.near; %>
+            <label class="cf-choice<%= needsPin ? ' cf-choice-waiting' : '' %>">
+              <input type="radio" name="sort" value="<%= opt[0] %>" <%= s.sort === opt[0] ? 'checked' : '' %>
+                     <%= needsPin ? 'disabled' : '' %>>
               <span><%= opt[1] %></span>
             </label>
           <% }); %>
+          <% if (!s.near) { %><p class="cf-filter-note">Closest to me unlocks once you pick a place below.</p><% } %>
         </fieldset>
 
         <fieldset class="cf-filter-group">

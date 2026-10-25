@@ -4,39 +4,49 @@
  * GET /reset?token=… — the other half of the emailed link. A successful
  * reset sets the new password, burns every outstanding link and signs the user out
  * everywhere, so the page sends them back to /login rather than into a session.
+ * No hi-fi screen of its own, so it takes the 02/03 shell: mark over one centred card.
  * Vars: $resetToken, $nextParam.
  */
 ?>
 <main class="cf-auth-wrap">
-    <div class="cf-auth-card">
-        <div class="cf-auth-brand">accofinder</div>
-        <p class="cf-auth-tag">Choose a new password.</p>
+    <div class="cf-auth-solo">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
 
         <div class="cf-card">
-            <div class="cf-card-body">
-                <?php if ($resetToken === ''): ?>
-                    <h2>That link is not valid</h2>
-                    <p class="muted">Reset links work once and expire after an hour. Ask for a new one.</p>
-                    <a class="cf-btn cf-btn-primary" href="/forgot-password">Request a reset link</a>
-                <?php else: ?>
-                    <form id="reset-form" autocomplete="on">
-                        <input type="hidden" id="token" value="<?= e($resetToken) ?>">
+            <?php if ($resetToken === ''): ?>
+                <h1>That link is not valid</h1>
+                <p class="cf-auth-sub">Reset links work once and expire after an hour. Ask for a new one.</p>
+                <a class="cf-btn cf-btn-primary cf-btn-block" href="/forgot-password">Request a reset link</a>
+            <?php else: ?>
+                <h1>Choose a new password</h1>
+                <p class="cf-auth-sub">Every device currently signed in to this account will be signed out.</p>
 
-                        <label class="cf-label" for="password">New password</label>
+                <form id="reset-form" autocomplete="on">
+                    <input type="hidden" id="token" value="<?= e($resetToken) ?>">
+
+                    <label class="cf-label" for="password">New password</label>
+                    <span class="cf-field-inline">
                         <input class="cf-input" id="password" name="password" type="password"
-                               autocomplete="new-password" minlength="8" required autofocus>
+                               autocomplete="new-password" minlength="8" required autofocus data-cf-strength>
+                        <button class="cf-show" type="button" aria-pressed="false">Show</button>
+                    </span>
+                    <div class="cf-strength" data-score="0" aria-hidden="true"><i></i><i></i><i></i></div>
+                    <p class="cf-help" data-cf-strength-help></p>
 
-                        <label class="cf-label" for="password_confirm">Repeat it</label>
+                    <label class="cf-label" for="password_confirm">Repeat it</label>
+                    <span class="cf-field-inline">
                         <input class="cf-input" id="password_confirm" name="password_confirm" type="password"
                                autocomplete="new-password" minlength="8" required>
+                    </span>
 
-                        <div class="cf-form-error" id="form-error" role="alert"></div>
+                    <div class="cf-form-error" id="form-error" role="alert"></div>
 
-                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Save and sign back in</button>
-                        <p class="small muted">Every device currently signed in to this account will be signed out.</p>
-                    </form>
-                <?php endif; ?>
-            </div>
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Save and sign back in</button>
+                </form>
+            <?php endif; ?>
         </div>
     </div>
 </main>

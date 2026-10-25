@@ -87,18 +87,21 @@
 .cf-type-count { flex: none; color: var(--cf-text-2); font-size: var(--af-type-supporting-size); font-weight: 600; }
 
 .cf-chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.cf-chip-row .cf-chip { margin: 0; padding: 8px 14px; font-size: var(--af-type-supporting-size); }
-/* The hi-fi marks the chosen band with a solid dark pill, not the shared tint. */
+.cf-chip-row .cf-chip { margin: 0; font-size: var(--af-type-supporting-size); }
+/* The hi-fi marks the chosen band with a solid dark pill, not the shared tint, and
+   draws no tick beside the label. */
 .cf-chip-row .cf-chip {
   background: var(--cf-surface); color: var(--cf-text); border: 1px solid var(--cf-line);
 }
 .cf-chip-row .cf-chip:hover { background: var(--cf-canvas); text-decoration: none; }
 .cf-chip-row .cf-chip.selected { background: var(--cf-text); color: var(--cf-on-primary); border-color: var(--cf-text); }
-/* The link chips here take the 48 box from the shared `a.cf-chip` rule, so their padding and
-   their edge have to follow it: 11px of hit area top and bottom, and the ring drawn as an
-   outline that sits on the pill instead of on the grown box. */
-.cf-chip-row a.cf-chip { padding: 11px 14px; border-color: transparent; background-clip: content-box; outline-color: var(--cf-line); }
-.cf-chip-row a.cf-chip.selected { outline-color: var(--cf-text); background-clip: content-box; }
+.cf-chip-row .cf-chip.selected::after { content: none; }
+/* The pill keeps the token's 36px height and the shared ::before grows its hit area to 48.
+   The vertical padding this rule used to add sat inside that fixed height, and the
+   background-clip that followed it painted the selected band as a ~13px stripe behind
+   18px of text instead of filling the pill — so the fill is the whole 36px box again. */
+.cf-chip-row a.cf-chip { border-color: transparent; outline-color: var(--cf-line); }
+.cf-chip-row a.cf-chip.selected { outline-color: var(--cf-text); }
 
 /* ---------- recent searches --------------------------------------------- */
 .cf-recent ul { list-style: none; margin: 0; padding: 0; }
@@ -420,9 +423,13 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
   display: flex; align-items: center; gap: 12px; min-height: var(--cf-target);
   border-bottom: 1px solid var(--cf-line-faint); cursor: pointer; font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 }
-.cf-choice:last-child { border-bottom: 0; }
+/* :last-of-type, not :last-child: a note under the radios is the group's last node,
+   and the bottom rule would otherwise leave the final choice wearing a divider. */
+.cf-choice:last-of-type { border-bottom: 0; }
 .cf-choice input { flex: none; width: var(--cf-checkbox); height: var(--cf-checkbox); margin: 0; border: 2px solid var(--cf-border-control); border-radius: 6px; accent-color: var(--cf-primary); }
 .cf-choice span { flex: 1; min-width: 0; }
+.cf-choice-waiting { cursor: default; color: var(--cf-text-2); }
+.cf-choice-waiting input { cursor: default; opacity: .45; }
 .cf-choice-count { font-style: normal; font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); color: var(--cf-text-2); }
 
 /* price slider — two real range inputs over one painted track, so the filter

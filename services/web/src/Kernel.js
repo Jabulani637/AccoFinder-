@@ -285,7 +285,9 @@ class Kernel {
           this.fixtureLoader.describe());
       }
     } else if (!dbLive) {
-      this.logger.warn('no live listings in the database; set CF_FIXTURES=1 to render fixtures/listings.json instead');
+      this.logger.warn(this.config.isProduction
+        ? 'no live listings in the database — production serves the empty marketplace, and fixtures are never enabled here'
+        : 'no live listings in the database; set CF_FIXTURES=1 to render fixtures/listings.json instead');
     }
     if (dbState !== 'ok') this.logger.warn('database unreachable — pages will fall back or show 502');
     return server;

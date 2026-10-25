@@ -55,6 +55,8 @@ const emptyCalls = () => ({ writes: [], events: [], notices: [] });
 test('CF_FIXTURES=1 cannot switch on a production host', () => {
   assert.equal(new Config({ CF_ENV: 'production', CF_FIXTURES: '1' }).fixturesEnabled, false);
   assert.equal(new Config({ CF_ENV: 'production', CF_FIXTURES: 'true' }).fixturesEnabled, false);
+  // The other spelling of the same host, for the operator who sets one and not the other.
+  assert.equal(new Config({ CF_ENV: 'development', NODE_ENV: 'production', CF_FIXTURES: '1' }).fixturesEnabled, false);
 });
 
 test('CF_FIXTURES=1 switches on for development and off for anything else', () => {

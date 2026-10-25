@@ -1128,6 +1128,148 @@ Two things about those three lines, both learned the hard way on this machine (c
 
 ---
 
+## 11A. What actually happened on 2026-10-24 — the first deploy that landed, measured
+
+Everything above was written before a package had ever reached the eight zip apps. This section is
+the record of the day they did, and of what the platform then told us about its size.
+
+**1. The zip had no dependencies in it, and the worker tried to install seven at once.** The CI
+artefact excluded `node_modules` on the assumption that `SCM_DO_BUILD_DURING_DEPLOYMENT=true` would
+let the app install them itself. On a B1 worker that means seven concurrent `npm ci` runs on one
+core: the plan sat at 99-100 % `CpuPercentage`, Kudu answered 503 and 504, and every OneDeploy
+request (`POST /api/publish?async=true&deployer=GITHUB_ONE_DEPLOY&type=zip`) gave up at about
+26 minutes with `Request timeout`. Seven failed deploys, zero bytes landed, and the apps kept
+answering the placeholder — which is exactly the "Your application is reporting as unhealthy" banner
+on the portal blade. The runbook's own warning in §11 ("if you ever see that page *after* a deploy,
+the package did not land") was the symptom; the timeout was the cause.
+
+**2. The artefact now carries its own `node_modules`.** The `zip -x` list dropped that one pattern
+and the step immediately proves it: `unzip -l … | grep -q 'node_modules/express/'`, so a zip that
+quietly lacks its dependency tree fails in CI instead of deploying a docroot that cannot boot.
+`SCM_DO_BUILD_DURING_DEPLOYMENT` is `false` on the eight zip apps, `appCommandLine` is `npm start`
+(the package.json scripts are `node src/server.js`, and every service's `devDependencies` is empty,
+so nothing is installed at runtime but nothing is missing either), and Always On is on. Measured
+after the change, from the same pipeline: `acco-maps` 67 s, `acco-notify` 67 s, `acco-staff` 3 min,
+`acco-provider` 3.5 min, `acco-pay` 3.4 min, `acco-portal` 5 min, `acco-web` 7.6 min — every one of
+them `Deploy acco-<name> = success`. `acco-chat` is the exception at 14 min because it still lets
+Oryx `pip install` `psycopg[binary]` and `uvicorn[standard]` on the worker; its wheels belong to the
+app image, so it keeps `SCM_DO_BUILD_DURING_DEPLOYMENT=true`.
+
+**3. `environment: production` is not a lock, and one concurrency group is a queue of one.** Six
+services share `_service-node.yml`. Two separate mistakes, both measured the same evening:
+
+- With `concurrency` on the deploy job set to **one group shared by all services**, GitHub keeps
+  only one *queued* job per group and a second arrival **replaces** the first. On commit `2d75604`
+  every service except the one that got the runner reported `completed cancelled` — the pipeline
+  cancelled its own releases.
+- Without any group, six jobs pushed into the same single-core worker at once, which is what the
+  timeout above partly was.
+
+  The shape that works is per app: `group: deploy-${{ inputs.app_name }}`, `cancel-in-progress:
+  false`. One app never overlaps itself (a retry that lands on top of a running deploy), while the
+  eight apps keep their own lanes.
+
+**4. The credentials were never the problem; a 700 ms probe was.** `acco-staff` answered
+`/api/health` with 503 and `"db": { "reachable": false }` for forty minutes while the plan was
+pinned, and its settings are byte-for-byte the same `CF_DB_*` as the apps that worked. Tested
+directly against `acco-postgres` from this machine over TLS `verify-full`: `acco_service` connects
+and returns `SELECT 1` in 761 ms (a second connection: 224 ms). `Db.health(timeoutMs = 700)` races
+a *cold* pooled connection — a TLS handshake plus auth plus the first query — against 700 ms, so on
+a saturated core it loses even though the database is fine. Once the worker was quiet the same
+process answered `"reachable": true` seconds after boot. If you change one number here, make it the
+probe budget, not the password.
+
+**5. One B1 worker does not hold nine apps, and that is a size fact, not a code defect.** The plan
+`acco-basic` is B1: **one core, 1.75 GB, `numberOfWorkers: 1`**, shared by all nine apps *and* the
+`acco-account` PHP/Apache container. Measured `CpuPercentage` on the plan: 99-100 % with eight apps
+running, ~40 % with five, 35 % with one. What that does to a cold start: `acco-web` took 78 s to
+answer its first request, `acco-maps` 67 s, `acco-notify` 107 s, and during the boot an app answers
+Azure's own instant `503 Service Unavailable` (and `403 Web App - Unavailable` right after a
+`start`, before the worker has scheduled it). Azure's health check then reports the app unhealthy —
+correctly, for the thirty seconds it takes. **So bring the apps up one at a time and wait for
+`/api/health` 200 before starting the next.** Starting six at once is how a healthy platform looks
+broken.
+
+**6. A rerun is the deploy switch's companion.** With `*_DEPLOY=false` a push runs CI only; flipping
+one variable and `POST /repos/…/actions/runs/<id>/rerun` re-runs that same already-tested commit —
+the rerun keeps `event_name == 'push'` and the SHA, and re-evaluates `vars`, which is what the gate
+reads. Use `/rerun`, not `/rerun-failed-jobs`: the deploy job on those runs was *skipped*, which is
+not a failure GitHub will re-run. A rerun uses the workflow file **as it was at that run's SHA**, so
+a fix to the workflow itself needs a new commit.
+
+**7. The operating point, so the next reader does not have to rediscover it.** Same plan, same code,
+only the number of running apps changed:
+
+| Running apps | Plan `CpuPercentage` | What a request felt like |
+|---|---|---|
+| 8 of 9 | 99-100 % | two apps answered in 5-18 s, the rest did not answer inside 20 s |
+| 6 | ~95-100 % warm, 100 % while any one booted | 0.6-1.4 s each, but a boot took 67-107 s |
+| 2 | 35-40 % | 330 ms, and `acco-account` came back from 18 s to 1.4 s |
+
+Six is where nine apps stop fitting on one core. The two levers that cost nothing and are *not*
+yet pulled: `services/staff/src/controllers/AuthController.js:72,98` asks the database in
+**700 ms** — raise it to ~2 500 ms and a busy-but-working staff desk stops reporting itself dead —
+and `deploy/apache-acco.conf` gives the account container **`MaxRequestWorkers 10`** of prefork PHP
+children, which is memory that the Node apps on the same worker would rather have. Both are code
+changes with a rebuild, so they wait for a go-ahead like everything else here. The lever that costs
+money and fixes the whole thing is **instances on `acco-basic`**: B1 allows up to 3 workers, and
+two workers is two cores and two 1.75 GB boxes, so nine apps stop queuing behind each other. The
+portal shows the rand figure before you press Save — Scale up (App Service plan) → Instances.
+
+---
+
+## 11B. 2026-10-25 — the site became browsable, measured in the browser's own terms
+
+The owner's complaint was no longer a health banner but *"the deployment is still not running in my
+browser"*. Measured first: all eight zip apps answered **HTTP 000 at 25 s** (not 503 — no finished
+response at all), while `acco-account` answered in 4.2 s. Nine processes were queuing behind one core.
+
+**What was done, in order, each step proven after:**
+
+1. **Stopped six apps that a browser never contacts** — `acco-pay`, `acco-notify`, `acco-provider`,
+   `acco-staff`, `acco-maps`, `acco-chat`. `acco-web` then reached `/api/health` 200 after ~2.5 min of
+   cold boot (eight 20 s timeouts before the first answer) and settles at ~300 ms. This is the §11A rule
+   in practice: bring up one app, wait for 200, then the next.
+2. **Applied the reference-data seed to the Azure database**: `node .scratch/acco-apply-sql.cjs
+   acco-account /c/Users/hp/Desktop/ACCOFINDER/db/seeds/taxonomy.sql` → 7 categories, 226 property
+   types, idempotent (`ON CONFLICT DO UPDATE`) inserts into `listings.taxonomy_*` only. It ran as the
+   account app's own `acco_owner` credential, read out of that app's settings inside the process, so the
+   password never touched a command line or an output. `db/seeds/demo.sql` has since been deleted and
+   `services/web` refuses `CF_FIXTURES=1` on a production host (either `CF_ENV=production` or
+   `NODE_ENV=production`), so the production database holds **no listings and no demo accounts** —
+   search legitimately answers "No
+   places to plot with these filters."
+3. **Restarted `acco-web`.** A restart alone did not show the seed: `TaxonomyService` caches the tree
+   for 5 minutes and swallows a failed read into an empty tree, and `az webapp restart` did not visibly
+   recycle the process (uptime kept counting). The tree appeared when the cache turned over. **Reading
+   `/api/taxonomy` is the fast check; the page is not.**
+4. **Started `acco-portal`** (the third app on the core) and confirmed the landlord surface:
+   `/` and `/properties/new` both 302 to `acco-account.../login?next=…`, and `/login` on the portal is a
+   genuine 404 — sign-in lives only on the account app.
+5. **Turned on real mail.** `acco-account` now holds `CF_MAIL_TRANSPORT=brevo`, `CF_BREVO_API_KEY`,
+   `CF_BREVO_FROM_EMAIL` and `CF_BREVO_FROM_NAME=AccoFinder`; the key and the sender also live on their
+   `CF_BREVO_*` lines in `Desktop/accofinder-azure/secrets.txt` and nowhere else. Two probes shaped this:
+   `GET /v3/account` and `/v3/senders` answer **403 `api key is not authorized for resource "account"`**,
+   so a scoped key cannot list its own senders and the sender address had to come from the owner; and
+   `POST /v3/smtp/email` answered **201 with a 47-character `messageId`**, which is the only request that
+   proves a scoped key can send. So: **a 403 from Brevo is not a wrong key** — auth passed, scope did not.
+
+**The sender is a Gmail address, and that is a known cost, not a bug.** Brevo accepts a verified
+`debokoanej@gmail.com` and sends from its own servers, so SPF and DKIM align to Brevo but **DMARC does
+not align to `gmail.com`**. Strict receivers may junk or reject it. The durable fix is a verified sender
+on a domain the owner controls — then only `CF_BREVO_FROM_EMAIL` changes.
+
+**Key hygiene:** the Brevo key was pasted into a chat transcript, so it is burned and must be deleted and
+re-created in Brevo once mail is confirmed. The replacement goes into `secrets.txt` and then
+`.scratch/acco-set-setting.cjs acco-account CF_BREVO_API_KEY CF_BREVO_API_KEY`, which reads the file,
+never echoes the value, and reads the setting back to confirm the length.
+
+**The two throwaway sends on record:** one probe to `probe@invalid-accofinder.example` (a domain that
+does not exist, so it hard-bounces) to test the key's scope, and one delivery test to the owner's own
+address. No third party received anything.
+
+---
+
 ## 12. Stage 9 — the phone app
 
 **This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.

@@ -1,63 +1,100 @@
 <?php
 
 /**
- * GET /login — Facebook-login style card. Posts to POST /api/login and then
- * honours the server-validated ?next= target (whitelist: *.accofinder.localhost).
- * Vars: $next, $fallbackUrl, $nextParam, $user, $platformUrl.
+ * GET /login — hi-fi desktop 01: brand story on the left, "Welcome back" on the right.
+ * Posts to POST /api/login and then honours the server-validated ?next= target.
+ * The screen's "or continue with" Google/Apple row is deliberately absent: social
+ * sign-in was switched off, and drawing buttons that do nothing is worse than a
+ * shorter card. Vars: $next, $fallbackUrl, $nextParam, $user, $platformUrl.
  */
 ?>
-<main class="cf-auth-wrap">
-    <div class="cf-auth-card">
-        <div class="cf-auth-brand">accofinder</div>
-        <p class="cf-auth-tag">One account for finding a place, listing a place and reviewing places.</p>
+<main class="cf-auth-split">
+    <section class="cf-auth-story">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
+        <div>
+            <p class="cf-auth-hero">Find a place.<br>Meet your people.</p>
+            <p>Rooms, flats and houses in Cape Town, with landlords, students and services in one place.</p>
+        </div>
 
-        <?php if (!empty($user)): ?>
-            <div class="cf-card">
-                <div class="cf-card-body">
-                    <h2>You are signed in</h2>
-                    <p class="muted small"><?= e($user['full_name']) ?> (<?= e($user['email']) ?>) · role <?= e($user['role']) ?></p>
-                    <div class="row">
-                        <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
-                        <button class="cf-btn" type="button" id="logout-here">Log out</button>
-                    </div>
+        <!-- The three props on the design's left panel are drawn, not live: they show
+             what a filled-in AccoFinder looks like. aria-hidden keeps a screen reader
+             out of a picture, and there is nothing to click. -->
+        <div class="cf-auth-props" aria-hidden="true">
+            <div class="cf-auth-prop cf-auth-prop-post">
+                <span class="cf-avatar">N</span>
+                <span>
+                    <strong>Naledi Dlamini</strong>
+                    <span>Looking for a room near UCT from February. Any leads?</span>
+                </span>
+            </div>
+
+            <div class="cf-auth-prop cf-auth-prop-place">
+                <div class="cf-auth-prop-photo">
+                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-house"></use></svg>
+                </div>
+                <div class="cf-auth-prop-body">
+                    <span>
+                        <strong>Studio in Observatory</strong>
+                        <small>1 bed · Furnished</small>
+                    </span>
+                    <span class="cf-auth-prop-price">R6,500</span>
+                </div>
+                <div class="cf-auth-prop cf-auth-prop-verify">
+                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>
+                    <span>
+                        <strong>Verified landlord</strong>
+                        <small>ID and ownership checked</small>
+                    </span>
                 </div>
             </div>
-        <?php else: ?>
-            <div class="cf-card">
-                <div class="cf-card-body">
-                    <form id="login-form" autocomplete="on">
-                        <label class="cf-label" for="email">Email</label>
+        </div>
+    </section>
+
+    <div class="cf-auth-form">
+        <div class="cf-auth-inner">
+            <?php if (!empty($user)): ?>
+                <h1>You are signed in</h1>
+                <p class="cf-auth-sub"><?= e($user['full_name']) ?> (<?= e($user['email']) ?>) · role <?= e($user['role']) ?></p>
+                <a class="cf-btn cf-btn-primary cf-btn-block" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
+                <p class="cf-auth-foot"><button class="cf-btn cf-btn-block" type="button" id="logout-here">Log out</button></p>
+            <?php else: ?>
+                <h1>Welcome back</h1>
+                <p class="cf-auth-sub">Log in to apply, save places and message landlords.</p>
+
+                <form id="login-form" autocomplete="on" novalidate>
+                    <label class="cf-label" for="email">Email address</label>
+                    <span class="cf-field-inline" data-cf-validate="email">
                         <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required autofocus>
+                        <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
+                    </span>
 
-                        <label class="cf-label" for="password">Password</label>
+                    <label class="cf-label" for="password">Password</label>
+                    <span class="cf-field-inline">
                         <input class="cf-input" id="password" name="password" type="password" autocomplete="current-password" required>
+                        <button class="cf-show" type="button" id="show-password" aria-pressed="false">Show</button>
+                    </span>
 
-                        <div class="cf-form-error" id="form-error" role="alert"></div>
+                    <a class="cf-auth-forgot" href="/forgot-password">Forgot password?</a>
 
-                        <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
+                    <div class="cf-form-error" id="form-error" role="alert"></div>
 
-                        <?php /* Pattern library 06 rule 1: guest browsing is offered on the sign-in screen
-                                 itself, in hi-fi 01 drawn as a text link under Log in — a link, not a second
-                                 button, because page 01 reserves buttons for things that change data. */ ?>
-                        <p class="cf-auth-guest"><a href="<?= e($platformUrl ?? ($fallbackUrl ?? '/')) ?>">Browse as a guest</a></p>
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
 
-                        <hr class="cf-divider">
-                        <div class="row spread">
-                            <span class="small muted">New here?</span>
-                            <a class="cf-btn cf-btn-sm" href="/register<?= e($nextParam ?? '') ?>">Create new account</a>
-                        </div>
-                        <div class="row spread">
-                            <span class="small muted">Locked out?</span>
-                            <a class="small" href="/forgot-password">Forgot password?</a>
-                        </div>
-                    </form>
-                </div>
-            </div>
-
-            <p class="small muted">Dev fixtures: seeker@accofinder.local / Seeker1234!,
-                landlord@accofinder.local / Landlord1234!, staff@accofinder.local / Staff1234!,
-                admin@accofinder.local / Admin1234!</p>
-        <?php endif; ?>
+                    <?php /* Pattern library 06 rule 1: guest browsing is offered on the sign-in screen
+                             itself, in hi-fi 01 drawn as a text link under Log in — a link, not a second
+                             button, because page 01 reserves buttons for things that change data. */ ?>
+                    <p class="cf-auth-guest">
+                        <a class="cf-auth-link" href="<?= e($platformUrl ?? ($fallbackUrl ?? '/')) ?>">Browse as a guest</a>
+                    </p>
+                    <p class="cf-auth-foot">New to AccoFinder?
+                        <a class="cf-auth-link" href="/register<?= e($nextParam ?? '') ?>">Create an account</a>
+                    </p>
+                </form>
+            <?php endif; ?>
+        </div>
     </div>
 </main>
 

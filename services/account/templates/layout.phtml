@@ -3,7 +3,9 @@
 /**
  * Account service page skeleton (Facebook-style navbar + canvas).
  * Vars: $title (string), $content (already-rendered HTML — never escaped here),
- *       $platformUrl, $accountUrl, $nextParam, $user (?array).
+ *       $platformUrl, $accountUrl, $nextParam, $user (?array), $bare (bool).
+ * $bare drops the navbar and footer: hi-fi 01/02/03 draw the mark inside the page
+ * instead, so a bar above them would be a second logo on the same screen.
  * Everything user-controlled goes through e().
  */
 ?>
@@ -15,10 +17,11 @@
     <title><?= e($title ?? 'AccoFinder account') ?></title>
     <link rel="stylesheet" href="/static/accofinder.css">
 </head>
-<body>
+<body class="<?= !empty($bare) ? 'cf-auth-bare' : '' ?>">
+<?php if (empty($bare)): ?>
 <header class="cf-nav">
     <a class="cf-logo" href="<?= e($platformUrl ?? 'http://accofinder.localhost') ?>">
-        <span class="cf-logo-mark">a</span><span>accofinder</span>
+        <span class="cf-logo-mark">A</span><span class="cf-logo-word">AccoFinder</span>
     </a>
     <nav class="cf-nav-links">
         <a href="/login<?= e($nextParam ?? '') ?>" class="<?= ($selfPath ?? '') === '/login' ? 'active' : '' ?>">Log in</a>
@@ -31,9 +34,11 @@
         <?php endif; ?>
     </div>
 </header>
+<?php endif; ?>
 
 <?= $content ?? '' ?>
 
+<?php if (empty($bare)): ?>
 <footer class="cf-container small muted">
     <hr class="cf-divider">
     <div class="row spread wrap">
@@ -41,6 +46,7 @@
         <span>services/account (PHP <?= e(PHP_VERSION) ?>) · <a href="/api/me">/api/me</a></span>
     </div>
 </footer>
+<?php endif; ?>
 
 <script>
     // Shared helpers for the pages below. cfAuth is the only way these pages talk
@@ -70,6 +76,94 @@
     window.cfInitials = function (name) {
         return String(name || '?').trim().split(/\s+/).map(function (w) { return w.charAt(0); }).slice(0, 2).join('').toUpperCase();
     };
+
+    // The inline affordances hi-fi 01/02/03 draw inside the fields: a green tick once a
+    // value looks plausible, a Show/Hide switch, the password strength bars, and the six
+    // code boxes. None of them is a rule — the service still decides what is valid and
+    // answers with field errors — so each one is deliberately a cheap pattern test.
+    window.cfFieldBehaviours = function () {
+        const SHAPES = {
+            email: /^[^\s@]+@[^\s@.]+\.[^\s@]{2,}$/,
+            name: /^.{2,}$/,
+            phone: /^[+0-9][0-9 ]{8,}$/,
+        };
+
+        document.querySelectorAll('.cf-field-inline[data-cf-validate]').forEach(function (wrap) {
+            const input = wrap.querySelector('input');
+            const shape = SHAPES[wrap.getAttribute('data-cf-validate')];
+            if (!input || !shape) { return; }
+            const paint = function () { wrap.classList.toggle('is-valid', shape.test(input.value.trim())); };
+            input.addEventListener('input', paint);
+            paint();
+        });
+
+        document.querySelectorAll('.cf-show').forEach(function (button) {
+            const input = button.parentElement.querySelector('input');
+            if (!input) { return; }
+            button.addEventListener('click', function () {
+                const shown = input.type === 'text';
+                input.type = shown ? 'password' : 'text';
+                button.textContent = shown ? 'Show' : 'Hide';
+                button.setAttribute('aria-pressed', String(!shown));
+                input.focus();
+            });
+        });
+
+        // Same ladder the service enforces (8 characters minimum), read as bars rather
+        // than as a verdict: length, then a digit, then a symbol or uppercase.
+        document.querySelectorAll('[data-cf-strength]').forEach(function (input) {
+            const meter = document.querySelector('.cf-strength');
+            const help = document.querySelector('[data-cf-strength-help]');
+            if (!meter) { return; }
+            const paint = function () {
+                const value = input.value;
+                let score = 0;
+                if (value.length >= 8) { score = 1; }
+                if (score && /[0-9]/.test(value)) { score = 2; }
+                if (score === 2 && /[^A-Za-z0-9]/.test(value)) { score = 3; }
+                meter.setAttribute('data-score', String(score));
+                meter.querySelectorAll('i').forEach(function (bar, index) {
+                    bar.classList.toggle('on', index < score);
+                });
+                if (help) {
+                    help.textContent = ['', 'Strength: weak. Use at least 8 characters.',
+                        'Strength: good. Add a symbol or capital to make it strong.',
+                        'Strength: strong.'][score];
+                }
+            };
+            input.addEventListener('input', paint);
+            paint();
+        });
+
+        // One real input carries the code (so SMS/email autofill works); the boxes are a
+        // picture of it. They are aria-hidden because the input they mirror is labelled.
+        document.querySelectorAll('[data-cf-otp]').forEach(function (group) {
+            const input = group.querySelector('input');
+            const cells = Array.prototype.slice.call(group.querySelectorAll('.cf-otp-cell'));
+            if (!input) { return; }
+            const paint = function () {
+                const value = input.value;
+                cells.forEach(function (cell, index) {
+                    cell.textContent = value.charAt(index) || '';
+                    cell.classList.toggle('filled', !!value.charAt(index));
+                    cell.classList.toggle('caret', index === Math.min(value.length, cells.length - 1));
+                });
+            };
+            input.addEventListener('input', function () {
+                input.value = input.value.replace(/[^0-9]/g, '').slice(0, cells.length);
+                paint();
+            });
+            input.addEventListener('focus', paint);
+            input.addEventListener('blur', paint);
+            group.addEventListener('click', function () { input.focus(); });
+            paint();
+        });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', window.cfFieldBehaviours);
+    } else {
+        window.cfFieldBehaviours();
+    }
 </script>
 </body>
 </html>
