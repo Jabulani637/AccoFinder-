@@ -1,0 +1,74 @@
+<?php
+
+/**
+ * GET /session-check — the screen a sign-in lands on when the browser kept no session.
+ *
+ * It exists because the answer to "log in" has two halves and the pages used to act as though the
+ * first one finished the job: the service can create a session and the browser can still refuse to
+ * carry it, which looks exactly like a wrong password to whoever is standing there. Nothing here
+ * redirects on its own — a screen that bounced back to /login would rebuild the loop it is reporting.
+ * The cause line is measured, not guessed: a Domain= attribute the address in the bar cannot carry is
+ * a cookie the browser must throw away, and that is a fact about the deployment rather than about
+ * anything the member typed.
+ * Vars: $target, $targetLabel, $thisHost, $cookieDomain, $domainMismatch, $platformUrl, $nextParam.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-solo cf-auth-centered">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
+
+        <div class="cf-card">
+            <p class="cf-auth-step">Signed in, then refused</p>
+            <h1>Your browser did not keep the session</h1>
+            <p class="cf-auth-sub">
+                The account service accepted the sign-in and created a session. What did not arrive is
+                the <span class="cf-mono"><?= e($cookieName ?? 'cf_session') ?></span> cookie that
+                carries it onward, so <strong><?= e($targetLabel) ?></strong> would answer as though
+                nobody had signed in. Logging in again will not change that.
+            </p>
+
+            <?php if (!empty($domainMismatch)): ?>
+                <div class="cf-flash cf-flash-warn">
+                    <div>
+                        <strong>This page is not inside the domain the cookie was written for.</strong>
+                        <p>
+                            You are on <span class="cf-mono"><?= e($thisHost) ?></span>, and the session
+                            cookie asks to be stored for <span class="cf-mono"><?= e($cookieDomain) ?></span>.
+                            A browser only keeps a cookie for an address inside the domain it names, so it
+                            discards this one on every site. Until the services answer on one shared domain
+                            — or <span class="cf-mono">CF_COOKIE_DOMAIN</span> names a domain that covers them
+                            — no browser can carry an AccoFinder session between them.
+                        </p>
+                        <p>This is the deployment, not your password.</p>
+                    </div>
+                </div>
+            <?php else: ?>
+                <div class="cf-flash cf-flash-warn">
+                    <div>
+                        <strong>The address is not the reason.</strong>
+                        <p>
+                            <span class="cf-mono"><?= e($thisHost) ?></span> is inside
+                            <span class="cf-mono"><?= e($cookieDomain) ?></span>, so a browser could have kept
+                            the cookie. It did not receive one to keep, which points at a browser or extension
+                            that blocks cookies for this site rather than at the account.
+                        </p>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <p class="cf-auth-foot">
+                <a class="cf-btn cf-btn-primary" href="/session-check?next=<?= e(rawurlencode($target)) ?>">Check again</a>
+                <a class="cf-btn" href="<?= e($target) ?>">Open <?= e($targetLabel) ?> anyway</a>
+                <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Log in again</a>
+            </p>
+
+            <p class="small muted">
+                Nothing on this screen moves you by itself: the session either arrives when you choose
+                "Check again", or it does not and this screen stays where it is.
+            </p>
+        </div>
+    </div>
+</main>

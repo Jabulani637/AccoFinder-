@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Controllers\PageController;
 use AccoFinder\Core\Config;
 use AccoFinder\Core\Database;
 use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Logger;
+use AccoFinder\Core\NextUrl;
+use AccoFinder\Core\View;
 use AccoFinder\Repositories\AuthProviderRepository;
 use AccoFinder\Repositories\AuthThrottleRepository;
 use AccoFinder\Repositories\OtpRepository;
@@ -360,6 +363,26 @@ final class Harness
     public function codeSecret(): string
     {
         return $this->codeSecret;
+    }
+
+    /**
+     * The HTML pages over the same settings and the same database, so a case can call a browser route
+     * the way the kernel does. The template directory is the one the shipped service reads, which is
+     * the point: a page case that parsed a stand-in template would prove nothing about the screen a
+     * member sees.
+     *
+     * @param array<string, string> $overrides
+     */
+    public function pages(array $overrides = []): PageController
+    {
+        $config = $this->config($overrides);
+
+        return new PageController(
+            new View(dirname(__DIR__) . '/templates'),
+            $this->service($overrides),
+            $config,
+            new NextUrl($config->allowedHostSuffix()),
+        );
     }
 
     /** @return array<string, mixed>|null */

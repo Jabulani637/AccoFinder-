@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Core\Request;
 use AccoFinder\Core\SessionToken;
 use Closure;
 use PDOException;
@@ -954,6 +955,58 @@ return [
         assertTruthy(!isset($quiet->register($h->seekerPayload('case25quiet'))['verification']['dev_codes']),
             'dev with the flag off still reveals nothing');
     }),
+
+    caseFor('condition 3 · a sign-in the browser refused says so',
+        '/session-check redirects a kept session and reports a refused one',
+        static function (Harness $h): void {
+            $service = $h->service();
+            $tag = 'case26check';
+            $service->register($h->seekerPayload($tag));
+            $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests', 'account.accofinder.localhost');
+            $token = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
+                'account.accofinder.localhost', '127.0.0.1')['token'];
+
+            $pages = $h->pages();
+            $portal = 'http://portal.accofinder.localhost/dashboard';
+
+            // The good half: a session that arrives is a silent handoff, not a page.
+            $kept = $pages->sessionCheck(getPage('/session-check', ['next' => $portal], ['cf_session' => $token]));
+            assertSame(302, $kept->status(), 'a cookie that came back is a redirect');
+            assertSame([$portal], $kept->headers()['location'] ?? [], 'and the target is the ?next= the whitelist accepted');
+            assertSame('', $kept->body(), 'with nothing rendered in between');
+
+            // The half that used to be invisible: this host cannot carry the cookie the session was
+            // written for, which is exactly the deployed shape that turned a landlord login into a loop.
+            $refused = $pages->sessionCheck(getPage('/session-check', ['next' => $portal], [],
+                'acco-account.azurewebsites.net'));
+            assertSame(200, $refused->status(), 'a session nobody sent answers with a screen, not a redirect');
+            assertTruthy(!isset($refused->headers()['location']), 'and no Location header to bounce the browser on');
+            assertContains($refused->body(), 'did not keep the session', 'the screen names what happened');
+            assertContains($refused->body(), 'acco-account.azurewebsites.net', 'with the measured host');
+            assertContains($refused->body(), '.accofinder.localhost', 'and the domain the cookie asks for');
+            assertMissing($refused->body(), 'http-equiv="refresh"', 'nothing on it moves the browser by itself');
+
+            // The other cause, drawn only when the addresses rule this one out: a browser that kept
+            // nothing although it could have. Same host family as the cookie domain, no cookie sent.
+            $blocked = $pages->sessionCheck(getPage('/session-check', ['next' => '/listings'], [],
+                'account.accofinder.localhost'));
+            assertContains($blocked->body(), 'The address is not the reason',
+                'an inside-the-domain host with no cookie is a browser problem, and the screen says so');
+            assertMissing($blocked->body(), 'not your password',
+                'while the deployment blame only appears when the deployment is the blame');
+
+            // Two doors this route must not open: itself (the check would restart) and an off-whitelist
+            // host (the same ?next= whitelist the login page enforces, on a route that answers 302).
+            $loop = $pages->sessionCheck(getPage('/session-check', ['next' => '/session-check'],
+                ['cf_session' => $token]));
+            assertSame(['http://accofinder.localhost'], $loop->headers()['location'] ?? [],
+                'a ?next= naming this route lands on the platform instead of re-running the check');
+
+            $wide = $pages->sessionCheck(getPage('/session-check', ['next' => 'https://evil.example/x'],
+                ['cf_session' => $token]));
+            assertSame(['http://accofinder.localhost'], $wide->headers()['location'] ?? [],
+                'and an off-whitelist ?next= never reaches the Location header');
+        }),
 ];
 
 /**
@@ -969,4 +1022,37 @@ function userIdOrNothing(array $out): int
 function linkInMail(string $body): string
 {
     return preg_match('#https?://\S*reset\?token=[0-9a-f]{16,}#', $body, $m) === 1 ? $m[0] : '';
+}
+
+/**
+ * A GET request built the way the kernel builds one, so a page case calls a controller with the same
+ * object a browser would. Request's constructor is private on purpose, so the superglobals are set,
+ * read, and put back exactly as they were — a case that leaked a cookie into $_COOKIE would hand the
+ * next case in the run a session it never asked for.
+ *
+ * @param array<string, string> $query
+ * @param array<string, string> $cookies
+ */
+function getPage(string $path, array $query = [], array $cookies = [], string $host = 'account.accofinder.localhost'): Request
+{
+    $server = $_SERVER;
+    $get = $_GET;
+    $cookieJar = $_COOKIE;
+
+    $_GET = $query;
+    $_COOKIE = $cookies;
+    $_SERVER = array_merge($server, [
+        'REQUEST_METHOD' => 'GET',
+        'REQUEST_URI' => $path . ($query === [] ? '' : '?' . http_build_query($query)),
+        'HTTP_HOST' => $host,
+        'SERVER_NAME' => $host,
+    ]);
+
+    try {
+        return Request::fromGlobals();
+    } finally {
+        $_SERVER = $server;
+        $_GET = $get;
+        $_COOKIE = $cookieJar;
+    }
 }

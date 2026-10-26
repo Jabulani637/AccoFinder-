@@ -160,6 +160,8 @@ final class App
         $this->router->get('/verify', [$this->pages, 'verifyForm']);
         $this->router->get('/forgot-password', [$this->pages, 'forgotPasswordForm']);
         $this->router->get('/reset', [$this->pages, 'resetForm']);
+        // the post-sign-in door: off this host only once the cookie is proven to be there
+        $this->router->get('/session-check', [$this->pages, 'sessionCheck']);
     }
 
     /**

@@ -81,6 +81,15 @@
         return data;
     };
 
+    // A sign-in the service accepted is not yet a sign-in the browser kept: the session cookie can be
+    // refused, and a page that jumped straight off this host turned that into a silent bounce back to
+    // the login form, which reads as a wrong password. /session-check lives on the host that minted
+    // the cookie, so it is the only place that can tell "yes" from "kept" — and it reports a refusal
+    // instead of hiding one. Every successful sign-in below goes through it.
+    window.cfAfterSignIn = function (target) {
+        location.href = '/session-check?next=' + encodeURIComponent(target);
+    };
+
     // Counts |seconds| down into |node| ("Try again in 0:45"), then calls |done|.
     // Shared because the login throttle and the code-resend window are the same problem:
     // a disabled control that says when it will be worth using again.

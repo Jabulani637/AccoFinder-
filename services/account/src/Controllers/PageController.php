@@ -69,6 +69,47 @@ final class PageController
         return Response::html($this->view->render('reset', $vars));
     }
 
+    /**
+     * GET /session-check?next=… — the only door out of a successful sign-in.
+     *
+     * The pages used to jump straight from "the server said yes" to the role's portal, which made a
+     * session the browser refused invisible: the next site had no cookie to send, bounced back to
+     * /login, and the member read the loop as a wrong password. This route is on the host that minted
+     * the cookie, so it is the one place that can tell the two answers apart — and it has to say so
+     * out loud, because the failure is in the deployment rather than in anything the member typed.
+     */
+    public function sessionCheck(Request $request): Response
+    {
+        $vars = $this->baseVars($request);
+        $target = $vars['next'];
+
+        // A ?next= that names this route would restart the check whose whole job is to end.
+        if (strcasecmp((string) (parse_url($target, PHP_URL_PATH) ?: '/'), '/session-check') === 0) {
+            $target = $vars['fallbackUrl'];
+        }
+
+        if (is_array($vars['user'])) {
+            return Response::redirect($target);
+        }
+
+        $vars['title'] = 'Your browser did not keep the session';
+        $vars['bare'] = true;
+        $vars['target'] = $target;
+        $vars['cookieDomain'] = $this->config->cookieDomain();
+        $vars['thisHost'] = $request->host();
+        $targetHost = strtolower((string) (parse_url($target, PHP_URL_HOST) ?: ''));
+        $vars['targetLabel'] = $targetHost === '' ? 'AccoFinder' : $targetHost;
+        // Measured rather than assumed: a cookie whose Domain= the address in the bar is not inside
+        // of is one the browser must throw away, and that is a fact about this deployment, not about
+        // the password. Saying "the session was refused" without naming which of the two did not
+        // happen would leave the member checking something that was never wrong.
+        $suffix = strtolower(ltrim($vars['cookieDomain'], '.'));
+        $vars['domainMismatch'] = $suffix === '' || !($vars['thisHost'] === $suffix
+            || str_ends_with($vars['thisHost'], '.' . $suffix));
+
+        return Response::html($this->view->render('session-check', $vars));
+    }
+
     /** GET / — who am I (or a login prompt when there is no session). */
     public function home(Request $request): Response
     {

@@ -96,9 +96,9 @@
                     email: form.email.value.trim(),
                     code: form.code.value.trim(),
                 });
-                location.href = (NEXT_EXPLICIT ? NEXT : null)
+                cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null)
                     || ROLE_LANDING[data && data.user && data.user.role]
-                    || NEXT;
+                    || NEXT);
             } catch (err) {
                 errorBox.textContent = err.message;
                 button.disabled = false;

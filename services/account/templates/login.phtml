@@ -2,7 +2,9 @@
 
 /**
  * GET /login — hi-fi desktop 01: brand story on the left, "Welcome back" on the right.
- * Posts to POST /api/login and then honours the server-validated ?next= target.
+ * Posts to POST /api/login and then honours the server-validated ?next= target — through
+ * /session-check, so a session the browser refused is reported rather than turned into a
+ * second trip to this form.
  * A refused login is not a dead end here: an unverified account is handed the code
  * screen (/api/login says so in next_step) and a throttled one counts down the
  * retry_after the service sent, so the page never claims a wait it did not measure.
@@ -188,9 +190,9 @@
                         password: form.password.value,
                     });
                     // CONTRACTS §2: without an explicit ?next= every role goes to its own portal
-                    location.href = (NEXT_EXPLICIT ? NEXT : null)
+                    cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null)
                         || ROLE_LANDING[res && res.user && res.user.role]
-                        || NEXT;
+                        || NEXT);
                 } catch (err) {
                     if (err.code === 'account_unverified' && err.nextStep) {
                         const channels = (err.nextStep.channels || []).join(' or ');

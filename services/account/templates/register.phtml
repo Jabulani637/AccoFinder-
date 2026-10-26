@@ -204,7 +204,7 @@
                 }
                 hint.hidden = false;
                 hint.textContent = 'Account created — taking you to AccoFinder…';
-                location.href = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
+                cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT);
             } catch (err) {
                 if (err.code === 'email_taken' || err.code === 'phone_taken') {
                     openDupe(err.code, payload.email);

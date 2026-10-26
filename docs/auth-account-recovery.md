@@ -40,7 +40,7 @@ existed* — it is not "never", and nothing in the migration invents a date for 
 | `POST /api/phone/otp-request` / `otp-verify` | The SMS recovery door for a member whose mailbox is unreachable | as `/api/verify` |
 | `POST /api/mfa/request` / `verify` | The `login_2fa` challenge for roles in `CF_MFA_REQUIRED_ROLES` | `400 invalid_mfa_code`, `429 too_many_attempts` |
 | `GET /api/session/validate` | What the other services call; carries `is_verified`, `is_suspended` | — |
-| Pages `/login`, `/register`, `/verify`, `/forgot-password`, `/reset` | The browser flows, served by this service (`templates/*.phtml`) | — |
+| Pages `/login`, `/register`, `/verify`, `/forgot-password`, `/reset`, `/session-check` | The browser flows, served by this service (`templates/*.phtml`). Every successful sign-in hands off through `GET /session-check?next=…` | `/session-check` answers `302` when the session cookie arrives and an honest screen when it does not |
 
 The paths are the ones this repository already shipped and its callers already use — the service's own
 `templates/forgot.phtml` and `templates/reset.phtml`, and `apps/mobile/src/api/client.js`. The
@@ -48,13 +48,21 @@ specification names the last two `/api/auth/forgot-password` and `/api/auth/rese
 them would break both for no security gain, so the behaviour was implemented and the names were left
 alone. That is a deviation, not an omission.
 
-Two orderings are deliberate and easy to mistake for a bug:
+Three orderings are deliberate and easy to mistake for a bug:
 
 - **The password is checked before the verification gate.** A wrong password on a pending account is
   `401 invalid_credentials`, not `403 account_unverified`. Otherwise the 403 would confirm the password
   was right, which is the leak the generic 401 exists to prevent.
 - **A reset does not sign anybody in.** It revokes every session and returns
   `{ ok, sessions_revoked }`; the member types the new password themselves.
+- **A sign-in hands off through `/session-check`, not straight to the destination.** The service can
+  accept a password and the browser can still refuse the cookie that carries the session — a
+  `Domain=` the address in the bar is not inside of is discarded on every site, which is what a
+  deployment without one shared domain does to `cf_session`. Jumping off this host made that refusal
+  invisible: the next site had no session, bounced to `/login`, and the member read the loop as a
+  wrong password. `/session-check` runs on the host that minted the cookie, redirects silently when
+  the session is there, and names the measured host and the measured cookie domain when it is not.
+  It never redirects on its own, and its `?next=` goes through the same whitelist as every other page.
 
 ## 3. Codes (OTP)
 
@@ -195,8 +203,10 @@ php -d extension_dir=<php ext dir> -d extension=php_pdo_pgsql.dll -d extension=p
   `current_database()` and `host(inet_server_addr())` and requires `accofinder_authtest` on `127.0.0.1`.
 - It rebuilds the DDL from `db/schema.sql` + the migration **on every run** (`--keep` to reuse), so a
   green result is a statement about a fresh install, not about a fixture left over from an earlier edit.
-- 25 cases: the 22 numbered items of §13 of the specification, plus the Argon2id condition, the SMS
-  recovery path, and the two-setting guard on `CF_DEV_REVEAL_OTP`. Case 17 also reads the
+- 26 cases: the 22 numbered items of §13 of the specification, plus the Argon2id condition, the SMS
+  recovery path, the two-setting guard on `CF_DEV_REVEAL_OTP`, and the `/session-check` handoff — which
+  is called through a real `Request` over the shipped `templates/` directory, so it measures the screen
+  a member sees rather than a stand-in. Case 17 also reads the
   password-change notification out of the mailer, because §8 asks for it as a requirement rather than
   as a nice extra.
 - The rehearsal of the migration and rollback over a seeded, old-shape database is
