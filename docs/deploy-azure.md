@@ -1338,6 +1338,101 @@ A failed publish leaves the app untouched: `acco-web` answered `/api/health` 200
 
 ---
 
+## 11D. 2026-10-26 — the auth-hardening work is committed here and must not be pushed yet
+
+The account service's authentication rewrite (`db/migrations/2026-10-26-auth-hardening.sql`, the
+Argon2id hasher, the HMAC code store, the login throttle, the atomic reset) is committed on this
+machine. It is **not** deployed, and a `git push` right now would deploy it. This section is why, and
+what has to happen first.
+
+Two things were done against Azure today, both inside the "settings only, no deploy" boundary:
+
+- **`acco-account` now has a `CF_CODE_SECRET`.** It never had one, and `src/Core/CodeHash.php` treats
+  a missing or short secret as `500 code_secret_not_configured` — so the new image would have answered
+  that on every register, verify, resend and forgot-password call from the moment it started. The value
+  was generated with `random_bytes(32)`, written to a JSON file outside the repository, pushed with
+  `az webapp config appsettings set --settings "@CF_CODE_SECRET.json"`, read back and compared by
+  SHA-256 fingerprint only (`58c9af8d`, 64 hex characters), and recorded in
+  `Desktop/accofinder-azure/secrets.txt`. The payload file and its sibling were then deleted. The
+  development service has a *different* secret, rotated the same afternoon after measuring zero open
+  OTP codes and zero live reset links on the dev database.
+- **`/api/health` was re-checked after the write, because an app-setting change restarts the app:**
+  `{"status":"ok","service":"account","env":"production","database":"ok"}` at HTTP 200. The running
+  container is still the previous image, so this only proves the setting write did not break the boot.
+
+What was deliberately **not** done: no migration, no push, no deploy, and no live code send. The last
+of those is not shyness — the deployed code is the old build, so it would have written a plaintext
+`account.otp_codes.code` row for a mailbox that belongs to nobody, and the new secret has no effect on
+it. A delivery test is worth running against production *after* the new image lands, not before.
+
+### The blocker, measured on the Azure database
+
+`node Desktop/accofinder-azure/probe-azure-auth-schema.mjs` (read-only: it queries
+`information_schema` and selects nothing from any table) against
+`acco-postgres.postgres.database.azure.com:5432/accofinder`, 2026-10-26:
+
+```
+account.users.email_normalized     absent    account.otp_codes.code_hash     absent
+account.users.status               absent    account.otp_codes.code          PRESENT
+account.users.email_verified_at    absent    account.otp_codes.attempts      absent
+account.users.password_changed_at  absent    account.otp_codes.max_attempts  absent
+account.password_resets.attempts   absent    table account.auth_throttle     absent
+account.users rows: 3
+```
+
+So production is on the schema this work replaced, and every one of the new columns is a column the
+new code reads. Pushing `main` does deploy it: `.github/workflows/account.yml` triggers on
+`push: branches: [main]` with `paths` naming `services/account/**` and `Dockerfile*`, both of which the
+auth commit touches, and its deploy job gates on `vars.ACCOUNT_DEPLOY == 'true'` — which is the live
+value, read from the GitHub API by `node Desktop/accofinder-azure/get-var.mjs ACCOUNT_DEPLOY`
+(`WEB_DEPLOY` and `PORTAL_DEPLOY` are also `true`; the other six are `false`).
+
+The failure would not be subtle. Registration and verification write and read `code_hash`, `attempts`
+and `max_attempts`; the throttle guards every login through `account.auth_throttle` *before* the
+password check; session validation reads `email_verified_at` and `status`. Each becomes a Postgres
+"column does not exist" error, which is every account endpoint, for the three members on the server and
+for anyone who arrives after them.
+
+### The order that makes the push safe, and the window it cannot remove
+
+`db/migrations/2026-10-26-auth-hardening.sql` is additive **except for one statement**: line 115's
+`ALTER TABLE account.otp_codes DROP COLUMN IF EXISTS code`, guarded by the `DO $$` block above it that
+refuses to run while any code is still open. That single drop is why there is no zero-downtime order
+here, and pretending otherwise is how a deploy turns into an incident:
+
+- Migrate first → the running old image writes the plaintext `code` column, so its next OTP insert
+  fails with "column code does not exist". Registration, verification and forgot-password are down
+  until the new image lands.
+- Deploy first → the new image reads `code_hash`, `attempts`, `max_attempts` and
+  `account.auth_throttle`, none of which exist yet. The same three routes are down, plus every login's
+  throttle check.
+
+Both directions are the same hole in the middle, so the choice is about the length of the window, not
+its existence:
+
+1. **Rehearse first**, on a copy of the Azure database, as approval condition 5 required — including
+   the rollback file, and re-running the duplicate-mailbox probe immediately before the migration
+   (§9 of `docs/auth-account-recovery.md` explains why the rollback order is "revert the deployment,
+   then the rollback file").
+2. **Migrate, then push, back to back** — `tools/db-apply.js --allow-remote` with the migration, then
+   `git push` in the same sitting, and watch the single `account` run through to its read-back step.
+   With three members on the server and codes that expire within `CF_OTP_TTL_MINUTES`, a few minutes of
+   the account service's issue paths is the cheapest version of this.
+3. **Or split the drop out** into a second migration that runs *after* the new image is answering,
+   which is the only variant that leaves the old image working throughout. That is a code change, not a
+   runbook change, so it needs deciding before the run.
+4. Then the real delivery check: a registration code and a reset link to a mailbox you own, and
+   `account.otp_codes` showing only `code_hash`.
+
+Rollback if step 2 misbehaves is not `git revert` — the image is pinned by tag, so `az webapp config
+set --linux-fx-version "DOCKER|accoacr.azurecr.io/acco-account:<previous-sha>"` plus a restart puts the
+old build back. It lands on the migrated schema, which every new column in this migration tolerates
+(`IF NOT EXISTS` throughout, and the old code never names the new columns) — with the one exception
+above: the reverted build needs `otp_codes.code` back, so the rollback file, not the revert, is what
+makes that old image usable again.
+
+---
+
 ## 12. Stage 9 — the phone app
 
 **This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.
