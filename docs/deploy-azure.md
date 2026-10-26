@@ -1681,20 +1681,42 @@ The gap between the two probes is the window a green run used to be able to hide
 timestamp, so what is on the record is the *order* of the two answers — 404, then 200 — rather than the
 length of the window.
 
-**The fix is in `.github/workflows/account.yml`.** `az webapp restart` became
+**The fix is in `.github/workflows/account.yml`, and it deployed itself.** `az webapp restart` became
 `az webapp stop` → `az webapp start`, followed by a poll of `https://acco-account.azurewebsites.net/healthz`
 that fails the step if the app never answers, so "configured" and "serving" are no longer reported as one
-fact. Parsing verified locally (js-yaml loads the file; the rendered step passes `bash -n`). Note the
-workflow's own `paths:` filter includes `.github/workflows/**`, so pushing *that file* is itself a deploy
-of `acco-account` — it stops and starts the app, and it waits for it. It is committed, not pushed.
+fact. Parsing verified locally (js-yaml loads the file; the rendered step passes `bash -n`). The owner then
+said **"push"**, and the push proved the change: the step's own log line reads
+`GET https://acco-account.azurewebsites.net/healthz -> HTTP 200 (after 1 poll(s))` at 16:51:55Z, about 18 s
+after the step began, and `az webapp config show` now reads
+`DOCKER|accoacr.azurecr.io/acco-account:20b75a33fc28d5f9ce55da1f71723c085924c044` — the running tag equals
+the running commit for the first time, which is the thing a restart used to be able to fake.
+
+**The recycle still has a cold moment, and it is worth knowing the shape of it.** Two minutes after that
+green step, three requests from this PC to `acco-account` returned `000` — connection, not status — while
+`acco-web` and `acco-portal` answered 200; ninety seconds later the same three URLs were 200/200/200, and
+`az webapp show` reported `Running` when sampled between the two sets of probes. So the step's own
+`/healthz` proof is the authoritative one, and a `000` from outside in the minute after a stop/start is the
+container coming up, not a failed deploy (§6.4's rule, now seen on the container path too).
+
+**A workflow edit is not a one-app push, and this is the fact to remember before the next one.** Every one
+of the nine `on.push.paths` filters includes `.github/workflows/**`, so `git push` of this single file
+started **nine** workflows. Six stopped at their test/build jobs because their `*_DEPLOY` variable is
+`false`; `account`, `web` and `portal` each redeployed, because those three switches are the ones that are
+`true`. All three finished green (`web` 16:51, `portal` 16:52, `account` 16:52), and both zip apps answer
+200 afterwards (`https://acco-web.azurewebsites.net/`, `acco-portal` `/api/health`). The cheaper alternative
+for a future pipeline edit is `workflow_dispatch`, which runs the same file without touching the other eight.
 
 **What the live screen actually says, measured rather than imagined.** `az webapp config appsettings list`
 shows `CF_COOKIE_DOMAIN` is **absent** from the account app (§11G point 7 said the same and this re-read
 confirms it), so the code's default `.accofinder.localhost` is what the cookie asks for, and the
 domain-mismatch branch is the one a deployed visitor gets. Its text prints both measured values — you are
 on `acco-account.azurewebsites.net`, the cookie asks to be stored for `.accofinder.localhost` — and closes
-with "This is the deployment, not your password." Two links and nothing else can move the visitor: there is
-no script and no `http-equiv="refresh"` on the page (`grep` of the served HTML: 0 hits for either).
+with "This is the deployment, not your password." Three links and nothing else can move the visitor — check
+again, open the target anyway, log in again: there is
+no `meta http-equiv="refresh"` (0 hits in the served HTML) and no redirecting script of its own — the page
+does carry the layout's shared helper block, which is only `fetch` code, and the screen re-checked clean on
+the redeployed image (`/session-check` 200, `/login` 200 with `cfAfterSignIn` in it, `?next=` for an
+off-site host 200 rather than a redirect).
 
 **One consequence of the missing domain that this screen makes visible.** `NextUrl` accepts an absolute
 `?next=` only when its host is inside the cookie domain, so on Azure *every* absolute target is rejected and
