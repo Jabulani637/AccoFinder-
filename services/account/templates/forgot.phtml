@@ -5,7 +5,7 @@
  * same whether or not the address exists; only in dev does the response carry the
  * link itself (CF_DEV_REVEAL_OTP), because that would leak which emails have accounts.
  * No hi-fi screen of its own, so it takes the 02/03 shell: mark over one centred card.
- * Vars: $nextParam, $accountUrl.
+ * Vars: $nextParam, $accountUrl, $resetTtlMinutes.
  */
 ?>
 <main class="cf-auth-wrap">
@@ -38,7 +38,7 @@
             <div id="sent" hidden>
                 <h2>Check your email</h2>
                 <p class="muted">If that address has an AccoFinder account, a reset link is on its way.
-                    The link works once and expires in an hour.</p>
+                    The link works once and expires in <?= (int) ($resetTtlMinutes ?? 20) ?> minutes.</p>
                 <p class="small"><a id="dev-link" href="#" hidden>Open the dev reset link</a></p>
             </div>
         </div>
@@ -49,6 +49,13 @@
     (function () {
         const form = document.getElementById('forgot-form');
         const errorBox = document.getElementById('form-error');
+        // /register hands this page the address it just found registered, so the member who
+        // is here because they forgot the password does not have to type it twice.
+        const carried = new URLSearchParams(location.search).get('email');
+        if (carried) {
+            form.email.value = carried;
+            form.email.dispatchEvent(new Event('input'));
+        }
 
         form.addEventListener('submit', async function (event) {
             event.preventDefault();

@@ -6,7 +6,11 @@
  * sign-up, entering it here marks the account verified and mints the cf_session cookie.
  * The screen draws the address as a statement rather than a field, so when we know it
  * (arriving from /register) the input is hidden and only "Change" leads back.
- * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail, $isDev.
+ * There is deliberately no "text me instead" control here: /api/verify/resend answers a
+ * known address with no phone by 422-ing, which would turn this public page into a way to
+ * ask whether an address is registered. Sign-up already texts a code when a number was given.
+ * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail,
+ *       $codeTtlMinutes, $resendSeconds, $isDev.
  */
 ?>
 <main class="cf-auth-wrap">
@@ -43,6 +47,8 @@
                         <span class="cf-otp-cell" aria-hidden="true"></span>
                     <?php endfor; ?>
                 </div>
+                <p class="cf-help">Codes expire after <?= (int) ($codeTtlMinutes ?? 10) ?> minutes, and asking
+                    for another retires the one you already have.</p>
 
                 <div class="cf-form-error" id="form-error" role="alert"></div>
                 <p class="cf-help" id="dev-hint" hidden></p>
@@ -51,7 +57,7 @@
 
                 <p class="cf-auth-foot">
                     <button class="cf-auth-linkbtn" type="button" id="resend">Send a new code</button>
-                    <?php /* the design's countdown needs a server-side resend window; there isn't one yet */ ?>
+                    <span id="resend-wait" hidden>· next one in <span class="cf-mono" id="resend-clock">1:00</span></span>
                     · <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Back to log in</a>
                 </p>
             </form>
@@ -99,12 +105,38 @@
             }
         });
 
-        document.getElementById('resend').addEventListener('click', async function () {
+        const resend = document.getElementById('resend');
+        const waitLine = document.getElementById('resend-wait');
+        const clock = document.getElementById('resend-clock');
+        // The server counts resends per purpose over a window it owns (CF_OTP_RESEND_WINDOW_SECONDS),
+        // so this is a courtesy timer: whatever it shows, the service has the last word and answers
+        // 429 with a measured retry_after if the member beats it.
+        let cancelClock = function () {};
+
+        function waitFor(seconds) {
+            const left = Math.max(1, Math.floor(seconds));
+            resend.disabled = true;
+            waitLine.hidden = false;
+            cancelClock = cfCountdown(clock, left, function () {
+                resend.disabled = false;
+                waitLine.hidden = true;
+            });
+        }
+
+        resend.addEventListener('click', async function () {
             errorBox.textContent = '';
+            resend.disabled = true;
             try {
-                showCode(await cfAuth('/api/verify/resend', { email: form.email.value.trim() }));
+                const data = await cfAuth('/api/verify/resend', { email: form.email.value.trim() });
+                showCode(data);
+                waitFor(data && data.cooldown_seconds ? data.cooldown_seconds : <?= (int) ($resendSeconds ?? 60) ?>);
             } catch (err) {
                 errorBox.textContent = err.message;
+                if (err.retryAfter > 0) {
+                    waitFor(err.retryAfter);
+                } else {
+                    resend.disabled = false;
+                }
             }
         });
 

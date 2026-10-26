@@ -36,11 +36,16 @@ FROM php:8.4-apache
 # rather than producing an image that 500s on its first database query.
 # opcache is already compiled into the image; docker-php-ext-enable only switches it on, and the
 # memory settings for it live in deploy/acco.ini.
+# The last line is evidence, not a gate: new passwords are hashed with Argon2id when the runtime
+# offers it and bcrypt when it does not (AuthService::passwordScheme), so a missing argon2 is a
+# slower fallback rather than a failed build — but the build log now says which one this image is,
+# which is the thing nobody could check before, because nobody has Docker on the dev box.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev \
     && docker-php-ext-install pdo_pgsql \
     && docker-php-ext-enable opcache \
     && php -m | grep -qi '^pdo_pgsql$' \
+    && php -r 'echo "password hashing: argon2id=", defined("PASSWORD_ARGON2ID") ? "yes" : "no", " bcrypt=yes\n";' \
     && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------------------------------------------- apache

@@ -68,9 +68,42 @@
             if (first) { message = fields[first]; }
             const e = new Error(message);
             e.fields = fields;
+            // A failure that has a way forward says so: next_step is the door (verify the
+            // account, wait out a throttle) and retry_after is the clock. Without them on
+            // the Error object every screen can only print a sentence and leave the member
+            // to find the next page themselves.
+            e.status = res.status;
+            e.code = err.code || '';
+            e.retryAfter = Math.max(0, parseInt(err.retry_after, 10) || 0);
+            e.nextStep = err.next_step || null;
             throw e;
         }
         return data;
+    };
+
+    // Counts |seconds| down into |node| ("Try again in 0:45"), then calls |done|.
+    // Shared because the login throttle and the code-resend window are the same problem:
+    // a disabled control that says when it will be worth using again.
+    window.cfCountdown = function (node, seconds, done) {
+        let left = Math.max(0, parseInt(seconds, 10) || 0);
+        const say = function () {
+            const mins = Math.floor(left / 60);
+            const secs = left % 60;
+            node.textContent = mins + ':' + String(secs).padStart(2, '0');
+        };
+        say();
+        if (left === 0) { done(); return function () {}; }
+        const tick = setInterval(function () {
+            left -= 1;
+            if (left <= 0) {
+                clearInterval(tick);
+                done();
+                return;
+            }
+            say();
+        }, 1000);
+
+        return function () { clearInterval(tick); };
     };
 
     window.cfInitials = function (name) {

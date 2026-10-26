@@ -1,0 +1,283 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * AccoFinder account service — the automated authentication tests (§13 of the secure
+ * authentication and account recovery specification), run by:
+ *
+ *   php -d extension_dir=<ext> -d extension=php_pdo_pgsql.dll -d extension=php_openssl.dll \
+ *       services/account/tests/run.php
+ *
+ * (or, on Windows, the same three -d flags the .scratch probes use — the extensions are what the
+ * service needs and nothing else. There is no PHP test framework in this repository, and no
+ * composer to fetch one, so this file is the runner: ~120 lines of it, no dependencies.)
+ *
+ * What it refuses to touch
+ * ------------------------
+ * Everything here is gated on the connection being a TCP loopback session to a database named
+ * accofinder_authtest, checked twice: once against services/account/.env before PDO is opened, and
+ * once against the server itself afterwards (current_database() and inet_server_addr()). The cases
+ * register, verify, suspend, reset and truncate real rows; the only place that may happen is a
+ * database whose entire purpose is to be thrown away.
+ *
+ * It is also the proof that a fresh install gets the post-migration shape: every run drops the
+ * schemas db/schema.sql declares and rebuilds them from db/schema.sql plus
+ * db/migrations/2026-10-26-auth-hardening.sql, in exactly the order a new deployment would run them.
+ * Pass --keep to reuse the existing DDL for a slow debugging loop.
+ *
+ * Creating the database once (acco_owner cannot CREATE DATABASE, so this needs the local admin):
+ *
+ *   CREATE DATABASE accofinder_authtest OWNER acco_owner;
+ */
+
+use AccoFinder\Core\Autoload;
+use AccoFinder\Core\Config;
+use AccoFinder\Core\Database;
+use AccoFinder\Tests\Harness;
+use AccoFinder\Tests\TestFailure;
+
+$serviceRoot = dirname(__DIR__);
+$repoRoot = dirname($serviceRoot, 2);
+
+require $serviceRoot . '/src/Core/Autoload.php';
+Autoload::initForProject($serviceRoot . '/src');
+require $serviceRoot . '/tests/harness.php';
+
+date_default_timezone_set('UTC');
+
+const TEST_DB_NAME = 'accofinder_authtest';
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
+
+/** Everything the suite says before dying, on one line, with one named cause. */
+function abort(string $cause): never
+{
+    fwrite(STDERR, "\nAUTH TESTS REFUSED TO RUN: " . $cause . "\n");
+    exit(1);
+}
+
+// ── 1 · the environment must not be able to steer this run somewhere else ─────────────────────
+// Config::get() prefers a real environment variable over the .env file, and Database::connect()
+// reads its coordinates through get(). An inherited CF_DB_NAME would therefore point the suite at
+// somebody's real data while every value in .env still looked correct, so the variables are refused
+// rather than ignored.
+foreach (['CF_DB_HOST', 'CF_DB_PORT', 'CF_DB_NAME', 'CF_DB_USER', 'CF_DB_PASS', 'CF_DB_SSLMODE'] as $key) {
+    $live = getenv($key);
+    if (is_string($live) && $live !== '') {
+        abort($key . ' is set in this shell (' . $live . '); unset it so the suite can read its coordinates from services/account/.env');
+    }
+}
+
+$fromFile = Config::load($serviceRoot . '/.env');
+$dbValues = [
+    'CF_DB_HOST' => $fromFile->string('CF_DB_HOST', '127.0.0.1'),
+    'CF_DB_PORT' => (string) $fromFile->int('CF_DB_PORT', 5433),
+    'CF_DB_NAME' => TEST_DB_NAME,
+    'CF_DB_USER' => $fromFile->string('CF_DB_USER', 'acco_owner'),
+    'CF_DB_PASS' => $fromFile->string('CF_DB_PASS', ''),
+];
+
+if (!in_array($dbValues['CF_DB_HOST'], LOOPBACK_HOSTS, true)) {
+    abort('CF_DB_HOST in services/account/.env is ' . $dbValues['CF_DB_HOST']
+        . ', which is not a loopback address; these cases write and truncate identity rows');
+}
+if ($dbValues['CF_DB_PASS'] === '') {
+    abort('CF_DB_PASS is empty in services/account/.env, so there is no way to reach the test database');
+}
+
+// ── 2 · connect, then ask the server where it actually is ──────────────────────────────────────
+// Generated, never stored: the cases prove a code is only readable as a keyed digest, and a digest
+// of a throwaway database does not need a secret anyone has to keep.
+$codeSecret = bin2hex(random_bytes(32));
+
+$config = new Config(array_merge($dbValues, [
+    'CF_APP_ENV' => 'test',
+    'CF_SERVICE_NAME' => 'account-tests',
+    'CF_CODE_SECRET' => $codeSecret,
+]));
+$db = Database::connect($config);
+
+$where = $db->fetchOne(
+    'SELECT current_database() AS db, host(inet_server_addr()) AS addr, inet_server_port() AS port',
+);
+if ($where === null) {
+    abort('the test database answered no version query');
+}
+if ($where['db'] !== TEST_DB_NAME) {
+    abort('connected to database "' . $where['db'] . '" instead of ' . TEST_DB_NAME);
+}
+if (!in_array((string) $where['addr'], ['127.0.0.1', '::1'], true)) {
+    abort('the server reports it is answering from ' . describe_or($where['addr']) . ', which is not this machine\'s loopback interface');
+}
+
+function describe_or(mixed $value): string
+{
+    return is_string($value) && $value !== '' ? $value : 'a unix socket';
+}
+
+echo "AccoFinder account service — automated auth tests (§13)\n";
+echo 'database ' . $where['db'] . ' on ' . $where['addr'] . ':' . $where['port'] . " (loopback gate passed)\n";
+
+// ── 3 · build the schema ───────────────────────────────────────────────────────────────────────
+// The DDL is rebuilt from db/schema.sql + the auth-hardening migration on every run, because these
+// files are under edit right now: a database left over from an earlier run would be measured against
+// a shape nobody ships any more, and a green suite would prove nothing about a fresh install.
+// --keep skips the drop for a slow debugging loop, and the shape checks below then catch a stale one.
+$keepSchema = in_array('--keep', $argv, true);
+
+$hasUsers = $db->fetchOne(
+    "SELECT 1 AS x FROM information_schema.tables WHERE table_schema = 'account' AND table_name = 'users'",
+) !== null;
+
+/** Sends one SQL file as a single simple query, so dollar-quoted blocks and semicolons stay intact. */
+function applySqlFile(Database $db, string $path): float
+{
+    $sql = file_get_contents($path);
+    if ($sql === false || $sql === '') {
+        abort('cannot read ' . $path);
+    }
+
+    $started = microtime(true);
+    try {
+        $db->pdo()->exec($sql);
+    } catch (Throwable $error) {
+        abort('while applying ' . basename($path) . ': ' . $error->getMessage());
+    }
+
+    return round(microtime(true) - $started, 2);
+}
+
+/**
+ * The schemas db/schema.sql creates, read from the file rather than listed here, so a tenth schema
+ * added to the schema lands in the drop list on its own. Only plain lowercase identifiers are
+ * accepted — anything else is a parse failure, not a DROP to build a query out of.
+ *
+ * @return list<string>
+ */
+function schemaNames(string $path): array
+{
+    $sql = file_get_contents($path);
+    if ($sql === false) {
+        abort('cannot read ' . $path . ' to list its schemas');
+    }
+
+    preg_match_all('/CREATE SCHEMA IF NOT EXISTS ([a-z_][a-z0-9_]*)\s*;/i', $sql, $matches);
+    $names = array_values(array_unique($matches[1]));
+    if ($names === []) {
+        abort(basename($path) . ' declares no "CREATE SCHEMA IF NOT EXISTS" statements, so its schemas cannot be listed');
+    }
+
+    return $names;
+}
+
+if ($keepSchema && $hasUsers) {
+    echo "schema kept (--keep); verifying its shape against the migration\n";
+} else {
+    foreach (schemaNames($repoRoot . '/db/schema.sql') as $name) {
+        try {
+            $db->pdo()->exec('DROP SCHEMA IF EXISTS "' . $name . '" CASCADE');
+        } catch (Throwable $error) {
+            abort('while dropping schema ' . $name . ': ' . $error->getMessage());
+        }
+    }
+
+    $schemaSeconds = applySqlFile($db, $repoRoot . '/db/schema.sql');
+    $migrationSeconds = applySqlFile($db, $repoRoot . '/db/migrations/2026-10-26-auth-hardening.sql');
+    echo 'schema rebuilt from the files on disk: db/schema.sql (' . $schemaSeconds . 's) + the auth-hardening migration ('
+        . $migrationSeconds . "s)\n";
+}
+
+// Checked in both branches, because the suite's whole claim is about this shape. These are the facts
+// the service code depends on and that arrive only through the migration.
+$missing = [];
+$columns = $db->fetchAll(
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'account'",
+);
+$have = [];
+foreach ($columns as $row) {
+    $have[$row['table_name'] . '.' . $row['column_name']] = true;
+}
+foreach (['users.email_normalized', 'users.status', 'users.email_verified_at', 'users.password_changed_at',
+    'otp_codes.code_hash', 'otp_codes.attempts', 'otp_codes.max_attempts', 'password_resets.attempts'] as $expected) {
+    if (!isset($have[$expected])) {
+        $missing[] = $expected;
+    }
+}
+if (($have['otp_codes.code'] ?? null) === true) {
+    $missing[] = 'otp_codes.code is still present (the migration must drop it)';
+}
+if ($missing !== []) {
+    abort('database ' . TEST_DB_NAME . ' is missing ' . implode(', ', $missing)
+        . '; the files under db/ would have provided them — run without --keep');
+}
+
+// The migration's own promises, and the one that cost a whole deploy cycle to find: services/account
+// connects as acco_owner, so a grant that names only acco_service leaves the login route
+// permission-denied on its first failed password. Checked rather than assumed, every run.
+$grants = $db->fetchOne(
+    "SELECT has_table_privilege('acco_owner','account.auth_throttle','INSERT') AS owner_insert,
+            has_table_privilege('acco_owner','account.auth_throttle','UPDATE') AS owner_update,
+            has_table_privilege('acco_owner','account.auth_throttle','DELETE') AS owner_delete,
+            has_table_privilege('acco_service','account.auth_throttle','SELECT') AS service_read",
+);
+if ($grants === null) {
+    abort('the database answered nothing about account.auth_throttle privileges');
+}
+foreach (['owner_insert', 'owner_update', 'owner_delete', 'service_read'] as $privilege) {
+    if ($grants[$privilege] !== true) {
+        abort('account.auth_throttle is missing the ' . $privilege . ' grant the migration states; apply the GRANT lines of db/migrations/2026-10-26-auth-hardening.sql');
+    }
+}
+
+$harness = new Harness($db, $dbValues, $codeSecret);
+
+// ── 4 · run the cases ─────────────────────────────────────────────────────────────────────────
+/** @var list<array{spec: string, name: string, body: Closure}> $cases */
+$cases = require $serviceRoot . '/tests/cases.php';
+
+$passed = 0;
+$failures = [];
+$started = microtime(true);
+
+foreach ($cases as $index => $case) {
+    $label = sprintf('%02d', $index + 1);
+    $caseStarted = microtime(true);
+
+    try {
+        $harness->wipe();
+        $case['body']($harness);
+        $passed++;
+        printf("  %s  PASS  %-46s %5d ms\n", $label, $case['name'], (int) round((microtime(true) - $caseStarted) * 1000));
+    } catch (TestFailure $failure) {
+        $failures[] = [$case, $failure, $harness->log->text()];
+        printf("  %s  FAIL  %-46s %s\n", $label, $case['name'], $failure->getMessage());
+    } catch (Throwable $error) {
+        $failures[] = [$case, new TestFailure($error::class . ': ' . $error->getMessage()
+            . ' at ' . $error->getFile() . ':' . $error->getLine()), $harness->log->text()];
+        printf("  %s  FAIL  %-46s %s\n", $label, $case['name'], $error::class . ': ' . $error->getMessage());
+    }
+}
+
+$total = round(microtime(true) - $started, 1);
+
+if ($failures !== []) {
+    echo "\n" . count($failures) . " failing case(s), with the service log each one produced:\n";
+    foreach ($failures as [$case, $failure, $log]) {
+        echo "\n── " . $case['spec'] . ' — ' . $case['name'] . "\n   " . $failure->getMessage() . "\n";
+        $lines = array_slice(array_filter(explode("\n", trim($log))), -6);
+        foreach ($lines as $line) {
+            echo '   log | ' . $line . "\n";
+        }
+    }
+}
+
+printf(
+    "\n%d passed, %d failed in %.1f s (database %s, %d queries)\n",
+    $passed,
+    count($failures),
+    $total,
+    $where['db'],
+    $db->queryCount(),
+);
+
+exit($failures === [] ? 0 : 1);

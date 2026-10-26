@@ -185,6 +185,12 @@ final class PageController
             'selfPath' => $request->path,
             'cookieName' => $this->config->sessionCookieName(),
             'isDev' => $this->config->string('CF_APP_ENV', 'production') !== 'production',
+            // Drawn from the settings the server actually enforces: a screen that promised
+            // "an hour" while CF_RESET_TTL_MINUTES said 20 would be a lie its own author
+            // changed the number to tell.
+            'codeTtlMinutes' => max(1, $this->config->int('CF_OTP_TTL_MINUTES', 10)),
+            'resendSeconds' => max(1, $this->config->int('CF_OTP_RESEND_WINDOW_SECONDS', 60)),
+            'resetTtlMinutes' => max(1, $this->config->int('CF_RESET_TTL_MINUTES', 20)),
             'roles' => [
                 // hi-fi 02 "I am a": the card names what the member is and says what they
                 // came to do. The value stays the internal slug every role gate checks.

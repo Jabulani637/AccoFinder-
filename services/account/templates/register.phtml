@@ -3,8 +3,9 @@
 /**
  * GET /register — hi-fi desktop 02, "STEP 1 OF 2". The role picker is the design's
  * three cards (Seeker / Landlord / Provider); the submit button says "Send me a code"
- * because that is what this step does — /verify is step 2.
- * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding, $isDev.
+ * because that is what this step does — /verify is step 2. A 409 from a taken email or
+ * number is answered with the two doors that actually exist for that member, not a sentence.
+ * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding, $codeTtlMinutes, $isDev.
  */
 ?>
 <main class="cf-auth-wrap">
@@ -82,6 +83,21 @@
                     </label>
 
                     <div class="cf-form-error" id="form-error" role="alert"></div>
+
+                    <?php /* hi-fi 01's band, the shape spec page 16 draws: a refusal that has a way
+                             forward shows the door instead of printing a sentence. /api/register answers
+                             a taken address or number with 409 email_taken / phone_taken. */ ?>
+                    <div class="cf-flash cf-flash-warn" id="dupe" hidden>
+                        <div>
+                            <strong id="dupe-title"></strong>
+                            <p id="dupe-text"></p>
+                            <div class="row">
+                                <a class="cf-btn cf-btn-primary" id="dupe-login" href="/login">Log in</a>
+                                <a class="cf-auth-link" id="dupe-forgot" href="/forgot-password">Forgot password</a>
+                            </div>
+                        </div>
+                    </div>
+
                     <p class="cf-help" id="form-hint" hidden></p>
 
                     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send me a code</button>
@@ -94,9 +110,10 @@
         </div>
 
         <?php if (!empty($isDev)): ?>
-            <p class="small muted">While CF_AUTO_VERIFY_ON_REGISTER is true a new account is active straight
-                away; turn it off and sign-up ends at /verify until you enter the emailed or texted code
-                (the dev transports print it to logs/account.log).</p>
+            <p class="small muted">A new account is born pending and cannot sign in until its code is entered
+                at /verify; CF_AUTO_VERIFY_ON_REGISTER is the dev-only way round that, for a database with
+                nobody's inbox attached. Codes expire after <?= (int) ($codeTtlMinutes ?? 10) ?> minutes and the
+                dev transports print them to logs/account.log.</p>
         <?php endif; ?>
     </div>
 </main>
@@ -118,6 +135,32 @@
             });
         });
 
+        const dupe = document.getElementById('dupe');
+        const dupeTitle = document.getElementById('dupe-title');
+        const dupeText = document.getElementById('dupe-text');
+        const dupeLogin = document.getElementById('dupe-login');
+        const dupeForgot = document.getElementById('dupe-forgot');
+
+        // A taken address is not a dead end — the member has an account and has simply
+        // forgotten it, which is the most common reason a sign-up collides with one. Both
+        // doors carry the email they just typed so /login and /forgot-password open filled.
+        function openDupe(code, email) {
+            if (code === 'phone_taken') {
+                dupeTitle.textContent = 'That number is already registered';
+                dupeText.textContent = 'Use a different number, or sign in to the account that has it.';
+                dupeLogin.href = '/login';
+                dupeForgot.hidden = true;
+            } else {
+                dupeTitle.textContent = 'That email already has an account';
+                dupeText.textContent = 'Log in with it, or set a new password if you cannot get in. '
+                    + 'Use a different address if this account is not yours.';
+                dupeLogin.href = '/login?email=' + encodeURIComponent(email);
+                dupeForgot.href = '/forgot-password?email=' + encodeURIComponent(email);
+                dupeForgot.hidden = false;
+            }
+            dupe.hidden = false;
+        }
+
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
             const errorBox = document.getElementById('form-error');
@@ -133,6 +176,7 @@
             };
 
             errorBox.textContent = '';
+            dupe.hidden = true;
             if (!form.terms.checked) {
                 // novalidate means the browser will not police the consent box for us.
                 errorBox.textContent = 'Please agree to the terms of use and privacy notice.';
@@ -162,6 +206,12 @@
                 hint.textContent = 'Account created — taking you to AccoFinder…';
                 location.href = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
             } catch (err) {
+                if (err.code === 'email_taken' || err.code === 'phone_taken') {
+                    openDupe(err.code, payload.email);
+                    button.disabled = false;
+
+                    return;
+                }
                 errorBox.textContent = err.message;
                 button.disabled = false;
             }

@@ -22,6 +22,11 @@ export class ApiError extends Error {
     const source = envelope && typeof envelope === 'object' ? envelope : {};
     this.details = source.details || null;
     this.fields = source.fields || null;
+    // The identity service spells a refusal's way forward in the envelope: retry_after is
+    // the seconds left on its own clock and next_step the door (verify, wait). Screens that
+    // guess either of these tell the member something the server did not say.
+    this.retryAfter = Math.max(0, Number(source.retry_after) || 0);
+    this.nextStep = source.next_step || null;
   }
 
   get isAuth() {

@@ -344,6 +344,37 @@ node tools/db-apply.js --allow-remote --check --schema account,listings,applicat
 - `Refused: 9 schema(s) asked for do not exist … re-run with --create-schemas` — a new server, exactly as expected; add the flag and re-run, as `acco_admin`.
 - `CREATE SCHEMA … failed as …` — the login is not the server admin. `acco_owner` and `acco_service` are deliberately not allowed to create schemas; use `acco_admin`.
 
+### 3.5 Applying a migration file, and rolling it back
+
+`db/schema.sql` is the shape of a *new* database. A database that already has members in it is changed by a file under `db/migrations/`, played with the same tool on the `--file` path — one named `.sql` inside `db/`, statement by statement on a single connection, inside one transaction that rolls back whole if any statement fails:
+
+```powershell
+node tools/db-apply.js --allow-remote --file db/migrations/2026-10-26-auth-hardening.sql
+```
+
+That is the auth-hardening migration this build of `services/account` needs (the columns, the keyed OTP hash, the throttle table and its grants). Three things about it are worth knowing before you run it on a live server:
+
+- **It refuses rather than truncates.** `otp_codes.code` (the plaintext digits) only leaves after a `DO` block proves **zero** codes are still open; if any are, it raises with the count and the `SELECT` that lists them, and the codes expire inside `CF_OTP_TTL_MINUTES`. Re-run it after they do.
+- **It writes no history it cannot justify.** `email_verified_at` is backfilled only from `preferences->>'verify_email_verified_at'` where that value is a string shaped like a timestamp; every other row keeps `NULL`, which means "proved before the column existed", not "never proved". On the dev database that was 3 rows of 11; on Azure, 1 of 2.
+- **The migration and `db/schema.sql` are the same shape on purpose**, so a fresh install and a migrated one cannot drift, and the file is safe to re-run on a new database — every statement is `IF [NOT] EXISTS` tolerant.
+
+`account.auth_throttle` is created *after* `--schema` grants have already run, which is why the migration grants for itself. Both roles matter: `services/account` connects as `acco_owner` here and on Azure, so a grant naming only `acco_service` leaves the login route `permission denied` on its first wrong password. The check is a one-liner, and `services/account/tests/run.php` runs it every time:
+
+```sql
+SELECT has_table_privilege('acco_owner','account.auth_throttle','INSERT') AS owner_insert,
+       has_table_privilege('acco_service','account.auth_throttle','SELECT') AS service_read;
+```
+
+**Rolling it back** — `db/migrations/2026-10-26-auth-hardening.rollback.sql`, and the order is not negotiable: **revert the deployment first, then run the rollback.** The hardened code reads `otp_codes.code_hash` and writes nothing to `code`; the previous code does the opposite. Either version pointed at a database in the other shape fails on every verification. And re-run the duplicate-mailbox probe (`.scratch/acco-email-dupes.cjs`) immediately before it: restoring case-sensitive `UNIQUE (email)` fails inside the transaction if two rows differing only by case arrived meanwhile, which is the answer you want — the rollback is left to fail loudly rather than silently mail a password link to the wrong person.
+
+```powershell
+node tools/db-apply.js --allow-remote --file db/migrations/2026-10-26-auth-hardening.rollback.sql
+```
+
+Both directions were rehearsed on the throwaway local database `accofinder_authtest`, never on `accofinder`: built from the *previous* revision of `db/schema.sql` (so it starts in the shape a live server is in), seeded with two members, a live session, a spent code and a used reset link, then migrated forward, rolled back, migrated again and replayed a fourth time. Every step came back clean, the row counts were identical before and after each one, the one honest verification date carried into `email_verified_at` and the unverified member stayed `NULL`. The rollback's own bug — dropping `password_resets_user_idx`, a `db/schema.sql` index the migration never created — was found by an earlier rehearsal of the same kind. The script that runs it is `.scratch/acco-rollback-rehearsal.php` (outside the repository, alongside the probes it names). The full flow, the endpoints and the environment keys are documented in `docs/auth-account-recovery.md`.
+
+**State as of 2026-10-26:** applied to the **dev** database; **not** applied to Azure, where the code that needs it is likewise not deployed. Nothing in this section has been run against Azure.
+
 ---
 
 ## 7. Stage 4 — listing photos (Blob) and the two disk stores

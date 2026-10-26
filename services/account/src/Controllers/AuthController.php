@@ -45,6 +45,7 @@ final class AuthController
             is_string($password) ? $password : '',
             $request->userAgent(),
             $request->host(),
+            $request->clientIp(),
         );
 
         if (isset($result['challenge_required']) && $result['challenge_required'] === true) {
@@ -249,29 +250,30 @@ final class AuthController
     }
 
     /**
-     * Which user a phone-OTP call acts on: the logged-in one, or — only when
-     * nobody is logged in — the explicit user_id from the body (dev/CLI helper;
-     * rate-limited in AuthService).
+     * Which user a phone-OTP call acts on: the signed-in one, and only that one.
+     *
+     * This used to fall back to a body-supplied user_id when nobody was logged in. That
+     * was an open door: an anonymous caller could name any account, have six digits
+     * texted to its phone number, spend them here, and walk out with that account
+     * marked verified. Nothing needed it either - the dev page calls these routes with a
+     * session, and a member who has no session yet resumes through /api/verify/resend,
+     * which is addressed by email, sends to the address on the account, and mints no
+     * session until the code is entered.
      */
     private function subject(Request $request): User
     {
         $sessionUser = $this->userOrNull($request);
+        if ($sessionUser === null) {
+            throw HttpException::unauthenticated('Sign in first.');
+        }
+
         $bodyUserId = $request->input('user_id');
         $explicitId = is_numeric($bodyUserId) ? (int) $bodyUserId : null;
-
-        if ($sessionUser !== null) {
-            if ($explicitId !== null && $explicitId !== $sessionUser->id) {
-                throw HttpException::forbidden('You can only request codes for your own account.', 'not_your_account');
-            }
-
-            // the §1 projection has no phone column — OTP needs the real row
-            return $this->auth->refresh($sessionUser);
+        if ($explicitId !== null && $explicitId !== $sessionUser->id) {
+            throw HttpException::forbidden('You can only request codes for your own account.', 'not_your_account');
         }
 
-        if ($explicitId === null) {
-            throw HttpException::unauthenticated('Sign in first, or pass user_id.');
-        }
-
-        return $this->auth->userById($explicitId);
+        // the §1 projection has no phone column — OTP needs the real row
+        return $this->auth->refresh($sessionUser);
     }
 }

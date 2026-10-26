@@ -7,6 +7,7 @@ namespace AccoFinder\Core;
 use PDO;
 use PDOStatement;
 use RuntimeException;
+use Throwable;
 
 /**
  * PDO singleton wrapper. The account service is the ONLY writer of schema
@@ -156,6 +157,44 @@ final class Database
     public function pdo(): PDO
     {
         return $this->connection();
+    }
+
+    /**
+     * Run |$work| as one unit: either every write it makes is committed or none is.
+     *
+     * The repositories have so far made atomicity a problem of statement shape — a spend is one
+     * UPDATE with its eligibility in the WHERE clause, so its rowCount is the whole answer. That
+     * works for one row and falls down for a transition that touches several tables at once, which
+     * is exactly what a password reset is: the new hash, the burned link and the revoked sessions
+     * have to land together, or a crash between them leaves a member with a changed password,
+     * a live link and old sessions still signed in.
+     *
+     * @template T
+     * @param callable(self): T $work
+     * @return T
+     */
+    public function transaction(callable $work): mixed
+    {
+        $pdo = $this->connection();
+        // A frame cannot nest: the outer one owns the commit, so an inner call just runs the work
+        // and leaves the rollback decision where it belongs.
+        if ($pdo->inTransaction()) {
+            return $work($this);
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $result = $work($this);
+            $pdo->commit();
+
+            return $result;
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            throw $error;
+        }
     }
 
     public function queryCount(): int

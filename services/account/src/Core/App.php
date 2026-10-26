@@ -12,6 +12,7 @@ use AccoFinder\Controllers\ProfileController;
 use AccoFinder\Controllers\TenantProfileController;
 use AccoFinder\Controllers\UserController;
 use AccoFinder\Repositories\AuthProviderRepository;
+use AccoFinder\Repositories\AuthThrottleRepository;
 use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
@@ -57,9 +58,12 @@ final class App
 
         $auth = new AuthService(
             $config,
+            $db,
             new UserRepository($db),
             new SessionRepository($db),
             new OtpRepository($db),
+            CodeHash::fromConfig($config),
+            new AuthThrottleRepository($db),
             new PasswordResetRepository($db),
             $profiles,
             new AuthProviderRepository($db),
@@ -238,7 +242,14 @@ final class App
         if ($error instanceof HttpException) {
             $details = $error->details();
             if ($request->wantsJson()) {
-                return Response::error($error->errorCode(), $error->getMessage(), $error->status(), $details);
+                $response = Response::error($error->errorCode(), $error->getMessage(), $error->status(), $details);
+                // A throttle answer carries its own clock: a client or proxy should read
+                // Retry-After rather than parse the body to learn how long to wait.
+                if (isset($details['retry_after'])) {
+                    return $response->withHeader('Retry-After', (string) max(1, (int) $details['retry_after']));
+                }
+
+                return $response;
             }
 
             return $this->pages->errorPage($error->status(), $error->errorCode(), $error->getMessage());

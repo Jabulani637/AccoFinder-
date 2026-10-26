@@ -15,7 +15,11 @@ function clock(seconds) {
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }
 
-/** Hi-fi A6 — a code is confirmed before any session exists. */
+/**
+ * Hi-fi A6 — a code is confirmed before any session exists. The resend countdown is the
+ * service's number, not one invented here: /api/register and /api/verify/resend both answer
+ * cooldown_seconds, and a 429 answers retry_after.
+ */
 export default function Verify() {
   const theme = useTheme();
   const params = useLocalSearchParams();
@@ -25,7 +29,7 @@ export default function Verify() {
   const [focused, setFocused] = useState(0);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [seconds, setSeconds] = useState(0);
+  const [seconds, setSeconds] = useState(() => Math.max(0, Number(params.cooldown) || 0));
   const [devCodes, setDevCodes] = useState(() => {
     try { return JSON.parse(String(params.dev_codes || '{}')); } catch { return {}; }
   });
@@ -69,12 +73,23 @@ export default function Verify() {
 
   const resend = async () => {
     setError(null);
-    if (!email.trim()) return;
+    if (!email.trim() || seconds > 0) return;
     try {
       const result = await Client.resendCode({ email: email.trim().toLowerCase() });
       if (result.dev_codes) setDevCodes(result.dev_codes);
-      setSeconds(30);
-    } catch (err) { setError(err); }
+      // The service owns the resend window, so it says how long this wait is. Printing a
+      // countdown it did not hand over would promise a wait that is not there — and let a
+      // member who asked twice beat a clock that was never real.
+      setSeconds(Number(result.cooldown_seconds) || 60);
+    } catch (err) {
+      if (err.retryAfter > 0) {
+        // 429 with the seconds left on the server's own clock; the line below says the same.
+        setSeconds(err.retryAfter);
+
+        return;
+      }
+      setError(err);
+    }
   };
 
   const submit = async () => {
@@ -123,7 +138,15 @@ export default function Verify() {
             </Tx>
           </View>
 
-          {error ? <Notice tone="danger" title={error.code === 'invalid_code' ? 'That code is not right' : 'Could not verify'}>{error.message}</Notice> : null}
+          {error ? (
+            <Notice tone="danger" title={
+              error.code === 'invalid_code' ? 'That code is not right'
+                : error.code === 'too_many_attempts' ? 'Too many wrong codes'
+                  : 'Could not verify'
+            }>
+              {error.message}
+            </Notice>
+          ) : null}
           {Object.keys(devCodes).length ? (
             <Notice tone="info" title="Development codes">
               {'This identity service is configured to print its codes, so they are listed here too:'}

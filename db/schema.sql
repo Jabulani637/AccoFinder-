@@ -7,17 +7,40 @@ CREATE SCHEMA IF NOT EXISTS account;
 
 CREATE TABLE IF NOT EXISTS account.users (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  email         TEXT NOT NULL UNIQUE,
+  email         TEXT NOT NULL,
+  -- The uniqueness guard sits on the form the lookup uses. UserRepository::findByEmail asks
+  -- lower(email) = lower(:email), so a case-sensitive UNIQUE (email) cannot also be true: `Bob@x.com`
+  -- and `bob@x.com` would each insert and the lookup would then pick one of them by LIMIT 1 — one
+  -- mailbox, two owners, and a password reset that mails whichever row the scan met first.
+  -- Added, with the three columns below, by db/migrations/2026-10-26-auth-hardening.sql §1–2.
+  email_normalized TEXT GENERATED ALWAYS AS (lower(btrim(email))) STORED,
   phone         TEXT UNIQUE,
-  password_hash TEXT NOT NULL,             -- PHP password_hash() bcrypt; verify via crypt()
+  -- PHP password_hash() output: Argon2id on a runtime that has it (CF_PASSWORD_ALGORITHM), bcrypt
+  -- where it does not. password_verify()/crypt() read either digest, and a bcrypt hash is upgraded
+  -- transparently on the next correct login (AuthService::rehashOnLogin).
+  password_hash TEXT NOT NULL,
   full_name     TEXT NOT NULL,
   role          TEXT NOT NULL CHECK (role IN ('seeker','landlord','provider','staff','admin')),
   is_verified   BOOLEAN NOT NULL DEFAULT false,
   is_suspended  BOOLEAN NOT NULL DEFAULT false,
+  -- The account states the recovery spec names, derived from the two flags above rather than stored
+  -- beside them as a third boolean that could disagree with the pair.
+  status        TEXT GENERATED ALWAYS AS (
+                                        CASE WHEN is_suspended THEN 'SUSPENDED'
+                                             WHEN is_verified   THEN 'ACTIVE'
+                                             ELSE 'PENDING_VERIFICATION' END
+                                    ) STORED,
+  -- NULL means "proved before this column existed", not "never proved": the migration backfills only
+  -- the rows whose verification date is honestly recorded in preferences, and invents nothing.
+  email_verified_at TIMESTAMPTZ,
+  password_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   avatar_seed   TEXT NOT NULL DEFAULT substr(md5(random()::text), 1, 16),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_login_at TIMESTAMPTZ
 );
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_key ON account.users (email_normalized);
+-- Not UNIQUE (email): see email_normalized. A database created before 2026-10-26 still carries the
+-- constraint and the migration drops it; a fresh one never has it.
 
 CREATE TABLE IF NOT EXISTS account.profiles (
   user_id    BIGINT PRIMARY KEY REFERENCES account.users(id) ON DELETE CASCADE,
@@ -85,28 +108,54 @@ CREATE TABLE IF NOT EXISTS account.sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON account.sessions (user_id);
 
+-- One-time codes. The digits never land in the database: code_hash is
+-- HMAC-SHA256(CF_CODE_SECRET, user_id | purpose | digits), so a leaked table is not a code list and a
+-- code cannot be carried from one purpose to another. max_attempts is recorded per row rather than
+-- read from config at verify time, so a code issued while the cap was 5 keeps behaving like a
+-- 5-attempt code if a later deployment lowers it. Nullable code_hash only matches the shape the
+-- migration had to add to rows that predate it; the service writes it on every INSERT.
 CREATE TABLE IF NOT EXISTS account.otp_codes (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
   channel    TEXT NOT NULL CHECK (channel IN ('email','sms')),
-  code       TEXT NOT NULL,
+  code_hash  TEXT,
   purpose    TEXT NOT NULL CHECK (purpose IN ('verify_phone','verify_email','login_2fa','reset_password')),
+  attempts   INT NOT NULL DEFAULT 0,
+  max_attempts INT NOT NULL DEFAULT 5,
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS otp_codes_user_purpose_idx ON account.otp_codes (user_id, purpose, id DESC);
 
 -- SMTP password-reset link (Phase 3 brief §5): time-limited, single use. The token
--- itself is never stored, only its sha256 hash, same rule as session tokens.
+-- itself is never stored, only its sha256 hash, same rule as session tokens. A raw token is 256
+-- bits, so the hash is about unreadability, not guessability — `attempts` is what stops a link from
+-- being guessed around.
 CREATE TABLE IF NOT EXISTS account.password_resets (
   token_hash TEXT PRIMARY KEY,
   user_id    BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
   expires_at TIMESTAMPTZ NOT NULL,
   used_at    TIMESTAMPTZ,
+  attempts   INT NOT NULL DEFAULT 0,
   created_ip TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS password_resets_user_idx ON account.password_resets (user_id);
+
+-- Failed logins, OTP guesses and resend bursts, in one table so any request can be answered with
+-- "is this caller blocked?" before the password is touched. The bucket is
+-- kind | subject | hashed caller address: subject-keyed first, so one shared carrier-grade NAT
+-- address cannot lock a whole neighbourhood out of somebody's account, and the address is hashed
+-- because this table is read by support staff.
+CREATE TABLE IF NOT EXISTS account.auth_throttle (
+  bucket           TEXT PRIMARY KEY,
+  attempts         INT  NOT NULL DEFAULT 0,
+  first_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_attempt_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  blocked_until    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS auth_throttle_last_attempt_idx ON account.auth_throttle (last_attempt_at);
 
 -- What a landlord needs before offering a lease: who the tenant is, where they
 -- live, how they earn, who to call in an emergency. Owned by services/account;

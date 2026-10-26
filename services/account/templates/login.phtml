@@ -3,9 +3,13 @@
 /**
  * GET /login — hi-fi desktop 01: brand story on the left, "Welcome back" on the right.
  * Posts to POST /api/login and then honours the server-validated ?next= target.
+ * A refused login is not a dead end here: an unverified account is handed the code
+ * screen (/api/login says so in next_step) and a throttled one counts down the
+ * retry_after the service sent, so the page never claims a wait it did not measure.
  * The screen's "or continue with" Google/Apple row is deliberately absent: social
  * sign-in was switched off, and drawing buttons that do nothing is worse than a
- * shorter card. Vars: $next, $fallbackUrl, $nextParam, $user, $platformUrl.
+ * shorter card. ?ok=password_changed and ?email= arrive from /reset and /register.
+ * Vars: $next, $fallbackUrl, $nextParam, $user, $platformUrl.
  */
 ?>
 <main class="cf-auth-split">
@@ -81,6 +85,25 @@
 
                     <div class="cf-form-error" id="form-error" role="alert"></div>
 
+                    <?php /* Recovery, not just a refusal: /api/login answers a pending account with the
+                             door that finishes the job (next_step.page) and a throttle with the clock
+                             (retry_after). Spec page 16 is the shape — 16 padding, 12 radius, 5px colour
+                             edge — so this reuses the shared .cf-flash rather than a one-off box. */ ?>
+                    <div class="cf-flash cf-flash-warn" id="recovery" hidden>
+                        <div>
+                            <strong id="recovery-title"></strong>
+                            <p id="recovery-text"></p>
+                            <p id="recovery-wait" hidden>Try again in <span class="cf-mono" id="recovery-clock">0:00</span>.</p>
+                            <a class="cf-btn cf-btn-primary" id="recovery-action" href="#" hidden>Enter your code</a>
+                        </div>
+                    </div>
+
+                    <?php /* ?ok=password_changed is where /reset sends someone whose account is already
+                             confirmed — the reset signed every device out, so this is the second half. */ ?>
+                    <div class="cf-flash cf-flash-info" id="notice" hidden>
+                        <div><strong>Password changed.</strong> <p>Log in with the new one.</p></div>
+                    </div>
+
                     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
 
                     <?php /* Pattern library 06 rule 1: guest browsing is offered on the sign-in screen
@@ -104,13 +127,60 @@
         const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
         const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
         const form = document.getElementById('login-form');
+        const errorBox = document.getElementById('form-error');
+        const recovery = document.getElementById('recovery');
+        const recoveryTitle = document.getElementById('recovery-title');
+        const recoveryText = document.getElementById('recovery-text');
+        const recoveryWait = document.getElementById('recovery-wait');
+        const recoveryAction = document.getElementById('recovery-action');
+        let stopWait = null;
+
+        function clearRecovery() {
+            if (stopWait) { stopWait(); stopWait = null; }
+            recovery.hidden = true;
+            recoveryWait.hidden = true;
+            recoveryAction.hidden = true;
+        }
+
+        function openRecovery(title, text) {
+            errorBox.textContent = '';
+            recoveryTitle.textContent = title;
+            recoveryText.textContent = text;
+            recovery.hidden = false;
+        }
+
+        // step.page is the address the service built from CF_PUBLIC_URL, so this follows
+        // the server's own door rather than anything in the browser's bar.
+        function verifyHref(step, email) {
+            const url = new URL(step.page, location.href);
+            if (email) { url.searchParams.set('email', email); }
+            if (NEXT_EXPLICIT) { url.searchParams.set('next', NEXT); }
+
+            return url.href;
+        }
+
+        const notice = document.getElementById('notice');
+        if (notice && new URLSearchParams(location.search).get('ok') === 'password_changed') {
+            notice.hidden = false;
+        }
+
+        // /register sends someone whose address is already registered here with ?email= —
+        // the address they just typed is the one to try, so the field carries it over instead
+        // of making them retype it. The input event is what paints the tick.
+        if (form) {
+            const carried = new URLSearchParams(location.search).get('email');
+            if (carried) {
+                form.email.value = carried;
+                form.email.dispatchEvent(new Event('input'));
+            }
+        }
 
         if (form) {
             form.addEventListener('submit', async function (event) {
                 event.preventDefault();
-                const errorBox = document.getElementById('form-error');
                 const button = form.querySelector('button[type="submit"]');
                 errorBox.textContent = '';
+                clearRecovery();
                 button.disabled = true;
                 try {
                     const res = await cfAuth('/api/login', {
@@ -122,8 +192,27 @@
                         || ROLE_LANDING[res && res.user && res.user.role]
                         || NEXT;
                 } catch (err) {
-                    errorBox.textContent = err.message;
-                    button.disabled = false;
+                    if (err.code === 'account_unverified' && err.nextStep) {
+                        const channels = (err.nextStep.channels || []).join(' or ');
+                        openRecovery('Confirm your account first',
+                            'That password is right, but this account has not proved its '
+                            + (channels || 'address') + ' yet. Enter the code we sent you.');
+                        recoveryAction.href = verifyHref(err.nextStep, form.email.value.trim());
+                        recoveryAction.hidden = false;
+                        button.disabled = false;
+                    } else if (err.retryAfter > 0) {
+                        openRecovery('Too many wrong passwords', err.message);
+                        recoveryWait.hidden = false;
+                        // The wait is courtesy: the service is what actually refuses. Keeping
+                        // the button dead until its own clock runs out stops a member from
+                        // spending their remaining tries on a paste of the same password.
+                        stopWait = cfCountdown(document.getElementById('recovery-clock'), err.retryAfter, function () {
+                            button.disabled = false;
+                        });
+                    } else {
+                        errorBox.textContent = err.message;
+                        button.disabled = false;
+                    }
                 }
             });
         }

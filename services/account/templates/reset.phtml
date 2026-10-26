@@ -3,9 +3,10 @@
 /**
  * GET /reset?token=… — the other half of the emailed link. A successful
  * reset sets the new password, burns every outstanding link and signs the user out
- * everywhere, so the page sends them back to /login rather than into a session.
+ * everywhere, so the page sends them back to /login rather than into a session — unless
+ * the account never confirmed its code, in which case /verify is the honest next stop.
  * No hi-fi screen of its own, so it takes the 02/03 shell: mark over one centred card.
- * Vars: $resetToken, $nextParam.
+ * Vars: $resetToken, $nextParam, $resetTtlMinutes.
  */
 ?>
 <main class="cf-auth-wrap">
@@ -18,7 +19,8 @@
         <div class="cf-card">
             <?php if ($resetToken === ''): ?>
                 <h1>That link is not valid</h1>
-                <p class="cf-auth-sub">Reset links work once and expire after an hour. Ask for a new one.</p>
+                <p class="cf-auth-sub">Reset links work once and expire after <?= (int) ($resetTtlMinutes ?? 20) ?>
+                    minutes. Ask for a new one.</p>
                 <a class="cf-btn cf-btn-primary cf-btn-block" href="/forgot-password">Request a reset link</a>
             <?php else: ?>
                 <h1>Choose a new password</h1>
@@ -44,7 +46,7 @@
 
                     <div class="cf-form-error" id="form-error" role="alert"></div>
 
-                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Save and sign back in</button>
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Save new password</button>
                 </form>
             <?php endif; ?>
         </div>
@@ -63,11 +65,22 @@
             errorBox.textContent = '';
             button.disabled = true;
             try {
-                await cfAuth('/api/password/reset', {
+                const data = await cfAuth('/api/password/reset', {
                     token: document.getElementById('token').value,
                     password: document.getElementById('password').value,
                     password_confirm: document.getElementById('password_confirm').value,
-                });
+                }) || {};
+                const step = data.next_step || null;
+                if (data.verification_required && step && step.page) {
+                    // The link proved the mailbox but not that the member confirmed it, so an
+                    // account that stopped at step 2 goes back there rather than to /login, where
+                    // it would only be refused. The address travels because /verify asks for it
+                    // and this is the one place the service hands it back.
+                    const target = new URL(step.page, location.href);
+                    target.searchParams.set('email', step.email || '');
+                    location.href = target.toString();
+                    return;
+                }
                 location.href = '/login?ok=password_changed';
             } catch (err) {
                 errorBox.textContent = err.message;

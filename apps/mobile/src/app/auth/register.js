@@ -25,7 +25,11 @@ function strengthOf(value) {
 
 const STRENGTH_WORDS = ['', 'Weak', 'Fair', 'Strong'];
 
-/** Hi-fi A5. The app is the seeker app, so the role is fixed rather than asked. */
+/**
+ * Hi-fi A5. The app is the seeker app, so the role is fixed rather than asked. A 409 from a
+ * taken email or number is answered with the door that exists for that member — sign in —
+ * rather than only a sentence.
+ */
 export default function Register() {
   const theme = useTheme();
   const session = useSession();
@@ -62,6 +66,9 @@ export default function Register() {
         email: form.email.trim(),
         phone: form.phone.trim(),
         dev_codes: JSON.stringify(result.verification?.dev_codes || {}),
+        // The code screen counts down the service's own resend window rather than a number
+        // picked at build time; register() reports it, so the wait starts here.
+        cooldown: String(result.verification?.cooldown_seconds || ''),
       };
       if (result.verification?.required) {
         router.push({ pathname: '/auth/verify', params });
@@ -90,11 +97,24 @@ export default function Register() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {message ? (
-            <Notice tone="danger" title={message.code === 'duplicate_email' ? 'That email already has an account' : 'Could not create the account'}>
-              {message.message}
-              {message.code === 'duplicate_email' ? ' Try logging in instead.' : ''}
+          {message?.code === 'email_taken' || message?.code === 'phone_taken' ? (
+            <Notice
+              tone="warning"
+              title={message.code === 'email_taken' ? 'That email already has an account' : 'That number is already registered'}
+              action={message.code === 'email_taken' ? (
+                <Button
+                  label="Log in with that email"
+                  variant="secondary"
+                  onPress={() => router.replace({ pathname: '/auth/login', params: { email: form.email.trim() } })}
+                />
+              ) : null}
+            >
+              {message.code === 'email_taken'
+                ? `${message.message} Log in with it, or use a different address if this account is not yours.`
+                : `${message.message} Use a different number, or sign in to the account that has it.`}
             </Notice>
+          ) : message ? (
+            <Notice tone="danger" title="Could not create the account">{message.message}</Notice>
           ) : null}
 
           <Field

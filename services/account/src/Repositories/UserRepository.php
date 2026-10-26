@@ -44,8 +44,15 @@ final class UserRepository
 
     public function findByPhone(string $phone): ?User
     {
+        // Compared on the digits, the way findByEmail compares on lower(email): a number a member
+        // typed as "+27 82 100 2003" before AuthService::register() started normalizing is the same
+        // number as "+27821002003" to whoever is registering now, and account.users.phone is only
+        // UNIQUE over the bytes. The scan is over a table of accounts, not of listings.
         $row = $this->db->fetchOne(
-            'SELECT ' . self::COLUMNS . ' FROM account.users WHERE phone = :phone',
+            "SELECT " . self::COLUMNS . " FROM account.users
+              WHERE translate(btrim(phone), ' ()-.', '') = translate(btrim(:phone), ' ()-.', '')
+                AND btrim(coalesce(phone, '')) <> ''
+              LIMIT 1",
             ['phone' => $phone],
         );
 
@@ -92,6 +99,19 @@ final class UserRepository
         $this->db->execute('UPDATE account.users SET is_verified = :v WHERE id = :id', ['v' => $verified, 'id' => $id]);
     }
 
+    /**
+     * The one write that may claim a mailbox is owned: it sets the flag and the
+     * timestamp in the same statement, so email_verified_at can never say a date for
+     * an account whose email nobody proved.
+     */
+    public function setEmailVerified(int $id): void
+    {
+        $this->db->execute(
+            'UPDATE account.users SET is_verified = true, email_verified_at = now() WHERE id = :id',
+            ['id' => $id],
+        );
+    }
+
     public function setSuspended(int $id, bool $suspended): void
     {
         $this->db->execute('UPDATE account.users SET is_suspended = :s WHERE id = :id', ['s' => $suspended, 'id' => $id]);
@@ -117,7 +137,26 @@ final class UserRepository
         $this->db->execute('UPDATE account.users SET last_login_at = now() WHERE id = :id', ['id' => $id]);
     }
 
+    /**
+     * The only door that rewrites a password, and it stamps the change on the same row:
+     * password_changed_at is what a session check will one day compare a cookie's age
+     * against, so a hash that moved without the timestamp would be a half-written change.
+     */
     public function updatePasswordHash(int $id, string $passwordHash): void
+    {
+        $this->db->execute(
+            'UPDATE account.users SET password_hash = :hash, password_changed_at = now() WHERE id = :id',
+            ['hash' => $passwordHash, 'id' => $id],
+        );
+    }
+
+    /**
+     * The other write to password_hash, for the transparent case: the member proved the
+     * password and the digest is being rewritten under a stronger scheme, so nothing about
+     * the account changed. It must not stamp password_changed_at — that column is the record
+     * of someone changing their password, and a rehash nobody asked for would forge one.
+     */
+    public function rehashPassword(int $id, string $passwordHash): void
     {
         $this->db->execute(
             'UPDATE account.users SET password_hash = :hash WHERE id = :id',

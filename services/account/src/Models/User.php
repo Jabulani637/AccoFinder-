@@ -62,7 +62,22 @@ final class User
         return in_array($this->role, $roles, true);
     }
 
-    /** Shape used by /api/me + /api/login (CONTRACTS §1 column list). @return array<string, mixed> */
+    /**
+     * The account state the spec names explicitly, read off the two flags rather than
+     * the generated account.users.status column: hydration paths differ in which
+     * columns they select (the session projection has no status), and one suspension
+     * outranks any verification.
+     */
+    public function status(): string
+    {
+        if ($this->isSuspended) {
+            return 'SUSPENDED';
+        }
+
+        return $this->isVerified ? 'ACTIVE' : 'PENDING_VERIFICATION';
+    }
+
+    /** @return array<string, mixed> Shape used by /api/me + /api/login (CONTRACTS §1 column list). */
     public function toSessionArray(): array
     {
         return [
@@ -72,6 +87,7 @@ final class User
             'role' => $this->role,
             'is_verified' => $this->isVerified,
             'is_suspended' => $this->isSuspended,
+            'status' => $this->status(),
         ];
     }
 
@@ -157,6 +173,21 @@ final class User
         $value = $input[$key] ?? '';
 
         return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    /**
+     * A phone number the way it is stored: a leading + for the international form, digits
+     * after it, and nothing else. account.users.phone is UNIQUE and UserRepository::findByPhone
+     * matches on the string, so "+27 82 100 2003" and "+27821002003" would otherwise be two
+     * numbers to the guard and one number to the person typing it — the same split the
+     * normalized email column closes.
+     */
+    public static function normalizePhone(string $raw): string
+    {
+        $digits = preg_replace('/\D/', '', $raw) ?? '';
+        $international = str_starts_with(trim($raw), '+');
+
+        return $international && $digits !== '' ? '+' . $digits : $digits;
     }
 
     /** Login form rules (shape only — credential checking happens in AuthService). */

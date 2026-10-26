@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Field, Header, Link, Notice, Screen, Tx } from '../../components/kit';
 import * as Client from '../../api/client';
 import { useArea, areaLabel } from '../../state/area';
@@ -9,23 +9,43 @@ import { useTheme } from '../../theme';
 
 const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value).trim());
 
+/** 0:28 — the countdown the prototype prints. */
+function clock(seconds) {
+  const left = Math.max(0, Number(seconds) || 0);
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+
 /**
  * Hi-fi A4. Email and password is the only sign-in this screen offers: social providers are
  * switched off on the account service, so their buttons are not drawn at all.
+ * A refusal is not a dead end here. /api/login answers a pending account with the door that
+ * finishes the job and a throttle with the seconds left on its clock (retry_after), so this
+ * screen counts down what the service measured instead of letting the member spend their
+ * remaining tries on a paste of the same password.
  */
 export default function Login() {
   const theme = useTheme();
   const session = useSession();
   const area = useArea();
-  const [email, setEmail] = useState('');
+  const params = useLocalSearchParams();
+  const [email, setEmail] = useState(String(params.email || ''));
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null);
   const [resetNote, setResetNote] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [wait, setWait] = useState(0);
+  const tick = useRef(null);
 
   const emailOk = isEmail(email);
   const passwordOk = password.length >= 8;
+
+  useEffect(() => () => clearTimeout(tick.current), []);
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    tick.current = setTimeout(() => setWait((s) => s - 1), 1000);
+    return () => clearTimeout(tick.current);
+  }, [wait]);
 
   const dismiss = () => {
     if (typeof router.canGoBack === 'function' && router.canGoBack()) { router.back(); return; }
@@ -46,6 +66,8 @@ export default function Login() {
     } catch (err) {
       setErrors(err.fieldErrors || {});
       setMessage(err);
+      // The block is the server's, so its clock is the one to show and to obey here.
+      setWait(err.retryAfter > 0 ? err.retryAfter : 0);
     } finally {
       setBusy(false);
     }
@@ -54,6 +76,7 @@ export default function Login() {
   const forgot = async () => {
     setErrors({});
     setMessage(null);
+    setWait(0);
     try {
       await Client.forgotPassword({ email: email.trim().toLowerCase() });
       setResetNote('If that address has an account, a reset link is on its way. Open it in a browser on this phone.');
@@ -89,9 +112,35 @@ export default function Login() {
             </Tx>
           </View>
 
-          {message ? <Notice tone="danger" title={message.code === 'invalid_credentials' ? 'Check the email or password' : 'Could not log in'}>{message.message}</Notice> : null}
           {message?.code === 'account_unverified' ? (
-            <Button label="Enter your verification code" variant="secondary" onPress={() => router.push('/auth/verify')} />
+            <Notice
+              tone="warning"
+              title="Confirm your account first"
+              action={(
+                <Button
+                  label="Enter your verification code"
+                  variant="secondary"
+                  onPress={() => router.push({ pathname: '/auth/verify', params: { email: email.trim() } })}
+                />
+              )}
+            >
+              {message.message}
+            </Notice>
+          ) : wait > 0 ? (
+            <Notice tone="warning" title="Too many wrong passwords">
+              {`${message?.message || 'Sign-in for this address is briefly paused.'} Try again in ${clock(wait)}.`}
+            </Notice>
+          ) : message ? (
+            <Notice
+              tone="danger"
+              title={
+                message.code === 'invalid_credentials' ? 'Check the email or password'
+                  : message.code === 'account_suspended' ? 'Account suspended'
+                    : 'Could not log in'
+              }
+            >
+              {message.message}
+            </Notice>
           ) : null}
           {resetNote ? <Notice tone="success" title="Reset link sent">{resetNote}</Notice> : null}
 
@@ -123,7 +172,7 @@ export default function Login() {
           />
 
           <Link label="Forgot password?" onPress={forgot} disabled={!emailOk} />
-          <Button label="Log in" busy={busy} disabled={!emailOk || !passwordOk} onPress={submit} />
+          <Button label="Log in" busy={busy} disabled={!emailOk || !passwordOk || wait > 0} onPress={submit} />
 
           <View style={{ gap: theme.space.s3 }}>
             <Link label="Continue as guest" onPress={dismiss} />

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace AccoFinder\Services;
 
+use AccoFinder\Core\CodeHash;
 use AccoFinder\Core\Config;
+use AccoFinder\Core\Database;
 use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Logger;
 use AccoFinder\Core\Response;
@@ -12,6 +14,7 @@ use AccoFinder\Core\SessionToken;
 use AccoFinder\Core\ValidationException;
 use AccoFinder\Models\User;
 use AccoFinder\Repositories\AuthProviderRepository;
+use AccoFinder\Repositories\AuthThrottleRepository;
 use AccoFinder\Repositories\DuplicateUserException;
 use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
@@ -20,6 +23,7 @@ use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
+use Throwable;
 
 /**
  * Business rules of the identity layer: registration, login, logout, session
@@ -35,11 +39,32 @@ final class AuthService
      */
     private const TIMING_SAFE_DUMMY_HASH = '$2y$10$KNL.F8wihrgLCYpLsDP16uOpVWQF3jg9fpthID4cu.HNhB/ptOMhe';
 
+    /**
+     * The same padding for an Argon2id deployment, measured on this codebase's PHP 8.4 at
+     * m=19456,t=2,p=1: 50 ms to verify, against 67 ms for the bcrypt digest above. Kept as a
+     * pair because verifying a missing account with the cheaper of the two would be a timing
+     * tell for "this email is not registered", which is the thing the dummy exists to hide.
+     */
+    private const TIMING_SAFE_DUMMY_HASH_ARGON2ID = '$argon2id$v=19$m=19456,t=2,p=1$ZWcvSGN0VWhWQ1AyRHVvYQ$2tkpxgmyEifR3tmdG1MMp/WhXfl5BvKnPKPelfe7aLY';
+
+    /** One wording for a wrong code and for no code at all: the answers stay indistinguishable. */
+    private const CODE_WRONG_MESSAGE = 'That code is wrong or has expired.';
+    private const CODE_LOCKED_MESSAGE = 'Too many wrong tries with that code. Request a new one and try again.';
+
+    /**
+     * `$db` is here for one reason: a transition that writes through two repositories at
+     * once needs a frame around it, and the frame belongs to whoever coordinates the
+     * repositories. Today that is a completed password reset (see resetPassword); the
+     * one-row spends elsewhere already carry their eligibility in their WHERE clause.
+     */
     public function __construct(
         private readonly Config $config,
+        private readonly Database $db,
         private readonly UserRepository $users,
         private readonly SessionRepository $sessions,
         private readonly OtpRepository $otps,
+        private readonly CodeHash $codes,
+        private readonly AuthThrottleRepository $throttle,
         private readonly PasswordResetRepository $resets,
         private readonly ProfileRepository $profiles,
         private readonly AuthProviderRepository $providers,
@@ -55,10 +80,10 @@ final class AuthService
 
     /**
      * POST /api/register. Creates the account, then hands a code to every channel
-     * the user gave us. While CF_AUTO_VERIFY_ON_REGISTER is true (the dev default)
-     * the row is born verified so existing flows keep working; flip it to false and
-     * the response says verification.required and the account stays locked out of
-     * the portals until POST /api/verify succeeds.
+     * the user gave us. A new row is born unverified — CF_AUTO_VERIFY_ON_REGISTER=true is
+     * the way round, an escape hatch for a development database that has nobody's inbox
+     * attached, and unset the code does not take it. Until POST /api/verify succeeds the
+     * account cannot sign in and the response says so (verification.required).
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed> user_id, user, and when unverified: verification{required, channels, sent_to, dev_codes}
@@ -71,7 +96,7 @@ final class AuthService
         }
 
         $email = strtolower(User::inputString($input, 'email'));
-        $phone = User::inputString($input, 'phone');
+        $phone = User::normalizePhone(User::inputString($input, 'phone'));
         $phone = $phone === '' ? null : $phone;
 
         if ($this->users->findByEmail($email) !== null) {
@@ -81,7 +106,7 @@ final class AuthService
             throw new DuplicateUserException('phone');
         }
 
-        $autoVerified = $this->config->bool('CF_AUTO_VERIFY_ON_REGISTER', true);
+        $autoVerified = $this->config->bool('CF_AUTO_VERIFY_ON_REGISTER', false);
         $user = $this->users->create([
             'email' => $email,
             'phone' => $phone,
@@ -103,8 +128,10 @@ final class AuthService
                 'required' => true,
                 'channels' => array_keys($channels),
                 'sent_to' => array_values(array_filter([$email, $phone])),
+                // how long the screen should sit on "Send a new code" before it is worth asking again
+                'cooldown_seconds' => $this->resendWindow(),
             ];
-            if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
+            if ($this->revealsDevCodes()) {
                 // dev only: the console transports print it anyway, this just saves a log dive
                 $verification['dev_codes'] = array_filter($channels);
             }
@@ -117,50 +144,348 @@ final class AuthService
         return $payload;
     }
 
-    /** bcrypt digest at the configured cost — the only place passwords get hashed. */
+    /**
+     * The one place a password turns into a digest, and the one place that decides the
+     * scheme: Argon2id when this PHP can do it, bcrypt when it cannot.
+     *
+     * The fallback is a decision rather than a shrug. PASSWORD_ARGON2ID is missing from some
+     * builds, and a service that cannot hash a password cannot let anybody in — so it uses
+     * the algorithm it does have and says so through passwordScheme() instead of throwing at
+     * the member. Existing bcrypt digests keep verifying either way; the ones still sitting
+     * in the table are moved up by rehashOnLogin() as their owners sign in.
+     */
     private function hashPassword(string $plain): string
     {
-        return password_hash($plain, PASSWORD_BCRYPT, [
-            'cost' => $this->config->int('CF_PASSWORD_COST', 10),
-        ]);
+        [$algorithm, $options] = $this->passwordScheme();
+
+        return password_hash($plain, $algorithm, $options);
+    }
+
+    /**
+     * The scheme new digests are written under, in the shape both password_hash() and
+     * password_needs_rehash() accept. One method for both, so a rehash that is decided
+     * against different options than the hash was written with — the usual way an upgrade
+     * silently does nothing — cannot happen here.
+     *
+     * Defaults are OWASP's floor for an interactive login: 19 MiB, 2 passes, 1 thread,
+     * measured on this build at ~50 ms per hash. CF_ARGON2_* moves them up as hardware allows.
+     *
+     * @return array{0: int, 1: array<string, int>}
+     */
+    private function passwordScheme(): array
+    {
+        $want = strtolower(trim($this->config->string('CF_PASSWORD_ALGORITHM', 'argon2id')));
+        if ($want !== 'bcrypt' && defined('PASSWORD_ARGON2ID')) {
+            return [PASSWORD_ARGON2ID, [
+                'memory_cost' => max(1024, $this->config->int('CF_ARGON2_MEMORY_KIB', 19456)),
+                'time_cost' => max(1, $this->config->int('CF_ARGON2_TIME_COST', 2)),
+                'threads' => max(1, $this->config->int('CF_ARGON2_THREADS', 1)),
+            ]];
+        }
+
+        // bcrypt cost is 04..31 in the digest and unusable past ~15 on request CPU limits.
+        return [PASSWORD_BCRYPT, ['cost' => max(4, min(15, $this->config->int('CF_PASSWORD_COST', 10)))]];
+    }
+
+    /**
+     * Rewrites a digest that is weaker than the current scheme, silently, the moment the
+     * member has proved the password — because that instant is the only one in this
+     * service's life where the plaintext exists to re-hash it with.
+     *
+     * It deliberately does not touch password_changed_at (see UserRepository::rehashPassword):
+     * the member changed nothing, and an audit column that moves on its own teaches whoever
+     * reads it that someone's password was reset.
+     */
+    private function rehashOnLogin(User $user, string $plain): void
+    {
+        [$algorithm, $options] = $this->passwordScheme();
+        if (!password_needs_rehash($user->passwordHash, $algorithm, $options)) {
+            return;
+        }
+        // The one case where "needs rehash" must be refused: this build has fallen back to bcrypt
+        // while the row already holds an Argon2id digest (the key was set, then unset, or the image
+        // changed). password_needs_rehash() calls that an upgrade because bcrypt is the weaker of
+        // the two, so honouring it would replace a strong digest with a weaker one at the exact
+        // moment the member proved they own the account. Leaving it alone costs nothing: when the
+        // deployment gains Argon2id back, the next sign-in upgrades it.
+        if ($algorithm === PASSWORD_BCRYPT && str_starts_with($user->passwordHash, '$argon2')) {
+            return;
+        }
+
+        try {
+            $this->users->rehashPassword($user->id, password_hash($plain, $algorithm, $options));
+            $this->logger->info('password digest upgraded to the current scheme for user id=' . $user->id);
+        } catch (Throwable $error) {
+            // The login is already earned. Failing to improve the stored digest is a reason
+            // to try again next time, not a reason to refuse someone their own password.
+            $this->logger->warn('password rehash failed for user id=' . $user->id . ': ' . $error->getMessage());
+        }
+    }
+
+    /**
+     * CF_DEV_REVEAL_OTP puts a live code, or a working reset link, into an HTTP response. That is
+     * both its whole use and its whole danger: it answers "does this address exist" and hands
+     * whoever reads it a credential. So it takes two settings to open, not one — the flag and
+     * CF_APP_ENV=dev, read exactly, because the deployed value is `production` and Config::isDev()
+     * calls anything that is not the literal string `prod` a development box.
+     */
+    private function revealsDevCodes(): bool
+    {
+        return $this->config->bool('CF_DEV_REVEAL_OTP', false)
+            && strtolower(trim($this->config->string('CF_APP_ENV', 'dev'))) === 'dev';
+    }
+
+    /** The digest verified when no account matches, at the cost the real path would pay. */
+    private function timingSafeDummyHash(): string
+    {
+        // Compared against bcrypt rather than PASSWORD_ARGON2ID, because on a build that lacks
+        // Argon2id the constant itself is undefined and naming it here would be a fatal error in
+        // the one branch that exists to serve such a build.
+        return $this->passwordScheme()[0] === PASSWORD_BCRYPT
+            ? self::TIMING_SAFE_DUMMY_HASH
+            : self::TIMING_SAFE_DUMMY_HASH_ARGON2ID;
     }
 
     /** Creates an 'verify_email' OTP row and hands it to the mailer. Returns the code in dev. */
     private function queueEmailVerification(User $user): string
     {
-        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
-        $code = SessionToken::numericCode(6);
-        $this->otps->create($user->id, 'email', 'verify_email', $code, $ttl);
-        $this->mailer->send(
-            $user->email,
-            'Confirm your AccoFinder account',
-            'Your AccoFinder confirmation code is ' . $code . ' (valid ' . (int) ($ttl / 60) . ' min).'
-            . ' Open ' . $this->verifyPageUrl() . ' and enter it to finish signing up.',
-            ['purpose' => 'verify_email', 'user_id' => $user->id],
-        );
-
-        return $code;
+        return $this->issueCode($user, 'email', 'verify_email')['code'];
     }
 
     /** Creates a 'verify_phone' OTP row and hands it to the SMS transport. Returns the code. */
     private function queuePhoneVerification(User $user): string
     {
-        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
-        $code = SessionToken::numericCode(6);
-        $this->otps->create($user->id, 'sms', 'verify_phone', $code, $ttl);
-        $this->sms->send(
-            (string) $user->phone,
-            'AccoFinder phone verification code: ' . $code . ' (valid ' . (int) ($ttl / 60) . ' minutes)',
-            ['purpose' => 'verify_phone', 'user_id' => $user->id],
+        return $this->issueCode($user, 'sms', 'verify_phone')['code'];
+    }
+
+    /**
+     * The one door through which every code leaves this service. It retires the code
+     * that is still open for the purpose, mints six CSPRNG digits, stores only their
+     * keyed digest, and hands the digits to the transport. A caller gets the digits
+     * back so the dev payloads can show them; nothing else may write otp_codes.
+     *
+     * @return array{code: string, expires_in: int}
+     */
+    private function issueCode(User $user, string $channel, string $purpose): array
+    {
+        $this->guardResendRate($user->id, $purpose);
+
+        $ttl = max(60, $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60);
+        $code = SessionToken::numericCode(CodeHash::DIGITS);
+        $hash = $this->codes->hash($user->id, $purpose, $code);
+
+        // Resend invalidates the previous code before the new one exists: two open
+        // codes for one purpose would double the guessing budget and strand a stale
+        // row that nobody can spend. And it happens after the digest, so an
+        // environment with no CF_CODE_SECRET fails without retiring working codes.
+        $this->otps->cancelAll($user->id, $purpose);
+        $this->otps->create(
+            $user->id,
+            $channel,
+            $purpose,
+            $hash,
+            $ttl,
+            max(1, $this->config->int('CF_OTP_MAX_ATTEMPTS', OtpRepository::DEFAULT_MAX_ATTEMPTS)),
         );
 
-        return $code;
+        $this->deliverCode($user, $channel, $purpose, $code, $ttl);
+
+        return ['code' => $code, 'expires_in' => $ttl];
+    }
+
+    /**
+     * Worded per purpose, sent over the channel that purpose was issued on.
+     *
+     * A transport that answers "false" is a delivery failure, not a reason to unwind the
+     * registration: the account row and its pending code are already written, and deleting
+     * them would leave someone who typed their email twice with no account to resend to.
+     * So the failure is said out loud (the code never is, not even in a log) and the caller
+     * carries on, and the member's way back in is POST /api/verify/resend.
+     *
+     * @return bool whether the transport accepted the message
+     */
+    private function deliverCode(User $user, string $channel, string $purpose, string $code, int $ttl): bool
+    {
+        $minutes = intdiv($ttl, 60);
+
+        if ($channel === 'sms') {
+            $sent = $this->sms->send(
+                (string) $user->phone,
+                $purpose === 'verify_phone'
+                    ? 'AccoFinder phone verification code: ' . $code . ' (valid ' . $minutes . ' minutes)'
+                    : 'AccoFinder verification code: ' . $code . ' (valid ' . $minutes . ' minutes)',
+                ['purpose' => $purpose, 'user_id' => $user->id],
+            );
+            if (!$sent) {
+                $this->logger->error('code delivery failed channel=sms purpose=' . $purpose
+                    . ' user_id=' . $user->id . ' — the account stays pending and can request another code');
+            }
+
+            return $sent;
+        }
+
+        [$subject, $body] = match ($purpose) {
+            'login_2fa' => ['Your AccoFinder sign-in code',
+                'Your sign-in code is ' . $code . '. It is valid for ' . $minutes . ' minutes.'],
+            'verify_email' => ['Confirm your AccoFinder account',
+                'Your AccoFinder confirmation code is ' . $code . ' (valid ' . $minutes . ' min).'
+                . ' Open ' . $this->verifyPageUrl() . ' and enter it to finish signing up.'],
+            default => ['Your AccoFinder code', 'Code ' . $code],
+        };
+        $sent = $this->mailer->send($user->email, $subject, $body, ['purpose' => $purpose, 'user_id' => $user->id]);
+        if (!$sent) {
+            $this->logger->error('code delivery failed channel=email purpose=' . $purpose
+                . ' user_id=' . $user->id . ' — the account stays pending and can request another code');
+        }
+
+        return $sent;
+    }
+
+    /** The resend throttle, enforced wherever a code is minted rather than per caller. */
+    private function guardResendRate(int $userId, string $purpose): void
+    {
+        $window = $this->resendWindow();
+        $max = max(1, $this->config->int('CF_OTP_MAX_PER_WINDOW', 3));
+        if ($this->otps->countRecent($userId, $purpose, $window) < $max) {
+            return;
+        }
+
+        // Measured, not assumed: the wait is until this member's oldest counted code leaves
+        // the window, so the countdown a screen draws matches the door it will really meet.
+        $wait = $this->otps->waitUntilSlot($userId, $purpose, $window);
+        $minutes = max(1, intdiv($wait + 59, 60));
+
+        throw new HttpException(429, 'too_many_codes', 'Too many codes requested — try again in '
+            . $minutes . ' minute' . ($minutes === 1 ? '' : 's') . '.', [
+            'retry_after' => $wait,
+            'next_step' => ['action' => 'wait', 'retry_after_seconds' => $wait],
+        ]);
+    }
+
+    /** Length of a code-request window, in seconds. One place, so the guard and the payloads agree. */
+    private function resendWindow(): int
+    {
+        return max(1, $this->config->int('CF_OTP_RESEND_WINDOW_SECONDS', 60));
+    }
+
+    /**
+     * Checks a submitted code against the open codes of |$purposes| and spends the
+     * one that matches. Nothing here can be raced: the spend is one UPDATE whose
+     * WHERE clause carries "still open, not expired, attempts left", so a second
+     * concurrent request on the same code gets false and signs nobody in.
+     *
+     * A wrong code is charged to the newest open row. On the configured cap the code
+     * is retired, so the digits become unguessable rather than guessable forever.
+     *
+     * @param list<string> $purposes
+     * @return array{id: int, purpose: string, channel: string}
+     * @throws HttpException 400 wrong or expired, 429 too many wrong tries
+     */
+    private function redeemCode(int $userId, array $purposes, string $code, string $errorCode = 'invalid_code'): array
+    {
+        $open = [];
+        foreach ($purposes as $purpose) {
+            $row = $this->otps->findLatestActive($userId, $purpose);
+            if ($row !== null) {
+                $open[$purpose] = $row;
+            }
+        }
+
+        if ($open === []) {
+            throw new HttpException(400, $errorCode, self::CODE_WRONG_MESSAGE);
+        }
+
+        foreach ($open as $purpose => $row) {
+            if (!$this->codes->matches((string) $row['code_hash'], $userId, (string) $purpose, $code)) {
+                continue;
+            }
+
+            if ((int) $row['attempts'] >= (int) $row['max_attempts']) {
+                throw new HttpException(429, 'too_many_attempts', self::CODE_LOCKED_MESSAGE);
+            }
+
+            if (!$this->otps->consume((int) $row['id'])) {
+                throw new HttpException(400, $errorCode, self::CODE_WRONG_MESSAGE);
+            }
+
+            return ['id' => (int) $row['id'], 'purpose' => (string) $purpose, 'channel' => (string) $row['channel']];
+        }
+
+        $purpose = (string) array_key_first($open);
+        $row = $open[$purpose];
+        $cap = (int) $row['max_attempts'];
+        $used = $this->otps->registerFailedAttempt((int) $row['id']);
+        $this->logger->warn('code rejected user_id=' . $userId . ' purpose=' . $purpose . ' attempts=' . $used . '/' . $cap);
+
+        if ($used >= $cap) {
+            $this->otps->cancelAll($userId, $purpose);
+
+            throw new HttpException(429, 'too_many_attempts', self::CODE_LOCKED_MESSAGE);
+        }
+
+        throw new HttpException(400, $errorCode, self::CODE_WRONG_MESSAGE . ' '
+            . ($cap - $used) . ' attempt' . ($cap - $used === 1 ? '' : 's') . ' left before this code stops working.');
     }
 
     /** Where a code gets entered. Same origin as the login pages, never a browser-supplied URL. */
     private function verifyPageUrl(): string
     {
         return rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.localhost'), '/') . '/verify';
+    }
+
+    /**
+     * Whether a member must prove an address before the platform hands out a session.
+     * True unless an environment says otherwise: the safe answer to a missing setting
+     * is "verify first", since the escape hatch (CF_AUTO_VERIFY_ON_REGISTER) is a
+     * separate, deliberate switch.
+     */
+    private function requiresVerifiedLogin(): bool
+    {
+        return $this->config->bool('CF_REQUIRE_VERIFIED_LOGIN', true);
+    }
+
+    /**
+     * An unverified member who just proved their password is told two things: that the
+     * account is PENDING_VERIFICATION, and exactly which doors finish the job. This is
+     * not a leak — the caller holds the password — and it is what turns a dead-end 403
+     * into a recoverable step.
+     *
+     * @return array<string, mixed>
+     */
+    private function verificationNextStep(User $user): array
+    {
+        $channels = [];
+        if ($user->email !== '') {
+            $channels[] = 'email';
+        }
+        if ($user->phone !== null && $user->phone !== '') {
+            $channels[] = 'sms';
+        }
+
+        return [
+            'action' => 'verify',
+            'status' => $user->status(),
+            'channels' => $channels,
+            'page' => $this->verifyPageUrl(),
+            'routes' => ['resend' => '/api/verify/resend', 'confirm' => '/api/verify'],
+        ];
+    }
+
+    /**
+     * The verification gate, in one place. It runs before a login_2fa challenge is
+     * emailed (a pending member must not be sent a sign-in code they cannot use) and
+     * again in mintSession(), which the MFA door reaches without passing through here.
+     */
+    private function guardUnverifiedLogin(User $user, string $authMethod): void
+    {
+        if ($user->isVerified || !$this->requiresVerifiedLogin()) {
+            return;
+        }
+
+        $this->logger->warn('login blocked, unverified user_id=' . $user->id . ' method=' . $authMethod);
+
+        throw new HttpException(403, 'account_unverified', 'Confirm your email or phone first.',
+            ['next_step' => $this->verificationNextStep($user)]);
     }
 
     /** @return list<string> */
@@ -230,31 +555,90 @@ final class AuthService
      * ownership checks have passed. Landlord accounts may be sent a 2FA challenge
      * instead of a session when MFA is required.
      *
+     * The caller's address is part of the signature because the throttle needs both
+     * buckets; a page POST that does not supply it is throttled per account only.
+     *
      * @return array{user: array<string, mixed>, token?: string, cookie?: array<string, scalar|null>, challenge_required?: bool, mfa?: array<string, mixed>}
+     * @throws HttpException 401 wrong credentials, 403 suspended or unverified, 429 blocked
      */
-    public function login(string $email, string $password, string $userAgent = '', string $requestHost = ''): array
+    public function login(string $email, string $password, string $userAgent = '', string $requestHost = '', string $clientIp = ''): array
     {
         $errors = User::validateLogin(['email' => $email, 'password' => $password]);
         if ($errors !== []) {
             throw new ValidationException($errors);
         }
 
+        $email = strtolower(trim($email));
+        $this->guardLoginThrottle($email, $clientIp);
+
         $user = $this->users->findByEmail($email);
-        $hash = $user?->passwordHash ?? self::TIMING_SAFE_DUMMY_HASH;
+        $hash = $user?->passwordHash ?? $this->timingSafeDummyHash();
         if (!password_verify($password, $hash) || $user === null) {
-            $this->logger->warn('failed login for ' . strtolower($email));
+            $this->noteFailedLogin($email, $clientIp);
+            $this->logger->warn('failed login for ' . $email);
             throw new HttpException(401, 'invalid_credentials', 'Email or password is incorrect.');
         }
-        if ($user->isSuspended) {
-            $this->logger->warn('login blocked, suspended user_id=' . $user->id);
-            throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
-        }
-        if ($user->isVerified === false && $this->config->bool('CF_REQUIRE_VERIFIED_LOGIN', false)) {
-            $this->logger->warn('login blocked, unverified user_id=' . $user->id);
-            throw new HttpException(403, 'account_unverified', 'Confirm your email or phone first.');
-        }
+
+        $this->clearLoginThrottle($email, $clientIp);
+        $this->rehashOnLogin($user, $password);
 
         return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'password');
+    }
+
+    /**
+     * Refuses a caller whose failed-login counters are still hot, before the password
+     * is even looked at — the point of a lockout is that the guesses stop costing work.
+     * Both buckets are read and the longer wait wins.
+     */
+    private function guardLoginThrottle(string $email, string $clientIp): void
+    {
+        $wait = max(
+            $this->throttle->retryAfter($this->throttle->accountBucket($email)),
+            $this->throttle->retryAfter($this->throttle->addressBucket($clientIp)),
+        );
+        if ($wait === 0) {
+            return;
+        }
+
+        $this->logger->warn('login throttled for ' . $email . ' — waiting ' . $wait . 's');
+
+        $minutes = max(1, intdiv($wait + 59, 60));
+
+        throw new HttpException(429, 'too_many_login_attempts', 'Too many wrong passwords. Try again in '
+            . $minutes . ' minute' . ($minutes === 1 ? '' : 's') . '.', [
+            'retry_after' => $wait,
+            'next_step' => ['action' => 'wait', 'retry_after_seconds' => $wait],
+        ]);
+    }
+
+    /** Charges a bad credential pair to the account and to the address it came from. */
+    private function noteFailedLogin(string $email, string $clientIp): void
+    {
+        $window = max(1, $this->config->int('CF_LOGIN_WINDOW_MINUTES', 15)) * 60;
+        $block = max(1, $this->config->int('CF_LOGIN_BLOCK_MINUTES', 15)) * 60;
+
+        $account = $this->throttle->registerFailure(
+            $this->throttle->accountBucket($email),
+            $window,
+            max(1, $this->config->int('CF_LOGIN_MAX_ATTEMPTS', 10)),
+            $block,
+        );
+        $address = $this->throttle->registerFailure(
+            $this->throttle->addressBucket($clientIp),
+            $window,
+            max(3, $this->config->int('CF_LOGIN_IP_MAX_ATTEMPTS', 30)),
+            $block,
+        );
+
+        if ($account['retry_after'] > 0 || $address['retry_after'] > 0) {
+            $this->logger->warn('login locked after ' . $account['attempts'] . ' failed attempt(s) for ' . $email);
+        }
+    }
+
+    private function clearLoginThrottle(string $email, string $clientIp): void
+    {
+        $this->throttle->clear($this->throttle->accountBucket($email));
+        $this->throttle->clear($this->throttle->addressBucket($clientIp));
     }
 
     /**
@@ -331,22 +715,17 @@ final class AuthService
     public function verifyMfaChallenge(User $user, ?string $code, ?string $channel = null): array
     {
         $code = is_string($code) ? trim($code) : '';
-        if (preg_match('/^\d{6}$/', $code) !== 1) {
+        if (!CodeHash::isWellFormed($code)) {
             throw new ValidationException(['code' => 'Enter the 6-digit code from your email or SMS.']);
         }
 
-        $otp = $this->otps->findActiveMatch($user->id, 'login_2fa', $code);
-        if ($otp === null) {
-            throw new HttpException(400, 'invalid_mfa_code', 'That verification code is wrong or has expired.');
-        }
-
-        $this->otps->consume((int) $otp['id']);
+        $hit = $this->redeemCode($user->id, ['login_2fa'], $code, 'invalid_mfa_code');
         $this->otps->cancelAll($user->id, 'login_2fa');
-        $this->mfa->markVerified($user->id, strtolower((string) ($channel ?? (string) ($otp['channel'] ?? 'email'))));
+        $this->mfa->markVerified($user->id, strtolower((string) ($channel ?? $hit['channel'])));
 
         [$rawToken, $cookie] = array_values($this->mintSession($user, '', ''));
         $this->users->touchLastLogin($user->id);
-        $this->logger->info('mfa verified user_id=' . $user->id . ' channel=' . ($channel ?? (string) ($otp['channel'] ?? 'email')));
+        $this->logger->info('mfa verified user_id=' . $user->id . ' channel=' . $hit['channel']);
 
         return [
             'user' => $user->toSessionArray(),
@@ -358,29 +737,12 @@ final class AuthService
     /** Sends a login_2fa code using the chosen channel and returns the payload for the client. */
     private function issueLoginMfaChallenge(User $user, string $channel): array
     {
-        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
         $chosen = in_array($channel, ['email', 'sms'], true) ? $channel : 'email';
-        $code = SessionToken::numericCode(6);
-        $this->otps->create($user->id, $chosen, 'login_2fa', $code, $ttl);
+        $issued = $this->issueCode($user, $chosen, 'login_2fa');
 
-        if ($chosen === 'sms') {
-            $this->sms->send(
-                (string) $user->phone,
-                'AccoFinder verification code: ' . $code . ' (valid ' . (int) ($ttl / 60) . ' minutes)',
-                ['purpose' => 'login_2fa', 'user_id' => $user->id],
-            );
-        } else {
-            $this->mailer->send(
-                $user->email,
-                'Your AccoFinder sign-in code',
-                'Your sign-in code is ' . $code . '. It is valid for ' . (int) ($ttl / 60) . ' minutes.',
-                ['purpose' => 'login_2fa', 'user_id' => $user->id],
-            );
-        }
-
-        $payload = ['channel' => $chosen, 'expires_in' => $ttl];
-        if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
-            $payload['dev_code'] = $code;
+        $payload = ['channel' => $chosen, 'expires_in' => $issued['expires_in']];
+        if ($this->revealsDevCodes()) {
+            $payload['dev_code'] = $issued['code'];
         }
 
         return $payload;
@@ -428,10 +790,7 @@ final class AuthService
             $this->logger->warn('login blocked, suspended user_id=' . $user->id . ' method=' . $authMethod);
             throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
         }
-        if ($user->isVerified === false && $this->config->bool('CF_REQUIRE_VERIFIED_LOGIN', false)) {
-            $this->logger->warn('login blocked, unverified user_id=' . $user->id . ' method=' . $authMethod);
-            throw new HttpException(403, 'account_unverified', 'Confirm your email or phone first.');
-        }
+        $this->guardUnverifiedLogin($user, $authMethod);
 
         $mfa = $this->mfaState($user);
         if ($mfa['required']) {
@@ -543,6 +902,11 @@ final class AuthService
      */
     private function mintSession(User $user, string $userAgent = '', string $requestHost = ''): array
     {
+        // The one place a cf_session is born, so it is the place the invariant lives:
+        // no session for a member who has not proved an address. POST /api/mfa/verify
+        // reaches here without passing finalizeAuthenticatedLogin().
+        $this->guardUnverifiedLogin($user, 'session');
+
         $rawToken = SessionToken::generate();
         $ttlSeconds = $this->sessionTtlSeconds();
         $this->sessions->create(
@@ -698,24 +1062,11 @@ final class AuthService
             throw new HttpException(422, 'phone_missing', 'Add a phone number to your account first.');
         }
 
-        $window = $this->config->int('CF_OTP_RESEND_WINDOW_SECONDS', 60);
-        $max = $this->config->int('CF_OTP_MAX_PER_WINDOW', 3);
-        if ($this->otps->countRecent($user->id, 'verify_phone', $window) >= $max) {
-            throw new HttpException(429, 'too_many_codes', 'Too many codes requested — try again in a minute.');
-        }
+        $issued = $this->issueCode($user, 'sms', 'verify_phone');
 
-        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
-        $code = SessionToken::numericCode(6);
-        $this->otps->create($user->id, 'sms', 'verify_phone', $code, $ttl);
-        $this->sms->send(
-            $user->phone,
-            'AccoFinder verification code: ' . $code . ' (valid ' . (int) ($ttl / 60) . ' minutes)',
-            ['purpose' => 'verify_phone', 'user_id' => $user->id],
-        );
-
-        $payload = ['ok' => true, 'channel' => 'sms', 'expires_in' => $ttl];
-        if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
-            $payload['dev_code'] = $code;
+        $payload = ['ok' => true, 'channel' => 'sms', 'expires_in' => $issued['expires_in']];
+        if ($this->revealsDevCodes()) {
+            $payload['dev_code'] = $issued['code'];
         }
 
         return $payload;
@@ -730,17 +1081,11 @@ final class AuthService
     public function verifyPhoneOtp(User $user, ?string $code): array
     {
         $code = is_string($code) ? trim($code) : '';
-        if (preg_match('/^\d{6}$/', $code) !== 1) {
+        if (!CodeHash::isWellFormed($code)) {
             throw new ValidationException(['code' => 'Enter the 6-digit code from the SMS.']);
         }
 
-        $otp = $this->otps->findActiveMatch($user->id, 'verify_phone', $code);
-        if ($otp === null) {
-            $this->logger->warn('otp-verify failed user_id=' . $user->id);
-            throw new HttpException(400, 'invalid_code', 'That code is wrong or has expired.');
-        }
-
-        $this->otps->consume((int) $otp['id']);
+        $this->redeemCode($user->id, ['verify_phone'], $code);
         $this->otps->cancelAll($user->id, 'verify_phone');
         if (!$user->isVerified) {
             $this->users->setVerified($user->id, true);
@@ -758,17 +1103,9 @@ final class AuthService
     /** Same flow as the phone one, kept for parity when email verification is switched on. */
     public function requestEmailOtp(User $user): array
     {
-        $ttl = $this->config->int('CF_OTP_TTL_MINUTES', 10) * 60;
-        $code = SessionToken::numericCode(6);
-        $this->otps->create($user->id, 'email', 'verify_email', $code, $ttl);
-        $this->mailer->send(
-            $user->email,
-            'Your AccoFinder code',
-            'Code ' . $code,
-            ['purpose' => 'verify_email', 'user_id' => $user->id],
-        );
+        $issued = $this->issueCode($user, 'email', 'verify_email');
 
-        return ['ok' => true, 'channel' => 'email', 'expires_in' => $ttl];
+        return ['ok' => true, 'channel' => 'email', 'expires_in' => $issued['expires_in']];
     }
 
     // -------------------------------------------- registration verification (2FA)
@@ -777,25 +1114,22 @@ final class AuthService
     // session is what confirming the code buys you.
 
     /**
-     * POST /api/verify/resend {email, channel}. Resends a code on one channel.
-     * A unknown email is answered exactly like a known one, so this cannot be used
-     * to probe who has an account.
+     * POST /api/verify/resend {email, channel}. Issues a fresh code on one channel and
+     * retires the one still open for that purpose, so only the newest code can ever be
+     * entered. A unknown email is answered exactly like a known one, so this cannot be
+     * used to probe who has an account.
      *
      * @return array<string, mixed>
      */
     public function requestVerification(string $email, string $channel = 'email'): array
     {
         $user = $this->users->findByEmail(strtolower(trim($email)));
-        $payload = ['ok' => true, 'channel' => $channel];
+        $payload = ['ok' => true, 'channel' => $channel, 'cooldown_seconds' => $this->resendWindow()];
         if ($user === null) {
             return $payload;
         }
 
         $purpose = $channel === 'sms' ? 'verify_phone' : 'verify_email';
-        $window = $this->config->int('CF_OTP_RESEND_WINDOW_SECONDS', 60);
-        if ($this->otps->countRecent($user->id, $purpose, $window) >= $this->config->int('CF_OTP_MAX_PER_WINDOW', 3)) {
-            throw new HttpException(429, 'too_many_codes', 'Too many codes requested — try again in a minute.');
-        }
 
         if ($purpose === 'verify_phone') {
             if ($user->phone === null || $user->phone === '') {
@@ -806,7 +1140,7 @@ final class AuthService
             $code = $this->queueEmailVerification($user);
         }
 
-        if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
+        if ($this->revealsDevCodes()) {
             $payload['dev_codes'] = [$channel => $code];
         }
 
@@ -824,25 +1158,22 @@ final class AuthService
     {
         $user = $this->users->findByEmail(strtolower(trim($email)));
         $code = is_string($code) ? trim($code) : '';
-        if (preg_match('/^\d{6}$/', $code) !== 1) {
+        if (!CodeHash::isWellFormed($code)) {
             throw new ValidationException(['code' => 'Enter the 6-digit code we sent you.']);
         }
 
-        $emailOtp = $user === null ? null : $this->otps->findActiveMatch($user->id, 'verify_email', $code);
-        $phoneOtp = $emailOtp === null && $user !== null
-            ? $this->otps->findActiveMatch($user->id, 'verify_phone', $code)
-            : null;
-        $hit = $emailOtp ?? $phoneOtp;
-        if ($user === null || $hit === null) {
-            // one generic failure: wrong code and unknown account must be indistinguishable
-            throw new HttpException(400, 'invalid_code', 'That code is wrong or has expired.');
+        // one generic failure: wrong code and unknown account must be indistinguishable
+        if ($user === null) {
+            throw new HttpException(400, 'invalid_code', self::CODE_WRONG_MESSAGE);
         }
 
-        $purpose = $emailOtp !== null ? 'verify_email' : 'verify_phone';
+        $hit = $this->redeemCode($user->id, ['verify_email', 'verify_phone'], $code);
+        $purpose = $hit['purpose'];
 
-        $this->otps->consume((int) $hit['id']);
         $this->otps->cancelAll($user->id, $purpose);
-        if (!$user->isVerified) {
+        if ($purpose === 'verify_email') {
+            $this->users->setEmailVerified($user->id);
+        } elseif (!$user->isVerified) {
             $this->users->setVerified($user->id, true);
         }
         $this->profiles->ensure($user->id);
@@ -864,13 +1195,18 @@ final class AuthService
 
     // ------------------------------------------------------------ password reset
     // CONTRACTS §2 §5: forgot-password always answers the same, the link is a
-    // single-use 60-minute token stored only as a hash, and using it logs the user
-    // out everywhere.
+    // single-use token (CF_RESET_TTL_MINUTES, twenty minutes by default) stored only as
+    // a hash, and spending it changes the password, burns the link and logs the user out
+    // everywhere — as one write, not as four that a crash can split.
 
     /**
      * POST /api/password/forgot {email}. Returns the same shape whether or not the
      * address exists; the only difference is the dev-only link, which is gated
      * behind CF_DEV_REVEAL_OTP precisely because it would leak existence.
+     *
+     * Issuing a link retires the ones already outstanding, so a member who asks twice is
+     * left with one live path rather than two — an email inbox accumulates links, and
+     * every one of them is a way in.
      *
      * @return array<string, mixed>
      */
@@ -892,22 +1228,29 @@ final class AuthService
             return $payload;
         }
 
-        $ttl = $this->config->int('CF_RESET_TTL_MINUTES', 60) * 60;
+        $ttl = max(60, $this->config->int('CF_RESET_TTL_MINUTES', 20) * 60);
         $token = bin2hex(random_bytes(32));
+        $this->resets->cancelAllForUser($user->id);
         $this->resets->create(hash('sha256', $token), $user->id, $ttl, $ip);
 
         $link = rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.localhost'), '/')
             . '/reset?token=' . $token;
-        $this->mailer->send(
+        $sent = $this->mailer->send(
             $user->email,
             'Reset your AccoFinder password',
             'Open ' . $link . ' to choose a new password. The link works once and expires in '
                 . (int) ($ttl / 60) . ' minutes. If you did not ask for this, ignore it — your password stays as it is.',
             ['purpose' => 'reset_password', 'user_id' => $user->id],
         );
+        if (!$sent) {
+            // The answer stays the neutral "check your inbox" — saying it failed would be a
+            // confirmation that the address has an account. The log is where the operator finds out.
+            $this->logger->error('reset link delivery failed user_id=' . $user->id
+                . ' — the link exists but nobody received it; another request after the window will retry');
+        }
         $this->logger->info('password reset link issued user_id=' . $user->id);
 
-        if ($this->config->bool('CF_DEV_REVEAL_OTP', true)) {
+        if ($this->revealsDevCodes()) {
             $payload['dev_link'] = $link;
         }
 
@@ -916,34 +1259,131 @@ final class AuthService
 
     /**
      * POST /api/password/reset {token, password, password_confirm}.
-     * Consumes the token, sets the new password and revokes every session, so a
-     * reset is also the escape hatch when someone else is signed in.
+     *
+     * One transaction, three writes: the new hash with its timestamp, every link of that
+     * account burned, every session revoked. The frame is the point — a reset that landed
+     * only partway would leave a member with a new password, a link that still works and
+     * whoever else was signed in still sitting there.
+     *
+     * The link is recognised before the new password is judged, so the two failure kinds
+     * stay separate: an unknown, spent or expired token costs the account nothing at all
+     * (there is no row to charge, and the answer is the same words either way), while a
+     * real token submitted CF_RESET_MAX_ATTEMPTS times with unusable passwords is taken
+     * out of play rather than left open until its expiry.
+     *
+     * It does not verify the account, and that is deliberate. A link that arrived by email
+     * is a decent proof of the address, but verification is its own step in this contract:
+     * a member who resets before confirming still meets PENDING_VERIFICATION at the login
+     * door, and is told so here, in the answer, so the screen can carry them to /verify.
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
      */
     public function resetPassword(array $input): array
     {
-        $errors = User::validateNewPassword($input);
-        if ($errors !== []) {
-            throw new ValidationException($errors);
-        }
-
         $token = trim((string) ($input['token'] ?? ''));
-        $row = $token === '' ? null : $this->resets->findValid(hash('sha256', $token));
-        if ($row === null) {
-            throw new HttpException(400, 'invalid_reset_link', 'That reset link is not valid — it may already be used or expired.');
+        if ($token === '') {
+            throw $this->invalidResetLink();
         }
 
-        $userId = (int) $row['user_id'];
-        $this->users->updatePasswordHash($userId, $this->hashPassword((string) $input['password']));
-        $this->resets->markUsed((string) $row['token_hash']);
-        $this->resets->cancelAllForUser($userId);
-        $revoked = $this->sessions->deleteAllForUser($userId);
+        $tokenHash = hash('sha256', $token);
+        $maxAttempts = max(1, $this->config->int(
+            'CF_RESET_MAX_ATTEMPTS',
+            PasswordResetRepository::DEFAULT_MAX_ATTEMPTS,
+        ));
 
-        $this->logger->info('password reset completed user_id=' . $userId . ' sessions_revoked=' . $revoked);
+        $outcome = $this->db->transaction(function () use ($tokenHash, $input, $maxAttempts): array {
+            $row = $this->resets->openForSpend($tokenHash);
+            if ($row === null) {
+                return ['status' => 'unusable'];
+            }
 
-        return ['ok' => true, 'sessions_revoked' => (int) $revoked];
+            $userId = (int) $row['user_id'];
+            if ((int) $row['attempts'] >= $maxAttempts) {
+                // Out of tries while still open: burn it now, so the next attempt meets a
+                // closed door instead of a link that keeps answering "try again".
+                $this->resets->cancelAllForUser($userId);
+
+                return ['status' => 'unusable'];
+            }
+
+            $errors = User::validateNewPassword($input);
+            if ($errors !== []) {
+                $this->resets->chargeAttempt($tokenHash);
+
+                return ['status' => 'invalid_password', 'errors' => $errors];
+            }
+
+            $this->users->updatePasswordHash($userId, $this->hashPassword((string) $input['password']));
+
+            return [
+                'status' => 'done',
+                'user_id' => $userId,
+                'links_burned' => $this->resets->cancelAllForUser($userId),
+                'sessions_revoked' => $this->sessions->deleteAllForUser($userId),
+            ];
+        });
+
+        switch ($outcome['status']) {
+            case 'unusable':
+                $this->logger->warn('password reset refused: link unknown, spent, expired or out of attempts');
+                throw $this->invalidResetLink();
+            case 'invalid_password':
+                /** @var array<string, string> $errors */
+                $errors = $outcome['errors'];
+                throw new ValidationException($errors);
+        }
+
+        $userId = (int) $outcome['user_id'];
+        $revoked = (int) $outcome['sessions_revoked'];
+        $this->logger->info('password reset completed user_id=' . $userId
+            . ' sessions_revoked=' . $revoked . ' links_burned=' . (int) $outcome['links_burned']);
+
+        $payload = ['ok' => true, 'sessions_revoked' => $revoked];
+
+        $user = $this->userById($userId);
+
+        // §8 asks that the member be told. It goes to the address the reset link was just delivered
+        // to, carries no link and no token, and its failure cannot undo the reset: the password is
+        // already changed and the sessions are already gone, so a bounced mail is a log line.
+        if (!$this->mailer->send(
+            $user->email,
+            'Your AccoFinder password was changed',
+            'Your AccoFinder password was changed, and ' . $revoked . ' signed-in device'
+                . ($revoked === 1 ? ' was' : 's were') . ' signed out.' . "\n\n"
+                . 'If this was you, you can ignore this message.' . "\n"
+                . 'If it was not, someone has access to your mailbox and your account. Sign in with'
+                . ' your new password and ask for another reset from a device you trust.',
+            ['purpose' => 'password_changed', 'user_id' => $userId],
+        )) {
+            $this->logger->error('password-change notice undeliverable user_id=' . $userId
+                . ' — the reset happened; the member was not told');
+        }
+
+        if (!$user->isVerified && $this->requiresVerifiedLogin()) {
+            $payload['verification_required'] = true;
+            // login's next_step has no address because the caller typed it; here the screen
+            // has nothing to carry over. The link that proved this reset was delivered to
+            // that mailbox, so giving the address back to its owner is not a leak — and it
+            // is what lets /verify open prefilled instead of asking again.
+            $payload['next_step'] = $this->verificationNextStep($user) + ['email' => $user->email];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * One answer for every unusable link. Which of the four it was is logged, never said:
+     * "that link expired" versus "that link was already used" tells an attacker who holds a
+     * stolen token that it was real.
+     */
+    private function invalidResetLink(): HttpException
+    {
+        return new HttpException(
+            400,
+            'invalid_reset_link',
+            'That reset link is not valid — it may already be used or expired. Ask for a new one.',
+        );
     }
 
     // ------------------------------------------------------- staff management
@@ -1045,11 +1485,7 @@ final class AuthService
         $user = $this->users->upsertByEmail([
             'email' => $email,
             'phone' => $phone !== '' ? $phone : null,
-            'password_hash' => password_hash(
-                User::inputString($spec, 'password'),
-                PASSWORD_BCRYPT,
-                ['cost' => $this->config->int('CF_PASSWORD_COST', 10)],
-            ),
+            'password_hash' => $this->hashPassword(User::inputString($spec, 'password')),
             'full_name' => User::inputString($spec, 'full_name') ?: ucwords($role),
             'role' => $role,
             'is_verified' => true,

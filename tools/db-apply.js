@@ -55,6 +55,13 @@
  *   node tools/db-apply.js --schema listings      apply that section only
  *   node tools/db-apply.js --schema listings,applications --seed
  *   node tools/db-apply.js --schema maintenance --seed provider
+ *   node tools/db-apply.js --file db/migrations/2026-10-26-auth-hardening.sql
+ *
+ * `--file` is the migration path: one named .sql under db/, played statement by statement on a
+ * single connection so the BEGIN/COMMIT the file carries are real, and rolled back on the first
+ * failure. It runs nothing else — no schema inventory, no sections, no re-grants — because a
+ * migration grants for itself (see the auth-hardening file) and applying a neighbouring section
+ * around it is exactly the surprise this tool was written to refuse.
  *   CF_DB_HOST=acco-postgres-xyz.postgres.database.azure.com CF_DB_PORT=5432 \
  *   CF_MIGRATE_DB_USER=acco_admin CF_MIGRATE_DB_PASSWORD=<that admin's password> \
  *   node tools/db-apply.js --allow-remote --bootstrap --schema account
@@ -104,6 +111,25 @@ const SEEDS = (SEED_ARG ? SEED_ARG.split(',') : ['landlord', 'provider'])
   .map((n) => n.trim().toLowerCase().replace(/\.sql$/, ''))
   .filter(Boolean)
   .map((n) => path.join(SEED_DIR, `${n}.sql`));
+
+/**
+ * `--file <path>`: one migration file under db/, played as written. Resolved against the repo root
+ * and checked to stay inside db/ — a tool that applies DDL should not take a path from a shell
+ * history and end up running something outside the directory the runbook points at.
+ */
+const FILE_ARG = (() => {
+  const next = flag('--file');
+  if (!next || String(next).startsWith('--')) return '';
+  const raw = String(next).replace(/\\/g, '/');
+  const abs = path.resolve(ROOT, raw);
+  const rel = path.relative(path.join(ROOT, 'db'), abs);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !abs.toLowerCase().endsWith('.sql')) {
+    console.error(`Refused: --file takes a .sql path inside db/ (e.g. db/migrations/x.sql). `
+      + `Got ${raw}, which resolves to ${abs}.`);
+    process.exit(1);
+  }
+  return abs;
+})();
 
 /** The portal's own env reader, so a shell override wins over the file exactly as it does in service. */
 function env() {
@@ -284,6 +310,41 @@ async function bootstrap(client) {
   }
 }
 
+/**
+ * Plays one migration file on an already-connected client.
+ *
+ * Statements run in order on this single connection, so the file's own BEGIN/COMMIT is the
+ * transaction — which is why the guard block can abort a `DROP COLUMN` and mean it. A failure
+ * rolls back rather than leaving half a migration and a confused next reader, and the message is
+ * the raw Postgres one: `--file` is used by someone who has the file open, so paraphrasing helps
+ * nobody.
+ */
+async function applyFile(client, file, db) {
+  if (!fs.existsSync(file)) {
+    console.error(`Refused: --file ${path.relative(ROOT, file)} is not on disk.`);
+    process.exitCode = 1;
+    return;
+  }
+  const stmts = statements(fs.readFileSync(file, 'utf8'));
+  console.log(`\napplying ${stmts.length} statement(s) from ${path.relative(ROOT, file)} `
+    + `to ${db.u}@${db.x}`);
+  let done = 0;
+  for (const s of stmts) {
+    try {
+      await client.query(s);
+      done++;
+      console.log(`  ok  ${SHORT(s)}…`);
+    } catch (e) {
+      console.error(`\nFAILED after ${done}/${stmts.length}: ${SHORT(s)}\n  ${e.message}`);
+      try { await client.query('ROLLBACK'); console.error('rolled back — nothing from this file is committed.'); }
+      catch { /* already aborted; the connection close will finish it */ }
+      process.exitCode = 1;
+      return;
+    }
+  }
+  console.log(`applied ${done}/${done} statement(s) from ${path.basename(file)}`);
+}
+
 async function main() {
   const cfg = env();
   let ssl;
@@ -355,6 +416,13 @@ async function main() {
   }
 
   if (BOOTSTRAP) await bootstrap(client);
+
+  if (FILE_ARG) {
+    await applyFile(client, FILE_ARG, db);
+    await client.end();
+    return;
+  }
+
   const present = await client.query(
     `select lower(table_schema) s, lower(table_name) t from information_schema.tables
      where table_schema not in ('pg_catalog','information_schema')`);
