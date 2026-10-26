@@ -1433,6 +1433,76 @@ makes that old image usable again.
 
 ---
 
+## 11E. 2026-10-26 — five apps reported "not working": four were stopped, one could not boot
+
+Reported as "maps, chat, portal, provider, staff are not working", so each was measured before
+anything was changed. The causes were four different things, and only one of them needed a setting.
+
+**What the measurements said.**
+
+| app | found | now |
+| --- | --- | --- |
+| `acco-maps` | **Stopped** — Azure's own 403 "Web App - Unavailable" page, not our code | Running, `health=200` 0.17 s |
+| `acco-provider` | **Stopped** | Running, 200 in ~75–90 s from cold |
+| `acco-staff` | **Stopped** | Running, same |
+| `acco-chat` | Running but refusing to boot: `DbError: Cannot reach PostgreSQL: ... root certificate file "/root/.postgresql/root.crt" does not exist` → `ERROR: Application startup failed. Exiting.` | Running, `db.ok=true`, `/api/ready` = `database:ok` |
+| `acco-portal` | Was already Running/200 — its `/api/ready` is what misled the diagnosis (below) | Running |
+
+`acco-notify` and `acco-pay` were stopped too, and both sit upstream of portal's bell and the notice
+trail, so they were started with the rest. **All nine apps are Running now** — which is the first time
+this plan has carried all of them at once; the latency sweep below is the only capacity evidence that
+exists, because `az monitor metrics list` on `acco-basic` returned **zero data points** for
+`CpuPercentage`, `MemoryPercentage` and `HttpQueueLength` over a 30-minute window. Response times with
+nine up: 0.19–0.61 s per app, `web 0.378 / portal 0.424 / account 0.480 / maps 0.609 / provider 0.268 /
+staff 0.262 / chat 0.206 / notify 0.195 / pay 0.188`.
+
+**Chat's fix was one app setting, and it is the reusable finding.** `services/chat/app/core/config.py`
+derives `sslmode` from the host (`db_sslmode`, ~:184 — non-loopback ⇒ `verify-full`) and `dsn()` (~:73)
+emits `sslmode=` but **never** `sslrootcert=`; the comment at :62 says empty "means do not say", which
+libpq reads as `prefer`. On the container that leaves libpq looking for `/root/.postgresql/root.crt`,
+which does not exist. libpq does read `PGSSLROOTCERT` from the environment, so
+`az webapp config appsettings set --name acco-chat --settings PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt`
++ restart made it boot — no push, no deploy, no image change. Two traps worth writing down:
+
+- from Git Bash an absolute POSIX path is **mangled into a Windows one** unless `MSYS_NO_PATHCONV=1`
+  is on the command line. The first attempt stored `C:/Program Files/Git/etc/ssl/certs/ca-certificates.crt`
+  and did nothing, which is why the eight polls after it all failed. Read the value back with
+  `appsettings list` before believing a settings write.
+- a healthy `acco-chat` after the restart is proof the CA path resolved; a 503 for 4 × 60 s and then
+  200 in 17.3 s is a cold container, not a second failure. Poll past 000 before debugging.
+
+The durable version of this belongs in the code, not the portal: chat should emit `sslrootcert` the way
+`services/account` does with `CF_DB_SSLROOTCERT`, so a recreated app is not silently un-bootable.
+
+**Portal's `/api/ready` says `ok` about a peer it has never spoken to.** With `acco-notify` and
+`acco-pay` Stopped it still reported `notify:"ok", payments:"ok"`, because
+`services/portal/src/core/NotifyClient.js` `peerStatus()` only asks the HTTP client's *circuit breaker*
+whether it has tripped. A breaker that has seen no traffic has never failed, so a stopped peer reads
+green until a real request proves otherwise — which is exactly how four apps came to be described as
+broken with a dashboard saying ready. The fix is for readiness to make (or cache) a probe request per
+peer rather than assert from an idle breaker.
+
+**Two things no restart can fix, and both were already on this document's open list:**
+
+1. **Sign-in cannot persist anywhere.** The session cookie is built with `CF_COOKIE_DOMAIN`, whose
+   default in `services/account/src/Core/Config.php:121` is `.accofinder.localhost`; `Domain=` is only
+   omitted when the spec's domain is empty (`src/Core/Response.php:~145`), and `Config::get()` treats an
+   empty *environment* value as unset, so setting `CF_COOKIE_DOMAIN=""` in Azure does **not** produce a
+   host-only cookie — it falls back to the `.localhost` default, which a browser refuses to store for a
+   `*.azurewebsites.net` response. So a login can stick on one host only after a code change, and it
+   still cannot be shared across the nine hosts: §5.0 and §16.1 record why `.azurewebsites.net` is on
+   the Public Suffix List. This is the domain decision, not a settings gap.
+2. **`acco-maps` has no map provider.** Its own `/api/health` answers `mapbox:false, google:false,
+   provider:"auto", capabilities:{geocode:["nominatim"], route:[]}` — so address search runs on
+   Nominatim and directions have **no** provider at all. `CF_MAPBOX_ACCESS_TOKEN` is §16 item 2's
+   still-blank line; nothing here can be fixed by starting anything.
+
+**What was not touched:** no push (`35efb70`, `6dadfe6`, `9cf4d85` are still local for the reason in
+§11D), no deploy, no migration on the Azure database, no user data, and no change to any app other
+than `acco-chat`'s `PGSSLROOTCERT` and the nine `state = Running`.
+
+---
+
 ## 12. Stage 9 — the phone app
 
 **This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.
