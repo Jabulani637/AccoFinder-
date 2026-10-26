@@ -1340,6 +1340,10 @@ A failed publish leaves the app untouched: `acco-web` answered `/api/health` 200
 
 ## 11D. 2026-10-26 — the auth-hardening work is committed here and must not be pushed yet
 
+> **Status at the end of the same day: it has been pushed.** The conditions below were the gate, they
+> were met in that order (§11G), and the account and web services now run `d785f5a`. Read this section
+> for the *why*, §11G for what actually happened.
+
 The account service's authentication rewrite (`db/migrations/2026-10-26-auth-hardening.sql`, the
 Argon2id hasher, the HMAC code store, the login throttle, the atomic reset) is committed on this
 machine. It is **not** deployed, and a `git push` right now would deploy it. This section is why, and
@@ -1500,6 +1504,7 @@ peer rather than assert from an idle breaker.
 **What was not touched:** no push (`35efb70`, `6dadfe6`, `9cf4d85` are still local for the reason in
 §11D), no deploy, no migration on the Azure database, no user data, and no change to any app other
 than `acco-chat`'s `PGSSLROOTCERT` and the nine `state = Running`.
+*(Superseded the same day: §11G records the migration and the push, on the owner's instruction.)*
 
 ---
 
@@ -1560,6 +1565,89 @@ site lands on the account service's landing page instead of back on the site; an
 401 carried no `Access-Control-Allow-Origin` header at all, so any browser call made from a different
 origin cannot read the error (the page works today because the login form is served by the account app
 itself).
+
+---
+
+## 11G. 2026-10-26 — the auth migration ran on Azure, then the push: the whole sequence, measured
+
+The owner was shown that a plain push would put the new image on an un-migrated database and chose
+**"run the Azure migration, then push"**. That is what happened, in this order. Every number below is
+from a probe or a CI log run on the day, not from the plan.
+
+**0. Back up first.** `pg_dump 18.6` (`C:/Program Files/PostgreSQL/18/bin`) dumped schema `account`
+before anything was written: `Desktop/accofinder-azure/backup-account-2026-10-26.sql`, 19 940 bytes,
+279 content lines, `--no-owner --no-privileges`, password supplied in the child's `PGPASSWORD` only.
+That file holds live `password_hash` values: it stays outside the repository, and it is the thing to
+restore if the migration ever has to be undone by data rather than by DDL.
+
+**1. `acco_owner` cannot migrate this database.** The first statement,
+`ALTER TABLE account.users …`, answered `must be owner of table users`. A read-only owner listing
+(`probe-azure-owners.mjs`) shows why: **every table in schema `account` is owned by `acco_admin`** —
+the Administrator login typed when the Flexible Server was created — not by `acco_owner`, which holds
+DML privileges but never created these tables. `db-apply.js` rolled the attempt back and committed
+nothing, which is the behaviour its `--file` path documents.
+
+**2. `--check` is not a dry run for `--file`, and that nearly wrote to production.** `db-apply.js`
+plays a `--file` migration's own `BEGIN`/`COMMIT` verbatim on one connection — that is what makes the
+OTP guard in §11D real — so the `--check` flag is never consulted on that path. The earlier "check"
+only avoided writing because it failed at statement 1. For a genuine rehearsal there is now
+`Desktop/accofinder-azure/dryrun-azure-migration.mjs`: it strips the file's `BEGIN`/`COMMIT`, sends the
+rest as one transaction and issues `ROLLBACK` itself. Against Azure it reported
+`still_has_code=0, added_code_hash=1, added_attempts=2, added_email_norm=1, auth_throttle=account.auth_throttle`
+and then wrote nothing. `apply-to-azure.mjs` now refuses `--check` outright rather than letting the next
+reader repeat this mistake, and takes `--as-admin` for the role question in step 1.
+
+**3. Applied as `acco_admin`: 22/22 statements, no failure.** The OTP guard passed on its own terms
+(zero open codes at apply time), the plaintext `code` column went, and both `GRANT`s landed.
+
+**4. Post-migration verification** (`verify-azure-auth-migration.mjs`, read-only):
+
+| question | answer |
+| --- | --- |
+| `account.users` | 3 rows — unchanged; `email_verified_at` now set on **2** |
+| `account.sessions` | 2 rows, both still unexpired — **nobody was signed out** |
+| `account.otp_codes` | 6 historical rows, 0 open, `code_hash`/`attempts`/`max_attempts` present, `code` gone |
+| `account.password_resets` | 0 rows, `attempts` present |
+| `account.auth_throttle` | exists; `acco_owner` may write, `acco_service` may read — and `acco_service` proved its own `SELECT` by running it |
+| `otp_codes_purpose_check` | four purposes including `login_2fa`, so `POST /api/mfa/request` stops failing on SQLSTATE 23514 |
+| `users_email_normalized_key` | present, and zero rows disagree with `lower(btrim(email))` |
+
+**5. The push, and the window §11D warned about.** `git push` sent `2d8f574..d785f5a` at 15:22Z. Exactly
+two workflows started — `account` and `web` — because only those service directories changed, and only
+those two `*_DEPLOY` variables are `true`. Both ran green: `account` lint + image build in 40 s, publish
++ deploy in 134 s, with `Point acco-account at this commit's image` and `Confirm the runtime and the app
+state` both succeeding. `az webapp config show` then read
+`DOCKER|accoacr.azurecr.io/acco-account:d785f5a2b99bc833ce64b4c10d6ebe4668648d30`. The DROP-COLUMN
+window between step 3 (~15:21Z) and that cutover (~15:26Z) is real: during it the *old* image could not
+issue a code, because the column it writes had already gone. Five minutes on a Sunday afternoon with
+three members and no traffic is the cost of doing the migration before the image instead of after; the
+third option in §11D (split the DROP into a post-deploy migration) is the one that removes the window
+entirely, and it remains available.
+
+**6. Proof the new code is the thing answering, not just the tag.** `GET /api/health` → `ok`, database
+`ok`, eight polls 0.29–1.26 s; `/login` 200 / 17 206 B, `/register` 200 / 18 771 B, `/forgot-password`
+200 / 10 401 B. Then one deliberate bad password against `POST /api/login` — with
+`X-Requested-With: fetch`, which the CSRF gate requires, and an address that does not exist — answered
+`401 invalid_credentials` and left **two rows in `account.auth_throttle`**: `login|account|probe-…` and
+`login|address|c08a03e1…`, each `attempts=1, blocked_until=null`. That is the new throttle writing to
+the new table on the deployed database. Both rows are mine, from this probe; they age out with the
+window and are not member data. `acco-web` came back up on its own commit (200, `uptime_s` consistent
+with a 15:26Z boot) and `acco-portal` / `acco-staff` still answer 200.
+
+**7. What this deploy did *not* fix.** §11F defect 1 is untouched: `CF_COOKIE_DOMAIN` is still unset, so
+the session cookie is still `.accofinder.localhost` and still discarded by the browser, so **signing in
+on the deployed site still goes nowhere**. That is #265 and it needs the domain, not a deploy. Also
+still absent from Azure's settings, which means the code's own defaults are what runs:
+`CF_OTP_TTL_MINUTES`, `CF_OTP_MAX_ATTEMPTS`, `CF_RESET_TTL_MINUTES`, `CF_LOGIN_MAX_ATTEMPTS`. If the
+numbers in those defaults are not the numbers the product wants, they are now a settings change and a
+stop/start, not a code change.
+
+**Rollback, if it is ever needed:** the image is pinned by tag, so
+`az webapp config set --resource-group AccoFinder --name acco-account --linux-fx-version "DOCKER|accoacr.azurecr.io/acco-account:2d8f574c40468b9b0f2e7ebf06db8cf710c06abd"`
+followed by a **stop + start** (not a restart — §11F lesson 3) puts the previous build back, and
+`db/migrations/2026-10-26-auth-hardening.rollback.sql` restores the `code` column it needs. Run
+`probe-azure-owners.mjs` for the open-OTP count before rolling the schema back, and re-check the
+zero-duplicate-emails answer, because the rollback reinstates the case-sensitive `users_email_key`.
 
 ---
 
