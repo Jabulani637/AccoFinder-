@@ -280,15 +280,38 @@ jobs:
       # Deploying an image is telling the app which tag to pull, not uploading bytes. The tag is
       # rewritten with `az webapp config set --linux-fx-version`, which touches only linuxFxVersion:
       # the three DOCKER_REGISTRY_SERVER_* settings Stage 6.1 wrote stay exactly as they are, so a
-      # deploy cannot quietly replace the pull credential with an empty one. Then a restart, because
-      # App Service pulls at container start and nothing else makes it re-pull.
+      # deploy cannot quietly replace the pull credential with an empty one. What follows is a stop +
+      # start rather than `az webapp restart`. On 2026-10-26 a run
+      # of this workflow went green with the app's linuxFxVersion correctly reading the new commit's
+      # tag, and yet the route that commit added answered 404 for minutes afterwards: the previous
+      # container was still serving. `restart` leaves the app in the same process slot, while stop →
+      # start tears the container down and makes the platform pull the tag again — the same
+      # distinction that made stop/start necessary when an app's settings were changed. The step then
+      # waits for /healthz to answer from outside rather than declaring success from the CLI's exit
+      # code, because "configured" and "serving" are two facts and only the second one is a deploy.
       - name: Point acco-account at this commit's image
         run: |
           IMAGE="${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}"
           az webapp config set --name acco-account --resource-group AccoFinder \
             --linux-fx-version "DOCKER|$IMAGE" >/dev/null
-          az webapp restart --name acco-account --resource-group AccoFinder
+          az webapp stop --name acco-account --resource-group AccoFinder
+          az webapp start --name acco-account --resource-group AccoFinder
+
+          url="https://acco-account.azurewebsites.net/healthz"
+          code="000"
+          for attempt in $(seq 1 40); do
+            code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url")" || code="000"
+            if [ "$code" != "000" ]; then
+                break
+            fi
+            sleep 10
+          done
           echo "configured to run $IMAGE"
+          echo "GET $url -> HTTP $code (after $attempt poll(s))"
+          if [ "$code" = "000" ]; then
+            echo "the app never answered after the stop/start; the deployed image is unproven"
+            exit 1
+          fi
 
       # Read it back rather than trusting the command's exit code: this line is the only place the
       # pinned tag is proven to be what the running app will pull, and it is also the first proof

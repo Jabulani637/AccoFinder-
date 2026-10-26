@@ -960,7 +960,7 @@ Every deploy job is three steps: `.github/actions/azure-oidc-login` (checks the 
 - `acco-maps`, `acco-chat`, `acco-account` have their own `deploy` job (their artefacts are not the plain node zip).
 - The six services behind `_service-node.yml` inherit it, and the reusable workflow no longer declares a `PUBLISH_PROFILE` secret at all — which is why `make-handover.sh` prints **zero** secrets.
 - `account.yml` reads the registry host from Azure (`az acr show --name accoacr --query loginServer`) instead of a GitHub variable, and logs into the registry with `az acr login`, so the ACR admin key is no longer CI's credential. It still is the *app's* pull credential (the three `DOCKER_REGISTRY_SERVER_*` settings), so it stays in `secrets.txt` — see §6.7's warning about rotating it.
-- `account.yml` deploys by rewriting `linuxFxVersion` to `DOCKER|…:<commit>` with `az webapp config set` and then restarting, rather than by handing the action an image and hoping it keeps the registry settings. That is deliberate: the command touches one property, so a deploy cannot blank the pull credential.
+- `account.yml` deploys by rewriting `linuxFxVersion` to `DOCKER|…:<commit>` with `az webapp config set` and then a **stop + start**, rather than by handing the action an image and hoping it keeps the registry settings. That is deliberate: the command touches one property, so a deploy cannot blank the pull credential. (The recycle used to be `az webapp restart`; §11H records the deploy that went green while the previous container kept answering, and the step now waits for `/healthz` before it claims a deploy.)
 
 Both the caller workflows and the reusable one declare `permissions: id-token: write`. Without it the runner cannot mint the OIDC token, and the failure lands as an unhelpful "federated token could not be retrieved" inside `azure/login`.
 
@@ -1429,7 +1429,8 @@ its existence:
    `account.otp_codes` showing only `code_hash`.
 
 Rollback if step 2 misbehaves is not `git revert` — the image is pinned by tag, so `az webapp config
-set --linux-fx-version "DOCKER|accoacr.azurecr.io/acco-account:<previous-sha>"` plus a restart puts the
+set --linux-fx-version "DOCKER|accoacr.azurecr.io/acco-account:<previous-sha>"` plus a **stop + start**
+(§11F lesson 3 — a restart leaves a container app running the image it already pulled) puts the
 old build back. It lands on the migrated schema, which every new column in this migration tolerates
 (`IF NOT EXISTS` throughout, and the old code never names the new columns) — with the one exception
 above: the reverted build needs `otp_codes.code` back, so the rollback file, not the revert, is what
@@ -1648,6 +1649,66 @@ followed by a **stop + start** (not a restart — §11F lesson 3) puts the previ
 `db/migrations/2026-10-26-auth-hardening.rollback.sql` restores the `code` column it needs. Run
 `probe-azure-owners.mjs` for the open-OTP count before rolling the schema back, and re-check the
 zero-duplicate-emails answer, because the rollback reinstates the case-sensitive `users_email_key`.
+
+---
+
+## 11H. 2026-10-26 — the session-check screen went live, and the deploy that put it there was a lie for one probe
+
+`3aeea72` added `GET /session-check` (§2 of `docs/auth-account-recovery.md`): the post-sign-in handoff that
+says "your browser did not keep the session" instead of quietly re-showing the login form. The owner said
+**"push"**, so this is what the push did, including the part that did not work the first time.
+
+**The run was green and the app was old.** `git push` sent `12c40a9..3aeea72`. Exactly one workflow started
+— `account`, because the commit touched `services/account/**` plus one doc, `ACCOUNT_DEPLOY=true`, and no
+other service's paths matched — run `40360129375` took 189 s from 16:32:38Z and reached
+`completed success`, and
+`az webapp config show` read back
+`DOCKER|accoacr.azurecr.io/acco-account:3aeea7212cb5d5dfd2928861ef87cf263e6d520c`. The first live probe
+after that answered `/healthz` 200, `/login` 200, **`/session-check` 404** — and the 404 body was this
+service's own `templates/error.phtml` (`<title>not_found</title>`), not Azure's welcome page. So PHP was
+answering, routing worked, and the route was simply not in the code that was running: the *configured* tag
+and the *served* image were two different things.
+
+**Why: `az webapp restart` does not make a container app re-pull.** The workflow's deploy step set
+`linuxFxVersion` and then restarted. App Service pulls the image at container **start**, and a restart is
+not a start of a new container — this is §11F lesson 3, already written down for settings and already
+worked around by hand twice, and the workflow had simply never been corrected. Nothing I did between the
+two probes changed Azure (both were reads: `webapp show`, `config show`, `acr show-tags`, `curl`); the
+second probe, later the same day, answered `/session-check` **200** with the new screen, and `/login`'s
+HTML contained `cfAfterSignIn` — the shared helper this same commit added to `templates/layout.phtml`. That
+is the pair of proofs: the route exists and the templates are new, so the image now serving is `3aeea72`.
+The gap between the two probes is the window a green run used to be able to hide. Neither probe carries a
+timestamp, so what is on the record is the *order* of the two answers — 404, then 200 — rather than the
+length of the window.
+
+**The fix is in `.github/workflows/account.yml`.** `az webapp restart` became
+`az webapp stop` → `az webapp start`, followed by a poll of `https://acco-account.azurewebsites.net/healthz`
+that fails the step if the app never answers, so "configured" and "serving" are no longer reported as one
+fact. Parsing verified locally (js-yaml loads the file; the rendered step passes `bash -n`). Note the
+workflow's own `paths:` filter includes `.github/workflows/**`, so pushing *that file* is itself a deploy
+of `acco-account` — it stops and starts the app, and it waits for it. It is committed, not pushed.
+
+**What the live screen actually says, measured rather than imagined.** `az webapp config appsettings list`
+shows `CF_COOKIE_DOMAIN` is **absent** from the account app (§11G point 7 said the same and this re-read
+confirms it), so the code's default `.accofinder.localhost` is what the cookie asks for, and the
+domain-mismatch branch is the one a deployed visitor gets. Its text prints both measured values — you are
+on `acco-account.azurewebsites.net`, the cookie asks to be stored for `.accofinder.localhost` — and closes
+with "This is the deployment, not your password." Two links and nothing else can move the visitor: there is
+no script and no `http-equiv="refresh"` on the page (`grep` of the served HTML: 0 hits for either).
+
+**One consequence of the missing domain that this screen makes visible.** `NextUrl` accepts an absolute
+`?next=` only when its host is inside the cookie domain, so on Azure *every* absolute target is rejected and
+the handoff falls back to `CF_PLATFORM_URL`. Verified with two hostile-to-silly probes against the live
+route: `?next=https://evil.example/x` and `?next=/session-check` both rendered 200 with `evil.example`
+appearing **0 times** in the body and the "Open anyway" link pointing at `https://acco-web.azurewebsites.net`.
+That is correct behaviour — no open redirect — but it also means the cookie-domain setting is load-bearing
+for more than the cookie: fixing #265 fixes the redirect whitelist in the same line.
+
+**What this section still cannot claim:** the signed-in branch of `/session-check` — the 302 to the platform
+with a kept session. It is proven in `services/account/tests/cases.php` case 26 against a real session row,
+and it cannot be proven on Azure until a browser can hold a session there, which is #265 and needs the
+domain. The 404-on-first-probe and the 200-later are both reported as they happened; the deploy step that
+now waits for `/healthz` is what stops the next reader from having to find that out from a browser.
 
 ---
 
