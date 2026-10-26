@@ -144,7 +144,10 @@
         // A branded style is the reason Mapbox is here at all; a studio style URL that the
         // account has not published must not leave a blank box, so the fallback is explicit.
         fallback: 'mapbox://styles/mapbox/outdoors-v12',
-        center: options.center ? [options.center.lng, options.center.lat] : map.getCenter && bounds.getCenter(),
+        // With no searched-from pin the map opens on the middle of its own markers. This must
+        // not mention `map` — reading the binding while it is still being declared throws, and
+        // the catch below would quietly turn every pin-less search page back into a panel.
+        center: options.center ? [options.center.lng, options.center.lat] : bounds.getCenter(),
         zoom: options.zoom || 11,
         attributionControl: true,
       });
@@ -166,15 +169,24 @@
           map.fitBounds(bounds, { padding: 44, maxZoom: 15, duration: 0 });
         }
 
+        let openPopup = null;
         places.forEach(function (place) {
-          const marker = new mapboxgl.Marker({ element: place.el, anchor: 'center' }).setLngLat([place.lng, place.lat]);
-          marker.setMap(map);
+          // v3 removed Marker#setMap; addTo is the only way to put a marker on the map.
+          new mapboxgl.Marker({ element: place.el, anchor: 'center' })
+            .setLngLat([place.lng, place.lat])
+            .addTo(map);
           place.el.addEventListener('click', function (event) {
             event.preventDefault();
-            new mapboxgl.Popup({ closeButton: true, maxWidth: '320px', offset: 18 })
+            // Without this the same click reaches the map container, Mapbox reads it as a click
+            // on empty ground, and closes the popup in the instant that opened it.
+            event.stopPropagation();
+            // One popup at a time: a fifth card is unreadable behind the four still open.
+            if (openPopup) openPopup.remove();
+            openPopup = new mapboxgl.Popup({ closeButton: true, maxWidth: '320px', offset: 18 })
               .setLngLat([place.lng, place.lat])
               .setHTML(popupHtml(place))
               .addTo(map);
+            openPopup.on('close', function () { openPopup = null; });
             if (options.onFocus) options.onFocus(place);
           });
         });
@@ -183,7 +195,9 @@
           const searchPin = document.createElement('span');
           searchPin.className = 'cf-search-pin';
           searchPin.title = 'Where you searched from';
-          new mapboxgl.Marker({ element: searchPin, anchor: 'center' }).setLngLat([options.center.lng, options.center.lat]).setMap(map);
+          new mapboxgl.Marker({ element: searchPin, anchor: 'center' })
+            .setLngLat([options.center.lng, options.center.lat])
+            .addTo(map);
         }
         if (options.onReady) options.onReady(map);
       });

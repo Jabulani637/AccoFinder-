@@ -546,8 +546,12 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-map-card-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .cf-map-empty { margin: 0; padding: 24px; color: var(--cf-text-2); font-size: var(--af-type-supporting-size); line-height: 1.5; }
 
-/* a real Mapbox canvas takes the panel's box; the preview card stays on top of it */
-.cf-map-surface { position: absolute; inset: 0; border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 0 0; overflow: hidden; }
+/* a real Mapbox canvas takes the panel's box; the preview card stays on top of it.
+   Both parent classes are in the selector on purpose: map.js injects mapbox-gl.css after this
+   sheet, and its `.mapboxgl-map { position: relative }` would otherwise beat a single class,
+   collapse the box to 0px high, and hand the seeker an empty panel that says nothing. */
+.cf-map .cf-map-surface,
+.cf-location-map .cf-map-surface { position: absolute; inset: 0; border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 0 0; overflow: hidden; }
 .cf-map.has-real-map .cf-map-pins { display: none; }
 .cf-map.has-real-map .cf-map-surface .cf-map-pin {
   position: absolute; display: inline-block; flex: none;

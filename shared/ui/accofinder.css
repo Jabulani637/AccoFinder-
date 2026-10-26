@@ -945,7 +945,10 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
   background: var(--cf-canvas); overflow: hidden;
 }
 .cf-property-map.has-map { cursor: crosshair; }
-.cf-map-surface { position: absolute; inset: 0; }
+/* The parent class is in the selector because property-map.js injects mapbox-gl.css after this
+   sheet, and its `.mapboxgl-map { position: relative }` would beat a lone class, collapse the
+   surface to 0px, and leave the landlord a grey box where their pin should be. */
+.cf-property-map .cf-map-surface { position: absolute; inset: 0; }
 .cf-map-note {
   position: absolute; left: var(--cf-space-3); right: var(--cf-space-3); bottom: var(--cf-space-3);
   padding: var(--cf-space-2) var(--cf-space-3); border-radius: var(--cf-radius-pill);
