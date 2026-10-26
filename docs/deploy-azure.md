@@ -1503,6 +1503,66 @@ than `acco-chat`'s `PGSSLROOTCERT` and the nine `state = Running`.
 
 ---
 
+## 11F. 2026-10-26 — "I sign in as landlord and I don't land anywhere": three stacked defects
+
+Symptom reported from the live site, so each step was walked with `curl -D` against the deployed apps
+rather than inferred. The landlord's path is `acco-portal/` → 302 →
+`acco-account/login?next=https://acco-portal.azurewebsites.net/` → `POST /api/login` → JS redirect.
+Three separate things are wrong on that path, and only one of them was fixable without a deploy.
+
+**1. The session cookie is never stored — and that is the whole symptom.** Proven live, without needing
+a password, because the *clearing* cookie is built by the same function as the real one:
+
+```
+POST https://acco-account.azurewebsites.net/api/logout   →  200
+Set-Cookie: cf_session=; Max-Age=0; Path=/; Domain=.accofinder.localhost; HttpOnly; SameSite=Lax; Secure
+```
+
+RFC 6265 §5.2.3 discards a cookie whose `Domain` is not the request host or a parent of it, and
+`accofinder.localhost` is neither for `acco-account.azurewebsites.net`. So the successful-login response
+is discarded exactly like this one, no app ever sees a session, and every signed-in page bounces back to
+the login screen. `Config.php:121` supplies that default, `Response.php:~145` omits `Domain=` only when
+the domain is empty, and `Config::get()` treats an **empty environment value as unset** — which is why
+there is no setting that produces a host-only cookie either. The only real cures are §16.1's domain
+(make the apps subdomains of one name you own, then `CF_COOKIE_DOMAIN=.thatname`) or a code change.
+
+**2. The role landing sent people to hosts that do not exist — FIXED by settings, no deploy.**
+`PageController::serviceUrls()` (~:112) builds each portal URL as `<prefix>.<CF_PLATFORM_URL host>` and
+lets `CF_PORTAL` / `CF_PROVIDER` / `CF_STAFF` / `CF_CHAT` / `CF_ACCOUNT` override it. None of the five
+were set, so the deployed login page was rendering:
+
+```
+"landlord":"https://portal.acco-web.azurewebsites.net"   ← invented host, 404 at Azure
+```
+
+The dev pattern (`portal.accofinder.localhost:3020`) had been carried into production as a prefix trick
+that only pays off once a real domain exists. Setting the five keys to the actual app hosts fixed all
+three pages of that flow at once — `/login`, `/verify` and `/register` all render
+`"landlord":"https://acco-portal.azurewebsites.net"` now, which is the fix for "after email verification
+I don't go anywhere" as far as a setting can reach it.
+
+**3. The container kept its old environment through `az webapp restart` — the operational lesson.**
+After `appsettings set` (read back from Azure, values confirmed present) and `az webapp restart`, the
+page still rendered the invented host across six polls. A full `stop` + 15 s + `start` picked the new
+settings up on the *third* poll (403, 503, then 200 as the container came back). For `acco-account`
+— the one app that is a custom container — **settings changes need a stop/start, not a restart**; a
+restart is enough for the zip-deployed Node/Python apps. Reading the setting back from `az` proves the
+write, not that the process adopted it: check the behaviour the setting is supposed to change.
+
+**Why fix 2 did not make sign-in work.** Landing on a real portal host while the cookie is still
+discarded just shortens the loop — the portal still 302s to `/login`. Defect 1 is the gate, and it is
+§16.1: no host value under `azurewebsites.net` can carry a shared cookie, because the suffix is on the
+Public Suffix List.
+
+**Also seen, not yet acted on:** `acco-web`'s own "Sign in" link is
+`acco-account…/login?next=%2F` — a path relative to the *account* app, so a seeker who signs in from the
+site lands on the account service's landing page instead of back on the site; and `POST /api/login`'s
+401 carried no `Access-Control-Allow-Origin` header at all, so any browser call made from a different
+origin cannot read the error (the page works today because the login form is served by the account app
+itself).
+
+---
+
 ## 12. Stage 9 — the phone app
 
 **This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.
