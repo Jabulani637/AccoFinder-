@@ -30,7 +30,8 @@ class ProfileController extends Controller {
   async index(req, res) {
     const user = RoleGate.requireUser(req.user);
     const cookie = this.cookieHeader(req);
-    const [{ available, profile }, identity, applications] = await Promise.all([
+    const searchQuery = String(req.query.q || '').trim();
+    const [{ available, profile }, identity, all] = await Promise.all([
       this.profiles.load(user, cookie),
       this.profiles.tenant(user, cookie),
       this.listApplications(user),
@@ -42,12 +43,32 @@ class ProfileController extends Controller {
       editable: available,
       tenant: identity.tenant,
       identityEditable: identity.available,
-      applications,
+      applications: ProfileController.matchApplications(all, searchQuery),
+      searchQuery,
+    });
+  }
+
+  /**
+   * 15-account.png puts a "Search by place or number" box above the history rows. It filters
+   * the rows already on this page — the title, the city, the number — so the box is a GET on
+   * /profile and works with scripting off. It is not a search of the listings: that is /search.
+   */
+  static matchApplications(applications, query) {
+    const needle = String(query || '').trim().toLowerCase();
+    if (!needle) return applications;
+    return applications.filter((app) => {
+      const hay = [
+        app.listingTitle,
+        app.listing && app.listing.city,
+        app.id,
+        `#${app.id}`,
+      ].filter((v) => v !== undefined && v !== null).join(' ').toLowerCase();
+      return hay.includes(needle);
     });
   }
 
   /** One set of locals for the page, whether it is a fresh GET or a rejected POST. */
-  renderProfile(req, res, { profile, values, editable, tenant, identityEditable, applications, errors = null }) {
+  renderProfile(req, res, { profile, values, editable, tenant, identityEditable, applications, errors = null, searchQuery = '' }) {
     return this.render(req, res, 'profile', {
       title: 'Account — AccoFinder',
       description: 'Who you are, what a landlord needs to see, and the places you have applied for.',
@@ -61,6 +82,7 @@ class ProfileController extends Controller {
       refereeFields: TenantProfile.refereeFields,
       identityEditable,
       applications,
+      searchQuery,
       errors: errors || {},
       scripts: ['profile.js', 'tenant-profile.js'],
     });

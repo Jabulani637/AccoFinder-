@@ -222,7 +222,7 @@ class Kernel {
         ...shared, mapsClient: this.maps, listingService: this.listingService, nearbyCache: this.nearbyCache,
       }),
       compare: new CompareController({ ...shared, compareService: this.compareService }),
-      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, peers: () => this.peerStatus() }),
+      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, profileService: this.profileService, peers: () => this.peerStatus() }),
     };
 
     // ---- HTTP

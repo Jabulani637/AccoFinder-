@@ -1,18 +1,102 @@
-﻿<main class="cf-container cf-narrow">
-  <div class="cf-card cf-empty-state" style="text-align:center;">
-    <div class="cf-card-body">
-      <div class="cf-empty-icon" aria-hidden="true">
-        <svg class="cf-icon cf-icon--xl"><use href="/static/icons.svg#i-community"></use></svg>
-      </div>
-      <h1>Community</h1>
-      <p class="muted">
-        Neighbourhood Q&amp;A, local tips and share-a-flat listings are on the way.
-        The navbar now points here so you can find this page as soon as it opens.
-      </p>
-      <div class="row wrap" style="justify-content:center;">
-        <a class="cf-btn cf-btn-primary" href="/">Browse listings</a>
-        <a class="cf-btn" href="/search">Find a place</a>
-      </div>
-    </div>
+<%
+/**
+ * 16 · Community — the mock's three-column feed frame, with only the panels this platform
+ * can fill.
+ *
+ * 16-community.png draws posts, a composer, like and comment counts, filter pills and a
+ * "Browse services" button. None of it is rendered here, because none of it exists: no table
+ * holds a post, and the provider directory the services panel would open is behind
+ * `requireProviderPage()`, so a seeker who clicked it would reach a role wall rather than a
+ * plumber. The centre column therefore says what is coming and hands over the two doors that
+ * already work; the rails carry the data the platform does have — the member's own areas, and
+ * the cities with live stock — in the same card, list and hairline components the home page's
+ * rails use. A rail whose reader answers nothing is not drawn at all.
+ */
+  const SPRITE = '/static/icons.svg';
+  const icon = (name, cls) => `<svg class="cf-ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="${SPRITE}#${name}"></use></svg>`;
+  const rails = (myAreas && myAreas.length) || (cities && cities.length);
+%>
+<main class="cf-container<%= rails ? ' cf-container-wide cf-community' : ' cf-narrow' %>">
+  <div class="<%= rails ? 'cf-columns' : '' %>">
+
+    <% if (myAreas && myAreas.length) { %>
+      <!-- "Your areas" (mock: Observatory / Rondebosch / Woodstock, each a pin and a hairline).
+           The rows are the suburb and city off this member's own tenant profile, so the card is
+           theirs alone and disappears for a visitor who has not filled that form in. -->
+      <aside class="cf-side cf-side-left">
+        <div class="cf-card">
+          <div class="cf-card-head"><strong>Your areas</strong></div>
+          <div class="cf-card-body cf-card-body-tight">
+            <ul class="cf-type-list">
+              <% myAreas.forEach(function (area) { %>
+                <li>
+                  <a href="<%= urls.search(area.params) %>">
+                    <span class="cf-type-icon"><%- icon('i-pin', 'cf-ic-sm') %></span>
+                    <span class="cf-type-name"><%= area.name %></span>
+                  </a>
+                </li>
+              <% }); %>
+            </ul>
+          </div>
+        </div>
+      </aside>
+    <% } %>
+
+    <section class="cf-feed" aria-label="Community">
+      <article class="cf-card cf-post">
+        <header class="cf-post-head">
+          <span class="cf-avatar cf-avatar-tile cf-tile-0" aria-hidden="true"><%- icon('i-community', 'cf-ic-sm') %></span>
+          <div class="cf-post-who">
+            <h1 class="cf-post-byline">Community</h1>
+            <span class="cf-post-meta">Neighbourhood Q&amp;A · not open yet</span>
+          </div>
+        </header>
+        <div class="cf-post-body">
+          <p class="cf-community-copy">
+            Questions to the people who know a street, tips about a building, and places to share
+            with a flatmate will be posted here by the members around you. That feed has not been
+            opened: there is nothing to read yet, and we would rather show you an empty page than
+            a made-up one.
+          </p>
+          <p class="cf-community-copy">
+            What already works is asking about a specific place. Find one, then message the
+            landlord about it — the reply comes to the same inbox as this page's Messages tab.
+          </p>
+          <div class="cf-post-actions">
+            <a class="cf-btn cf-btn-primary" href="<%= urls.search() %>">Find a place</a>
+            <% if (user) { %>
+              <a class="cf-btn cf-btn-outline" href="/messages">Open messages</a>
+            <% } else { %>
+              <a class="cf-btn cf-btn-outline" href="<%= urls.registerUrl('/community') %>">Create an account</a>
+            <% } %>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <% if (cities && cities.length) { %>
+      <!-- "Trending areas" (mock: Observatory 42 posts). Ours counts what the platform actually
+           counts — live listings per city, the same read the home page's rails use — so the
+           heading names it and the number means it. -->
+      <aside class="cf-side cf-side-right">
+        <div class="cf-card">
+          <div class="cf-card-head"><strong>Areas with places to find</strong></div>
+          <div class="cf-card-body cf-card-body-tight">
+            <ul class="cf-type-list">
+              <% cities.forEach(function (c) { %>
+                <li>
+                  <a href="<%= urls.search({ city: c.city }) %>">
+                    <span class="cf-type-icon"><%- icon('i-pin', 'cf-ic-sm') %></span>
+                    <span class="cf-type-name"><%= c.city %></span>
+                    <span class="cf-type-count"><%= c.listings %> <span class="cf-type-unit"><%= Number(c.listings) === 1 ? 'place' : 'places' %></span></span>
+                  </a>
+                </li>
+              <% }); %>
+            </ul>
+          </div>
+        </div>
+      </aside>
+    <% } %>
+
   </div>
 </main>

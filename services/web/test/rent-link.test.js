@@ -104,11 +104,11 @@ test('the account page hands an approved guest the same link', async () => {
       email: 'demo@example.test', phoneLabel: '—', joinedLabel: '2026-01-04', lastLoginLabel: 'Today',
     },
     tenant: null, sections: [], refereeRows: [], refereeFields: [],
-    identityEditable: false, editable: false, values: {}, errors: {},
+    identityEditable: false, editable: false, values: {}, errors: {}, searchQuery: '',
     applications: [application(42, 'accepted')],
   };
   const html = await render('profile', locals);
-  assert.equal(moneyHref(html).length, 1, 'the recent-application card carries it once');
+  assert.equal(moneyHref(html).length, 1, 'the history row carries it once');
   assert.equal(moneyHref(html)[0][1], `${PAY_ORIGIN}/`, 'the same absolute origin the applications row uses');
 
   const pending = await render('profile', { ...locals, applications: [application(43, 'pending')] });

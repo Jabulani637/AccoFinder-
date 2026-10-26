@@ -11,11 +11,12 @@ const Controller = require('./Controller');
  *  - GET /healthz: dependency probe for supervisors/gateway.
  */
 class StaticPageController extends Controller {
-  /** @param {{db, listingService, config, peers?: function}} deps */
+  /** @param {{db, listingService, profileService?, config, peers?: function}} deps */
   constructor(deps) {
     super(deps);
     this.db = deps.db;
     this.listings = deps.listingService;
+    this.profiles = deps.profileService || null;
     /** () => {{chat|account|provider|notify: 'ok'|'circuit_open (…)'}} — the kernel's breakers. */
     this.peers = deps.peers || null;
     this.startedAt = Date.now();
@@ -33,16 +34,53 @@ class StaticPageController extends Controller {
   }
 
   /**
-   * GET /community — Phase-1 placeholder. The seeker community (neighbourhood Q&A,
-   * local tips, share-a-flat listings) is a planned surface; the navbar already
-   * links here so the page must render with a meaningful empty state rather than 404.
+   * GET /community — the frame of hi-fi 16, filled only with what this platform can prove.
+   *
+   * 16-community.png draws a social feed: a composer, posts with like and comment counts, a
+   * filter rail of All/Looking/Tips/Services, and a "Home services" panel. No table on this
+   * platform holds a post, a like or a comment, and the provider directory that the services
+   * panel would point at answers `requireProviderPage()` — a seeker who clicked it lands on a
+   * role wall. So none of that is drawn: an empty feed rendered as a full one is a promise
+   * dressed up as a design, and the numbers in it would have to be invented.
+   *
+   * What the page does carry is the mock's three-column frame and its two rails, each filled
+   * from a reader that exists: the areas the signed-in member has told us they live in (the
+   * tenant profile's own suburb and city), and the cities with live stock, counted the same way
+   * the home page counts them. Both rails hide themselves when their reader answers nothing,
+   * and the centre card then takes the narrow container instead of sitting between two blanks.
    */
   async community(req, res) {
+    const [cities, identity] = await Promise.all([
+      this.listings.cities(5),
+      this.profiles && req.user
+        ? this.profiles.tenant(req.user, this.cookieHeader(req))
+        : Promise.resolve({ tenant: null }),
+    ]);
     return this.render(req, res, 'community', {
       title: 'Community — AccoFinder',
       description: 'Neighbourhood Q&A and local tips are coming soon.',
       activeNav: 'community',
+      cities,
+      myAreas: StaticPageController.areasOf(identity.tenant),
     });
+  }
+
+  /**
+   * "Your areas", from the one address record a seeker fills in. Each row links to the search
+   * that answers it: a city is a filter Find actually has (`?city=`, matched against the unit's
+   * own city), a suburb is a keyword (`?q=`, because no column filters on suburb — the search
+   * looks through titles, descriptions and addresses instead).
+   *
+   * @param {import('../models/TenantProfile')|null} tenant
+   */
+  static areasOf(tenant) {
+    if (!tenant) return [];
+    const areas = [];
+    const suburb = String(tenant.suburb || '').trim();
+    const city = String(tenant.city || '').trim();
+    if (suburb) areas.push({ name: suburb, params: { q: suburb } });
+    if (city && city.toLowerCase() !== suburb.toLowerCase()) areas.push({ name: city, params: { city } });
+    return areas;
   }
 
   /**

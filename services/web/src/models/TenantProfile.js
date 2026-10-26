@@ -198,8 +198,14 @@ class TenantProfile {
     return Number.isFinite(value) && value > 0 ? `R ${value.toLocaleString('en-ZA', { maximumFractionDigits: 0 })}` : '';
   }
 
+  /**
+   * The word for the answer this member chose. `''` has a label too — the select's own
+   * "Choose one" placeholder — and that is a prompt to fill the form in, not a fact about
+   * anybody, so an untouched profile reads as nothing rather than as a person whose job is
+   * "Choose one".
+   */
   get employmentLabel() {
-    return labelOf('employment_status', this.employment_status);
+    return this.employment_status ? labelOf('employment_status', this.employment_status) : '';
   }
 
   refereeRowsForForm() {

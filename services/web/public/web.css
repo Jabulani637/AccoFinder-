@@ -910,42 +910,14 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-input[aria-invalid="true"], .cf-select[aria-invalid="true"] { border-color: var(--cf-red); }
 .cf-pf-referee { border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius); padding: 4px 12px 12px; margin-top: 10px; }
 .cf-pf-referee-head { font-size: var(--af-type-caption-size); line-height: var(--af-type-caption-line); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); margin-top: 10px; }
-.cf-pf-app { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-top: 1px solid var(--cf-line-faint); padding: 10px 0; }
-.cf-pf-app:first-child { border-top: 0; }
 
-/* ---------- account hub — mobile hi-fi G1 ---------------------------------
-   G1's Account screen is an identity block, one "Recent application" card and a
-   directory of rows. The rows replace what used to be a "Next" strip of buttons:
-   a link list is what the mock draws, and it reads the same at 1248px. The two
-   rows with no table behind them stay visible and say so in their title. */
-.cf-avatar-lg { width: var(--af-avatar-lg); height: var(--af-avatar-lg); font-size: var(--af-type-body-size); }
+/* ---------- the two small components the account and home pages share ------
+   `.cf-ref` is a record number, printed in the one face that keeps digits aligned.
+   `.cf-recent` is the box home.ejs puts a member's last searches in. The rest of what
+   this block used to hold — the mobile G1 identity strip and its directory of rows —
+   went when 15-account.png replaced that layout; see the `15-account` block below. */
 .cf-ref { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .01em; }
-.cf-recent-all { margin-left: auto; color: var(--cf-primary); font-weight: 700; font-size: 15px; }
 .cf-recent { border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius-lg); padding: 14px 16px; }
-.cf-recent-top { display: flex; gap: 10px; align-items: flex-start; }
-.cf-recent-top > .grow { min-width: 0; }
-.cf-recent-ic { color: var(--cf-primary); width: 20px; height: 20px; flex: none; margin-top: 3px; }
-.cf-recent .cf-status { flex: none; }
-.cf-recent-mid { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 12px 0; }
-.cf-recent-mid strong { font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line); font-weight: 700; }
-.cf-recent-act { display: flex; align-items: center; gap: 16px; }
-.cf-recent-act .cf-btn { flex: 1 1 auto; }
-.cf-recent-track { flex: none; color: var(--cf-primary); font-weight: 700; }
-.cf-rows { display: grid; padding-bottom: 8px; }
-.cf-row {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
-  padding: 13px 0; border: 0; border-top: 1px solid var(--cf-line-faint); background: none;
-  color: var(--cf-text); font: inherit;
-}
-.cf-row:first-child { border-top: 0; }
-.cf-row > .grow { min-width: 0; }
-.cf-row > .cf-ic { color: var(--cf-primary); width: 22px; height: 22px; flex: none; }
-.cf-row strong { display: block; font-size: 16px; font-weight: 700; }
-.cf-row em { display: block; font-style: normal; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
-a.cf-row:hover { text-decoration: none; }
-a.cf-row:hover strong { color: var(--cf-primary); }
-.cf-row > .cf-row-chev { color: var(--cf-text-2); width: 18px; height: 18px; }
-.cf-row.is-off { opacity: .55; cursor: not-allowed; }
 
 /* ---------- applications list / detail ---------------------------------- */
 .cf-list > .cf-card + .cf-card { margin-top: 12px; }
@@ -1160,6 +1132,129 @@ a.cf-row:hover strong { color: var(--cf-primary); }
   .cf-notif-icon { width: 40px; height: 40px; }
 }
 
+/* ---------- 15-account: the rail, the identity card, the history rows -------
+   Geometry read off 3-high-fidelity-screens/desktop/15-account.png at 2×, so every figure
+   below is the measure divided by two. What the mock and a token disagree on, the token
+   wins: its "Edit profile" and "Track" boxes measure 35 and 39 CSS px tall against
+   --af-button-height-sm's 40, its search field 45.5 against --af-input-height's 48, and its
+   "Application history" heading 20 against the heading rung's 22 at this width. What the
+   mock got exactly right needs no comment — the rail's selected tint is #E7F3FF, which IS
+   --cf-tile, its "Verified" tag is #E6F4EA over #1E7B34, which IS --cf-green-tint over
+   --cf-green at --af-tag-height's 24, its 72px avatar is --af-avatar-xl, its 24px card
+   inset, 24px column gutter and 280px rail are the shared --cf-space-5 and .cf-columns-2,
+   and its row hairline is #E4E6EB, which IS --cf-line-faint. */
+
+/* The rail hugs its own entries. 15-account.png draws its card 469 CSS tall for six 46px
+   rows, the last 131 of them blank white below "Settings" — filler in a static picture, not a
+   panel with something in it, and stretched to the column beside it here it would be a four-
+   thousand-pixel pale shaft beside a landlord-details form. So the shared grid keeps its
+   align-items: start. What the mock does pin down is the card's inset: a 228-wide tile inside
+   a 280 rail is 26 of padding, and the nearest rung — the one every other card on this page
+   already uses — is --cf-space-5. */
+.cf-acct-rail { padding: var(--cf-space-5); }
+.cf-acct-nav { display: grid; gap: 0; }
+/* One 92-design-px tinted box, row against row: 46 tall on a 46 pitch, which is where the
+   second row's ink lands (437.5 of 439 measured). The label is the supporting rung at 700,
+   which is what its 10.5 CSS px of ink works out to. */
+.cf-acct-nav-item {
+  display: flex; align-items: center; gap: var(--cf-space-3); height: 46px; padding: 0 var(--cf-space-4);
+  border: 0; border-radius: var(--cf-radius); background: none; color: var(--cf-text);
+  font-family: var(--cf-font); font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line);
+  font-weight: 700; text-align: left; cursor: pointer;
+}
+.cf-acct-nav-item > .cf-ic { flex: none; width: var(--cf-icon); height: var(--cf-icon); color: var(--cf-text-2); }
+a.cf-acct-nav-item:hover { background: var(--cf-canvas); text-decoration: none; }
+.cf-acct-nav-item.is-current { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-acct-nav-item.is-current > .cf-ic { color: var(--cf-primary); }
+/* The mock draws all six entries in the same strong black. Three of them have no table or
+   route behind them, so they are the disabled pair the pattern library asks for rather than
+   a lie in black — and each carries its reason in its own title. */
+.cf-acct-nav-item.is-off { color: var(--cf-disabled-fg); cursor: not-allowed; }
+.cf-acct-nav-item.is-off > .cf-ic { color: var(--cf-disabled-fg); }
+
+/* Identity card: 24 of inset around a 72 disc, its name on the disc's own line. */
+.cf-acct-id-row { display: flex; align-items: center; gap: var(--cf-space-5); padding: var(--cf-space-5); }
+.cf-acct-id-row > .grow { min-width: 0; }
+.cf-avatar-xl { width: var(--af-avatar-xl); height: var(--af-avatar-xl); flex: none; font-size: var(--af-type-title-size); }
+.cf-acct-name {
+  margin: 0 0 2px; font-size: var(--af-type-heading-size); line-height: var(--af-type-heading-line);
+  font-weight: 700; letter-spacing: 0; color: var(--cf-text);
+}
+.cf-acct-id-row p { margin: 0; }
+.cf-acct-tags { display: flex; flex-wrap: wrap; gap: var(--cf-space-2); margin-top: var(--cf-space-2); }
+
+/* The mock's search box sits on the heading's line, right against the card's content edge,
+   260 CSS px wide — and it filters the rows below it through a GET on this page. The button
+   is the one addition: without it the box cannot be submitted by anyone who does not use a
+   keyboard, and the mock draws no such control. */
+.cf-acct-apps-head { align-items: flex-start; }
+.cf-acct-search { margin-left: auto; flex: none; display: flex; align-items: center; gap: var(--cf-space-2); }
+.cf-acct-search .cf-input { width: 260px; }
+.cf-acct-search .cf-acct-search-go { flex: none; }
+
+/* 81 of pitch around a 40-tall tile and a two-line text block: 20 above, 20 below. The
+   hairline runs the card's whole content width, so it is on the row, not the card. */
+.cf-hist-row {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: var(--cf-space-4); padding: 20px 0;
+}
+.cf-hist-row + .cf-hist-row { border-top: 1px solid var(--cf-line-faint); }
+/* The mock tints each tile a different colour — blue, orange, green — which is variety, not
+   data: nothing on an application says what colour its place is. One tile tint, the one the
+   design system has. */
+.cf-hist-tile {
+  width: 64px; height: 40px; display: grid; place-items: center; flex: none;
+  border-radius: var(--cf-radius); background: var(--cf-tile); color: var(--cf-primary);
+}
+.cf-hist-tile > .cf-ic { width: var(--cf-icon); height: var(--cf-icon); }
+.cf-hist-main { min-width: 0; }
+.cf-hist-rent {
+  font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line);
+  font-weight: 700; text-align: right; white-space: nowrap;
+}
+.cf-hist-act { display: flex; align-items: center; gap: var(--cf-space-3); }
+@media (max-width: 1000px) {
+  .cf-acct-search { margin-left: 0; }
+  .cf-acct-apps-head { flex-wrap: wrap; }
+  .cf-acct-search .cf-input { width: 100%; min-width: 200px; }
+}
+@media (max-width: 700px) {
+  .cf-acct-id-row { flex-wrap: wrap; padding: var(--cf-space-4); }
+  .cf-hist-row { grid-template-columns: 40px minmax(0, 1fr) auto; row-gap: var(--cf-space-2); }
+  .cf-hist-tile { width: 40px; }
+  .cf-hist-act { grid-column: 2 / -1; justify-content: flex-end; }
+  .cf-hist-act .cf-btn { flex: 1 1 auto; }
+}
+
+/* ---------- 16 · Community --------------------------------------------------
+   The mock is the three-column feed the shared .cf-columns was drawn for, and it measures as
+   exactly that: off 16-community.png at 2× the rails are 290 and 330 CSS wide against the
+   pattern's 288 and 336, the gutters 24.5 against --cf-gap's 24, the cards' inset 24 against
+   --cf-space-5, and the whole content 1216 wide against --cf-container-wide's 1216 — which is
+   the one container whose own comment says "3-column feed". So the frame adds no rules; the
+   view adds the container class and reuses .cf-card, .cf-type-list and .cf-post as they are.
+   Two measured differences are left alone on purpose. The mock's rail rows sit on a 40px pitch
+   (hairlines 80 png apart) while .cf-type-list's row is 44 + 1 — 43 in 04-home.png, which the
+   component was drawn against, so the two mocks disagree and the shipped row stands. And the
+   right rail is 336 here against 330 in the picture; 6px of a 2880-wide png is the card shadow. */
+
+/* Either rail can be absent — a visitor with no tenant profile, or a platform with no live
+   stock — and an empty <aside> would still hold its 288px track of nothing. So the view drops
+   the aside and the feed names the middle column instead of taking whatever auto-placement
+   leaves it. Gated to the widths where .cf-columns still has three tracks: at or below 1000px
+   it is one column, and "column 2" there would be an implicit track the page overflows into. */
+@media (min-width: 1001px) {
+  .cf-community .cf-feed { grid-column: 2; }
+}
+
+/* The mock's post card opens with a 15px byline, and this page's only heading belongs in it.
+   h1's own rung (28/34, 800, tracked, 8px below) is the wrong voice for a card header, so the
+   byline class keeps the size and the reset drops the rest. */
+h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
+/* .cf-post-desc is the feed's three-line clamp on a listing's copy. This card's two paragraphs
+   are the whole page, not an excerpt, so they take the body rung unclamped. */
+.cf-community-copy { margin: 0; font-size: var(--af-type-body-size); line-height: var(--af-type-body-line); }
+
 /* ---------- error pages -------------------------------------------------- */
 .cf-error-card .cf-card-body { padding: 26px; }
 .cf-error-code { font-size: var(--af-type-display-size); font-weight: 800; letter-spacing: var(--af-type-display-tracking); color: var(--cf-text-2); margin: 0; line-height: 1; }
@@ -1291,25 +1386,22 @@ a.cf-row:hover strong { color: var(--cf-primary); }
      the pill sitting on the count's baseline rather than the title's. */
   .cf-results-head { flex-direction: row; align-items: flex-end; }
 
-  /* ---------- G1 · Account -------------------------------------------------
-     05-find's sibling screen is one flat column on white: the card frames and their
-     shadows go, the row list keeps only hairlines, and the section heading above it
-     becomes the mock's small-caps label rather than an h2. The recent-application
-     card is the one panel that stays framed, because G1 draws it that way. */
+  /* ---------- 15 · Account --------------------------------------------------
+     The hub's mobile reading of the mock: one flat column on white. The card frames
+     and their shadows go, so each panel's own inset goes with them — .cf-container
+     already supplies the 16px the page needs at the edge — and the row list keeps
+     nothing but hairlines. The rail stays a list, above the content, with its squares
+     full-bleed because there is no frame left to inset them from. */
   .cf-acct { padding-top: 12px; }
   .cf-acct .cf-card { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
   .cf-acct .cf-card + .cf-card { margin-top: 0; }
   .cf-acct .cf-card-head { padding: 20px 0 6px; }
   .cf-acct .cf-card-body { padding: 0; }
   .cf-acct .cf-card-foot { border-top: 0; padding: 8px 0 0; }
-  .cf-acct .cf-rows-card > .cf-card-head { padding: 24px 0 2px; }
-  .cf-acct .cf-rows-card .cf-card-head h2 {
-    font-size: 12px; font-weight: 700; letter-spacing: .04em;
-    text-transform: uppercase; color: var(--cf-text-2);
-  }
-  .cf-acct .cf-recent { background: var(--cf-surface); }
+  .cf-acct .cf-acct-rail { padding: 0; }
+  .cf-acct .cf-acct-nav-item { border-radius: 0; padding: 0 var(--cf-space-2); }
+  .cf-acct .cf-acct-id-row { padding: 0; }
   .cf-acct .cf-pf-group { margin-top: 16px; }
-  .cf-acct .cf-spec { grid-template-columns: 1fr; }
 
   /* ---------- G2 · Application history -------------------------------------
      G2's rows are bordered cards on white whose actions fill the card's width, so a
