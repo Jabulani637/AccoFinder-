@@ -352,6 +352,12 @@
           <p class="cf-map-empty">No places to plot with these filters.</p>
         <% } %>
       </div>
+      <% /* The kinds of place a seeker switches on as pins over this area — transit stops, malls,
+           schools, clinics, campuses. Under the map rather than inside it, because a seeker reads
+           the switches and the picture together, and because the row has to survive the map
+           re-rendering when they search this area. Hidden until a real map is on the page. */ %>
+      <div class="cf-poi-keys" data-cf-poi-keys hidden
+           aria-label="Show the places around this area on the map"></div>
     </aside>
   </div>
 </main>

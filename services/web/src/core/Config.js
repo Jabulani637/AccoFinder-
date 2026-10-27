@@ -74,9 +74,10 @@ class Config {
     CF_PUBLIC_URL: 'http://accofinder.localhost',
     CF_MAPBOX_ACCESS_TOKEN: '',
     // The branded look the brief asks Mapbox for. A Studio style URL, so an operator can
-    // change the map's appearance without a deploy; the default is Mapbox's own outdoor
-    // style, which reads as a map of a place rather than a map of a road network.
-    CF_MAPBOX_STYLE: 'mapbox://styles/mapbox/outdoors-v12',
+    // change the map's appearance without a deploy. The default is Mapbox's light style:
+    // land at the same cool near-white as the card the map sits in, so the only saturated
+    // things a seeker's eye meets on it are the price pills and the lettered place pins.
+    CF_MAPBOX_STYLE: 'mapbox://styles/mapbox/light-v11',
     CF_SESSION_CACHE_MS: '60000',
     CF_IDENTITY_GRACE_MS: '300000',
     CF_HTTP_TIMEOUT_MS: '2000',

@@ -21,12 +21,31 @@
   const CF = window.CF || {};
   const state = { loading: null, failed: false };
 
+  // What the page paints when it was handed no style at all. One name, used both as the
+  // default and as Mapbox's own fallback, so the two can never drift apart in the dark.
+  const BASE_STYLE = 'mapbox://styles/mapbox/light-v11';
+
   function tokenOf(mount) {
     return mount && mount.dataset.mapToken ? String(mount.dataset.mapToken) : '';
   }
 
   function styleOf(mount) {
-    return (mount && mount.dataset.mapStyle) || 'mapbox://styles/mapbox/outdoors-v12';
+    return (mount && mount.dataset.mapStyle) || BASE_STYLE;
+  }
+
+  /**
+   * The pin this map is about. The Find page names the point the seeker searched from;
+   * a listing names the property itself. Both are read from the mount, so a page never has
+   * to hold its coordinates twice and get the two out of step.
+   * @returns {{lat:number,lng:number}|null}
+   */
+  function centreOf(mount) {
+    if (!mount || !mount.dataset) return null;
+    const pair = String(mount.dataset.mapCenter || '').split(',');
+    const fromCenter = pair.length === 2;
+    const lat = Number(fromCenter ? pair[0] : mount.dataset.lat);
+    const lng = Number(fromCenter ? pair[1] : mount.dataset.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat: lat, lng: lng } : null;
   }
 
   /** The marker's own list: read off the pills, so one number is never held twice. */
@@ -143,7 +162,7 @@
         style: styleOf(mount),
         // A branded style is the reason Mapbox is here at all; a studio style URL that the
         // account has not published must not leave a blank box, so the fallback is explicit.
-        fallback: 'mapbox://styles/mapbox/outdoors-v12',
+        fallback: BASE_STYLE,
         // With no searched-from pin the map opens on the middle of its own markers. This must
         // not mention `map` — reading the binding while it is still being declared throws, and
         // the catch below would quietly turn every pin-less search page back into a panel.
@@ -260,11 +279,110 @@
     return true;
   }
 
+  /* ---------- the places around a pin ----------
+
+     A listing's own markers come out of the page's pills. These are different: the map
+     service measured what sits near the pin — a taxi rank, a mall, a clinic — and the
+     seeker reads them off the map instead of leaving the site to find out. Each group is
+     kept under its bucket so a chip can switch one kind off without touching the others,
+     and every popup is built here, from our own text, with no link out. */
+
+  /** @returns {object} bucket → markers, created once per mount. */
+  function placeRegistry(mount) {
+    if (!mount.__cfPlaces) mount.__cfPlaces = {};
+    return mount.__cfPlaces;
+  }
+
+  function placePopupHtml(group, place) {
+    const key = String(group.bucket || 'place').replace(/[^a-z0-9-]/gi, '').slice(0, 20) || 'place';
+    const straight = CF.km(place.km);
+    const rows = [
+      group.label || group.bucket || '',
+      place.kind || '',
+      straight ? straight + ' as the crow flies' : '',
+    ].filter(Boolean);
+    return '<div class="cf-poi-popup">'
+      + '<span class="cf-poi-key is-' + CF.esc(key) + '" aria-hidden="true">'
+      + CF.esc((group.letter || (group.label || '·').charAt(0)) .toUpperCase()) + '</span>'
+      + '<div class="cf-poi-body">'
+      + '<strong class="cf-poi-name">' + CF.esc(place.label || 'A place nearby') + '</strong>'
+      + (rows.length ? '<span class="cf-poi-meta">' + CF.esc(rows.join(' · ')) + '</span>' : '')
+      + '</div></div>';
+  }
+
+  /**
+   * Put one measured group on the map. Safe to call twice for the same bucket: the previous
+   * pins for it are removed first, which is what a chip being switched off and on again means.
+   * @param {{bucket:string,label:string,letter?:string,places:object[]}} group
+   * @returns {number} how many pins went on, so the page can say "three taxi stops" honestly
+   */
+  function addPlaces(mount, group) {
+    const map = mount && mount.mapboxMap;
+    const gl = window.mapboxgl;
+    if (!map || !gl || !group || !Array.isArray(group.places)) return 0;
+    removePlaces(mount, group.bucket);
+
+    const registry = placeRegistry(mount);
+    const markers = [];
+    const bounds = new gl.LngLatBounds();
+
+    group.places.forEach(function (place) {
+      const lat = Number(place.lat);
+      const lng = Number(place.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'cf-poi-pin is-' + String(group.bucket || '').slice(0, 20);
+      el.textContent = (group.letter || (group.label || '·').charAt(0)).toUpperCase();
+      el.setAttribute('aria-label', place.label + ' — ' + (group.label || 'nearby'));
+      const marker = new gl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([lng, lat])
+        .addTo(map);
+      el.addEventListener('click', function (event) {
+        event.preventDefault();
+        // Same trap as the price pills: the click that opens a popup must not reach the map,
+        // which would read it as empty ground and close the card again in the same instant.
+        event.stopPropagation();
+        if (registry.popup) registry.popup.remove();
+        registry.popup = new gl.Popup({ closeButton: true, maxWidth: '280px', offset: 16 })
+          .setLngLat([lng, lat])
+          .setHTML(placePopupHtml(group, place))
+          .addTo(map);
+        registry.popup.on('close', function () { registry.popup = null; });
+      });
+      markers.push(marker);
+      bounds.extend([lng, lat]);
+    });
+
+    registry[group.bucket] = markers;
+    if (markers.length) {
+      // Widen to take in what was just switched on, but never pull the map away from the
+      // listing the seeker is reading: the centre they searched from stays inside the box.
+      const centre = centreOf(mount);
+      if (centre) bounds.extend([centre.lng, centre.lat]);
+      map.fitBounds(bounds, { padding: 56, maxZoom: 14, duration: 400 });
+    }
+    return markers.length;
+  }
+
+  /** Switch one bucket off again. An unknown bucket is not an error — the chip may never have loaded. */
+  function removePlaces(mount, bucket) {
+    const registry = mount && mount.__cfPlaces;
+    if (!registry || !bucket || !registry[bucket]) return 0;
+    const removed = registry[bucket].splice(0);
+    removed.forEach(function (marker) { marker.remove(); });
+    if (registry.popup) { registry.popup.remove(); registry.popup = null; }
+    return removed.length;
+  }
+
   window.CFMap = {
     render: render,
     placesFrom: placesFrom,
     drawRoute: drawRoute,
     focus: focus,
+    addPlaces: addPlaces,
+    removePlaces: removePlaces,
+    centre: centreOf,
     /** A page that has no token does not even try to fetch a 300 KB library. */
     wants: function (mount) { return Boolean(tokenOf(mount)); },
   };

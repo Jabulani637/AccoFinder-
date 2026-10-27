@@ -253,6 +253,31 @@
     });
   }
 
+  /* ---------- the kinds of place a seeker switches onto the map ---------- */
+
+  /**
+   * One bucket per ask, because the sweep is up to four vendor queries per bucket on a
+   * geocoder that answers about one a second — a seeker who wants clinics should not wait
+   * through five kinds to see them.
+   * @returns {Promise<object|null>} the measured group, or null when nothing answered
+   */
+  async function loadPlacesBucket(bucket) {
+    const data = await CF.get('/api/maps/listings/' + id + '/nearby?buckets=' + encodeURIComponent(bucket));
+    if (!data || !data.nearby) return null;
+    const group = data.nearby.filter(function (g) { return g.bucket === bucket; })[0];
+    return group || { bucket: bucket, places: [] };
+  }
+
+  function placeKeys() {
+    const row = document.querySelector('[data-cf-poi-keys]');
+    if (!row || !window.CFPlaces) return;
+    CFPlaces.build(row, mount, {
+      load: loadPlacesBucket,
+      radiusKm: 10,
+      hint: 'Tap a kind to put it on the map around this pin.',
+    });
+  }
+
   /* ---------- go ---------- */
   if (window.CFMap && CFMap.wants(mount) && Number.isFinite(lat) && Number.isFinite(lng)) {
     const placeholder = mount.querySelector('.cf-location-map-surface');
@@ -265,6 +290,7 @@
       onFocus: function () {},
     }).then(function (liveMap) {
       if (!liveMap) panelPin();
+      else placeKeys();
       wireCommute();
       loadAmenities();
     });

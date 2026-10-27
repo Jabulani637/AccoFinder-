@@ -295,3 +295,19 @@ test('a radius or limit out of range is corrected, not obeyed', () => {
   assert.deepEqual(MapsService.modesOf('flying,walk'), ['walking']);
   assert.deepEqual(MapsService.modesOf(undefined), ['walking', 'driving']);
 });
+
+test('a bucket is labelled with what a seeker will find in it, and nothing they will not', () => {
+  const buckets = ['university', 'transport', 'shops', 'school', 'health'];
+  assert.deepEqual(buckets.map(MapsService.bucketLabel), [
+    'Universities and campuses',
+    'Taxi, bus and train stops',
+    'Shops and malls',
+    'Schools',
+    'Clinics, hospitals and pharmacies',
+  ]);
+  // "Shuttle" is a promise only a landlord or a campus can make. OpenStreetMap has no shuttle
+  // stand, so a label naming one would put on the map a service nobody measured.
+  assert.doesNotMatch(buckets.map(MapsService.bucketLabel).join(' '), /shuttle/i);
+  assert.equal(MapsService.bucketLabel('place_of_worship'), 'Place of worship',
+    'a bucket the platform never defined still reads as English');
+});

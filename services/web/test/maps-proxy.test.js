@@ -246,3 +246,31 @@ test('when the map service is down the proxy says so in the shape the page expec
   assert.deepEqual(res.out.body.nearby, [], 'the panel renders "no answer" from the same field it renders answers from');
   assert.match(res.out.body.problem, /not reachable/);
 });
+test('the Find map asks what is around the area it is showing', async () => {
+  const recorder = [];
+  const controller = controllerWith(new (require('../src/models/Listing'))({ id: 7, lat: -33.99, lng: 18.47 }), recorder);
+
+  const res = response();
+  await controller.aroundPin({ query: { lat: '-33.9248', lng: '18.4241', buckets: 'health' } }, res.res);
+  assert.equal(res.out.status, 200);
+  assert.deepEqual(recorder[0][1], { lat: -33.9248, lng: 18.4241, buckets: ['health'], radius_km: 10, limit: 6 },
+    'the point the seeker is looking at, one bucket, the panel\'s own radius');
+  assert.deepEqual(res.out.body.centre, { lat: -33.9248, lng: 18.4241 });
+  assert.equal(res.out.body.radius_km, 8, 'the radius the answer was measured at is the one printed');
+  assert.deepEqual(res.out.body.nearby[0].places.map((p) => p.label), ['Spar']);
+
+  const four = response();
+  await controller.aroundPin({ query: { lat: '-33.9', lng: '18.4', buckets: 'school,health,university,transport' } }, four.res);
+  assert.deepEqual(recorder[1][1].buckets, ['school', 'health', 'university'], 'still three buckets per sweep');
+
+  const err = await controller.aroundPin({ query: { lng: '18.4' } }, response().res).catch((e) => e);
+  assert.equal(err.status, 422);
+  assert.equal(err.code, 'map_centre_needed', 'no coordinates is not the same as an empty neighbourhood');
+
+  const down = response();
+  controller.maps.nearby = async () => ({ ok: false, problem: 'maps is not reachable right now', nearby: [] });
+  await controller.aroundPin({ query: { lat: '-33.9', lng: '18.4', buckets: 'shops' } }, down.res);
+  assert.equal(down.out.status, 503);
+  assert.deepEqual(down.out.body.nearby, []);
+  assert.match(down.out.body.problem, /not reachable/);
+});

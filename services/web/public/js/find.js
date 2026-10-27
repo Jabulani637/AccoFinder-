@@ -163,6 +163,28 @@
      (public/js/map.js). render() resolves to null when the library, the token or the
      network lets it down — and only then does the panel layout run, so a pin never keeps
      a percentage position Mapbox moved into a marker. */
+  /**
+   * The kinds of place around the area the seeker is looking at. Asked one at a time, from
+   * wherever the map is pointing when the chip is pressed — after a pan or a zoom the
+   * middle of the map is a different neighbourhood, and the pins should follow it.
+   */
+  function placeKeys(liveMap) {
+    const row = document.querySelector('[data-cf-poi-keys]');
+    if (!row || !window.CFPlaces || !liveMap || !liveMap.getCenter) return;
+    CFPlaces.build(row, map, {
+      radiusKm: 10,
+      hint: 'Tap a kind to see it around this area.',
+      load: async function (bucket) {
+        const c = liveMap.getCenter();
+        const data = await CF.get('/api/maps/places/nearby?lat=' + c.lat.toFixed(5)
+          + '&lng=' + c.lng.toFixed(5) + '&buckets=' + encodeURIComponent(bucket));
+        if (!data || !data.nearby) return null;
+        const group = data.nearby.filter(function (g) { return g.bucket === bucket; })[0];
+        return group || { bucket: bucket, places: [] };
+      },
+    });
+  }
+
   if (window.CFMap && map && window.CFMap.wants(map) && pins.length) {
     const raw = (map.dataset.mapCenter || '').split(',');
     const lat = Number(raw[0]);
@@ -175,7 +197,8 @@
         if (button) button.addEventListener('click', function () { thisArea(liveMap); });
       },
     }).then(function (liveMap) {
-      if (!liveMap) panelLayout();
+      if (!liveMap) { panelLayout(); return; }
+      placeKeys(liveMap);
     });
   } else if (pins.length) {
     panelLayout();

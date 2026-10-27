@@ -133,10 +133,20 @@
             <div class="cf-location-badge">Exact pin · address on request</div>
             <p class="cf-map-note" data-cf-map-note hidden></p>
           </div>
+          <% /* The kinds of place a seeker cares about, switched on as pins on the map above.
+               Hidden until the map is actually live: a row of switches that switch nothing on a
+               flat panel is worse than no row. places.js fills it. */ %>
+          <div class="cf-poi-keys" data-cf-poi-keys hidden
+               aria-label="Show the places around this pin on the map"></div>
           <div class="cf-location-copy">
             <div class="cf-location-head">
               <h2>Location</h2>
-              <a class="cf-btn cf-btn-sm cf-btn-outline" href="https://maps.google.com/?q=<%= encodeURIComponent(l.locationLabel || l.city || l.title) %>" target="_blank" rel="noreferrer">Open in maps</a>
+              <% /* With a real map the page answers for itself — nothing has to leave the site to
+                     find out where this is. Without one there is nothing to open, and a seeker
+                     who can only read a suburb still needs a way to look the area up. */ %>
+              <% if (!map.enabled) { %>
+                <a class="cf-btn cf-btn-sm cf-btn-outline" href="https://maps.google.com/?q=<%= encodeURIComponent(l.locationLabel || l.city || l.title) %>" target="_blank" rel="noreferrer">Open in maps</a>
+              <% } %>
             </div>
             <p><%= l.approximateLocationText %></p>
 

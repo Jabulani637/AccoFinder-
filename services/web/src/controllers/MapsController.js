@@ -16,6 +16,10 @@ const SearchQuery = require('../models/SearchQuery');
  * pin comes from `listings.unit_location`, which is the same answer the search page drew
  * the marker from. Asking for someone else's coordinates would let a seeker aim the
  * "how far is the university" panel at a house they are not looking at.
+ *
+ * Two doors do take a point off the URL, and both are a point the seeker named about
+ * themselves rather than somebody's home: `/api/maps/places` geocodes what they typed, and
+ * `/api/maps/places/nearby` measures around the area their map is showing.
  */
 class MapsController extends Controller {
   /** @param {{mapsClient, listingService, nearbyCache}} deps */
@@ -85,6 +89,35 @@ class MapsController extends Controller {
     };
     if (this.nearbyCache && body.nearby.some((group) => group.places.length)) await this.nearbyCache.write(listing.id, body);
     return this.json(res, { ...body, cached: false });
+  }
+
+  /**
+   * GET /api/maps/places/nearby?lat=&lng=&buckets=&radius_km=
+   * The Find map's own pin: what is around the area the seeker is looking at.
+   *
+   * This is the second door that takes coordinates off the URL, and it is the same exception
+   * `/api/maps/places` already makes — the point is one the seeker named themselves (the place
+   * they searched near, or the middle of the map they dragged). A listing's pin still only ever
+   * comes out of the database, over `:id/nearby`.
+   */
+  async aroundPin(req, res) {
+    const centre = Proximity.point({ lat: req.query.lat, lng: req.query.lng });
+    if (!centre) throw new HttpError(422, 'map_centre_needed', 'Give the place to search around as lat and lng.');
+    const buckets = MapsController.buckets(req.query.buckets);
+    const radius = MapsController.nearbyRadius(req.query.radius_km ?? req.query.radius, centre);
+    const out = await this.maps.nearby({ lat: centre.lat, lng: centre.lng, buckets, radius_km: radius, limit: 6 });
+    if (!out.ok) return this.json(res, { nearby: [], problem: out.problem, centre, buckets, radius_km: radius }, 503);
+    return this.json(res, {
+      centre,
+      buckets,
+      radius_km: out.radius_km ?? radius,
+      nearby: out.nearby.map((group) => ({
+        bucket: group.bucket,
+        label: group.label,
+        provider: group.provider || null,
+        places: (group.places || []).slice(0, 6).map((p) => MapsController.place(p)),
+      })),
+    });
   }
 
   /**

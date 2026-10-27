@@ -38,10 +38,24 @@ const MODE_ALIASES = {
  */
 const AMENITY_QUERIES = {
   university: ['university', 'campus', 'student accommodation office'],
-  transport: ['railway station', 'taxi rank', 'bus stop', 'minibus taxi'],
+  transport: ['railway station', 'taxi rank', 'bus stop', 'minibus taxi', 'bus station'],
   shops: ['supermarket', 'shopping centre', 'shopping mall'],
   school: ['school', 'primary school'],
   health: ['clinic', 'hospital', 'pharmacy'],
+};
+
+/**
+ * What a seeker reads beside those pins. The bucket name is for code; these are for people,
+ * and they name what the geocoder actually carries. "Shuttle" is deliberately absent: a
+ * property's own shuttle is something only the landlord can say, and OpenStreetMap has no
+ * such thing, so a pin labelled shuttle would be a claim about a service nobody confirmed.
+ */
+const AMENITY_LABELS = {
+  university: 'Universities and campuses',
+  transport: 'Taxi, bus and train stops',
+  shops: 'Shops and malls',
+  school: 'Schools',
+  health: 'Clinics, hospitals and pharmacies',
 };
 
 class MapsService {
@@ -319,6 +333,8 @@ class MapsService {
   }
 
   static bucketLabel(bucket) {
+    const key = String(bucket).toLowerCase();
+    if (AMENITY_LABELS[key]) return AMENITY_LABELS[key];
     return String(bucket).charAt(0).toUpperCase() + String(bucket).slice(1).replace(/[-_]/g, ' ');
   }
 

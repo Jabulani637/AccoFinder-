@@ -77,7 +77,7 @@ class SearchController extends Controller {
       cities,
       searchPath: '/search',
       query: search.asParams(),
-      scripts: ['feed.js', 'cards.js', 'bulk-apply.js', 'map.js', 'find.js'],
+      scripts: ['feed.js', 'cards.js', 'bulk-apply.js', 'map.js', 'places.js', 'find.js'],
     });
   }
 }

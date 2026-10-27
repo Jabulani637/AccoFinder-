@@ -152,7 +152,7 @@ class ListingController extends Controller {
       activeNav: 'find',
       // ?apply=1 renders the sheet already open, so "Apply now" works with JavaScript off.
       applyOpen: req.query.apply !== undefined && data.canApplyNow,
-      scripts: ['forms.js', 'gallery.js', 'cards.js', 'map.js', 'listing-map.js'],
+      scripts: ['forms.js', 'gallery.js', 'cards.js', 'map.js', 'places.js', 'listing-map.js'],
     });
   }
 

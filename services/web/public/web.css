@@ -552,6 +552,12 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
    collapse the box to 0px high, and hand the seeker an empty panel that says nothing. */
 .cf-map .cf-map-surface,
 .cf-location-map .cf-map-surface { position: absolute; inset: 0; border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 0 0; overflow: hidden; }
+/* The basemap is flattened on purpose. The light style already lands near the card's own
+   --cf-canvas, and this takes the last of the competition out of it, so the only saturated
+   things on the map are the price pills and the lettered place pins. The filter is on the
+   canvas element alone: Mapbox's controls, our markers and the popups are its siblings and
+   keep their true colours. */
+.cf-map-surface canvas { filter: saturate(.72) contrast(1.04); }
 .cf-map.has-real-map .cf-map-pins { display: none; }
 .cf-map.has-real-map .cf-map-surface .cf-map-pin {
   position: absolute; display: inline-block; flex: none;
@@ -581,6 +587,68 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-map-popup-meta { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
 .cf-map-popup .cf-btn { margin-top: 6px; align-self: flex-start; }
 .mapboxgl-popup-content { border-radius: var(--cf-radius-lg) !important; padding: 12px !important; box-shadow: var(--cf-shadow) !important; }
+
+/* ---------- the significant places around a pin: chips, map pins, popups ----------
+   (places.js builds the row, map.js puts the pins on the map; neither is a link anywhere)
+
+   A place pin is deliberately not a price pill. It cannot be clicked through to a listing, so
+   it is drawn small, as a letter in a ring, and the meaning travels in the letter — the ring
+   colour is decoration a seeker can ignore and still read the map. Both stay legible on the
+   light and dark scheme because the fill and the text come from the same two tokens. */
+.cf-poi-keys { display: flex; flex-wrap: wrap; gap: var(--af-space-2); align-items: center; margin: var(--af-space-3) 0 0; }
+.cf-poi-keys[hidden] { display: none; }
+.cf-poi-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: var(--af-chip-height);
+  padding: 0 12px 0 6px; font-size: var(--af-type-label-size); font-weight: 600;
+  color: var(--cf-text); background: var(--cf-surface);
+  border: 1px solid var(--cf-border-control); border-radius: var(--cf-radius-pill); cursor: pointer;
+}
+.cf-poi-chip:hover { background: var(--cf-canvas); }
+.cf-poi-chip[aria-pressed='true'] { border-color: var(--cf-primary); background: var(--cf-tile); }
+.cf-poi-chip:disabled { opacity: .6; cursor: progress; }
+.cf-poi-chip .cf-poi-key { background: var(--cf-canvas); color: var(--cf-text-2); }
+.cf-poi-chip[aria-pressed='true'] .cf-poi-key { background: var(--cf-primary); color: var(--cf-on-primary); }
+.cf-poi-count {
+  font-size: var(--af-type-caption-size); font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--cf-text-2);
+}
+.cf-poi-count[hidden] { display: none; }
+.cf-poi-status { margin: 0; width: 100%; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+.cf-poi-status[hidden] { display: none; }
+
+/* The little lettered disc map.js hands to Mapbox as a marker element. */
+.cf-poi-pin {
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  font-size: 12px; font-weight: 800; line-height: 1;
+  color: var(--cf-text); background: var(--cf-surface);
+  border: 2px solid var(--cf-border-control); border-radius: var(--cf-radius-full);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35); cursor: pointer;
+}
+.cf-poi-key {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px;
+  font-size: 11px; font-weight: 800; line-height: 1; border-radius: var(--cf-radius-full);
+}
+/* One hue per kind, from the semantic set: the pin's ring, and the popup's letter disc.
+   The kind is never carried by colour alone: the letter and the popup's own words say it too.
+   Only tokens that flip with the scheme are used for a *fill* pair, so a hue that goes pale on
+   a dark canvas still has a dark canvas behind it. */
+.cf-poi-pin.is-transport  { border-color: var(--cf-primary); }
+.cf-poi-pin.is-shops      { border-color: var(--cf-green); }
+.cf-poi-pin.is-school     { border-color: var(--cf-amber); }
+.cf-poi-pin.is-health     { border-color: var(--cf-red); }
+.cf-poi-pin.is-university { border-color: var(--cf-text-2); }
+.cf-poi-key.is-transport  { color: var(--cf-primary); }
+.cf-poi-key.is-shops      { color: var(--cf-green); }
+.cf-poi-key.is-school     { color: var(--cf-amber); }
+.cf-poi-key.is-health     { color: var(--cf-red); }
+.cf-poi-key.is-university { color: var(--cf-text); }
+.cf-poi-pin:focus-visible, .cf-poi-chip:focus-visible { outline: 3px solid var(--cf-focus); outline-offset: 2px; }
+
+.cf-poi-popup { display: flex; gap: var(--af-space-2); align-items: flex-start; min-width: 190px; }
+.cf-poi-popup .cf-poi-key { background: var(--cf-canvas); color: var(--cf-text); }
+.cf-poi-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cf-poi-name { font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line); font-weight: 700; color: var(--cf-text); }
+.cf-poi-meta { font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line); color: var(--cf-text-2); }
 
 /* "Near a place" typeahead */
 .cf-place-picks { margin-top: 6px; }

@@ -198,6 +198,7 @@ class WebApp {
     // secret ever reaches a page, and the listing's pin comes from the database rather
     // than from coordinates a caller could type into a URL.
     app.get('/api/maps/places', mapBudget, this.h(maps.places));
+    app.get('/api/maps/places/nearby', mapBudget, this.h(maps.aroundPin));
     app.get('/api/maps/listings/:id/nearby', mapBudget, this.h(maps.nearby));
     app.get('/api/maps/listings/:id/route', mapBudget, this.h(maps.route));
 
