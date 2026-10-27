@@ -1007,6 +1007,117 @@ return [
             assertSame(['http://accofinder.localhost'], $wide->headers()['location'] ?? [],
                 'and an off-whitelist ?next= never reaches the Location header');
         }),
+
+    caseFor('CF_MFA_REQUIRED_ROLES · the landlord door',
+        'a landlord answers the sign-in challenge and lands with a session',
+        static function (Harness $h): void {
+            // The circular door this measures: /api/login refuses to mint a session for a role that
+            // carries a second factor, and the call that finishes the challenge used to demand a
+            // session to authenticate with. Nothing a browser holds can walk that gap, so the
+            // payload carries a signed handle instead.
+            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
+            $tag = 'case27land';
+            $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
+            $userId = (int) $out['user_id'];
+            $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
+                'account.accofinder.localhost');
+
+            $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
+                'account.accofinder.localhost', '127.0.0.1');
+
+            assertSame(true, $challenge['challenge_required'], 'the password alone does not sign a landlord in');
+            assertTruthy(!isset($challenge['token']), 'and nothing is minted while the factor is outstanding');
+            assertSame('email', $challenge['mfa']['channel'], 'the code went to the mailbox on the account');
+            $handle = (string) ($challenge['mfa']['challenge'] ?? '');
+            assertTruthy($handle !== '', 'the payload carries the handle that answers it');
+            assertTruthy(!isset($challenge['mfa']['dev_code']), 'CF_DEV_REVEAL_OTP off, so the payload leaks no digits');
+            assertSame($userId, \AccoFinder\Core\CodeHash::fromConfig($h->config(['CF_MFA_REQUIRED_ROLES' => 'landlord']))
+                ->challengeUser($handle), 'and the handle names this account and no other');
+
+            $code = $h->mailer->lastCode();
+            assertTruthy(preg_match('/^\d{6}$/', $code) === 1, 'the mailbox received a real six-digit code');
+            // confirmVerification() already handed this member a session at the gate, so the number to
+            // watch is whether the refused second factor adds one — not whether the table is empty.
+            $atChallenge = $h->count('sessions');
+            $h->expectHttp(static fn (): array => $service->verifyMfaChallengeByHandle($handle, $h->wrongCode($code)),
+                400, 'invalid_mfa_code');
+            assertSame($atChallenge, $h->count('sessions'), 'a wrong second factor mints nothing');
+
+            // The channel arrives as an empty string from Request::stringInput('channel') when the
+            // browser does not name one, which is the shape POST /api/mfa/verify actually receives.
+            // It used to reach user_mfa.default_channel as '' and die on the check constraint — a
+            // 500 on the last step of a sign-in that had already earned a session.
+            $done = $service->verifyMfaChallengeByHandle($handle, $code, '');
+            assertSame('landlord', $done['user']['role'], 'the finished challenge is this member\'s');
+            assertTruthy(isset($done['token']) && (string) $done['token'] !== '', 'the session arrives only now');
+            assertSame($userId, $service->authenticate((string) $done['token'])?->id, 'and it authenticates as them');
+            assertSame('email', $h->fetchOne('SELECT default_channel AS c FROM account.user_mfa WHERE user_id = :id',
+                ['id' => $userId])['c'], 'the MFA row records the channel that was answered on');
+            assertSame(true, (bool) ($h->fetchOne('SELECT last_verified_at IS NOT NULL AS v FROM account.user_mfa WHERE user_id = :id',
+                ['id' => $userId])['v'] ?? false), 'and remembers the factor was passed');
+
+            // One handle, one door: the spent code cannot be offered again, and a resend over the
+            // handle reaches the same account rather than whoever asks.
+            $h->expectHttp(static fn (): array => $service->verifyMfaChallengeByHandle($handle, $code),
+                400, 'invalid_mfa_code');
+            $resent = $service->requestMfaChallengeByHandle($handle);
+            assertSame('email', $resent['channel'], 'the resend went to the same channel');
+            assertSame($userId, \AccoFinder\Core\CodeHash::fromConfig($h->config(['CF_MFA_REQUIRED_ROLES' => 'landlord']))
+                ->challengeUser((string) $resent['challenge']), 'and a handle for the same account');
+            assertTruthy($service->verifyMfaChallengeByHandle((string) $resent['challenge'], $h->mailer->lastCode())['token']
+                !== null, 'which finishes the sign-in like the first one did');
+        }),
+
+    caseFor('the challenge handle', 'a forged, stale or unknown one opens nothing',
+        static function (Harness $h): void {
+            $hash = \AccoFinder\Core\CodeHash::fromConfig($h->config());
+
+            assertSame('', $hash->challengeToken(7, time()), 'a handle that is already expired is never issued');
+            assertSame(7, $hash->challengeUser($hash->challengeToken(7, time() + 300)),
+                'and a live one reads back the account it names');
+
+            // The shape of a handle is public — base64 of "id|expiry", a dot, thirty-two hex
+            // characters — so the only thing between a guess and a session is the signature.
+            $forgedBody = rtrim(strtr(base64_encode('7|' . (time() + 300)), '+/', '-_'), '=');
+            foreach (['', $forgedBody, $forgedBody . '.' . str_repeat('0', 32), 'not-a-handle', 'MF4.zz'] as $i => $candidate) {
+                assertSame(null, $hash->challengeUser($candidate), 'refused candidate ' . $i);
+            }
+            assertSame(null, $hash->challengeUser($hash->challengeToken(7, time() + 300) . 'x'),
+                'a tampered signature is not read');
+            assertSame(null, $hash->challengeUser($forgedBody . '.' . substr(hash_hmac('sha256',
+                '2fa-challenge|' . $forgedBody, 'a-different-key'), 0, 32)),
+                'nor is one signed with somebody else\'s key');
+
+            $unkeyed = \AccoFinder\Core\CodeHash::fromConfig($h->config(['CF_CODE_SECRET' => '']));
+            assertSame('', $unkeyed->challengeToken(7, time() + 300), 'a service with no CF_CODE_SECRET signs nothing');
+            assertSame(null, $unkeyed->challengeUser($hash->challengeToken(7, time() + 300)),
+                'and reads nothing, even a handle its own configured sibling made');
+
+            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
+            foreach (['', 'garbage', $hash->challengeToken(999999, time() + 300)] as $candidate) {
+                $h->expectHttp(static fn (): array => $service->verifyMfaChallengeByHandle($candidate, '123456'),
+                    401, 'mfa_challenge_unknown');
+                $h->expectHttp(static fn (): array => $service->requestMfaChallengeByHandle($candidate),
+                    401, 'mfa_challenge_unknown');
+            }
+
+            // An account suspended inside the challenge window: the password was proved before the
+            // suspension landed, so the handle half-still works and the account check does the rest.
+            $tag = 'case28sus';
+            $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
+            $userId = (int) $out['user_id'];
+            $service->confirmVerification($h->email($tag), $h->mailer->lastCode());
+            $held = $service->login($h->email($tag), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+            $service->adminSetSuspended($userId, true, 1);
+
+            $error = $h->expectHttp(
+                static fn (): array => $service->verifyMfaChallengeByHandle((string) $held['mfa']['challenge'],
+                    $h->mailer->lastCode()),
+                403, 'account_suspended',
+            );
+            assertContains($error->getMessage(), 'suspended', 'the reason is stated');
+            assertSame(0, $h->count('sessions'), 'and the challenge answers with no session');
+        }),
 ];
 
 /**

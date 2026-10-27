@@ -67,10 +67,15 @@
                 <a class="cf-btn cf-btn-primary cf-btn-block" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
                 <p class="cf-auth-foot"><button class="cf-btn cf-btn-block" type="button" id="logout-here">Log out</button></p>
             <?php else: ?>
-                <h1>Welcome back</h1>
-                <p class="cf-auth-sub">Log in to apply, save places and message landlords.</p>
+                <h1 id="login-title">Welcome back</h1>
+                <p class="cf-auth-sub" id="login-sub">Log in to apply, save places and message landlords.</p>
 
                 <form id="login-form" autocomplete="on" novalidate>
+                    <?php /* A landlord whose role carries a 2FA requirement is answered with a
+                             challenge instead of a session, so the card has two faces: the
+                             credentials the member came to give, and the code they are then
+                             asked for. Only one is ever on screen. */ ?>
+                    <div id="credentials">
                     <label class="cf-label" for="email">Email address</label>
                     <span class="cf-field-inline" data-cf-validate="email">
                         <input class="cf-input" id="email" name="email" type="email" autocomplete="username" required autofocus>
@@ -107,6 +112,30 @@
                     </div>
 
                     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Log in</button>
+                    </div>
+
+                    <?php /* The second face of the card: the same 6-digit component the
+                             verification screen uses, asked of someone who has already
+                             given the right password. */ ?>
+                    <div id="mfa" hidden>
+                        <p class="cf-auth-step">Step 2 of 2</p>
+                        <label class="cf-label" for="mfa-code">6-digit code</label>
+                        <div class="cf-otp" data-cf-otp>
+                            <input id="mfa-code" type="text" inputmode="numeric" pattern="[0-9]{6}"
+                                   maxlength="6" autocomplete="one-time-code">
+                            <?php for ($digit = 0; $digit < 6; $digit++): ?>
+                                <span class="cf-otp-cell" aria-hidden="true"></span>
+                            <?php endfor; ?>
+                        </div>
+                        <p class="cf-help" id="mfa-sent"></p>
+                        <div class="cf-form-error" id="mfa-error" role="alert"></div>
+                        <p class="cf-help" id="mfa-dev" hidden></p>
+                        <button class="cf-btn cf-btn-primary cf-btn-block" type="button" id="mfa-verify">Verify</button>
+                        <p class="cf-auth-foot">
+                            <button class="cf-auth-linkbtn" type="button" id="mfa-resend">Send a new code</button>
+                            · <button class="cf-auth-linkbtn" type="button" id="mfa-back">Back to log in</button>
+                        </p>
+                    </div>
 
                     <?php /* Pattern library 06 rule 1: guest browsing is offered on the sign-in screen
                              itself, in hi-fi 01 drawn as a text link under Log in — a link, not a second
@@ -151,6 +180,95 @@
             recovery.hidden = false;
         }
 
+        // /api/login answers a role that carries a 2FA requirement with a challenge and no
+        // session, and the session is exactly what /api/mfa/verify would otherwise need — so
+        // the challenge carries its own signed handle. Until this band was built the member
+        // was sent to the platform with no session and bounced straight back to this form.
+        const credentials = document.getElementById('credentials');
+        const mfa = document.getElementById('mfa');
+        const mfaCode = document.getElementById('mfa-code');
+        const mfaError = document.getElementById('mfa-error');
+        const mfaSent = document.getElementById('mfa-sent');
+        const mfaDev = document.getElementById('mfa-dev');
+        const mfaVerify = document.getElementById('mfa-verify');
+        const mfaResend = document.getElementById('mfa-resend');
+        const mfaBack = document.getElementById('mfa-back');
+        const title = document.getElementById('login-title');
+        const subtitle = document.getElementById('login-sub');
+        let challenge = null;
+
+        function openChallenge(from, sentTo) {
+            challenge = from || {};
+            credentials.hidden = true;
+            title.hidden = true;
+            subtitle.hidden = true;
+            mfaError.textContent = '';
+            mfa.hidden = false;
+            mfaSent.textContent = 'We sent a code to ' + (sentTo || 'the email address on this account')
+                + '. It expires in ' + Math.max(1, Math.round((Number(challenge.expires_in) || 600) / 60)) + ' minutes.';
+            // Cleared before it is re-echoed: a resend whose answer carries no digits must not leave
+            // the previous code on the screen looking like the live one.
+            mfaDev.textContent = '';
+            mfaDev.hidden = true;
+            if (challenge.dev_code) {
+                mfaDev.hidden = false;
+                mfaDev.textContent = 'Dev: this code is ' + challenge.dev_code + '.';
+            }
+            mfaCode.focus();
+        }
+
+        function closeChallenge() {
+            challenge = null;
+            mfa.hidden = true;
+            mfaDev.hidden = true;
+            credentials.hidden = false;
+            title.hidden = false;
+            subtitle.hidden = false;
+            clearRecovery();
+        }
+
+        function mfaTarget(user) {
+            return (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[user && user.role] || NEXT;
+        }
+
+        async function finishMfa() {
+            if (!challenge || !challenge.challenge) {
+                closeChallenge();
+                return;
+            }
+            mfaError.textContent = '';
+            mfaVerify.disabled = true;
+            try {
+                const done = await cfAuth('/api/mfa/verify', {
+                    challenge: challenge.challenge,
+                    code: mfaCode.value.trim(),
+                });
+                cfAfterSignIn(mfaTarget(done && done.user));
+            } catch (err) {
+                mfaError.textContent = err.message;
+                mfaVerify.disabled = false;
+            }
+        }
+
+        if (mfaVerify) {
+            mfaVerify.addEventListener('click', finishMfa);
+            mfaCode.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter') { event.preventDefault(); finishMfa(); }
+            });
+            mfaResend.addEventListener('click', async function () {
+                mfaError.textContent = '';
+                mfaResend.disabled = true;
+                try {
+                    const again = await cfAuth('/api/mfa/request', { challenge: (challenge || {}).challenge });
+                    openChallenge(again, null);
+                } catch (err) {
+                    mfaError.textContent = err.message;
+                }
+                mfaResend.disabled = false;
+            });
+            mfaBack.addEventListener('click', closeChallenge);
+        }
+
         // step.page is the address the service built from CF_PUBLIC_URL, so this follows
         // the server's own door rather than anything in the browser's bar.
         function verifyHref(step, email) {
@@ -180,6 +298,11 @@
         if (form) {
             form.addEventListener('submit', async function (event) {
                 event.preventDefault();
+                if (!mfa.hidden) {
+                    // Enter lands in the code box, not the password box.
+                    finishMfa();
+                    return;
+                }
                 const button = form.querySelector('button[type="submit"]');
                 errorBox.textContent = '';
                 clearRecovery();
@@ -189,10 +312,15 @@
                         email: form.email.value.trim(),
                         password: form.password.value,
                     });
+                    if (res && res.challenge_required) {
+                        // No session was minted, so redirecting now would bounce straight
+                        // back here. Ask for the second factor instead.
+                        openChallenge(res.mfa || {}, (res.user || {}).email || null);
+                        button.disabled = false;
+                        return;
+                    }
                     // CONTRACTS §2: without an explicit ?next= every role goes to its own portal
-                    cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null)
-                        || ROLE_LANDING[res && res.user && res.user.role]
-                        || NEXT);
+                    cfAfterSignIn(mfaTarget(res));
                 } catch (err) {
                     if (err.code === 'account_unverified' && err.nextStep) {
                         const channels = (err.nextStep.channels || []).join(' or ');

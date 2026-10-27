@@ -721,7 +721,13 @@ final class AuthService
 
         $hit = $this->redeemCode($user->id, ['login_2fa'], $code, 'invalid_mfa_code');
         $this->otps->cancelAll($user->id, 'login_2fa');
-        $this->mfa->markVerified($user->id, strtolower((string) ($channel ?? $hit['channel'])));
+        // Which channel the member actually answered on is the code's fact, not the caller's: a
+        // request that names no channel arrives as an empty string, and writing that into
+        // user_mfa.default_channel is a check-constraint violation on the way to a session.
+        $answeredOn = strtolower(trim((string) ($channel ?? '')));
+        $this->mfa->markVerified($user->id, $answeredOn === 'sms' || $answeredOn === 'email'
+            ? $answeredOn
+            : strtolower((string) $hit['channel']));
 
         [$rawToken, $cookie] = array_values($this->mintSession($user, '', ''));
         $this->users->touchLastLogin($user->id);
@@ -741,11 +747,62 @@ final class AuthService
         $issued = $this->issueCode($user, $chosen, 'login_2fa');
 
         $payload = ['channel' => $chosen, 'expires_in' => $issued['expires_in']];
+        // The handle the member answers the challenge with. There is no session at
+        // this point, so it is the only thing that ties their code back to their
+        // account when POST /api/mfa/verify arrives.
+        $handle = $this->codes->challengeToken($user->id, time() + (int) $issued['expires_in']);
+        if ($handle !== '') {
+            $payload['challenge'] = $handle;
+        }
         if ($this->revealsDevCodes()) {
             $payload['dev_code'] = $issued['code'];
         }
 
         return $payload;
+    }
+
+    /**
+     * POST /api/mfa/request {challenge, channel?} for a member who has given the
+     * right password and not yet the second factor — the same door as
+     * requestMfaChallenge(), reached without a session.
+     *
+     * @return array<string, mixed>
+     */
+    public function requestMfaChallengeByHandle(string $handle, ?string $channel = null): array
+    {
+        return $this->requestMfaChallenge($this->userFromMfaHandle($handle), $channel);
+    }
+
+    /**
+     * POST /api/mfa/verify {challenge, code} without a session. The account is the
+     * one the handle names, and the handle only this server can sign.
+     *
+     * @return array<string, mixed>
+     */
+    public function verifyMfaChallengeByHandle(string $handle, ?string $code, ?string $channel = null): array
+    {
+        $user = $this->userFromMfaHandle($handle);
+        // The password was proved minutes ago, not at this instant. An account
+        // suspended or un-verified in that window must not be handed a session for
+        // a code that was issued before it changed.
+        if ($user->isSuspended) {
+            throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
+        }
+        $this->guardUnverifiedLogin($user, 'mfa');
+
+        return $this->verifyMfaChallenge($user, $code, $channel);
+    }
+
+    private function userFromMfaHandle(string $handle): User
+    {
+        $userId = $this->codes->challengeUser($handle);
+        $user = $userId === null ? null : $this->users->findById($userId);
+        if ($user === null) {
+            throw new HttpException(401, 'mfa_challenge_unknown',
+                'That sign-in step has expired. Sign in again to get a new code.');
+        }
+
+        return $user;
     }
 
     /** Creates or updates the provider link for a user. Local accounts are the identity root of truth. */

@@ -198,7 +198,16 @@
                 // register() per CONTRACTS §4 only answers {user_id}; the browser
                 // then logs in so the redirect lands on a signed-in platform.
                 try {
-                    await cfAuth('/api/login', { email: payload.email, password: password });
+                    const signedIn = await cfAuth('/api/login', { email: payload.email, password: password });
+                    if (signedIn && signedIn.challenge_required) {
+                        // A role that carries a second factor is not signed in yet, and the
+                        // login screen is the one that asks for the code.
+                        hint.hidden = false;
+                        hint.textContent = 'Account created — confirm the code we sent to sign in.';
+                        location.href = '/login?email=' + encodeURIComponent(payload.email)
+                            + (NEXT_EXPLICIT ? '&next=' + encodeURIComponent(NEXT) : '');
+                        return;
+                    }
                 } catch (ignored) {
                     /* the user can still log in manually */
                 }

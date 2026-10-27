@@ -94,23 +94,41 @@ final class AuthController
         return Response::json(['providers' => $this->auth->listSocialProviders($user)]);
     }
 
-    /** POST /api/mfa/request {channel?} → {channel, expires_in[, dev_code]} */
+    /** POST /api/mfa/request {channel?, challenge?} → {channel, expires_in[, challenge][, dev_code]} */
     public function mfaRequest(Request $request): Response
     {
         $user = $this->userOrNull($request);
-        if ($user === null) {
+        if ($user !== null) {
+            return Response::json($this->auth->requestMfaChallenge($user, $request->stringInput('channel')));
+        }
+
+        // A challenged sign-in has no session to authenticate with, so it carries
+        // the handle /api/login gave it. Without either, there is nothing to ask for.
+        $handle = $request->stringInput('challenge');
+        if ($handle === '') {
             throw HttpException::unauthenticated('Sign in first to continue with MFA.');
         }
 
-        return Response::json($this->auth->requestMfaChallenge($user, $request->stringInput('channel')));
+        return Response::json($this->auth->requestMfaChallengeByHandle($handle, $request->stringInput('channel')));
     }
 
-    /** POST /api/mfa/verify {code, channel?} → {user} + Set-Cookie cf_session */
+    /** POST /api/mfa/verify {code, channel?, challenge?} → {user} + Set-Cookie cf_session */
     public function mfaVerify(Request $request): Response
     {
         $user = $this->userOrNull($request);
         if ($user === null) {
-            throw HttpException::unauthenticated('Sign in first to finish MFA.');
+            $handle = $request->stringInput('challenge');
+            if ($handle === '') {
+                throw HttpException::unauthenticated('Sign in first to finish MFA.');
+            }
+
+            $result = $this->auth->verifyMfaChallengeByHandle(
+                $handle,
+                $request->input('code'),
+                $request->stringInput('channel'),
+            );
+
+            return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
         }
 
         $result = $this->auth->verifyMfaChallenge(
