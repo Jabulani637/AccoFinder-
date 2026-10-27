@@ -35,6 +35,15 @@ final class BrevoMailer implements MailerInterface
             return false;
         }
 
+        if (!in_array('https', stream_get_wrappers(), true)) {
+            // Without the openssl extension PHP has no https wrapper, and what it then
+            // reports is "No such file or directory" — a sentence about the filesystem,
+            // pointing nowhere near the launch flag that is actually missing.
+            $this->logger->error('brevo send never reached the API: this php has no https wrapper, so openssl is not loaded (start with -d extension=openssl)');
+
+            return false;
+        }
+
         $payload = json_encode([
             'sender' => ['name' => $this->fromName, 'email' => $this->fromEmail],
             'to' => [['email' => $to]],
