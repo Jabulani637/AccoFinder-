@@ -29,6 +29,7 @@ const User = require('../models/User');
 class IdentityClient {
   static VALIDATE_PATH = '/api/session/validate';
   static ME_PATH = '/api/me';
+  static EXCHANGE_PATH = '/api/internal/session/exchange';
   static BREAKER_THRESHOLD = 3;
   static BREAKER_OPEN_MS = 15000;
   /** Backoff after a *single* failure — short, so a one-second blip is not a five-minute logout. */
@@ -194,6 +195,70 @@ class IdentityClient {
     }
     if (!revoked && this.logger) this.logger.warn(`logout not confirmed by account (${this.lastProblem || 'no host answered'})`);
     return revoked;
+  }
+
+  /**
+   * Spends a one-time sign-in handoff ticket for this host and comes back with a
+   * session credential of our own (CONTRACTS §1, docs/auth-account-recovery.md §6).
+   *
+   * The ticket exists because a cookie cannot do this job: `*.azurewebsites.net` is
+   * a public suffix, so a browser discards any cookie whose `Domain=` is not the
+   * responding host (RFC 6265 §5.2.3) and the session the account host minted can
+   * never be stored here. The account service notices that and redirects with a
+   * single-use, host-bound ticket instead; only this call, over the internal
+   * channel and with `X-Internal-Token`, may turn it into a session.
+   *
+   * A refusal is final and says nothing about identity: the ticket is spent, expired,
+   * or minted for another host. Nothing is cached on a failure, because the value we presented
+   * is unusable a second time by design.
+   *
+   * @returns {Promise<{token: string, expiresIn: number, user: User}|null>}
+   */
+  async exchange(ticket, audience, userAgent) {
+    const value = String(ticket || '');
+    const host = String(audience || '').toLowerCase();
+    if (!TokenHash.looksValid(value) || !host) return null;
+
+    let sawRefusal = false;
+    for (const target of this.hosts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await target.client.post(IdentityClient.EXCHANGE_PATH, {
+          ticket: value,
+          audience: host,
+          user_agent: String(userAgent || '').slice(0, 300),
+        }, { headers: this.internalHeaders });
+        if (res.status === 404 || res.status === 405) continue;
+        if (res.status === 401) {
+          // A definite "no": the ticket was unknown, spent, expired or not ours.
+          sawRefusal = true;
+          this.lastProblem = `${target.label}: refused the handoff ticket`;
+          continue;
+        }
+        if (res.status === 403) {
+          this.lastProblem = `${target.label}: rejected the internal token (${IdentityClient.readCode(res)})`;
+          if (this.logger) this.logger.error('handoff exchange rejected: check CF_INTERNAL_SECRET', { detail: this.lastProblem });
+          continue;
+        }
+        const token = res.body && res.body.token;
+        if (!res.ok || !TokenHash.looksValid(token)) {
+          this.lastProblem = `${target.label}: HTTP ${res.status}`;
+          continue;
+        }
+        this.recordSuccess();
+        const user = res.body.user ? User.fromRow(res.body.user) : null;
+        // Cache the identity under the new token: the very next request is the
+        // redirect this call causes, and it should not cost a second hop.
+        if (user && !user.suspended) this.cacheSet(TokenHash.of(token), user);
+        return { token, expiresIn: Number(res.body.expires_in) || 0, user };
+      } catch (err) {
+        this.lastProblem = `${target.label}: ${err.message}`;
+      }
+    }
+
+    if (!sawRefusal) this.recordFailure(this.lastProblem || 'no response');
+    if (this.logger) this.logger.warn(`sign-in handoff refused for ${host} (${this.lastProblem})`);
+    return null;
   }
 
   /** Drop one cached identity (logout / token rotated). */

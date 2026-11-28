@@ -25,7 +25,7 @@ class HomeController extends Controller {
 
   async index(req, res) {
     const page = Controller.intParam(req.query.page, { min: 1, max: 50 }) || 1;
-    const { items, pagination, fixtures } = await this.listings.feed({ limit: this.feedLimit, page });
+    const { items, pagination } = await this.listings.feed({ limit: this.feedLimit, page });
     await this.applications.attachStatuses(items, req.user);
     if (this.demand) await this.demand.decorate(items, req.user);
     if (this.promotions) await this.promotions.attach(items);
@@ -70,7 +70,6 @@ class HomeController extends Controller {
       // saves it would actually store. See SearchController for the fuller note.
       canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
       savedReturn: Controller.safeNext(req.originalUrl, '/'),
-      fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       browseTypes,
       composer,
       myApplications: myApplications.slice(0, 3),
@@ -79,7 +78,7 @@ class HomeController extends Controller {
       budgetSlug: Budget.matchSlug(req.query.min, req.query.max),
       cities,
       query: req.query || {},
-      scripts: ['feed.js', 'cards.js', 'composer.js'],
+      scripts: ['feed.js', 'cards.js', 'composer.js', 'rating.js'],
     });
   }
 }

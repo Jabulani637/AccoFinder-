@@ -1,4 +1,4 @@
-/* AccoFinder provider portal — layered on /static/accofinder.css (shared design system).
+﻿/* AccoFinder provider portal — layered on /static/accofinder.css (shared design system).
    Component names match the other portals (.cf-*); .pf-* is provider-specific layout. */
 
 /* ---------- business-manager shell: left sidebar + content column ---------- */
@@ -15,12 +15,12 @@
   border-radius: var(--cf-radius); color: var(--cf-text); font-weight: 600;
 }
 .pf-nav a:hover { background: var(--cf-canvas); text-decoration: none; }
-.pf-nav a.active { background: #E7F3FF; color: var(--cf-primary); }
+.pf-nav a.active { background: var(--cf-tile); color: var(--cf-primary); }
 .pf-nav .pf-count {
   margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 11px;
   background: var(--cf-canvas); color: var(--cf-text-2); font-size: 12px; font-weight: 700; text-align: center;
 }
-.pf-nav a.active .pf-count { background: #BBD8FE; color: var(--cf-primary); }
+.pf-nav a.active .pf-count { background: var(--cf-primary-tint-2); color: var(--cf-primary); }
 .pf-side-title { padding: 12px 16px 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); }
 
 .pf-pad { display: grid; gap: 10px; padding: 12px 16px; }
@@ -42,25 +42,25 @@
 /* ---------- tables / tabs / key-values / timeline ---------- */
 .cf-table-wrap { overflow-x: auto; }
 .cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E6EB; vertical-align: top; }
+.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--cf-line-faint); vertical-align: top; }
 .cf-table th { color: var(--cf-text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .cf-table tbody tr:last-child td { border-bottom: 0; }
 .cf-table tr.is-clickable { cursor: pointer; }
-.cf-table tr.is-clickable:hover td { background: #F7F8FA; }
+.cf-table tr.is-clickable:hover td { background: var(--cf-canvas); }
 .cf-table td.cf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cf-table .cf-row-title { font-weight: 600; }
-.cf-table tr.pf-is-me td { background: #F1F7FF; }
+.cf-table tr.pf-is-me td { background: var(--cf-tile); }
 .cf-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
 .cf-tabs a { padding: 6px 12px; border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; }
 .cf-tabs a:hover { text-decoration: none; }
-.cf-tabs a.active { background: #E7F3FF; color: var(--cf-primary); }
+.cf-tabs a.active { background: var(--cf-tile); color: var(--cf-primary); }
 .cf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 12px 16px; }
 .cf-kv div { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 10px 12px; }
 .cf-kv dt { font-size: 12px; color: var(--cf-text-2); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; margin-bottom: 2px; }
 .cf-kv dd { margin: 0; font-weight: 600; }
 .cf-block-text { padding: 0 16px 12px; white-space: pre-wrap; }
 .cf-timeline { list-style: none; margin: 0; padding: 4px 16px 16px; }
-.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid #E4E6EB; margin-left: 6px; }
+.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid var(--cf-line-faint); margin-left: 6px; }
 .cf-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
 .cf-timeline li::before { content: ''; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--cf-primary); border: 2px solid var(--cf-surface); }
 .cf-timeline li.is-done::before { background: var(--cf-green); }
@@ -70,7 +70,7 @@
 .cf-timeline .cf-tl-note { font-size: 13px; background: var(--cf-canvas); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
 
 /* ---------- job cards ---------- */
-.pf-job { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #E4E6EB; }
+.pf-job { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--cf-line-faint); }
 .cf-card .pf-job:last-child { border-bottom: 0; }
 .pf-job-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
 .pf-job-title { font-size: 16px; font-weight: 700; }
@@ -83,26 +83,26 @@
 .pf-person .cf-avatar { width: 28px; height: 28px; font-size: 12px; }
 
 /* ---------- status + verification pills ---------- */
-.cf-status-assigned, .cf-status-approved { background: #DAE9FF; color: var(--cf-primary); }
-.cf-status-in_progress { background: #FFF3CD; color: var(--cf-amber); }
-.cf-status-completed { background: #D7F2DF; color: var(--cf-green); }
-.cf-status-confirmed { background: #D7F2DF; color: var(--cf-green); }
-.cf-status-cancelled, .cf-status-declined { background: #FDE2E7; color: var(--cf-red); }
+.cf-status-assigned, .cf-status-approved { background: var(--cf-primary-tint-2); color: var(--cf-primary); }
+.cf-status-in_progress { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-completed { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-confirmed { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-cancelled, .cf-status-declined { background: var(--cf-red-tint); color: var(--cf-red); }
 .pf-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; text-transform: capitalize; }
 .pf-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.pf-pill-verified { background: #D7F2DF; color: var(--cf-green); }
-.pf-pill-pending { background: #FFF3CD; color: var(--cf-amber); }
-.pf-pill-unverified { background: #E4E6EB; color: var(--cf-text-2); }
-.pf-pill-suspended { background: #FDE2E7; color: var(--cf-red); }
+.pf-pill-verified { background: var(--cf-green-tint); color: var(--cf-green); }
+.pf-pill-pending { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.pf-pill-unverified { background: var(--cf-line-faint); color: var(--cf-text-2); }
+.pf-pill-suspended { background: var(--cf-red-tint); color: var(--cf-red); }
 .pf-urgency { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
-.pf-urgency-emergency { background: var(--cf-red); color: #fff; }
-.pf-urgency-standard { background: #E4E6EB; color: var(--cf-text-2); }
-.pf-urgency-flexible { background: #DAE9FF; color: var(--cf-primary); }
+.pf-urgency-emergency { background: var(--cf-red); color: var(--cf-on-primary); }
+.pf-urgency-standard { background: var(--cf-line-faint); color: var(--cf-text-2); }
+.pf-urgency-flexible { background: var(--cf-primary-tint-2); color: var(--cf-primary); }
 
 /* ---------- chips picker (trades) ---------- */
 .pf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pf-chips .cf-chip { user-select: none; }
-.pf-chips .cf-chip.selected { background: #E7F3FF; color: var(--cf-primary); border-color: #BBD8FE; }
+.pf-chips .cf-chip.selected { background: var(--cf-tile); color: var(--cf-primary); border-color: var(--cf-primary-tint-2); }
 
 /* ---------- switch (availability) ---------- */
 .pf-switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
@@ -113,11 +113,11 @@
 }
 .pf-switch .pf-track::after {
   content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
-  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s;
+  border-radius: 50%; background: var(--cf-surface); box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s;
 }
 .pf-switch input:checked + .pf-track { background: var(--cf-primary); }
 .pf-switch input:checked + .pf-track::after { left: 22px; }
-.pf-switch input:focus-visible + .pf-track { outline: 2px solid #BBD8FE; }
+.pf-switch input:focus-visible + .pf-track { outline: 2px solid var(--cf-primary-tint-2); }
 
 /* ---------- filters / forms ---------- */
 .cf-search { display: flex; gap: 8px; padding: 0 16px 14px; flex-wrap: wrap; }
@@ -126,8 +126,8 @@
 .cf-input-error { border-color: var(--cf-red) !important; }
 .cf-form-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
 .cf-hint { font-size: 12px; color: var(--cf-text-2); margin-top: 4px; }
-.cf-warning { background: #FFF3CD; color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
-.cf-success { background: #D7F2DF; color: var(--cf-green); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.cf-warning { background: var(--cf-amber-tint); color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
+.cf-success { background: var(--cf-green-tint); color: var(--cf-green); border-radius: var(--cf-radius); padding: 10px 12px; font-size: 13px; font-weight: 600; }
 .pf-callout { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; }
 .pf-actions { display: grid; gap: 12px; padding: 0 16px 16px; }
 .pf-action-box { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 12px; }
@@ -139,7 +139,7 @@
    the part that says whether to wait or to query — so it is body text at body size, not .cf-hint grey. */
 .pf-money-net { color: var(--cf-green); font-weight: 800; font-variant-numeric: tabular-nums; }
 .pf-money-note { margin: 0 16px 16px; font-size: 13px; line-height: 20px; color: var(--cf-text); max-width: 72ch; }
-.stars { color: #B45309; letter-spacing: 1px; font-weight: 700; }
+.stars { color: var(--cf-amber); letter-spacing: 1px; font-weight: 700; }
 
 /* ---------- two-column form blocks + centered message pages ---------- */
 .pf-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 16px; }
@@ -148,7 +148,7 @@
 .pf-auth-card { max-width: 620px; margin: 40px auto; padding: 0 16px; }
 .pf-auth-card .cf-card { padding: 24px; }
 .pf-auth-card h1 { font-size: 22px; }
-.pf-rank { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #E7F3FF; color: var(--cf-primary); font-weight: 800; }
+.pf-rank { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--cf-tile); color: var(--cf-primary); font-weight: 800; }
 
 /* ---------- provider desk deltas (Q1) ---------- */
 /* A glyph inside a sentence sits on the text baseline, not the descender. */
@@ -179,7 +179,7 @@
   background: var(--cf-canvas);
 }
 /* Only a heading that follows a group needs the rule; the first one sits under the tabs. */
-.pf-job + .pf-lane-head { border-top: 1px solid #E4E6EB; margin-top: 6px; }
+.pf-job + .pf-lane-head { border-top: 1px solid var(--cf-line-faint); margin-top: 6px; }
 
 /* ---------- Q2 evidence on a job (V3/P4) ---------- */
 /* A 6-up strip is what CF_MAX_JOB_PHOTOS caps at, so the grid holds the whole record on one

@@ -193,43 +193,83 @@ class ReviewService {
       by: decision.reviewerId,
     });
 
-    // 2. staff's own audit trail + outbox, one acco_staff transaction.
-    const snapshot = this.snapshotOf(moved.snapshot || moved.before || {}, decision, moved);
-    let recorded = { log: null, event: null };
-    try {
-      recorded = await this.reviews.recordDecision({
-        listingId: decision.listingId,
-        reviewerId: decision.reviewerId,
-        decision: decision.decision,
-        reason: decision.reason,
-        snapshot,
-        event: {
-          type: 'listing.status.changed',
-          actor: `staff:${decision.reviewerId}`,
-          payload: {
-            listing_id: Number(decision.listingId),
-            from: moved.from,
-            to: decision.toStatus,
-            by: Number(decision.reviewerId),
-            reason: decision.reason,
-            title: snapshot.title,
+    // The listing has already moved and that cannot be undone from here, so the snapshot has to be
+    // right: a reply that omitted `landlord_id` used to write an audit row with nobody in it and
+    // skip the owner's notice without a word. Ask portal once for the row it just changed.
+    let snapshot = this.snapshotOf(moved.snapshot || moved.before || {}, decision, moved);
+    if (!snapshot.landlord_id) {
+      try {
+        const fetched = await this.market.detail(decision.listingId);
+        if (fetched) snapshot = this.snapshotOf(fetched, decision, moved);
+      } catch (err) {
+        this.logger.warn(
+          `listing ${decision.listingId}: the transition reply carried no landlord_id and the detail read failed: ${err.message}`
+        );
+      }
+    }
+
+    // 2. staff's own audit trail + outbox, one acco_staff transaction. The decision's timestamp is
+    //    fixed once, so every retry below is the SAME write: a transient failure after the commit is
+    //    a replay (`review_log_once_idx` keys it), never a second verdict or a second event.
+    const decidedAt = new Date().toISOString();
+    let recorded = { log: null, event: null, replay: false };
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        recorded = await this.reviews.recordDecision({
+          listingId: decision.listingId,
+          reviewerId: decision.reviewerId,
+          decision: decision.decision,
+          reason: decision.reason,
+          snapshot,
+          at: decidedAt,
+          event: {
+            type: 'listing.status.changed',
+            actor: `staff:${decision.reviewerId}`,
+            payload: {
+              listing_id: Number(decision.listingId),
+              from: moved.from,
+              to: decision.toStatus,
+              by: Number(decision.reviewerId),
+              reason: decision.reason,
+              title: snapshot.title,
+            },
           },
-        },
-      });
-    } catch (err) {
+        });
+        lastError = null;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 150 : 400));
+      }
+    }
+    if (lastError) {
       this.logger.error(
-        `review_log write FAILED after listing ${decision.listingId} moved to ${decision.toStatus}: ${err.message}`
+        `review_log write FAILED after listing ${decision.listingId} moved to ${decision.toStatus} `
+        + `(3 attempts): ${lastError.message}`
       );
       throw HttpError.badGateway(
         `Listing ${decision.listingId} moved to ${decision.toStatus}, but the staff audit row could not be written`,
-        { code: 'audit_write_failed', detail: err.message }
+        { code: 'audit_write_failed', detail: lastError.message }
       );
     }
 
     this.logger.info(
       `review ${decision.decision} listing=${decision.listingId} by=${decision.reviewerId} `
-      + `status=${moved.from}->${decision.toStatus} source=${moved.source} staff_event=${recorded.event.id}`
+      + `status=${moved.from}->${decision.toStatus} source=${moved.source} `
+      + `staff_event=${recorded.event ? recorded.event.id : `replay:${recorded.log.id}`}`
     );
+
+    if (!snapshot.landlord_id) {
+      this.logger.error(
+        `review ${decision.decision} listing=${decision.listingId}: audit row ${recorded.log.id} was written, `
+        + 'but neither the transition reply nor a detail read named the landlord — the owner was not notified'
+      );
+      throw HttpError.badGateway(
+        `Listing ${decision.listingId} moved to ${decision.toStatus}, but no landlord could be identified, so the owner was not notified`,
+        { code: 'audit_snapshot_incomplete', review_log_id: String(recorded.log.id) }
+      );
+    }
 
     // 3. §6: the owner hears about it from the engine, in their portal, not from us.
     const notice = this.notify && snapshot.landlord_id && await this.notify.send({

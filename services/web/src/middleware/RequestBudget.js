@@ -19,13 +19,17 @@ const HttpError = require('../core/HttpError');
 class RequestBudget {
   /**
    * @param {{name?: string, requests?: number, windowMs?: number, logger?: object,
-   *          now?: () => number}} opts `requests` is per window.
+   *          now?: () => number, code?: string, refusal?: string}} opts `requests` is per
+   *          window; `code`/`refusal` name the 429 for budgets that are not the map.
    */
-  constructor({ name = 'peer', requests = 30, windowMs = 60000, logger = null, now = null } = {}) {
+  constructor({ name = 'peer', requests = 30, windowMs = 60000, logger = null, now = null,
+    code = 'map_budget_exceeded', refusal = 'Too many map lookups from here' } = {}) {
     this.name = name;
     this.limit = Math.max(1, Number(requests) || 30);
     this.windowMs = Math.max(1000, Number(windowMs) || 60000);
     this.logger = logger;
+    this.code = code;
+    this.refusal = refusal;
     this.now = now || (() => Date.now());
     /** @type {Map<string, {count: number, until: number}>} */
     this.windows = new Map();
@@ -72,14 +76,18 @@ class RequestBudget {
       res.set('x-ratelimit-remaining', String(budget.remaining));
       if (budget.allowed) return next();
       res.set('retry-after', String(budget.retry_after_s));
-      return next(new HttpError(429, 'map_budget_exceeded',
-        `Too many map lookups from here — try again in ${budget.retry_after_s}s.`));
+      return next(new HttpError(429, this.code,
+        `${this.refusal} — try again in ${budget.retry_after_s}s.`));
     };
   }
 
+  /**
+   * `req.ip` is the only key: Express resolves it through `trust proxy`, so a caller
+   * cannot rotate a header to buy a fresh window. Reading `x-forwarded-for` directly
+   * here would hand every script an unlimited budget.
+   */
   static byIp(req) {
-    return String((req.ip || (req.headers && req.headers['x-forwarded-for']) || 'unknown') || 'unknown')
-      .split(',')[0].trim();
+    return String(req.ip || 'unknown');
   }
 }
 

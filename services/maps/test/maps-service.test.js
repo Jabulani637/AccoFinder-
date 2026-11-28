@@ -261,6 +261,44 @@ test('a failed lookup is not remembered', async () => {
   assert.ok(double.calls.length > askedSoFar, 'an outage or a typo must not be frozen into a permanent empty answer');
 });
 
+test('a nearby outage is not remembered for the cache TTL', async () => {
+  let fail = true;
+  const { svc, double } = service({ mapboxToken: 'pk.test' }, () => {
+    if (fail) throw new Error('vendor down');
+    return json({ features: [mapboxFeature('Shoprite Cape Town', 18.47, -33.99)] });
+  });
+  const down = await svc.nearby({ lat: -33.99, lng: 18.47, buckets: 'supermarket', radius_km: 10 });
+  assert.equal(down.nearby[0].places.length, 0);
+  assert.ok(down.reason, 'an all-vendor outage is reported, not an empty map');
+  const askedSoFar = double.calls.length;
+
+  fail = false;
+  const recovered = await svc.nearby({ lat: -33.99, lng: 18.47, buckets: 'supermarket', radius_km: 10 });
+  assert.equal(recovered.nearby[0].places[0].label, 'Shoprite Cape Town');
+  assert.ok(double.calls.length > askedSoFar, 'the next request must reach the vendors, not the cached outage');
+});
+
+test('a route outage is not remembered for the cache TTL', async () => {
+  let fail = true;
+  const { svc, double } = service({ mapboxToken: 'pk.test' }, (url) => {
+    if (fail) throw new Error('vendor down');
+    return json({
+      code: 'Ok',
+      routes: [{ distance: 1200, duration: 900, geometry: { type: 'LineString', coordinates: [[18.4702, -33.9921], [18.4770, -33.9574]] } }],
+    });
+  });
+  const request = { from: { lat: -33.9921, lng: 18.4702 }, to: { lat: -33.9574, lng: 18.4770 }, mode: 'walking' };
+  const down = await svc.route(request);
+  assert.equal(down.routes.walking.ok, false);
+  assert.ok(down.routes.walking.reason, 'a failed route carries why, rather than a straight line');
+  const askedSoFar = double.calls.length;
+
+  fail = false;
+  const recovered = await svc.route(request);
+  assert.equal(recovered.routes.walking.km, 1.2);
+  assert.ok(double.calls.length > askedSoFar, 'the walking route must be asked again after the vendor returns');
+});
+
 test('the maths the whole feature stands on', () => {
   const uct = { lat: -33.9574, lng: 18.4770 };
   const gsc = { lat: -33.9921, lng: 18.4702 };

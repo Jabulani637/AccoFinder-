@@ -1,4 +1,4 @@
-<%/*
+﻿<%/*
   GET /pay/checkout/:id — the LOCAL stand-in for Paystack's hosted page (StubGateway only).
   Deliberately NOT the billing page: same centred card a payer sees on a gateway host, no
   sidebar, no portal chrome, and the buttons are named like the gateway's own outcomes.
@@ -29,7 +29,7 @@
         <div class="pm-summary-row"><span class="muted">Platform commission (<%= fmt.percent(fee.pct) %>)</span><span class="muted"><%= fmt.money(fee.platform_fee_zar) %></span></div>
         <div class="pm-summary-row"><span class="muted"><%= charge.kind === 'invoice' ? 'Provider receives' : 'AccoFinder receives' %></span><span class="muted"><%= fmt.money(fee.net_zar) %></span></div>
       <% } %>
-      <div class="pm-summary-row" style="border-top:1px solid #E4E6EB;padding-top:8px"><span><strong>Total to pay</strong></span><span class="pm-amount pm-amount-lg"><%= fmt.money(charge.amount_zar) %></span></div>
+      <div class="pm-summary-row pm-summary-total"><span><strong>Total to pay</strong></span><span class="pm-amount pm-amount-lg"><%= fmt.money(charge.amount_zar) %></span></div>
       <div class="pm-summary-row small muted"><span>Reference</span><span class="pm-ref"><%= fmt.ref(view.reference) %></span></div>
       <div class="pm-summary-row small muted"><span>Charge</span><span class="pm-ref">#<%= charge.id %> · <%= fmt.date(charge.created_at) %></span></div>
     </div>

@@ -183,8 +183,11 @@ if ($keepSchema && $hasUsers) {
 
     $schemaSeconds = applySqlFile($db, $repoRoot . '/db/schema.sql');
     $migrationSeconds = applySqlFile($db, $repoRoot . '/db/migrations/2026-10-26-auth-hardening.sql');
+    // Replayed even though db/schema.sql already carries the same shape: that is the point, it is how
+    // the suite proves the two files agree on an install that ran them in deployment order.
+    $handoffSeconds = applySqlFile($db, $repoRoot . '/db/migrations/2026-10-27-signin-handoff.sql');
     echo 'schema rebuilt from the files on disk: db/schema.sql (' . $schemaSeconds . 's) + the auth-hardening migration ('
-        . $migrationSeconds . "s)\n";
+        . $migrationSeconds . 's) + the sign-in handoff migration (' . $handoffSeconds . "s)\n";
 }
 
 // Checked in both branches, because the suite's whole claim is about this shape. These are the facts
@@ -226,6 +229,24 @@ if ($grants === null) {
 foreach (['owner_insert', 'owner_update', 'owner_delete', 'service_read'] as $privilege) {
     if ($grants[$privilege] !== true) {
         abort('account.auth_throttle is missing the ' . $privilege . ' grant the migration states; apply the GRANT lines of db/migrations/2026-10-26-auth-hardening.sql');
+    }
+}
+
+// The handoff migration creates its table after the grant pass too, and a cross-host sign-in is the
+// first thing to find out when it did not: the ticket INSERT would be permission-denied. Checked only
+// when the table is there, so --keep over a pre-handoff database names the missing migration instead
+// of reporting a privilege that was never grantable.
+if ($db->fetchOne("SELECT to_regclass('account.signin_tickets') IS NOT NULL AS present")['present'] !== true) {
+    abort('account.signin_tickets does not exist; db/migrations/2026-10-27-signin-handoff.sql would create it — run without --keep');
+}
+$ticketGrants = $db->fetchOne(
+    "SELECT has_table_privilege('acco_owner','account.signin_tickets','INSERT') AS owner_insert,
+            has_table_privilege('acco_owner','account.signin_tickets','UPDATE') AS owner_update,
+            has_table_privilege('acco_service','account.signin_tickets','SELECT') AS service_read",
+);
+foreach (['owner_insert', 'owner_update', 'service_read'] as $privilege) {
+    if ($ticketGrants[$privilege] !== true) {
+        abort('account.signin_tickets is missing the ' . $privilege . ' grant the migration states; apply the GRANT lines of db/migrations/2026-10-27-signin-handoff.sql');
     }
 }
 

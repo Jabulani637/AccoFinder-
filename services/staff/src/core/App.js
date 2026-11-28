@@ -89,6 +89,30 @@ class App {
     };
   }
 
+  /**
+   * The form-post counterpart of `xhrOnly`. A plain HTML `<form>` cannot set a request header,
+   * so the same "this is not a blind cross-site POST" rule is answered by the browser's own
+   * Origin — or, for the older agents that omit it on same-origin posts, Referer. Either must
+   * name the host that served the page; a cross-site form can set neither. Compare hosts only,
+   * because the gateway terminates TLS and this service sees a plain-http peer.
+   */
+  formCsrf() {
+    const SAFE = ['GET', 'HEAD', 'OPTIONS'];
+    return (req, res, next) => {
+      if (SAFE.includes(String(req.method).toUpperCase())) return next();
+      const stated = String(req.get('origin') || req.get('referer') || '');
+      let statedHost = '';
+      try {
+        statedHost = stated ? new URL(stated).host : '';
+      } catch (err) {
+        statedHost = '';
+      }
+      const host = String(req.get('host') || '');
+      if (statedHost && host && statedHost === host) return next();
+      return next(new HttpError(403, 'invalid_request', 'This form must be submitted from the staff site itself'));
+    };
+  }
+
   wantsJson(req) {
     return req.path.startsWith('/api/') || String(req.get('accept') || '').includes('application/json');
   }

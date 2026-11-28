@@ -74,6 +74,17 @@ class PromotionRepository {
     return this.db.all(sql, params, client);
   }
 
+  /**
+   * Lock the unit before the overlap guard reads it.
+   *
+   * `forListing()` under READ COMMITTED cannot see a window another save is about to commit, so
+   * the read-then-insert pair was a check two simultaneous saves both passed. Locking the listing
+   * row inside the caller's transaction makes the second save wait and then see the first.
+   */
+  async lockListing(listingId, client) {
+    await this.db.query('SELECT id FROM listings.listing WHERE id = $1 FOR UPDATE', [listingId], client);
+  }
+
   /** Every window on one unit, open rows included: the overlap guard reads this and answers in days. */
   async forListing(listingId, client = null) {
     return this.db.all(`SELECT ${PromotionRepository.SELECT} ${PromotionRepository.FROM}

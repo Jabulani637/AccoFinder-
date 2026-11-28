@@ -364,8 +364,10 @@ class PromotionService {
     if (Object.keys(errors).length) return { promotion: null, errors, warnings };
 
     const saved = await this.db.tx(async (client) => {
-      // The overlap guard reads the unit's other windows *inside* the transaction, so two saves that
-      // arrive in the same second cannot both pass a check the other one was about to fail.
+      // The guard reads the unit's other windows *inside* the transaction, and the unit's row is
+      // locked first: without the lock both saves read the same snapshot and both pass a check the
+      // other was about to fail, which is how one listing ended up with two overlapping windows.
+      await this.promotions.lockListing(target, client);
       const rows = await this.promotions.forListing(target, client);
       const clash = PromotionService.overlaps(rows, { startsOn: values.starts_on, endsOn: values.ends_on, exceptId: promoId, today });
       if (clash) {

@@ -1,7 +1,7 @@
 """Environment-driven configuration.
 
 Reads ``services/chat/.env`` (KEY=VALUE, ``#`` comments) once at import time and
-lets the real process environment override it, so ``dev-up.ps1`` can point the
+lets the real process environment override it, so a launcher can point the
 service at another DB without editing files.
 """
 
@@ -238,6 +238,17 @@ class Config:
     @property
     def log_level(self) -> str:
         return self.get("CF_LOG_LEVEL", "INFO").upper()
+
+    @property
+    def presence_reset_minutes(self) -> int:
+        """How old a `chat.presence` row must be before startup may clear it.
+
+        Sockets heartbeat every 25 s, so a live row on another replica is far newer than this.
+        A crashed process's rows age past it. ``0`` disables the startup reset entirely, which
+        is the honest setting on a deployment that runs more than one replica and cleans up by
+        other means.
+        """
+        return max(0, self.get_int("CF_PRESENCE_RESET_MINUTES", 5))
 
     @property
     def allowed_origin_regex(self) -> str:

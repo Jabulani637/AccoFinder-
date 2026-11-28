@@ -32,6 +32,14 @@ class ApplicationService {
   /** Listings one bulk run may name — a ceiling, not a feature flag. */
   static get MAX_BULK() { return 20; }
 
+  /**
+   * The id the first seeded demo application carries. The in-memory sequence hands fixture rows a
+   * negative id (they are not `applications.application` rows), but the demo rows are reached through
+   * `/applications/:id`, whose controller refuses 0 and below — so these get a positive id high enough
+   * to sit clear of any real serial, and the list's own "Track" link resolves.
+   */
+  static DEMO_APP_ID_BASE = 9000000;
+
   /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService?}} deps */
   constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService = null }) {
     this.applications = applicationRepo;
@@ -318,7 +326,13 @@ class ApplicationService {
 
   /** My applications, newest first, each carrying its Listing. */
   async listForUser(userId) {
-    const rows = await this.applications.listForUser(userId);
+    // A database that will not answer costs the seeker their DB rows, not the whole page: the
+    // in-memory applications this process holds (CF_FIXTURES=1, and the demo seeker's history) are
+    // still theirs to see. The same swallow-and-log the status badges use a few lines up.
+    const rows = await this.applications.listForUser(userId).catch((err) => {
+      if (this.logger) this.logger.warn('applications not read', { message: err.message });
+      return [];
+    });
     const out = rows.map((row) => Application.fromRow(row, {
       listing: {
         id: row.listing_id ?? row.listingId,
@@ -336,6 +350,62 @@ class ApplicationService {
     }));
     const fixtures = [...this.fixtureStore.values()].filter((a) => Number(a.applicantId) === Number(userId));
     return this.#decoratePrices([...fixtures, ...out].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
+  }
+
+  /**
+   * CF_FIXTURES=1: give the sample seeker a short history, so /applications is a page of rows rather
+   * than an empty state on a host that has neither a database nor an account service.
+   *
+   * Each row is filed through `applyFixture` — the same in-memory path a demo application made in
+   * this process takes, with no outbox event and no notice — and the second is then walked to
+   * `accepted`, because that is the row whose pill, letter and money link the page was laid out for.
+   * Idempotent: `applyFixture` keys by (listing, seeker), so a second boot writes nothing new.
+   *
+   * @param {{userId: number, listingIds?: number[]}} spec
+   * @returns {Promise<number>} how many rows were seeded
+   */
+  async seedDemo({ userId, listingIds = [] } = {}) {
+    const who = Number(userId);
+    if (!Number.isInteger(who) || who <= 0) return 0;
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const plan = [
+      { status: 'pending', days: 2 },
+      { status: 'accepted', days: 9 },
+    ];
+    let seeded = 0;
+    for (let i = 0; i < listingIds.length && i < plan.length; i += 1) {
+      if (this.fixtureStore.has(ApplicationService.key(listingIds[i], who))) continue;
+      let listing;
+      try {
+        ({ listing } = await this.listings.findViewable(listingIds[i]));
+      } catch (err) {
+        if (this.logger) this.logger.warn('demo application skipped', { listingId: listingIds[i], message: err.message });
+        continue;
+      }
+      const { application } = this.applyFixture({
+        listing,
+        user: { id: who },
+        values: {
+          message: 'I work nearby and keep a quiet routine — could I come and see the place this weekend?',
+          moveInDate: new Date(now + 21 * DAY).toISOString().slice(0, 10),
+          occupants: 1,
+          monthlyIncome: 18000,
+          employment: 'Employed full time',
+        },
+      });
+      // A positive id, so the "Track" link the list prints resolves (see DEMO_APP_ID_BASE).
+      application.id = ApplicationService.DEMO_APP_ID_BASE + i;
+      application.createdAt = new Date(now - plan[i].days * DAY).toISOString();
+      if (plan[i].status === 'accepted') {
+        application.status = 'accepted';
+        application.decidedAt = new Date(now - (plan[i].days - 2) * DAY).toISOString();
+        application.decisionLetter = 'Welcome to the home. Your lease starts on the first of next month and the keys are with the caretaker.';
+        application.decisionNote = 'Pleased to have you — please bring the signed lease on move-in day.';
+      }
+      seeded += 1;
+    }
+    return seeded;
   }
 
   /**

@@ -49,6 +49,11 @@ class Router {
     return [Router.wrap(this.auth.requireStaffPage())];
   }
 
+  /** A state-changing HTML form: staff session plus the same-origin proof a browser sends. */
+  pageWriteGuard() {
+    return [this.app.formCsrf(), ...this.pageGuard()];
+  }
+
   adminGuard() {
     return [this.app.xhrOnly(), Router.wrap(this.auth.requireAdminApi())];
   }
@@ -82,10 +87,10 @@ class Router {
 
     // --- add an accommodation on a member's behalf (§8.1 + §8.3 writes) -----
     this.http.get('/accommodations/new', this.pageGuard(), h(accommodation.page));
-    this.http.post('/accommodations', this.pageGuard(), h(accommodation.create));
+    this.http.post('/accommodations', this.pageWriteGuard(), h(accommodation.create));
     this.http.get('/accommodations/:id(\\d+)/photos', this.pageGuard(), h(accommodation.photos));
-    this.http.post('/accommodations/:id(\\d+)/photos', this.pageGuard(), h(accommodation.upload));
-    this.http.post('/accommodations/:id(\\d+)/submit', this.pageGuard(), h(accommodation.submit));
+    this.http.post('/accommodations/:id(\\d+)/photos', this.pageWriteGuard(), h(accommodation.upload));
+    this.http.post('/accommodations/:id(\\d+)/submit', this.pageWriteGuard(), h(accommodation.submit));
 
     // --- oversight reads ----------------------------------------------------
     this.http.get('/api/dashboard', this.apiReadGuard(), h(dashboard.api));

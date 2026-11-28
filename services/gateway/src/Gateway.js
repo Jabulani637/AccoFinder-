@@ -9,11 +9,19 @@ const path = require('path');
  * subdomains of accofinder.localhost to the independent services. Also serves
  * /static/* from the shared UI design system. Zero dependencies on purpose.
  */
+
+/** RFC 7230 §6.1: connection-specific headers belong to one hop, never the next. */
+const HOP_BY_HOP = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
+
 class Gateway {
-  constructor({ port = 80, routes = {}, staticDirs = {} } = {}) {
+  constructor({ port = 80, routes = {}, staticDirs = {}, upstreamTimeoutMs = 30000 } = {}) {
     this.port = port;
     this.routes = routes;
     this.staticDirs = staticDirs;
+    this.upstreamTimeoutMs = upstreamTimeoutMs;
     this.mime = { '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
   }
 
@@ -22,11 +30,47 @@ class Gateway {
     return this.routes[sub] || this.routes.apex;
   }
 
+  /**
+   * The headers a service receives. The original Host is kept: the connection
+   * target is `opts.host`/`opts.port`, so rewriting Host to 127.0.0.1:<port> is
+   * not needed to route — and it is actively harmful, because account, web and
+   * portal derive the cookie domain and the handoff-ticket audience from it.
+   * X-Forwarded-For is replaced, not appended: the client's copy is unverified.
+   */
+  forwardedHeaders(req) {
+    const headers = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+      const lower = name.toLowerCase();
+      if (HOP_BY_HOP.has(lower) || lower.startsWith('x-forwarded-')) { continue; }
+      headers[name] = value;
+    }
+    headers['x-forwarded-for'] = req.socket.remoteAddress || '';
+    headers['x-forwarded-host'] = req.headers.host || '';
+    headers['x-forwarded-proto'] = req.socket.encrypted ? 'https' : 'http';
+
+    return headers;
+  }
+
+  fail(res, target, error) {
+    if (error && error.code !== 'ECONNRESET') {
+      console.error(`[gateway] ${target.name} upstream failed: ${error.code || error.message}`);
+    }
+    if (!res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+    }
+    if (!res.writableEnded) {
+      res.end(`${target.name} is not running (port ${target.port}). Start the services it needs with tools\\phone-preview.cmd`);
+    }
+  }
+
   serveStatic(req, res) {
     const rel = req.url.replace(/^\/static\//, '');
     const root = path.normalize(this.staticDirs.ui);
     const file = path.normalize(path.join(root, ...rel.replace(/^ui\//, '').split('/')));
-    if (file.startsWith(root) && fs.existsSync(file) && !fs.statSync(file).isDirectory()) {
+    // A prefix test would accept a sibling such as shared/ui2 when the request is
+    // /static/../ui2/x; only this directory and its descendants are ours to serve.
+    const inside = file === root || file.startsWith(root + path.sep);
+    if (inside && fs.existsSync(file) && !fs.statSync(file).isDirectory()) {
       res.writeHead(200, { 'content-type': this.mime[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
       fs.createReadStream(file).pipe(res);
       return;
@@ -38,31 +82,66 @@ class Gateway {
 
   proxy(req, res) {
     const target = this.resolveTarget(req.headers.host);
-    const opts = { host: '127.0.0.1', port: target.port, path: req.url, method: req.method,
-      headers: { ...req.headers, host: `127.0.0.1:${target.port}`, 'x-forwarded-host': req.headers.host || '' } };
+    const opts = {
+      host: '127.0.0.1',
+      port: target.port,
+      path: req.url,
+      method: req.method,
+      headers: this.forwardedHeaders(req),
+    };
     if (target.prefix) opts.path = req.url.replace(/^\//, '/' + target.prefix.replace(/^\//, ''));
+
     const upstream = http.request(opts, (up) => {
+      // An IncomingMessage has its own error channel: a reset mid-body used to
+      // throw here, outside every try/catch, and take the whole gateway down.
+      up.on('error', (error) => this.fail(res, target, error));
+      up.on('aborted', () => res.destroy());
       res.writeHead(up.statusCode, { ...up.headers, 'x-acco-service': target.name });
       up.pipe(res);
     });
-    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${target.name} is not running (port ${target.port}). Start the services it needs with tools\\phone-preview.cmd`); });
+
+    upstream.setTimeout(this.upstreamTimeoutMs, () => {
+      upstream.destroy(Object.assign(new Error('upstream timeout'), { code: 'ETIMEDOUT' }));
+    });
+    upstream.on('error', (error) => this.fail(res, target, error));
+    // A hung backend must not hold the client's socket, and a client that walks
+    // away must not leave the upstream request running.
+    req.on('aborted', () => upstream.destroy());
+    res.on('close', () => {
+      if (!res.writableEnded) { upstream.destroy(); }
+    });
     req.pipe(upstream);
   }
 
   listen() {
     this.server = http.createServer((req, res) => {
+      if (!this.resolveTarget(req.headers.host)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Unknown host.');
+        return;
+      }
       if (req.url.startsWith('/static/')) { this.serveStatic(req, res); return; }
       this.proxy(req, res);
     });
-    // WebSocket tunnel: chat.accofinder.localhost/ws -> chat service, raw byte pipe.
+    // WebSocket tunnel: only chat has one. The client's forwarding headers are
+    // dropped and replaced, and Host is written once — copying rawHeaders and
+    // appending a second X-Forwarded-Host produced two conflicting values.
     this.server.on('upgrade', (req, clientSocket, head) => {
       const target = this.resolveTarget(req.headers.host);
+      if (!target || target.name !== 'chat') {
+        clientSocket.destroy();
+        return;
+      }
       const upstream = net.connect(target.port, '127.0.0.1', () => {
         const lines = [`${req.method} ${req.url} HTTP/1.1`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          const lower = req.rawHeaders[i].toLowerCase();
+          if (lower === 'host' || lower.startsWith('x-forwarded-')) { continue; }
           lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
         }
+        lines.push(`Host: ${req.headers.host || `127.0.0.1:${target.port}`}`);
         lines.push(`X-Forwarded-Host: ${req.headers.host || ''}`);
+        lines.push(`X-Forwarded-For: ${req.socket.remoteAddress || ''}`);
         upstream.write(lines.join('\r\n') + '\r\n\r\n');
         if (head && head.length) upstream.write(head);
         upstream.pipe(clientSocket); clientSocket.pipe(upstream);
@@ -91,6 +170,7 @@ if (require.main === module) {
     port: Number(process.env.CF_PORT || 80),
     routes: ROUTES,
     staticDirs: { ui: path.join(__dirname, '..', '..', '..', 'shared', 'ui') },
+    upstreamTimeoutMs: Number(process.env.CF_GATEWAY_TIMEOUT_MS || 30000),
   }).listen();
 }
 module.exports = { Gateway };

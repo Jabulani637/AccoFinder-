@@ -1,1 +1,0 @@
-[gateway] :80 -> apex.accofinder.localhost:3020, www.accofinder.localhost:3020, account.accofinder.localhost:8000, chat.accofinder.localhost:4000, portal.accofinder.localhost:3100, staff.accofinder.localhost:3200, provider.accofinder.localhost:3300, notify.accofinder.localhost:3400, pay.accofinder.localhost:3500

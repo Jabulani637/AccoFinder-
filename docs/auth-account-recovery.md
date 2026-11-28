@@ -34,12 +34,13 @@ existed* — it is not "never", and nothing in the migration invents a date for 
 | `POST /api/verify` | Spends a code. On success it **mints a session** as well as verifying | `400 invalid_code`, `429 too_many_attempts` |
 | `POST /api/verify/resend` | Retires the open code and sends a new one | `429 too_many_codes` with the wait in the message |
 | `POST /api/login` | Password sign-in | `401 invalid_credentials`, `403 account_unverified` (+ `details.next_step`), `403 account_suspended`, `429 too_many_login_attempts` with `Retry-After` |
-| `POST /api/logout` | Revokes the calling session only | — |
+| `POST /api/logout` | Revokes the whole sign-in family — every session row a single sign-in minted, including a handoff ticket's session on another host | — |
 | `POST /api/password/forgot` | Always the same answer; mails a link only for an eligible account | never 429 — a rate-limited caller gets the same `{ok: true}` and the throttle is logged |
 | `POST /api/password/reset` | Changes the password, burns the link, revokes **every** session | `400 invalid_reset_link` (one message for all four reasons), `422` field errors |
 | `POST /api/phone/otp-request` / `otp-verify` | The SMS recovery door for a member whose mailbox is unreachable | as `/api/verify` |
 | `POST /api/mfa/request` / `verify` | The `login_2fa` challenge for roles in `CF_MFA_REQUIRED_ROLES` | `400 invalid_mfa_code`, `429 too_many_attempts` |
 | `GET /api/session/validate` | What the other services call; carries `is_verified`, `is_suspended` | — |
+| `POST /api/internal/session/exchange` | Spends a sign-in handoff ticket for the calling service, which mints its own session (`X-Internal-Token`) | `401 invalid_handoff_ticket`, `422` when the caller does not name its host, `403 bad_internal_token` |
 | Pages `/login`, `/register`, `/verify`, `/forgot-password`, `/reset`, `/session-check` | The browser flows, served by this service (`templates/*.phtml`). Every successful sign-in hands off through `GET /session-check?next=…` | `/session-check` answers `302` when the session cookie arrives and an honest screen when it does not |
 
 The paths are the ones this repository already shipped and its callers already use — the service's own
@@ -62,7 +63,19 @@ Three orderings are deliberate and easy to mistake for a bug:
   invisible: the next site had no session, bounced to `/login`, and the member read the loop as a
   wrong password. `/session-check` runs on the host that minted the cookie, redirects silently when
   the session is there, and names the measured host and the measured cookie domain when it is not.
-  It never redirects on its own, and its `?next=` goes through the same whitelist as every other page.
+  Its `?next=` goes through the same whitelist as every other page.
+- **When the destination cannot see the cookie, the redirect carries a handoff ticket.** A session
+  cookie is visible to the target only if the target is this host, or the cookie carries a shared
+  `Domain=` the target sits inside of. Two apps under a public suffix (`acco-account` and `acco-web`
+  on `.azurewebsites.net`) fail both tests, and no cookie setting fixes that — it is the browser's
+  rule, not ours. So `/session-check` appends `?signin=<64 hex>`: a one-time, host-bound,
+  sixty-second ticket, stored only as its sha256 and spent by an atomic `UPDATE … RETURNING`. The
+  target service redeems it over `POST /api/internal/session/exchange` and gets **its own** session
+  row and token for its own host-only cookie. Both rows carry the `family_token_hash` of the
+  sign-in that created them, so `POST /api/logout` on either host ends every session that sign-in
+  made — otherwise logging out would leave a live credential on the other site. A member who never
+  reaches the destination has left an unredeemed ticket behind, which expires on its own and is
+  removed by `php src/Console.php purge-sessions`.
 
 ## 3. Codes (OTP)
 
@@ -166,26 +179,36 @@ settings (deployed). `Config::get()` prefers a process environment variable over
 | `CF_LOGIN_WINDOW_MINUTES` / `CF_LOGIN_BLOCK_MINUTES` | `15` / `15` | |
 | `CF_PUBLIC_URL` | `http://account.accofinder.localhost` | The only base used for verification and reset links. |
 | `CF_MFA_REQUIRED_ROLES` | `landlord` | Empty means no role is challenged. |
+| `CF_SIGNIN_TICKET_TTL_SECONDS` | `60` | How long a handoff ticket stays redeemable. Floored at 10 s. A redirect, not a login link — raise it only if a member's browser is slower than that. |
+| `CF_COOKIE_DOMAIN` | `.accofinder.localhost` | Attached to `cf_session` only when the responding host is inside it (RFC 6265 §5.2.3). On `*.azurewebsites.net` the browser would discard such a cookie, so the service writes it host-only and uses the handoff ticket instead. |
 
 ## 9. Database
 
-`db/schema.sql` and `db/migrations/2026-10-26-auth-hardening.sql` describe **the same shape**, and that
-is a promise, not a coincidence: a fresh install and a migrated one must not drift. The migration is
-`IF [NOT] EXISTS`-tolerant throughout, so running it on a database the current schema built is a no-op
-rather than an error.
+`db/schema.sql`, `db/migrations/2026-10-26-auth-hardening.sql` and
+`db/migrations/2026-10-27-signin-handoff.sql` describe **the same shape**, and that is a promise, not a
+coincidence: a fresh install and a migrated one must not drift. Both migrations are
+`IF [NOT] EXISTS`-tolerant throughout, so running them on a database the current schema built is a
+no-op rather than an error. `services/account/tests/run.php` replays all three files on every run, so a
+green suite is also proof they still agree.
 
-Applied to the dev database. **Not** applied to Azure, where the code that needs it is likewise not
-deployed.
+Both migrations are applied to the dev database. **Neither** the handoff migration nor the code that
+needs it is applied to Azure. There the order matters: apply `2026-10-27-signin-handoff.sql` **before**
+deploying the image that mints tickets, because a cross-host sign-in INSERTs into `account.signin_tickets`
+and, without the table, that sign-in fails rather than degrades.
 
-`account.auth_throttle` needs its own grants because the migration creates it after `tools/db-apply.js`
-has run its grant pass. `acco_owner` needs `INSERT`/`UPDATE`/`DELETE` — `services/account` connects as
-`acco_owner`, locally and on Azure — and `acco_service` reads. Getting this wrong is not a 500 in a
-corner of the app: the login route dies with `permission denied` on its first wrong password.
-`services/account/tests/run.php` asserts those four privileges on every run.
+`account.auth_throttle` and `account.signin_tickets` need their own grants because each migration
+creates its table after `tools/db-apply.js` has run its grant pass, and `GRANT … ON ALL TABLES` only
+covers what exists at that moment. Getting this wrong is not a 500 in a corner of the app: the login
+route dies with `permission denied` on its first wrong password, and the first cross-host sign-in dies
+on its first ticket INSERT. `services/account` connects as `acco_owner`, locally and on Azure, so both
+files grant it the write privileges and give `acco_service` the read. `run.php` checks those grants on
+every run, and refuses a run over a database with no `account.signin_tickets` at all rather than
+reporting a privilege that was never grantable.
 
-Rolling back: revert the deployment **first**, then run the rollback file, and re-run the
-duplicate-mailbox probe immediately before it. The reasons are in the header of
-`db/migrations/2026-10-26-auth-hardening.rollback.sql`.
+Rolling back: revert the deployment **first**, then run the matching rollback file, and re-run the
+duplicate-mailbox probe immediately before the auth-hardening one. The reasons are in the headers of
+`db/migrations/2026-10-26-auth-hardening.rollback.sql` and
+`db/migrations/2026-10-27-signin-handoff.rollback.sql`.
 
 ## 10. Tests
 
@@ -194,20 +217,22 @@ files under `services/account/tests/` (`run.php`, `harness.php`, `cases.php`) wi
 runs only against a throwaway database:
 
 ```
-php -d extension_dir=<php ext dir> -d extension=php_pdo_pgsql.dll -d extension=php_openssl.dll \
-    -d memory_limit=512M services/account/tests/run.php
+php -d extension_dir=<php ext dir> -d extension=pdo_pgsql -d extension=pgsql \
+    -d extension=openssl -d extension=curl -d memory_limit=512M services/account/tests/run.php
 ```
 
 - It refuses if any `CF_DB_*` is set in the shell (those would override `.env` and steer the run at real
   data), requires a loopback `CF_DB_HOST`, and after connecting asks the server for
   `current_database()` and `host(inet_server_addr())` and requires `accofinder_authtest` on `127.0.0.1`.
-- It rebuilds the DDL from `db/schema.sql` + the migration **on every run** (`--keep` to reuse), so a
-  green result is a statement about a fresh install, not about a fixture left over from an earlier edit.
-- 26 cases: the 22 numbered items of §13 of the specification, plus the Argon2id condition, the SMS
-  recovery path, the two-setting guard on `CF_DEV_REVEAL_OTP`, and the `/session-check` handoff — which
-  is called through a real `Request` over the shipped `templates/` directory, so it measures the screen
-  a member sees rather than a stand-in. Case 17 also reads the
-  password-change notification out of the mailer, because §8 asks for it as a requirement rather than
-  as a nice extra.
+- It rebuilds the DDL from `db/schema.sql` + **both migrations** on every run (`--keep` to reuse), so a
+  green result is a statement about a fresh install, not about a fixture left over from an earlier edit —
+  and it is the check that the three files still describe one shape.
+- 30 cases: the 22 numbered items of §13 of the specification, plus the Argon2id condition, the SMS
+  recovery path, the two-setting guard on `CF_DEV_REVEAL_OTP`, the forged or stale MFA challenge handle,
+  the `/session-check` refusal screen, the landlord `CF_MFA_REQUIRED_ROLES` door, and the sign-in handoff
+  ticket — the mint, the redeem, the second redeem, the wrong audience, and the family logout. The screen
+  cases go through a real `Request` over the shipped `templates/` directory, so they measure what a member
+  sees rather than a stand-in, and the handoff case drives `PageController` and `InternalController` the
+  way the two deployment hosts do: with `CF_PLATFORM_URL` pointed at a host no cookie can ever reach.
 - The rehearsal of the migration and rollback over a seeded, old-shape database is
   `.scratch/acco-rollback-rehearsal.php --from=<old schema.sql>` (outside the repository).

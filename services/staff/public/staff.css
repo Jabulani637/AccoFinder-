@@ -1,4 +1,4 @@
-/* AccoFinder staff portal — only the bits the shared design system does not have
+﻿/* AccoFinder staff portal — only the bits the shared design system does not have
    (tables, stat cards, timeline, review forms). Colours/radii come from
    shared/ui/accofinder.css variables; no page-level inline styles. */
 
@@ -20,21 +20,21 @@
 /* ---------- tables (queue, browse, audit) ---------- */
 .cf-table-wrap { overflow-x: auto; }
 .cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #E4E6EB; vertical-align: top; }
+.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--cf-line-faint); vertical-align: top; }
 .cf-table th { color: var(--cf-text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .cf-table tbody tr:last-child td { border-bottom: 0; }
 .cf-table tr.is-clickable { cursor: pointer; }
-.cf-table tr.is-clickable:hover td { background: #F7F8FA; }
+.cf-table tr.is-clickable:hover td { background: var(--cf-canvas); }
 .cf-table td.cf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cf-table .cf-row-title { font-weight: 600; }
-.cf-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 6px; background: #DDE1E7; display: block; }
-.cf-thumb-ph { width: 56px; height: 42px; border-radius: 6px; display: grid; place-items: center; background: linear-gradient(135deg,#DAE9FF,#F0F2F5); color: var(--cf-primary); font-size: 12px; font-weight: 700; }
+.cf-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 6px; background: var(--cf-line-faint); display: block; }
+.cf-thumb-ph { width: 56px; height: 42px; border-radius: 6px; display: grid; place-items: center; background: linear-gradient(135deg,var(--cf-primary-tint-2),var(--cf-canvas)); color: var(--cf-primary); font-size: 12px; font-weight: 700; }
 
 /* ---------- filter tabs ---------- */
 .cf-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
 .cf-tabs a { padding: 6px 12px; border-radius: 16px; background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; font-weight: 600; }
 .cf-tabs a:hover { text-decoration: none; filter: brightness(.97); }
-.cf-tabs a.active { background: #E7F3FF; color: var(--cf-primary); }
+.cf-tabs a.active { background: var(--cf-tile); color: var(--cf-primary); }
 .cf-tabs a span { color: var(--cf-text-2); font-weight: 400; }
 
 /* ---------- validation ---------- */
@@ -54,22 +54,22 @@
 
 /* ---------- review photos ---------- */
 .cf-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; padding: 0 16px 12px; }
-.cf-photo-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: var(--cf-radius); background: #DDE1E7; display: block; }
+.cf-photo-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: var(--cf-radius); background: var(--cf-line-faint); display: block; }
 .cf-photo-broken { aspect-ratio: 4/3; border-radius: var(--cf-radius); background: var(--cf-canvas); color: var(--cf-text-2); display: grid; place-items: center; font-size: 12px; text-align: center; padding: 6px; }
 
 /* ---------- timeline ---------- */
 .cf-timeline { list-style: none; margin: 0; padding: 4px 16px 12px; }
-.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid #E4E6EB; margin-left: 6px; }
+.cf-timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid var(--cf-line-faint); margin-left: 6px; }
 .cf-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
 .cf-timeline li::before { content: ''; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--cf-primary); border: 2px solid var(--cf-surface); }
 .cf-timeline li.is-reject::before { background: var(--cf-red); }
 .cf-timeline li.is-live::before { background: var(--cf-green); }
 .cf-timeline .cf-tl-head { font-weight: 700; }
 .cf-timeline .cf-tl-meta { font-size: 12px; color: var(--cf-text-2); }
-.cf-timeline .cf-tl-reason { font-size: 13px; background: #FDE2E7; color: var(--cf-text); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+.cf-timeline .cf-tl-reason { font-size: 13px; background: var(--cf-red-tint); color: var(--cf-text); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
 
 /* ---------- decision panel ---------- */
 .cf-sticky { position: sticky; top: calc(var(--cf-nav-h) + 16px); }
 .cf-error-text { color: var(--cf-red); font-size: 13px; min-height: 18px; margin-top: 6px; font-weight: 600; }
 .cf-hint { font-size: 12px; color: var(--cf-text-2); margin-top: 4px; }
-.cf-warning { background: #FFF3CD; color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; margin: 0 16px 12px; font-size: 13px; font-weight: 600; }
+.cf-warning { background: var(--cf-amber-tint); color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; margin: 0 16px 12px; font-size: 13px; font-weight: 600; }

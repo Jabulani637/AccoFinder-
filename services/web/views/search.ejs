@@ -1,6 +1,4 @@
-<%- include('partials/fixtures-note') %>
-
-<%
+﻿<%
   const s = search;
   /* The rail's type list is the market's own: only types with live stock, by volume.
      A type the visitor already filtered on stays listed even if it now shows zero,
@@ -319,7 +317,7 @@
             <% pinned.forEach(function (item, i) { %>
               <a class="cf-map-pin <%= i === 0 ? 'is-focus' : '' %>"
                  href="<%= urls.listing(item.id) %>"
-                 data-lat="<%= item.lat %>" data-lng="<%= item.lng %>"
+                 data-lat="<%= item.publicCoordinates.lat %>" data-lng="<%= item.publicCoordinates.lng %>"
                  data-title="<%= item.title %>" data-price="<%= item.price %>"
                  data-spec="<%= item.specLine.slice(0, 2).join(' · ') %>"
                  data-photo="<%= item.hasPhoto ? urls.photo(item.coverSrc) : '' %>"

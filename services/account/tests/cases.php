@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Controllers\InternalController;
 use AccoFinder\Core\Request;
+use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
 use Closure;
 use PDOException;
@@ -162,13 +164,14 @@ return [
 
         $result = $service->confirmVerification($h->email('case05'), $code, 'php-tests', 'account.accofinder.localhost');
 
-        assertKeys($result, ['ok', 'user', 'verified_via', 'token', 'cookie'], 'confirm payload');
+        assertKeys($result, ['ok', 'user', 'verified_via', 'cookie'], 'confirm payload');
         assertSame(true, $result['ok'], 'ok');
         assertSame('verify_email', $result['verified_via'], 'the purpose that was spent');
         assertSame('ACTIVE', $result['user']['status'], 'the account is active');
-        assertSame(64, strlen((string) $result['token']), 'the cookie token is 256 bits');
+        assertTruthy(!isset($result['token']), 'the raw token never leaves the HttpOnly cookie');
+        $token = (string) $result['cookie']['value'];
+        assertSame(64, strlen($token), 'the cookie token is 256 bits');
         assertSame('cf_session', $result['cookie']['name'], 'cookie name');
-        assertSame($result['token'], $result['cookie']['value'], 'the cookie carries the token');
         assertSame(true, $result['cookie']['httpOnly'], 'HttpOnly');
         assertSame('Lax', $result['cookie']['sameSite'], 'SameSite');
         assertSame('.accofinder.localhost', $result['cookie']['domain'], 'Domain, so platform and portal share it');
@@ -191,11 +194,41 @@ return [
         assertSame(64, strlen((string) $otp['code_hash']), 'the stored code is a 64-character HMAC');
         assertMissing((string) $otp['code_hash'], $code, 'the digest is not the code');
         $sessions = $h->fetchOne('SELECT token_hash FROM account.sessions');
-        assertSame(hash('sha256', (string) $result['token']), $sessions['token_hash'], 'the session is stored as sha256');
-        assertMissing((string) $sessions['token_hash'], (string) $result['token'], 'the raw token is nowhere in the table');
-        assertTruthy($service->authenticate((string) $result['token'])?->id === $userId, 'the session resolves');
+        assertSame(hash('sha256', $token), $sessions['token_hash'], 'the session is stored as sha256');
+        assertMissing((string) $sessions['token_hash'], $token, 'the raw token is nowhere in the table');
+        assertTruthy($service->authenticate($token)?->id === $userId, 'the session resolves');
         assertSame(1, $h->count('sessions'), 'exactly one session row was minted');
     }),
+
+    caseFor('deployment · a cookie the browser is allowed to keep',
+        'Domain= rides only on a host inside it; anywhere else the session is host-only',
+        static function (Harness $h): void {
+            $service = $h->service();
+            $service->register($h->seekerPayload('case05domain'));
+            $inside = $service->confirmVerification($h->email('case05domain'), $h->mailer->lastCode(),
+                'php-tests', 'account.accofinder.localhost');
+
+            // The shape development was built for: this host sits inside the configured domain, so
+            // one cookie serves every subdomain of it.
+            $renderedInside = Response::json(['ok' => true])->withCookie($inside['cookie'])->cookieHeaders();
+            assertContains($renderedInside[0], 'Domain=.accofinder.localhost', 'an inside host keeps the shared domain');
+
+            // The deployed shape that made every sign-in look broken. *.azurewebsites.net is a public
+            // suffix, so a cookie naming .accofinder.localhost is discarded on arrival (RFC 6265
+            // §5.2.3) and the member lands back on /login having done nothing wrong. Host-only is the
+            // only cookie this browser will keep, so that is what gets written.
+            $outside = $service->sessionCookie((string) $inside['cookie']['value'], 'acco-account.azurewebsites.net');
+            assertSame('', $outside['domain'], 'a host outside the domain is given no Domain= at all');
+            $renderedOutside = Response::json(['ok' => true])->withCookie($outside)->cookieHeaders();
+            assertMissing($renderedOutside[0], 'Domain=', 'and the Set-Cookie line really carries no domain');
+            assertContains($renderedOutside[0], 'cf_session=', 'while the cookie itself is still there');
+
+            // The bare host of the configured domain counts as inside it.
+            assertSame('.accofinder.localhost', $service->cookieDomainFor('accofinder.localhost'),
+                'the domain itself may store a cookie for itself');
+            assertSame('', $service->cookieDomainFor('acco-account.azurewebsites.net'),
+                'an unrelated host may not');
+        }),
 
     caseFor('§13.6', 'a wrong code is refused and charged', static function (Harness $h): void {
         $service = $h->service();
@@ -303,7 +336,8 @@ return [
         $userId = (int) $out['user_id'];
         $code = $h->mailer->lastCode();
 
-        assertTruthy(isset($service->confirmVerification($h->email('case10'), $code)['token']), 'the first entry signs the member in');
+        assertTruthy((string) $service->confirmVerification($h->email('case10'), $code)['cookie']['value'] !== '',
+            'the first entry signs the member in');
         assertSame(1, $h->count('sessions'), 'with one session');
 
         $h->expectHttp(static fn (): array => $service->confirmVerification($h->email('case10'), $code), 400, 'invalid_code');
@@ -1008,6 +1042,97 @@ return [
                 'and an off-whitelist ?next= never reaches the Location header');
         }),
 
+    caseFor('deployment · the sign-in handoff',
+        'a session the browser cannot carry across hosts is handed over by a one-time ticket',
+        static function (Harness $h): void {
+            // The deployed shape: the account app and the platform are two hosts under a public
+            // suffix, so no Domain= could ever make one browser cookie serve both.
+            $azure = ['CF_PLATFORM_URL' => 'http://acco-web.azurewebsites.net'];
+            $service = $h->service();
+            $tag = 'case27hand';
+            $service->register($h->seekerPayload($tag));
+            $token = (string) $service->confirmVerification($h->email($tag), $h->mailer->lastCode(),
+                'php-tests', 'acco-account.azurewebsites.net')['cookie']['value'];
+
+            $kept = $h->pages($azure)->sessionCheck(getPage('/session-check', [],
+                ['cf_session' => $token], 'acco-account.azurewebsites.net'));
+            assertSame(302, $kept->status(), 'a member with a session is redirected, not lectured');
+            $location = (string) ($kept->headers()['location'][0] ?? '');
+            assertContains($location, 'http://acco-web.azurewebsites.net', 'to the platform, the host that cannot see the cookie');
+            $tail = substr($location, strlen('http://acco-web.azurewebsites.net'));
+            if (preg_match('#^[?]signin=([0-9a-f]{64})$#', $tail, $match) !== 1) {
+                throw new TestFailure('the redirect should carry one 64-hex handoff ticket, got: ' . $location);
+            }
+            $ticket = $match[1];
+            assertTruthy(!str_contains($location, $token), 'and no session credential in the URL');
+
+            $row = $h->fetchOne('SELECT ticket_hash, audience, consumed_at FROM account.signin_tickets
+                                 ORDER BY created_at DESC LIMIT 1');
+            assertTruthy(is_array($row), 'the ticket left a row');
+            assertSame(hash('sha256', $ticket), $row['ticket_hash'], 'as sha256 of the ticket, never the ticket itself');
+            assertSame('acco-web.azurewebsites.net', $row['audience'], 'minted for one named host');
+            assertSame(null, $row['consumed_at'], 'and still unspent until somebody redeems it');
+
+            $internal = new InternalController($h->service($azure), $h->config($azure));
+            $redeem = static fn (string $value, string $audience): Response => $internal->exchangeSession(
+                postRequest('/api/internal/session/exchange',
+                    ['ticket' => $value, 'audience' => $audience, 'user_agent' => 'php-tests'],
+                    ['x-internal-token' => 'acco-dev-secret-2026'],
+                    'acco-account.azurewebsites.net'),
+            );
+
+            $answer = $redeem($ticket, 'acco-web.azurewebsites.net');
+            assertSame(200, $answer->status(), 'the target host redeems it over the internal channel');
+            $body = json_decode($answer->body(), true);
+            assertSame($h->email($tag), $body['user']['email'], 'with the member who signed in');
+            $second = (string) $body['token'];
+            assertTruthy(SessionToken::isWellFormed($second) && $second !== $token,
+                'and a session credential of its own, not the one the account host holds');
+            assertTruthy($h->service($azure)->authenticate($second) !== null, 'which validates as a live session');
+
+            $spent = $redeem($ticket, 'acco-web.azurewebsites.net');
+            assertSame(401, $spent->status(), 'a second exchange of the same ticket mints nothing');
+            assertSame('invalid_handoff_ticket', json_decode($spent->body(), true)['error']['code'],
+                'and says which kind of refusal it was');
+
+            $crossed = $redeem($ticket, 'acco-portal.azurewebsites.net');
+            assertSame(401, $crossed->status(), 'a spent ticket is not redeemable by a different host either');
+
+            $forPortal = $h->service($azure)->issueHandoffTicket($token, 'acco-portal.azurewebsites.net');
+            assertTruthy(is_string($forPortal) && SessionToken::isWellFormed($forPortal),
+                'a second handoff can be minted for a different host');
+            assertSame(401, $redeem($forPortal, 'acco-web.azurewebsites.net')->status(),
+                'and it is refused when another host tries to spend it');
+            assertSame(200, $redeem($forPortal, 'acco-portal.azurewebsites.net')->status(),
+                'while the host it was minted for gets its session');
+
+            // The gap a family closes: one sign-in now has three live sessions on three hosts, so
+            // "logged out" has to end all of them, whichever one the browser still holds.
+            assertSame(3, $h->count('sessions'), 'the sign-in, the web session and the portal session are all live');
+            $h->service($azure)->logout($second, 'acco-web.azurewebsites.net');
+            assertSame(0, $h->count('sessions'), 'logging out at either host ends every session that sign-in made');
+            assertTruthy($h->service($azure)->authenticate($token) === null, 'including the account host cookie');
+
+            $h->expectHttp(
+                static fn (): Response => $internal->exchangeSession(postRequest(
+                    '/api/internal/session/exchange',
+                    ['ticket' => $ticket],
+                    ['x-internal-token' => 'acco-dev-secret-2026'],
+                )),
+                422,
+                'validation_failed',
+            );
+
+            $h->expectHttp(
+                static fn (): Response => $internal->exchangeSession(postRequest(
+                    '/api/internal/session/exchange',
+                    ['ticket' => $ticket, 'audience' => 'acco-web.azurewebsites.net'],
+                )),
+                403,
+                'bad_internal_token',
+            );
+        }),
+
     caseFor('CF_MFA_REQUIRED_ROLES · the landlord door',
         'a landlord answers the sign-in challenge and lands with a session',
         static function (Harness $h): void {
@@ -1118,6 +1243,77 @@ return [
             assertContains($error->getMessage(), 'suspended', 'the reason is stated');
             assertSame(0, $h->count('sessions'), 'and the challenge answers with no session');
         }),
+
+    caseFor('§13 · privilege and factor gates',
+        'registration cannot mint back-office roles, and the unfinished doors refuse',
+        static function (Harness $h): void {
+            $service = $h->service();
+
+            foreach (['staff', 'admin'] as $role) {
+                $error = $h->expectHttp(static fn (): array => $service->register([
+                    'full_name' => 'Back Office',
+                    'email' => $h->email('case29' . $role),
+                    'password' => 'Sunfl0wer-9',
+                    'role' => $role,
+                ]), 422, 'validation_failed');
+                assertTruthy(isset($error->fields()['role']), $role . ' is refused on the role field');
+            }
+            assertSame(0, $h->count('users'), 'neither attempt wrote an account');
+
+            // The passkey route stays mounted but refuses: a credential id is not a proof.
+            $h->expectHttp(static fn (): array => $service->verifyPasskeyLogin('any-credential-id'),
+                501, 'passkey_login_unavailable');
+
+            // Social sign-in likewise: an allow-listed provider still has no ID token to verify.
+            $social = $h->service(['CF_SOCIAL_LOGIN_PROVIDERS' => 'google']);
+            $h->expectHttp(static fn (): array => $social->loginWithProvider('google', [
+                'provider_user_id' => 'audit',
+                'email' => 'thandi.dev@accofinder.test',
+            ]), 501, 'social_login_unavailable');
+
+            // An already-verified account has no pending sign-up, so /api/verify is refused and
+            // /api/verify/resend answers exactly like an unknown address: no code, no mailbox write.
+            $tag = 'case29done';
+            $out = $service->register($h->seekerPayload($tag));
+            $code = $h->mailer->lastCode();
+            $service->confirmVerification($h->email($tag), $code);
+            $before = $h->mailer->count();
+            $neutral = $service->requestVerification($h->email($tag));
+            assertSame(true, $neutral['ok'], 'the resend still answers ok');
+            assertTruthy(!isset($neutral['dev_codes']), 'but issues no code for a proved account');
+            assertSame($before, $h->mailer->count(), 'and sends no mail');
+            $h->expectHttp(static fn (): array => $service->confirmVerification($h->email($tag), $code),
+                400, 'invalid_code');
+
+            // A known account with no phone answers like an unknown one on the SMS channel.
+            $noPhone = $h->service()->register(array_merge($h->seekerPayload('case29nophone')));
+            $neutral = $h->service()->requestVerification($h->email('case29nophone'), 'sms');
+            assertSame(true, $neutral['ok'], 'the SMS resend is neutral when there is no phone');
+            assertTruthy(!isset($neutral['dev_codes']), 'and reveals nothing about the account');
+            assertTruthy((int) $noPhone['user_id'] > 0, 'the control account exists');
+        }),
+
+    caseFor('CF_MFA_REQUIRED_ROLES · the cookie a landlord keeps',
+        'the challenge mints the shared domain, not a host-only session',
+        static function (Harness $h): void {
+            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
+            $tag = 'case29domain';
+            $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
+            $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
+                'account.accofinder.localhost');
+            $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
+                'account.accofinder.localhost', '127.0.0.1');
+            $done = $service->verifyMfaChallengeByHandle(
+                (string) $challenge['mfa']['challenge'],
+                $h->mailer->lastCode(),
+                '',
+                'php-tests',
+                'account.accofinder.localhost',
+            );
+
+            assertSame('.accofinder.localhost', $done['cookie']['domain'],
+                'MFA finishes with the same Domain= a password login carries');
+        }),
 ];
 
 /**
@@ -1165,5 +1361,37 @@ function getPage(string $path, array $query = [], array $cookies = [], string $h
         $_SERVER = $server;
         $_GET = $get;
         $_COOKIE = $cookieJar;
+    }
+}
+
+/**
+ * A form POST built the same way: the kernel puts a urlencoded body in $_POST, which is what these
+ * internal-route cases need, since php://input cannot be fed from inside the same process.
+ *
+ * @param array<string, mixed>        $fields
+ * @param array<string, string>       $headers lower-cased header name => value
+ */
+function postRequest(string $path, array $fields, array $headers = [], string $host = 'account.accofinder.localhost'): Request
+{
+    $server = $_SERVER;
+    $post = $_POST;
+
+    $_POST = $fields;
+    $_SERVER = array_merge($server, [
+        'REQUEST_METHOD' => 'POST',
+        'REQUEST_URI' => $path,
+        'HTTP_HOST' => $host,
+        'SERVER_NAME' => $host,
+        'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+    ]);
+    foreach ($headers as $name => $value) {
+        $_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $name))] = $value;
+    }
+
+    try {
+        return Request::fromGlobals();
+    } finally {
+        $_SERVER = $server;
+        $_POST = $post;
     }
 }

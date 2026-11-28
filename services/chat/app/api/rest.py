@@ -61,7 +61,7 @@ def require_fetch_header(request: Request) -> None:
 # --------------------------------------------------------------------------- infra
 @router.get("/api/health")
 def health(request: Request) -> dict[str, Any]:
-    """Liveness for the gateway/dev-up script; never requires a session."""
+    """Liveness for the gateway and process supervisors; never requires a session."""
     db = request.app.state.db.health()
     payload = {
         "status": "ok" if db.get("ok") else "degraded",

@@ -19,6 +19,14 @@ const LANDLORD = 3;
 const SEEKER = 4;
 const OTHER_SEEKER = 6;
 
+/**
+ * Fixture dates are relative to the day the suite runs, not typed into the file. A fixed
+ * move-in date is a test that starts failing the morning the calendar passes it, for a
+ * reason that has nothing to do with the code under test.
+ */
+const soon = (days) => new Date(Date.now() + days * 24 * HOUR).toISOString().slice(0, 10);
+const MOVE_IN = soon(30);
+
 /** The row `NegotiationRepository.findListing` returns — every column a pricing rule reads. */
 const LISTING = {
   id: 7, property_id: 2, landlord_id: LANDLORD, title: 'Flat 3, Klipfontein Court',
@@ -26,14 +34,14 @@ const LISTING = {
   city: 'Cape Town', suburb: 'Klipfontein', lat: -33.92, lng: 18.42, status: 'live',
   rent_zar: 6500, deposit_zar: 6500, period: 'month', min_lease_months: 12, capacity: 2,
   rooms: 2, bathrooms: 1, area_sqm: 48, type_id: 3, approval_letter: null,
-  available_from: '2026-11-01', pricing_mode: 'negotiable', pricing_tier: 'standard',
+  available_from: soon(7), pricing_mode: 'negotiable', pricing_tier: 'standard',
   price_floor_zar: null, auto_accept_zar: null, auto_reject_zar: null,
   max_offer_rounds: 3, offer_turn_hours: 24, offer_collect_hours: 0,
 };
 const APPLICATION = {
   id: 9, listing_id: LISTING.id, applicant_id: SEEKER, status: 'pending',
   message: 'Two of us, both working nearby.', occupants: 2, monthly_income: null, employment: '',
-  move_in_date: '2026-11-01', decision_note: null, disclosure_token: 'tok-9',
+  move_in_date: MOVE_IN, decision_note: null, disclosure_token: 'tok-9',
   quoted_rent_zar: null, agreed_rent_zar: null, price_source: 'listed', price_locked_at: null,
 };
 
@@ -157,6 +165,9 @@ function world(seed = {}) {
      * thread first. Phase 4's sweep reads it as the only guard a cross-thread accept has, so the
      * fake has to answer for the second seeker too, not just the pair.
      */
+    // The real accept paths lock the unit row before this read. The fake's `tx` is one
+    // synchronous client over one in-memory store, so there is nothing to serialise.
+    lockListing: async () => {},
     agreedForListing: async (listingId) => {
       const row = store.threads
         .filter((t) => String(t.listing_id) === String(listingId) && t.status === 'accepted')
@@ -378,7 +389,7 @@ function world(seed = {}) {
 }
 
 const offer = (over = {}) => ({
-  rent_zar: 6000, deposit_zar: 6000, lease_months: 12, move_in_date: '2026-11-01',
+  rent_zar: 6000, deposit_zar: 6000, lease_months: 12, move_in_date: MOVE_IN,
   message: 'Two of us, both working nearby.', ...over,
 });
 
@@ -397,7 +408,7 @@ function openThread(w, { status = 'awaiting_landlord', rounds = 1, rent = 6000, 
     id: w.store.nextOffer++, negotiation_id: threadId, round: rounds,
     author_role: rounds === 1 ? 'applicant' : 'landlord',
     author_id: rounds === 1 ? applicant : LANDLORD, rent_zar: rent, deposit_zar: null,
-    lease_months: null, move_in_date: '2026-11-01', message: 'Two of us.', outcome: 'open',
+    lease_months: null, move_in_date: MOVE_IN, message: 'Two of us.', outcome: 'open',
     created_at: new Date(),
   });
   return threadId;

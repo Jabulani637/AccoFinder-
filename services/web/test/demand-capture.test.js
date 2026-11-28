@@ -745,9 +745,11 @@ test('the home feed\'s post card holds the same press, not the disabled button i
   assert.equal(/Saving listings needs a saved_listings table/.test(html), false,
     'the tooltip promised a table that exists now; a lie left on a page outlives the reason for it');
 
-  const inert = await post({ ...Template.locals({ user: SEEKER }), urls, listing: listingRow(), canSave: false });
-  assert.equal(inert.includes('cf-act-save'), false);
-  assert.match(inert, /title="Likes are not recorded yet/, 'Like stays inert, because it still has no table');
+  const noSave = await post({ ...Template.locals({ user: SEEKER }), urls, listing: listingRow(), canSave: false });
+  assert.equal(noSave.includes('cf-act-save'), false);
+  assert.match(noSave, /data-cf-rate data-listing-id="7"/, 'the Like button became a five-star rating');
+  assert.equal((noSave.match(/data-cf-rate-value="/g) || []).length, 5, 'five stars, one per point');
+  assert.equal(/Likes are not recorded yet/.test(noSave), false, 'the inert Like button is gone');
 });
 
 test('search and home both hand the card the predicate, so a heart appears where listings are listed', async () => {

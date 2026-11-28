@@ -30,6 +30,14 @@ class DemandService {
   constructor({ demandRepo, logger }) {
     this.demand = demandRepo;
     this.logger = logger ? logger.child('demand') : null;
+    /**
+     * CF_FIXTURES=1 only: the sample seeker's saved places, newest first. A real save is a row in the
+     * landlord's schema, so on a fixtures-only host there is nowhere to keep one — this holds the demo
+     * shortlist in memory instead, the same way `ApplicationService.fixtureStore` holds a demo
+     * application. Empty on every other host, so nothing here can reach a member.
+     * @type {Map<number, number[]>}
+     */
+    this.demoSaves = new Map();
   }
 
   /**
@@ -178,16 +186,48 @@ class DemandService {
    */
   async shortlist(user, { limit = DemandService.SHORTLIST_READ } = {}) {
     if (!DemandService.canTrack(user)) return [];
+    // CF_FIXTURES=1: the sample seeker's bookmarks live in memory (see `seedDemoSaves`), because the
+    // row a real save would be is in the landlord's schema and is not there on a demo host.
+    const demo = this.#demoMarks(user);
     try {
       const rows = await this.demand.savedFor(Number(user.id), { limit });
-      return rows.map((row) => ({
+      const marks = rows.map((row) => ({
         id: Number(row.listing_id),
         saved_at: row.saved_at instanceof Date ? row.saved_at : (row.saved_at || null),
       })).filter((row) => Number.isInteger(row.id) && row.id > 0);
+      // A real bookmark list always wins; the in-memory one stands in only when the read had none.
+      return marks.length || !demo ? marks : demo;
     } catch (err) {
       if (this.logger) this.logger.warn('shortlist not read', { message: err.message });
-      return [];
+      return demo || [];
     }
+  }
+
+  /**
+   * CF_FIXTURES=1: stand a shortlist in for the sample seeker, mirroring `ApplicationService.seedDemo`.
+   *
+   * Only `shortlist()` reads this, and only once the database has answered with nothing — so a host
+   * whose real saves exist is never affected by it. Idempotent: it replaces the seeker's set wholesale.
+   *
+   * @param {{userId: number, listingIds?: number[]}} spec
+   * @returns {number} how many places the seeker now has saved
+   */
+  seedDemoSaves({ userId, listingIds = [] } = {}) {
+    const who = Number(userId);
+    if (!Number.isInteger(who) || who <= 0) return 0;
+    const ids = [...new Set((Array.isArray(listingIds) ? listingIds : [])
+      .map((value) => Number(value)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return 0;
+    this.demoSaves.set(who, ids);
+    return ids.length;
+  }
+
+  /** The sample seeker's in-memory bookmarks as `shortlist()` rows, or `null` for anyone else. */
+  #demoMarks(user) {
+    const ids = this.demoSaves.get(Number(user && user.id));
+    if (!ids || !ids.length) return null;
+    const savedAt = new Date();
+    return ids.map((id) => ({ id, saved_at: savedAt }));
   }
 
   /**

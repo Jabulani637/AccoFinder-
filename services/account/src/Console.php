@@ -145,8 +145,10 @@ final class Console
 
     private function commandPurgeSessions(): int
     {
-        $removed = Database::instance()->execute('DELETE FROM account.sessions WHERE expires_at <= now()');
-        $this->out('removed ' . $removed . ' expired session rows');
+        $db = Database::instance();
+        $removed = $db->execute('DELETE FROM account.sessions WHERE expires_at <= now()');
+        $tickets = $db->execute('DELETE FROM account.signin_tickets WHERE expires_at <= now()');
+        $this->out('removed ' . $removed . ' expired session rows and ' . $tickets . ' unredeemed handoff tickets');
 
         return 0;
     }
@@ -158,7 +160,7 @@ final class Console
 
               php src/Console.php seed-admins      idempotently create staff/admin + demo landlord/seeker/provider
               php src/Console.php routes           print the HTTP route table
-              php src/Console.php purge-sessions   delete expired rows in account.sessions
+              php src/Console.php purge-sessions   delete expired rows in account.sessions and account.signin_tickets
               php src/Console.php help             this text
             TXT);
 

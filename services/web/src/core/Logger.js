@@ -3,7 +3,7 @@
 /**
  * Logger — the tiny `[service] LEVEL msg` convention from docs/CONVENTIONS.md.
  * Everything services/web prints goes through here so the log prefix is uniform
- * and stdout stays greppable when dev-up.ps1 merges six services into one console.
+ * and stdout stays greppable when several services share one console.
  */
 class Logger {
   /**

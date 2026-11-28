@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const Controller = require('./Controller');
 const Budget = require('../models/Budget');
@@ -43,7 +43,7 @@ class ListingController extends Controller {
   /** Everything the detail page and the Details step both need, gathered once. */
   async detailData(req) {
     const id = ListingController.id(req);
-    const { listing, fixtures } = await this.listings.findViewable(id);
+    const { listing } = await this.listings.findViewable(id);
 
     const myApplication = req.user
       ? await this.applications.forListing(id, req.user.id).catch(() => null)
@@ -135,7 +135,6 @@ class ListingController extends Controller {
       // Drawn only when this visitor's own account can hold a save, so a landlord browsing the
       // marketplace is not offered a heart that would write a row nobody will ever count.
       canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
-      fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       budgets: Budget.chips(),
     };
   }

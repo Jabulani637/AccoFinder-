@@ -80,8 +80,9 @@ class ApiListingController extends Controller {
   async report(req, res) {
     const id = Controller.idParam(req.params.id);
     if (!id) throw HttpError.notFound('That listing does not exist.');
-    const reason = String((req.body && req.body.reason) || '').slice(0, 500);
-    if (this.logger) this.logger.info('listing report (stub, not stored)', { listingId: id, reason: reason.slice(0, 80) });
+    // The caller's text is not logged: it is free-form input and would let anyone write
+    // arbitrary lines into the operator log. The listing id is what an operator can act on.
+    if (this.logger) this.logger.info('listing report (stub, not stored)', { listingId: id });
     return this.json(res, { ok: true, stored: false, message: 'Thanks — reporting is a stub until the staff review queue is live.' });
   }
 }

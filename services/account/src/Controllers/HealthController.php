@@ -74,8 +74,11 @@ final class HealthController
         try {
             $this->db->fetchOne('SELECT 1 AS ok');
         } catch (Throwable $error) {
+            // The operator gets the driver's message in the log; the public body gets the
+            // fact and nothing else. A readiness probe is unauthenticated by definition,
+            // and a PDO message names the host, port and SQLSTATE of the database.
             $this->logger->error('ready probe: database unreachable — ' . $error->getMessage());
-            $checks['database'] = $error->getMessage() ?: 'unreachable';
+            $checks['database'] = 'unreachable';
             $status = 'not_ready';
         }
 

@@ -6,7 +6,7 @@ namespace AccoFinder\Core;
 
 /**
  * stdout logger, format mandated by CONVENTIONS.md: "[service] LEVEL msg".
- * The built-in PHP server tees stdout into logs/account.log (scripts/dev-up.ps1).
+ * Whatever starts the built-in PHP server may redirect stdout to logs/account.log.
  */
 final class Logger
 {

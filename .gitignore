@@ -7,6 +7,8 @@
 logs/
 *.log
 *.pid
+*.out
+*.err
 build/
 
 # Dependencies (installed per service with npm install / pip install -r requirements.txt)
@@ -20,6 +22,11 @@ __pycache__/
 services/portal/storage/photos/
 !services/portal/storage/.gitkeep
 services/portal/tmp/
+
+# Local scratch pages and agent state that are not part of the app
+live-search.html
+.cursor/
+.scratch/
 
 # Editors / OS
 .vscode/

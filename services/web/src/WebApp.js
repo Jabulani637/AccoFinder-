@@ -10,6 +10,7 @@ const ApiGuard = require('./middleware/ApiGuard');
 const RoleGate = require('./middleware/RoleGate');
 const RequestLocals = require('./middleware/RequestLocals');
 const SecurityHeaders = require('./middleware/SecurityHeaders');
+const SigninHandoff = require('./middleware/SigninHandoff');
 
 /**
  * WebApp — the HTTP framework of services/web: Express, the middleware stack, and
@@ -17,7 +18,7 @@ const SecurityHeaders = require('./middleware/SecurityHeaders');
  *
  * Stack order matters and is the whole design:
  *   security headers → static passthrough (/static, /assets — no session work)
- *   → cookie parser → body parsers → SessionAuth (req.user) → ApiGuard
+ *   → cookie parser → body parsers → SigninHandoff (?signin= → a session of our own) → SessionAuth (req.user) → ApiGuard
  *   → RequestLocals (views + req.flash) → routes → 404 → ErrorHandler
  */
 class WebApp {
@@ -39,6 +40,11 @@ class WebApp {
       sessionAuth: deps.sessionAuth,
     });
     this.errors = new ErrorHandler({ template: deps.template, logger: deps.logger });
+    this.handoff = new SigninHandoff({
+      config: deps.config,
+      logger: deps.logger,
+      identity: deps.identity || (deps.sessionAuth && deps.sessionAuth.identity),
+    });
   }
 
   /**
@@ -85,6 +91,12 @@ class WebApp {
     app.disable('x-powered-by');
     app.set('etag', 'strong');
     app.set('view cache', this.config.isProduction);
+    /**
+     * The gateway is the only hop in front of this service and it overwrites
+     * `x-forwarded-for` with the address of its own peer, so trusting exactly one hop
+     * makes `req.ip` the caller the gateway saw — not a header the caller wrote.
+     */
+    app.set('trust proxy', 1);
 
     app.use(this.security.middleware());
 
@@ -117,6 +129,7 @@ class WebApp {
       .type('html').set('Cache-Control', 'no-cache')
       .sendFile(path.join(this.config.sharedUiDir, 'offline.html')));
 
+    app.use(this.handoff.middleware());
     app.use(this.sessionAuth.middleware());
     app.use('/api', this.apiGuard.middleware());
     app.use(this.locals.middleware());
@@ -155,6 +168,8 @@ class WebApp {
      * allowance per minute before a socket to the map service is opened.
      */
     const mapBudget = this.mapBudget ? this.mapBudget.middleware() : (req, res, next) => next();
+    /** The report stub writes an operator log line, so it is a member-only, budgeted action. */
+    const reportBudget = this.reportBudget ? this.reportBudget.middleware() : (req, res, next) => next();
 
     // ---- identity / infrastructure -----------------------------------------
     app.get('/api/me', this.h(auth.me));
@@ -182,7 +197,7 @@ class WebApp {
     app.post('/api/listings/:id/offer', verified, this.h(offers.offerApi));
     app.post('/api/offers/:id/respond', loggedIn, this.h(offers.respondApi));
     app.post('/api/listings/bulk-apply', verified, this.h(listing.bulkApplyApi));
-    app.post('/api/listings/:id/report', this.h(api.report));
+    app.post('/api/listings/:id/report', loggedIn, reportBudget, this.h(api.report));
     app.get('/api/applications', loggedIn, this.h(application.listApi));
     app.post('/api/applications/:id/withdraw', loggedIn, this.h(application.withdrawApi));
     app.post('/api/issues', loggedIn, this.h(issues.createApi));
@@ -194,9 +209,9 @@ class WebApp {
     app.post('/api/tenant-profile', loggedIn, this.h(profile.updateTenantApi));
 
     // ---- map proxy (CONTRACTS §7) ------------------------------------------
-    // The browser asks www, www asks the map service: no vendor token and no internal
-    // secret ever reaches a page, and the listing's pin comes from the database rather
-    // than from coordinates a caller could type into a URL.
+    // The browser asks www, www asks the map service: no internal secret ever reaches a
+    // page (only the public `pk.` map key does), and the listing's pin comes from the
+    // database rather than from coordinates a caller could type into a URL.
     app.get('/api/maps/places', mapBudget, this.h(maps.places));
     app.get('/api/maps/places/nearby', mapBudget, this.h(maps.aroundPin));
     app.get('/api/maps/listings/:id/nearby', mapBudget, this.h(maps.nearby));
@@ -219,7 +234,7 @@ class WebApp {
     app.post('/offers/:id/respond', loggedIn, this.h(offers.respondForm));
     app.post('/bulk-apply', verified, this.h(listing.bulkApplyForm));
     app.post('/issues', loggedIn, this.h(issues.createForm));
-    app.get('/listing/:id/report', this.h(listing.report));
+    app.get('/listing/:id/report', loggedIn, this.h(listing.report));
     app.get('/listing/:id/message', verified, this.h(listing.message));
     app.get('/applications', loggedIn, this.h(application.index));
     app.get('/applications/:id/conversation', loggedIn, this.h(application.conversation));

@@ -5,8 +5,10 @@
  * Facebook-post shape the home screen asks for: byline, media, title over price,
  * address, fact row, copy, action row, footer bar.
  *
- * Like / comments stay inert: no table behind them exists yet (see DESIGN-ALIGNMENT-AUDIT
+ * Comments stay inert: no table behind them exists yet (see DESIGN-ALIGNMENT-AUDIT
  * "absent surfaces"), and a count we cannot read from the database is a number we would have to invent.
+ * The Like button that used to sit beside them is a five-star rating now: there is still no ratings
+ * table, so the stars are the reader's own — held in this browser by public/js/rating.js, sent nowhere.
  * Saved is not inert — `listings.listing_demand_event` holds it (§6), and this row is the same press as
  * the heart on a Find card and the one on the listing page: one form, one endpoint, one state.
  * It is drawn only when `canSave` says this visitor's account can hold a save, so the row never offers
@@ -106,10 +108,22 @@
   </div>
 
   <footer class="cf-post-foot">
-    <button type="button" class="cf-post-foot-act" disabled
-            title="Likes are not recorded yet, so there is nothing to count.">
-      <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-thumb"></use></svg>Like
-    </button>
+    <% /* The Like button used to sit here, inert: no `like` table was ever built, so any count
+           could only be invented. It is a rating now — five stars, the reader's own, kept in this
+           browser by public/js/rating.js and sent nowhere. */ %>
+    <div class="cf-post-foot-act cf-post-rate" role="radiogroup"
+         aria-label="Rate this place out of five stars"
+         data-cf-rate data-listing-id="<%= listing.id %>">
+      <% for (let n = 1; n <= 5; n++) { %>
+        <button type="button" class="cf-star" role="radio" aria-checked="false"
+                tabindex="<%= n === 1 ? '0' : '-1' %>"
+                data-cf-rate-value="<%= n %>"
+                aria-label="<%= n %> star<%= n === 1 ? '' : 's' %>">
+          <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-star"></use></svg>
+        </button>
+      <% } %>
+      <span class="cf-post-rate-note" data-cf-rate-note>Rate</span>
+    </div>
     <a class="cf-post-foot-act" href="/listing/<%= listing.id %>/message" rel="nofollow">
       <svg class="cf-ic cf-ic-sm" aria-hidden="true"><use href="/static/icons.svg#i-messages"></use></svg>Message
     </a>

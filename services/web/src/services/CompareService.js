@@ -185,16 +185,42 @@ class CompareService {
    * failed must not come back here as an empty list.
    */
   async #live(ids) {
-    if (!ids.length || !this.listingRepo) return [];
-    try {
-      const rows = await this.listingRepo.findLiveByIds(ids);
-      if (!Array.isArray(rows)) return null;
-      const byId = new Map(rows.map((row) => [String(row.id), row]));
-      return ids.map((id) => byId.get(String(id))).filter(Boolean);
-    } catch (err) {
-      if (this.logger) this.logger.warn('saved units not read', { message: err.message });
-      return null;
+    if (!ids.length) return [];
+    // `null` = the read failed; `[]` = it answered and there was nothing. Kept apart all the way to
+    // `read_failed`, so a database that is down is never printed as a seeker who saved nothing.
+    let rows = null;
+    if (this.listingRepo) {
+      try {
+        const found = await this.listingRepo.findLiveByIds(ids);
+        rows = Array.isArray(found) ? found : null;
+      } catch (err) {
+        if (this.logger) this.logger.warn('saved units not read', { message: err.message });
+        rows = null;
+      }
+    } else {
+      rows = [];
     }
+    const byId = new Map((rows || []).map((row) => [String(row.id), row]));
+    // CF_FIXTURES=1: a saved demo place has no row in the listings table to be read back, so the
+    // fixture loader stands in for it — marked as a sample, the same face `findViewable` gives it. Only
+    // ids the database did not answer with reach here, and only while fixtures are actually enabled.
+    const fixtures = this.#fixtures();
+    const standing = [];
+    for (const id of ids) {
+      const row = byId.get(String(id));
+      if (row) { standing.push(row); continue; }
+      const fixture = fixtures ? fixtures.byId(id) : null;
+      if (fixture) standing.push({ ...fixture, isFixture: true });
+    }
+    // A read that failed and stood nothing in for any bookmark is a failure, not an empty list.
+    if (rows === null && !standing.length) return null;
+    return standing;
+  }
+
+  /** The fixture loader behind `ListingService`, when `CF_FIXTURES=1` and it may stand in for a row. */
+  #fixtures() {
+    const loader = this.listingService && this.listingService.fixtures;
+    return loader && loader.enabled === true && typeof loader.byId === 'function' ? loader : null;
   }
 
   /** Listings, with the landlord behind each one; a failed hydration still leaves the unit to rank. */

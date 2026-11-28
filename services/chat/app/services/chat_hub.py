@@ -266,13 +266,16 @@ class ChatHub:
                 code="not_a_member", ref=client_ref))
             return
         try:
-            message: Message = await run_in_threadpool(
-                self.messages.create, conversation_id, conn.user_id, body.strip())
+            message, created = await run_in_threadpool(
+                self.messages.create_idempotent, conversation_id, conn.user_id, body.strip(),
+                "text", None, client_ref if isinstance(client_ref, str) else None)
         except ApiError as exc:
             await conn.send(error_frame(exc.message, code=exc.code, ref=client_ref))
             return
 
-        # 1) ack the sender (echo + client_ref so the UI can settle its optimistic bubble)
+        # 1) ack the sender (echo + client_ref so the UI can settle its optimistic bubble).
+        #    A retry after a lost ack lands here with the ORIGINAL message: same id, same seq,
+        #    and no second fan-out — the first send already reached the other side.
         await conn.send(Envelope(
             type=CHAT_MESSAGE_ACK,
             actor=str(conn.user_id),
@@ -286,6 +289,10 @@ class ChatHub:
                 "body": message.body,
             },
         ))
+        if not created:
+            log.info("duplicate send conv=%s user=%s client_ref=%s -> message %s",
+                     conversation_id, conn.user_id, client_ref, message.id)
+            return
         # 2) fan out to the other participants that are subscribed (§3.1)
         sent_to = await self.broadcast_to_conversation(
             conversation_id,
@@ -369,9 +376,19 @@ class ChatHub:
 
     # ------------------------------------------------------------------ helpers
     async def reset_presence_on_startup(self) -> int:
-        """This process owns all sockets, so any pre-existing 'online' row is stale."""
-        rows = await run_in_threadpool(self.presence.reset_all)
-        log.info("presence reset: %s row(s) forced offline on startup", rows)
+        """Clear rows left by a process that is gone — not the ones a live replica still owns.
+
+        Sockets heartbeat every 25 s, so a row touched within ``CF_PRESENCE_RESET_MINUTES``
+        (default 5) may belong to another replica and is left alone; a crashed process's rows
+        have aged past it. ``0`` skips the sweep entirely.
+        """
+        minutes = self.config.presence_reset_minutes
+        if minutes <= 0:
+            log.info("presence reset: disabled (CF_PRESENCE_RESET_MINUTES=0)")
+            return 0
+        rows = await run_in_threadpool(self.presence.reset_stale, minutes)
+        log.info("presence reset: %s stale row(s) forced offline on startup (older than %s min)",
+                 rows, minutes)
         return rows
 
 

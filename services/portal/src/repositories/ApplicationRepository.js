@@ -59,8 +59,8 @@ class ApplicationRepository {
       [landlordId, listingId]);
   }
 
-  async findOwned(landlordId, applicationId) {
-    return this.db.one(`${ApplicationRepository.BASE_SQL} AND a.id = $2`, [landlordId, applicationId]);
+  async findOwned(landlordId, applicationId, client = null) {
+    return this.db.one(`${ApplicationRepository.BASE_SQL} AND a.id = $2`, [landlordId, applicationId], client);
   }
 
   /** One of this seeker's own applications — the scope the negotiation service reads by. */
@@ -166,19 +166,19 @@ class ApplicationRepository {
    * copy an applicant reads back is the copy that was sent, not the listing's current
    * template. It is empty for a decline.
    */
-  async decide(landlordId, applicationId, status, note, letter = '') {
+  async decide(landlordId, applicationId, status, note, letter = '', client = null) {
     const rows = await this.db.all(`
       UPDATE applications.application a
          SET status = $3, decision_note = $4, decision_letter = $5, decided_at = now()
         FROM listings.listing l
        WHERE a.id = $2 AND l.id = a.listing_id AND l.landlord_id = $1 AND a.status = 'pending'
-       RETURNING a.id`, [landlordId, applicationId, status, note, letter]);
+       RETURNING a.id`, [landlordId, applicationId, status, note, letter], client);
     if (!rows.length) {
-      const existing = await this.findOwned(landlordId, applicationId);
+      const existing = await this.findOwned(landlordId, applicationId, client);
       if (!existing) throw HttpError.notFound('That application is not yours');
       throw HttpError.conflict(`An application that is ${existing.status} can no longer be decided`);
     }
-    return this.findOwned(landlordId, applicationId);
+    return this.findOwned(landlordId, applicationId, client);
   }
 }
 

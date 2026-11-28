@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const Controller = require('./Controller');
 const SearchQuery = require('../models/SearchQuery');
@@ -36,7 +36,7 @@ class SearchController extends Controller {
   async results(req, res, params) {
     const search = new SearchQuery(params);
     await this.taxonomy.decorate(search);
-    const { items, pagination, rents, fixtures } = await this.listings.paginate(search);
+    const { items, pagination, rents } = await this.listings.paginate(search);
     await this.applications.attachStatuses(items, req.user);
     if (this.demand) await this.demand.decorate(items, req.user);
     if (this.promotions) await this.promotions.attach(items);
@@ -71,7 +71,6 @@ class SearchController extends Controller {
       // working through a list. safeNext is what keeps this to our own paths.
       savedReturn: Controller.safeNext(req.originalUrl, '/search'),
       applyGate,
-      fixturesActive: Boolean(fixtures && this.config.fixturesEnabled),
       budgets: Budget.chips(),
       budgetSlug: Budget.matchSlug(search.min, search.max),
       cities,

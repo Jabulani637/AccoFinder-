@@ -2,6 +2,7 @@
 
 const IdentityClient = require('./IdentityClient');
 const TokenHash = require('./TokenHash');
+const User = require('../models/User');
 
 /**
  * SessionAuth — the shared SSO component every protected route goes through.
@@ -38,7 +39,7 @@ class SessionAuth {
     const token = SessionAuth.readToken(req, this.cookieName);
     if (!token) {
       req.identityUnavailable = this.identity.available === false;
-      return null;
+      return this.demoSeeker(req);
     }
     const user = await this.resolveToken(token);
     if (user) {
@@ -46,9 +47,25 @@ class SessionAuth {
       req.sessionToken = token;
       req.tokenHash = TokenHash.of(token);
       req.rawCookie = (req.headers && req.headers.cookie) || `${this.cookieName}=${token}`;
+      req.identityUnavailable = false;
+      return user;
     }
-    req.identityUnavailable = !user && this.identity.available === false;
-    return user;
+    req.identityUnavailable = this.identity.available === false;
+    // No usable session — but a fixtures-only host has no account service to send the visitor to,
+    // so it stands in as the sample seeker rather than bouncing a member page off a dead login host.
+    return this.demoSeeker(req);
+  }
+
+  /**
+   * The sample seeker a fixtures-only demo resolves as (see `Config.demoSeeker`), or `null` on
+   * every other host. A real session always wins: this is only reached once no token resolved.
+   * @returns {User|null}
+   */
+  demoSeeker(req) {
+    const props = this.config.demoSeeker;
+    if (!props) return null;
+    req.demoSeeker = true;
+    return new User(props);
   }
 
   /** Resolves a raw cookie value. @returns {Promise<User|null>} */

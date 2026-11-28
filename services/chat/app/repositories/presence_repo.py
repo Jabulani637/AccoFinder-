@@ -13,7 +13,8 @@ log = logging.getLogger("chat.presence")
 
 class PresenceRepository:
     """Presence rows are only meaningful while this process holds the sockets, so the
-    service resets them on startup (``reset_all``) and keeps ``conn_count`` in sync on
+    service sweeps rows left by a dead process on startup (``reset_stale`` — sparing
+    anything a live replica heartbeat touched recently) and keeps ``conn_count`` in sync on
     every WebSocket connect/disconnect."""
 
     def __init__(self, db: Database) -> None:
@@ -100,9 +101,23 @@ class PresenceRepository:
     def online_ids(self, user_ids: Iterable[int]) -> set[int]:
         return {uid for uid, p in self.many(user_ids).items() if p.online}
 
-    def reset_all(self) -> int:
-        """Startup hygiene: this process owns every socket, so nobody is online yet."""
-        return self.db.execute("UPDATE chat.presence SET online = false, conn_count = 0, updated_at = now()")
+    def reset_stale(self, older_than_minutes: int = 5) -> int:
+        """Clear rows no live socket has touched for a while.
+
+        A startup reset used to force EVERY row offline, which is right only while one process
+        owns every socket. With a second replica, starting it would mark the first replica's
+        connected users offline. Sockets heartbeat every 25 s, so anything older than
+        ``older_than_minutes`` belongs to a process that is gone; anything newer may belong to
+        a replica that is still serving. ``0`` means "do not reset at all".
+        """
+        if older_than_minutes <= 0:
+            return 0
+        return self.db.execute(
+            "UPDATE chat.presence SET online = false, conn_count = 0, updated_at = now() "
+            "WHERE (online OR conn_count > 0) "
+            "  AND updated_at < now() - (%s || ' minutes')::interval",
+            (int(older_than_minutes),),
+        )
 
 
 __all__ = ["PresenceRepository"]

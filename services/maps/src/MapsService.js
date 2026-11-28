@@ -111,10 +111,21 @@ class MapsService {
 
   /**
    * Only a usable answer is cached. Caching "nothing found" would freeze a typo into a
-   * permanent empty map, and caching a vendor outage would survive the outage.
+   * permanent empty map, and caching a vendor outage would survive the outage — which is why
+   * `cacheable()` refuses any value carrying a failure reason (nearby's `worst()` spread) or a
+   * route whose every provider failed (`ok:false`). The next request then asks the vendor
+   * again instead of serving the outage for the whole TTL.
    */
+  static cacheable(value) {
+    if (!value || value.reason) return false;
+    if (value.routes && typeof value.routes === 'object') {
+      return !Object.values(value.routes).some((route) => route && route.ok === false);
+    }
+    return true;
+  }
+
   #remember(key, value) {
-    if (!value) return value;
+    if (!MapsService.cacheable(value)) return value;
     if (this.cache.size >= this.config.cacheMaxEntries) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) this.cache.delete(oldest);

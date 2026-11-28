@@ -254,12 +254,22 @@ class Listing {
   get typeLabel() { return this.typeName || this.categoryName || 'Listing'; }
   /**
    * What the seeker is allowed to see before they make contact: the suburb and city,
-   * never the street. The pin is exact — the door number is what stays behind the gate.
+   * never the street, and a pin rounded to the block rather than the door.
    */
   get areaLabel() { return [this.suburb, this.city].filter(Boolean).join(', '); }
   get locationLabel() { return this.areaLabel || this.city; }
   get hasCoordinates() { return Number.isFinite(this.lat) && Number.isFinite(this.lng); }
+  /** The exact pair, for distance maths that never leaves the server. */
   get mapCoordinates() { return this.hasCoordinates ? { lat: this.lat, lng: this.lng } : null; }
+  /**
+   * The pair a browser may draw pre-contact. Three decimals is ~100 m: enough to place
+   * the unit on its street, not enough to ring its doorbell.
+   */
+  get publicCoordinates() {
+    if (!this.hasCoordinates) return null;
+    const round = (value) => Math.round(value * 1000) / 1000;
+    return { lat: round(this.lat), lng: round(this.lng) };
+  }
   get hasDistance() { return Number.isFinite(this.distanceKm); }
   /** "400 m" / "1.5 km" / "12 km" — the same rounding the marker popup and the card share. */
   get distanceLabel() { return Listing.kmLabel(this.distanceKm); }
@@ -414,14 +424,13 @@ class Listing {
       title: this.title,
       description: this.description,
       city: this.city,
-      address: this.address,
       suburb: this.suburb,
       postal_code: this.postalCode,
       property_name: this.propertyName || undefined,
-      lat: this.lat,
-      lng: this.lng,
-      /** What a seeker may be shown before contact: area, not door. See `locationLabel`. */
+      /** What a seeker may be shown before contact: area and a block-level pin, not a door. */
       area: this.areaLabel,
+      lat: this.publicCoordinates ? this.publicCoordinates.lat : undefined,
+      lng: this.publicCoordinates ? this.publicCoordinates.lng : undefined,
       /** Only when the search was run around a pin; km from `listings.unit_location`. */
       distance_km: this.hasDistance ? this.distanceKm : undefined,
       distance_label: this.distanceLabel || undefined,

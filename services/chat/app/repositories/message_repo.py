@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable, Sequence
 
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from app.core.db import Database, Row, placeholders
@@ -31,6 +32,14 @@ class MessageRepository:
     # ------------------------------------------------------------- persistence
     def create(self, conversation_id: int, sender_id: int, body: str,
                kind: str = "text", payload: dict[str, Any] | None = None) -> Message:
+        """Insert one message (see :meth:`create_idempotent`; server-injected cards use this)."""
+        message, _created = self.create_idempotent(
+            conversation_id, sender_id, body, kind=kind, payload=payload)
+        return message
+
+    def create_idempotent(self, conversation_id: int, sender_id: int, body: str,
+                          kind: str = "text", payload: dict[str, Any] | None = None,
+                          client_ref: str | None = None) -> tuple[Message, bool]:
         """Allocates ``seq`` atomically (``last_seq + 1``) and inserts the message.
 
         Both statements share one transaction, so two concurrent senders can never
@@ -39,7 +48,30 @@ class MessageRepository:
         ``kind``/``payload`` default to prose so the WebSocket path and the internal
         card path share one seq/last_seq machine — a card is a message and bumps
         ``conversation.last_seq`` exactly like prose, or readers' unread counts break.
+
+        When the client supplies its own ``client_ref`` (a retry after a lost ack), the
+        partial unique index on ``(conversation_id, sender_id, client_ref)`` makes the
+        second send the SAME message: the row already there is returned with
+        ``created=False`` and no different ``seq`` is burned. Two concurrent first sends
+        race on that index; the loser rolls back its seq bump and reads the winner's row.
         """
+        ref = (client_ref or "").strip() or None
+        if ref is not None:
+            existing = self._by_client_ref(conversation_id, sender_id, ref)
+            if existing is not None:
+                return existing, False
+        try:
+            return self._insert(conversation_id, sender_id, body, kind, payload, ref), True
+        except UniqueViolation:
+            if ref is None:
+                raise
+            existing = self._by_client_ref(conversation_id, sender_id, ref)
+            if existing is None:
+                raise
+            return existing, False
+
+    def _insert(self, conversation_id: int, sender_id: int, body: str, kind: str,
+                payload: dict[str, Any] | None, client_ref: str | None) -> Message:
         with self.db.transaction() as conn:
             head: Row | None = conn.execute(
                 "UPDATE chat.conversation SET last_seq = last_seq + 1 WHERE id = %s RETURNING last_seq",
@@ -50,16 +82,28 @@ class MessageRepository:
             seq = int(head["last_seq"])
             row: Row = conn.execute(
                 f"""
-                INSERT INTO chat.message (conversation_id, sender_id, seq, body, status, kind, payload)
-                VALUES (%s, %s, %s, %s, 'sent', %s, %s)
+                INSERT INTO chat.message (conversation_id, sender_id, seq, body, status, kind, payload, client_ref)
+                VALUES (%s, %s, %s, %s, 'sent', %s, %s, %s)
                 RETURNING {_MESSAGE_COLUMNS}
                 """,
-                (conversation_id, sender_id, seq, body, kind, Jsonb(payload or {})),
+                (conversation_id, sender_id, seq, body, kind, Jsonb(payload or {}), client_ref),
             ).fetchone()  # type: ignore[assignment]
         message = Message.from_row(row)
         if message is None:  # pragma: no cover - defensive
             raise DbError("Message insert returned no row")
         return message
+
+    def _by_client_ref(self, conversation_id: int, sender_id: int,
+                       client_ref: str) -> Message | None:
+        row: Row | None = self.db.query_one(
+            f"""
+            SELECT {_MESSAGE_COLUMNS} FROM chat.message
+             WHERE conversation_id = %s AND sender_id = %s AND client_ref = %s
+             LIMIT 1
+            """,
+            (conversation_id, sender_id, client_ref),
+        )
+        return Message.from_row(row)
 
     # ------------------------------------------------------------------- reads
     def get(self, message_id: str) -> Message | None:

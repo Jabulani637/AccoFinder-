@@ -215,11 +215,42 @@ class WebhookService {
 
   // ------------------------------------------------------------------- charge
 
+  /**
+   * The amount/currency the gateway says it captured, checked against the row the reference found.
+   * A signed delivery is proof the gateway sent it, not proof it is about the amount we asked for:
+   * a partial capture or a different currency would otherwise mark a charge `paid` and queue a payout
+   * for money that never arrived. Missing fields are not a mismatch — only a stated difference is.
+   */
+  moneyMismatch(row, data) {
+    const expected = Money.centsOf(row.amount_zar);
+    if (data.amount !== undefined && data.amount !== null) {
+      const stated = Number(data.amount);
+      if (Number.isFinite(stated) && Money.round(stated) !== expected) {
+        return `amount ${stated} does not match the ${expected} cents charged`;
+      }
+    }
+    if (data.currency && String(data.currency).toUpperCase() !== 'ZAR') {
+      return `currency ${data.currency} is not the ZAR the charge was raised in`;
+    }
+    return null;
+  }
+
   async #applyCharge(tx, { event, data, who, target, receiptPatch }) {
     const row = await this.#findCharge(tx, data);
     if (!row) {
       // Recorded in gateway_event and nothing else: this delivery is not about our ledger.
       return { duplicate: false, changes: [], ignored: 'unresolved_charge_reference', event_type: event.type };
+    }
+    // Only a move to `paid` is checked: a refund may legitimately be partial, so its amount
+    // cannot be compared with the charge's full face value.
+    const mismatch = target === 'paid' ? this.moneyMismatch(row, data) : null;
+    if (mismatch) {
+      await this.charges.mergeReceipt(tx, {
+        chargeId: row.id,
+        receiptPatch: { ...receiptPatch, refused_event: { type: event.type, reason: mismatch, at: new Date().toISOString() } },
+      });
+      this.logger.warn(`charge #${row.id}: "${event.type}" refused — ${mismatch}`);
+      return { duplicate: false, changes: [], refused: { charge_id: Number(row.id), reason: mismatch, event_type: event.type } };
     }
     const from = String(row.status);
     const hops = Charge.machine.path(from, target);

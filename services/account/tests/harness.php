@@ -18,6 +18,7 @@ use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
+use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use AccoFinder\Services\AuthService;
@@ -346,6 +347,7 @@ final class Harness
             $this->db,
             new UserRepository($this->db),
             new SessionRepository($this->db),
+            new SigninTicketRepository($this->db),
             new OtpRepository($this->db),
             \AccoFinder\Core\CodeHash::fromConfig($config),
             new AuthThrottleRepository($this->db),

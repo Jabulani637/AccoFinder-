@@ -18,23 +18,37 @@ class ReviewRepo {
 
   /**
    * One staff transaction: the audit row and the outbox event commit together.
-   * @returns {Promise<{log:object,event:object}>}
+   *
+   * `at` comes from the decision, not from `now()`: a retried write after a lost reply carries
+   * the same timestamp, `review_log_once_idx` refuses the second row, and the caller gets the
+   * original back with `replay: true` — one verdict, one audit row, one event.
+   * @returns {Promise<{log:object,event:object|null,replay:boolean}>}
    */
-  async recordDecision({ listingId, reviewerId, decision, reason, snapshot, event }) {
+  async recordDecision({ listingId, reviewerId, decision, reason, snapshot, event, at }) {
     return this.db.withTransaction(async (tx) => {
+      const params = [listingId, reviewerId, decision, reason, JSON.stringify(snapshot || {}), at];
       const log = await tx.one(
         `INSERT INTO staff.review_log (listing_id, reviewer_id, decision, reason, snapshot, at)
-         VALUES ($1, $2, $3, $4, $5::jsonb, now())
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::timestamptz)
+         ON CONFLICT (listing_id, reviewer_id, decision, at) DO NOTHING
          RETURNING id, at`,
-        [listingId, reviewerId, decision, reason, JSON.stringify(snapshot || {})]
+        params
       );
+      if (!log) {
+        const existing = await tx.one(
+          `SELECT id, at FROM staff.review_log
+            WHERE listing_id = $1 AND reviewer_id = $2 AND decision = $3 AND at = $4::timestamptz`,
+          [listingId, reviewerId, decision, at]
+        );
+        return { log: existing, event: null, replay: true };
+      }
       const row = await tx.one(
         `INSERT INTO staff.events (type, actor, payload, at)
          VALUES ($1, $2, $3::jsonb, now())
          RETURNING id, at`,
         [event.type, String(event.actor || ''), JSON.stringify(event.payload || {})]
       );
-      return { log, event: row };
+      return { log, event: row, replay: false };
     });
   }
 

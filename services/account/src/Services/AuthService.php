@@ -21,6 +21,7 @@ use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
+use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use Throwable;
@@ -62,6 +63,7 @@ final class AuthService
         private readonly Database $db,
         private readonly UserRepository $users,
         private readonly SessionRepository $sessions,
+        private readonly SigninTicketRepository $tickets,
         private readonly OtpRepository $otps,
         private readonly CodeHash $codes,
         private readonly AuthThrottleRepository $throttle,
@@ -635,15 +637,28 @@ final class AuthService
         }
     }
 
+    /**
+     * A successful sign-in proves this account's password, so its own counter starts
+     * fresh. The address bucket deliberately survives: a shared NAT (a campus, an
+     * office, the gateway loopback in dev) is not absolved of its failed-attempt
+     * history by one member getting their password right, and clearing it on every
+     * success would hand an attacker a reset button between guesses.
+     */
     private function clearLoginThrottle(string $email, string $clientIp): void
     {
         $this->throttle->clear($this->throttle->accountBucket($email));
-        $this->throttle->clear($this->throttle->addressBucket($clientIp));
     }
 
     /**
-     * Local-account-first social login: a provider row can only attach to an existing
-     * local user, never create a provider-only account.
+     * Social sign-in is disabled until a provider ID token can be verified here.
+     *
+     * The route used to accept the caller's own body as the provider's answer and,
+     * when the body named a registered address, hand out that member's session. No
+     * signature, issuer or audience was checked, so "log in as google" was really
+     * "log in as whoever I type". A provider allow-list is not a mitigation: the
+     * flaw is in the trust boundary, not in which providers are switched on.
+     *
+     * Kept mounted so an enabled-but-unfinished deployment says so explicitly.
      */
     public function loginWithProvider(string $provider, array $profile, string $userAgent = '', string $requestHost = ''): array
     {
@@ -652,48 +667,10 @@ final class AuthService
             throw new HttpException(422, 'provider_not_allowed', 'This identity provider is not enabled for AccoFinder.');
         }
 
-        $providerUserId = trim((string) ($profile['provider_user_id'] ?? $profile['sub'] ?? ''));
-        if ($providerUserId === '') {
-            throw new ValidationException(['provider_user_id' => 'Missing provider user id.']);
-        }
+        $this->logger->warn('social login refused: ID-token verification is not implemented provider=' . $provider);
 
-        $linked = $this->providers->findByProviderUserId($provider, $providerUserId);
-        if ($linked !== null) {
-            $user = $this->users->findById((int) ($linked['user_id'] ?? 0));
-            if ($user === null) {
-                throw new HttpException(404, 'local_account_missing', 'The local account for this social sign-in was removed.');
-            }
-
-            $this->providers->upsert($user->id, [
-                'provider' => $provider,
-                'provider_user_id' => $providerUserId,
-                'email' => (string) ($profile['email'] ?? ''),
-                'email_verified' => (bool) ($profile['email_verified'] ?? false),
-                'access_token_enc' => (string) ($profile['access_token_enc'] ?? ''),
-                'refresh_token_enc' => (string) ($profile['refresh_token_enc'] ?? ''),
-            ]);
-
-            return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'social:' . $provider);
-        }
-
-        $email = strtolower(trim((string) ($profile['email'] ?? '')));
-        if ($email !== '') {
-            $user = $this->users->findByEmail($email);
-            if ($user !== null) {
-                $this->providers->upsert($user->id, [
-                    'provider' => $provider,
-                    'provider_user_id' => $providerUserId,
-                    'email' => $email,
-                    'email_verified' => (bool) ($profile['email_verified'] ?? false),
-                    'access_token_enc' => (string) ($profile['access_token_enc'] ?? ''),
-                    'refresh_token_enc' => (string) ($profile['refresh_token_enc'] ?? ''),
-                ]);
-
-                return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'social:' . $provider);
-            }
-        }
-
-        throw new HttpException(409, 'local_account_required', 'Create a local AccoFinder account first, then connect this ' . strtoupper($provider) . ' sign-in to it.');
+        throw new HttpException(501, 'social_login_unavailable',
+            'Social sign-in is not available yet. Sign in with your email and password.');
     }
 
     /** Issues a one-time code for login verification and sends it via the configured default channel. */
@@ -711,9 +688,22 @@ final class AuthService
         return $this->issueLoginMfaChallenge($user, $selected);
     }
 
-    /** Verifies a login_2fa code and then mints the session. */
-    public function verifyMfaChallenge(User $user, ?string $code, ?string $channel = null): array
-    {
+    /**
+     * Verifies a login_2fa code and then mints the session.
+     *
+     * The request host and user-agent travel with the call for the same reason they
+     * do on login(): the cookie's Domain= is derived from the host that answered,
+     * and an empty host yields a host-only cookie. MFA is required exactly for
+     * landlords, whose next hop is the portal — a host-only cookie there is a
+     * session the portal never sees.
+     */
+    public function verifyMfaChallenge(
+        User $user,
+        ?string $code,
+        ?string $channel = null,
+        string $userAgent = '',
+        string $requestHost = '',
+    ): array {
         $code = is_string($code) ? trim($code) : '';
         if (!CodeHash::isWellFormed($code)) {
             throw new ValidationException(['code' => 'Enter the 6-digit code from your email or SMS.']);
@@ -729,7 +719,7 @@ final class AuthService
             ? $answeredOn
             : strtolower((string) $hit['channel']));
 
-        [$rawToken, $cookie] = array_values($this->mintSession($user, '', ''));
+        [$rawToken, $cookie] = array_values($this->mintSession($user, $userAgent, $requestHost));
         $this->users->touchLastLogin($user->id);
         $this->logger->info('mfa verified user_id=' . $user->id . ' channel=' . $hit['channel']);
 
@@ -779,8 +769,13 @@ final class AuthService
      *
      * @return array<string, mixed>
      */
-    public function verifyMfaChallengeByHandle(string $handle, ?string $code, ?string $channel = null): array
-    {
+    public function verifyMfaChallengeByHandle(
+        string $handle,
+        ?string $code,
+        ?string $channel = null,
+        string $userAgent = '',
+        string $requestHost = '',
+    ): array {
         $user = $this->userFromMfaHandle($handle);
         // The password was proved minutes ago, not at this instant. An account
         // suspended or un-verified in that window must not be handed a session for
@@ -790,7 +785,7 @@ final class AuthService
         }
         $this->guardUnverifiedLogin($user, 'mfa');
 
-        return $this->verifyMfaChallenge($user, $code, $channel);
+        return $this->verifyMfaChallenge($user, $code, $channel, $userAgent, $requestHost);
     }
 
     private function userFromMfaHandle(string $handle): User
@@ -901,7 +896,7 @@ final class AuthService
     /** Registers a passkey bound to a local account. */
     public function registerPasskey(User $user, string $credentialId, string $publicKey, string $rpId = '', array $transports = []): array
     {
-        if ($this->config->bool('CF_PASSKEYS_ENABLED', true) === false) {
+        if ($this->config->bool('CF_PASSKEYS_ENABLED', false) === false) {
             throw new HttpException(403, 'passkeys_disabled', 'Passkeys are not enabled for this deployment.');
         }
         if (trim($credentialId) === '' || trim($publicKey) === '') {
@@ -912,36 +907,26 @@ final class AuthService
     }
 
     /**
-     * Verifies a registered passkey and establishes the session for that local account.
-     * This keeps passkeys tied to a real local user instead of creating provider-only identities.
+     * Passkey sign-in is not implemented: it cannot be, without verifying a
+     * WebAuthn assertion against the stored public key (challenge, signature,
+     * sign count). The previous implementation looked the credential id up and
+     * minted a session — a credential id is not a secret, so that made every
+     * registered passkey a password anyone could replay.
+     *
+     * The route stays mounted so an older client gets a clear answer instead of a
+     * 404, but it refuses until the assertion check exists.
      */
-    public function verifyPasskeyLogin(string $credentialId, string $publicKey = '', string $userAgent = '', string $requestHost = ''): array
-    {
-        if ($this->config->bool('CF_PASSKEYS_ENABLED', true) === false) {
-            throw new HttpException(403, 'passkeys_disabled', 'Passkeys are not enabled for this deployment.');
-        }
+    public function verifyPasskeyLogin(
+        string $credentialId,
+        string $publicKey = '',
+        string $userAgent = '',
+        string $requestHost = '',
+    ): array {
+        $this->logger->warn('passkey login refused: WebAuthn assertion verification is not implemented'
+            . ' (credential_id_length=' . strlen(trim($credentialId)) . ')');
 
-        $credentialId = trim($credentialId);
-        if ($credentialId === '') {
-            throw new ValidationException(['credential_id' => 'A passkey credential id is required.']);
-        }
-
-        $row = $this->passkeys->findByCredentialId($credentialId);
-        if ($row === null) {
-            throw new HttpException(401, 'passkey_not_found', 'This passkey is not registered for any local account.');
-        }
-
-        $user = $this->users->findById((int) ($row['user_id'] ?? 0));
-        if ($user === null) {
-            throw new HttpException(404, 'local_account_missing', 'The local account for this passkey is no longer available.');
-        }
-
-        $storedKey = trim((string) ($row['public_key'] ?? ''));
-        if ($storedKey !== '' && trim($publicKey) !== '' && $storedKey !== trim($publicKey)) {
-            throw new HttpException(401, 'passkey_mismatch', 'This passkey does not match the registered device key.');
-        }
-
-        return $this->finalizeAuthenticatedLogin($user, $userAgent, $requestHost, 'passkey');
+        throw new HttpException(501, 'passkey_login_unavailable',
+            'Passkey sign-in is not available yet. Sign in with your email and password.');
     }
 
     /** @return list<array<string, mixed>> */
@@ -955,10 +940,17 @@ final class AuthService
      * the clear) and the matching cf_session cookie spec. Used by login and by a
      * successful email/phone confirmation, so both paths land the same way.
      *
-     * @return array{token: string, cookie: array<string, scalar|null>}
+     * `$familyTokenHash` is set only by a handoff redemption: the second session
+     * belongs to the sign-in that started the first one, so logging out ends both.
+     *
+     * @return array{token: string, cookie: array<string, scalar|null>, expires_in: int}
      */
-    private function mintSession(User $user, string $userAgent = '', string $requestHost = ''): array
-    {
+    private function mintSession(
+        User $user,
+        string $userAgent = '',
+        string $requestHost = '',
+        ?string $familyTokenHash = null,
+    ): array {
         // The one place a cf_session is born, so it is the place the invariant lives:
         // no session for a member who has not proved an address. POST /api/mfa/verify
         // reaches here without passing finalizeAuthenticatedLogin().
@@ -971,15 +963,17 @@ final class AuthService
             $user->id,
             $this->sessions->newExpiry((int) ceil($ttlSeconds / 86400)),
             $userAgent,
+            $familyTokenHash,
         );
 
         return [
             'token' => $rawToken,
             'cookie' => $this->sessionCookie($rawToken, $requestHost),
+            'expires_in' => $ttlSeconds,
         ];
     }
 
-    /** POST /api/logout — hard-invalidate the incoming session row. */
+    /** POST /api/logout — hard-invalidate every row of the incoming session's sign-in family. */
     public function logout(?string $rawToken, string $requestHost = ''): array
     {
         $deleted = $this->sessions->deleteByToken($rawToken);
@@ -998,6 +992,94 @@ final class AuthService
         $result = $this->sessions->validate($rawToken);
 
         return $result === null ? null : $result['user'];
+    }
+
+    // ----------------------------------------------------------------- handoff
+
+    /**
+     * The one-time ticket that carries a finished sign-in onto another host's cookie jar.
+     *
+     * A session cookie cannot leave this host when the platform lives on a different public
+     * suffix (`.azurewebsites.net`): RFC 6265 §5.2.3 makes the browser throw away a cookie
+     * whose Domain= the responding address is not inside of. So instead of asking the browser
+     * to hold one cookie for two sites, /session-check redirects with a ticket and the target
+     * service redeems it over the internal channel for a session of its own.
+     *
+     * Returns the raw ticket — it goes into exactly one redirect and is never stored in the
+     * clear — or null when there is no session to hand off.
+     */
+    public function issueHandoffTicket(?string $rawToken, string $audience): ?string
+    {
+        $audience = strtolower(trim($audience));
+        if ($audience === '') {
+            return null;
+        }
+
+        $result = $this->sessions->validate($rawToken);
+        if ($result === null) {
+            return null;
+        }
+
+        $ticket = SessionToken::generate();
+        $this->tickets->create(
+            SessionToken::hash($ticket),
+            $result['token_hash'],
+            $result['family_token_hash'],
+            $result['user']->id,
+            $audience,
+            $this->handoffTtlSeconds(),
+        );
+        $this->logger->info('signin_handoff issued user_id=' . $result['user']->id . ' audience=' . $audience);
+
+        return $ticket;
+    }
+
+    /**
+     * Redeems a handoff ticket for the session the target host will store in its own cookie.
+     *
+     * Single use is enforced by the UPDATE that spends the row, so a second call — the same
+     * redirect reopened, a link copied into a second browser — gets null. The audience has to
+     * match the one the ticket was minted for, so a ticket handed to the platform cannot be
+     * redeemed by the portal service, or the other way round.
+     *
+     * @return array{user: User, token: string, expires_in: int}|null
+     */
+    public function redeemHandoffTicket(?string $rawTicket, string $audience, string $userAgent = ''): ?array
+    {
+        $audience = strtolower(trim($audience));
+        if ($audience === '' || !SessionToken::isWellFormed($rawTicket)) {
+            return null;
+        }
+
+        $row = $this->tickets->consume(SessionToken::hash((string) $rawTicket), $audience);
+        if ($row === null) {
+            $this->logger->warn('signin_handoff refused (unknown, spent, expired or wrong audience) audience=' . $audience);
+
+            return null;
+        }
+
+        $user = $this->users->findById((int) $row['user_id']);
+        if ($user === null) {
+            return null;
+        }
+
+        // A ticket can outlive the account it was minted for: suspending a member deletes their
+        // sessions, and the handoff still sitting in a browser tab must not mint a replacement.
+        if ($user->isSuspended) {
+            $this->logger->warn('signin_handoff refused, suspended user_id=' . $user->id);
+
+            return null;
+        }
+
+        $minted = $this->mintSession($user, $userAgent, $audience, (string) $row['family_token_hash']);
+
+        return ['user' => $user, 'token' => $minted['token'], 'expires_in' => $minted['expires_in']];
+    }
+
+    /** How long a handoff ticket stays redeemable. It is a redirect, not a login link. */
+    public function handoffTtlSeconds(): int
+    {
+        return max(10, $this->config->int('CF_SIGNIN_TICKET_TTL_SECONDS', 60));
     }
 
     public function userById(int $id): User
@@ -1173,29 +1255,32 @@ final class AuthService
     /**
      * POST /api/verify/resend {email, channel}. Issues a fresh code on one channel and
      * retires the one still open for that purpose, so only the newest code can ever be
-     * entered. A unknown email is answered exactly like a known one, so this cannot be
-     * used to probe who has an account.
+     * entered.
+     *
+     * A unknown address, an address that is already verified, and a known account with
+     * no phone all answer exactly like a delivered code: the point of /verify is to
+     * finish a pending sign-up, so anything else is either not this member's business
+     * or an account-existence oracle. The wait is still counted per account server-side.
      *
      * @return array<string, mixed>
      */
     public function requestVerification(string $email, string $channel = 'email'): array
     {
-        $user = $this->users->findByEmail(strtolower(trim($email)));
+        $channel = $channel === 'sms' ? 'sms' : 'email';
         $payload = ['ok' => true, 'channel' => $channel, 'cooldown_seconds' => $this->resendWindow()];
-        if ($user === null) {
+        $user = $this->users->findByEmail(strtolower(trim($email)));
+        if ($user === null || $user->isVerified) {
             return $payload;
         }
 
         $purpose = $channel === 'sms' ? 'verify_phone' : 'verify_email';
-
-        if ($purpose === 'verify_phone') {
-            if ($user->phone === null || $user->phone === '') {
-                throw new HttpException(422, 'phone_missing', 'Add a phone number to your account first.');
-            }
-            $code = $this->queuePhoneVerification($user);
-        } else {
-            $code = $this->queueEmailVerification($user);
+        if ($purpose === 'verify_phone' && ($user->phone === null || $user->phone === '')) {
+            return $payload;
         }
+
+        $code = $purpose === 'verify_phone'
+            ? $this->queuePhoneVerification($user)
+            : $this->queueEmailVerification($user);
 
         if ($this->revealsDevCodes()) {
             $payload['dev_codes'] = [$channel => $code];
@@ -1205,9 +1290,13 @@ final class AuthService
     }
 
     /**
-     * POST /api/verify {email, code} → 200 {user} + cf_session.
-     * Consumes the matching OTP, marks the account verified and logs the user in,
-     * so the browser lands on its role portal exactly as after a password login.
+     * POST /api/verify {email, code} → 200 {user} + cf_session, or a 2FA challenge.
+     *
+     * The code proves one address; it is not a session grant by itself. Minting goes
+     * through finalizeAuthenticatedLogin() for exactly the same reason a password
+     * does — a landlord's second factor is still owed — and an account that is
+     * already verified has no pending sign-up to finish, so a code for it is refused
+     * with the same answer as a wrong one.
      *
      * @return array<string, mixed>
      */
@@ -1219,8 +1308,9 @@ final class AuthService
             throw new ValidationException(['code' => 'Enter the 6-digit code we sent you.']);
         }
 
-        // one generic failure: wrong code and unknown account must be indistinguishable
-        if ($user === null) {
+        // one generic failure: wrong code, unknown account and already-proved account
+        // must be indistinguishable
+        if ($user === null || $user->isVerified) {
             throw new HttpException(400, 'invalid_code', self::CODE_WRONG_MESSAGE);
         }
 
@@ -1237,17 +1327,23 @@ final class AuthService
         $this->profiles->putPreference($user->id, $purpose . '_verified_at', (new \DateTimeImmutable('now'))->format('c'));
 
         $fresh = $this->users->findById($user->id) ?? $user;
-        $session = $this->mintSession($fresh, $userAgent, $requestHost);
+        $result = $this->finalizeAuthenticatedLogin($fresh, $userAgent, $requestHost, 'otp:' . $purpose);
         $this->users->touchLastLogin($fresh->id);
         $this->logger->info('verification confirmed user_id=' . $fresh->id . ' via=' . $purpose);
 
-        return [
+        $payload = [
             'ok' => true,
-            'user' => $fresh->toSessionArray(),
+            'user' => $result['user'],
             'verified_via' => $purpose,
-            'token' => $session['token'],
-            'cookie' => $session['cookie'],
         ];
+        if (($result['challenge_required'] ?? false) === true) {
+            $payload['challenge_required'] = true;
+            $payload['mfa'] = $result['mfa'];
+        } else {
+            $payload['cookie'] = $result['cookie'];
+        }
+
+        return $payload;
     }
 
     // ------------------------------------------------------------ password reset
@@ -1572,20 +1668,20 @@ final class AuthService
     }
 
     /**
-     * CONTRACTS.md §1 attributes: HttpOnly, Path=/, SameSite=Lax,
-     * Domain=.accofinder.localhost, Secure in any non-dev environment. The Domain
-     * attribute must be attached even
-     * when the request arrives as a bare hostname — the gateway forwards
-     * Host without a port, and omitting Domain there would pin the cookie to
-     * one subdomain and silently kill SSO. It is dropped only when the config
-     * sets no cookie domain (single-host deployments).
+     * CONTRACTS.md §1 attributes: HttpOnly, Path=/, SameSite=Lax, Secure in any non-dev
+     * environment, and Domain only where the browser is allowed to keep it.
+     *
+     * RFC 6265 §5.2.3 discards a cookie whose Domain= is neither the responding host nor
+     * one of its ancestors. Attaching `.accofinder.localhost` to a response served from
+     * `acco-account.azurewebsites.net` therefore never enabled shared sign-in: it guaranteed
+     * that no session survived anywhere, and every page behind the login read as though
+     * nobody had signed in. A host-only cookie is the honest floor — it is kept by the host
+     * that minted it, and reaching a second host is carried by a one-time sign-in ticket.
      *
      * @return array<string, scalar|null>
      */
     private function cookie(string $value, int $maxAge, string $requestHost): array
     {
-        $domain = $this->config->cookieDomain();
-
         return Response::cookieSpec(
             $this->config->sessionCookieName(),
             $value,
@@ -1593,9 +1689,22 @@ final class AuthService
             true,
             $this->config->string('CF_COOKIE_SAMESITE', 'Lax'),
             '/',
-            $domain,
+            $this->cookieDomainFor($requestHost),
             $this->config->cookieSecure(),
         );
+    }
+
+    /** The configured shared domain, but only for a host that may legally store it. */
+    public function cookieDomainFor(string $requestHost): string
+    {
+        $configured = strtolower(trim($this->config->cookieDomain()));
+        $host = strtolower(trim($requestHost));
+        $suffix = ltrim($configured, '.');
+        if ($configured === '' || $host === '' || $suffix === '') {
+            return '';
+        }
+
+        return ($host === $suffix || str_ends_with($host, '.' . $suffix)) ? $configured : '';
     }
 
     public function sessionCookieName(): string

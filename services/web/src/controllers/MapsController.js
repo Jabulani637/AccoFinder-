@@ -8,9 +8,11 @@ const SearchQuery = require('../models/SearchQuery');
 /**
  * MapsController — the seeker-facing map API (CONTRACTS §7).
  *
- * Nothing here reaches a vendor directly, and no token crosses to the browser: the page
- * asks www, www asks the map service over loopback with the internal token. So the vendor
- * can be swapped without a single line of client JavaScript changing.
+ * Nothing here reaches a vendor directly: the page asks www, www asks the map service over
+ * loopback with the internal token. (The listing map itself draws with the public `pk.`
+ * browser key, which is the one vendor token a page is allowed to hold; the server key
+ * never leaves the map service.) So the vendor can be swapped without a line of client
+ * JavaScript changing.
  *
  * A listing is addressed by its id, never by coordinates a caller typed into a URL — the
  * pin comes from `listings.unit_location`, which is the same answer the search page drew
@@ -121,19 +123,23 @@ class MapsController extends Controller {
   }
 
   /**
-   * GET /api/maps/listings/:id/route?to_lat=&to_lng=&mode=walking,driving
-   * How far the seeker would actually travel. Only one endpoint takes a caller's
-   * coordinates — the destination is theirs (a campus, a workplace) — while the start is
-   * always the listing's own pin.
+   * GET /api/maps/listings/:id/route?to_lat=&to_lng=&from_lat=&from_lng=&mode=walking,driving
+   * How far the seeker would actually travel. Both ends are points the seeker named about
+   * themselves — the destination is theirs (a campus, a workplace), and the start is the
+   * listing's own pin unless they edited the "from" field and named a start of their own.
+   * A start is never taken from a URL to aim at a home they are not looking at: without
+   * `from_lat`/`from_lng` the answer is measured from `listings.unit_location`.
    */
   async route(req, res) {
     const listing = await this.#pinned(req.params.id);
     const to = Proximity.point({ lat: req.query.to_lat, lng: req.query.to_lng });
     if (!to) throw new HttpError(422, 'route_destination_needed', 'Give the place to route to as to_lat and to_lng.');
+    const named = Proximity.point({ lat: req.query.from_lat, lng: req.query.from_lng });
+    const from = named || listing.mapCoordinates;
     const mode = String(req.query.mode || 'walking,driving').slice(0, 40);
-    const out = await this.maps.route({ from: listing.mapCoordinates, to, mode });
+    const out = await this.maps.route({ from, to, mode });
     if (!out.ok) return this.json(res, { routes: {}, problem: out.problem }, 503);
-    return this.json(res, { from: listing.mapCoordinates, to, routes: out.routes });
+    return this.json(res, { from, to, routes: out.routes });
   }
 
   /** A listing the map can be drawn for — 404 without a pin is a real answer, not a bug. */

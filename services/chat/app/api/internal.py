@@ -50,6 +50,34 @@ MAX_BODY_CHARS = 4000
 #: stowaway, so refuse it rather than writing a multi-megabyte JSONB blob into the thread.
 MAX_PAYLOAD_BYTES = 16 * 1024
 
+#: Whole-request ceiling, checked BEFORE the body is buffered: the prose fields are bounded in
+#: characters (≤4 bytes each), the payload at 16 KiB, and the ids are several integers. Anything
+#: past this is refused from its Content-Length, or as soon as the stream crosses it.
+MAX_REQUEST_BYTES = 32 * 1024
+
+
+async def _read_capped(request: Request, limit: int = MAX_REQUEST_BYTES) -> bytes:
+    """Read the request body with a hard ceiling, never buffering an oversized one.
+
+    ``await request.body()`` reads whatever the peer sends before any of our size checks can
+    run, so a machine caller (or a forged token) could make the service hold an arbitrarily
+    large body. The declared length is refused up front; a chunked body without one is
+    stopped mid-stream as soon as it crosses the ceiling.
+    """
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise UnprocessableError(
+            f"request body exceeds {limit} bytes", code="request_too_large")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise UnprocessableError(
+                f"request body exceeds {limit} bytes", code="request_too_large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
 
 # --------------------------------------------------------------------- internal guard
 def require_internal_token(request: Request) -> None:
@@ -133,7 +161,7 @@ async def post_internal_message(request: Request) -> JSONResponse:
     require_internal_token(request)
 
     try:
-        raw = await request.body()
+        raw = await _read_capped(request)
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise UnprocessableError("body must be valid JSON", code="invalid_message") from None

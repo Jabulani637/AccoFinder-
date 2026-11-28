@@ -123,9 +123,21 @@ class FakeMessages:
         #: Stands in for ``conversation.last_seq``: the counter ``create`` allocates from.
         self.last_seq = 0
         self.pending_replay: list[Message] = []
+        #: (conversation_id, sender_id, client_ref) -> the message the first send created.
+        self.refs: dict[tuple[int, int, str], Message] = {}
 
     def create(self, conversation_id: int, sender_id: int, body: str,
                kind: str = "text", payload: dict[str, Any] | None = None) -> Message:
+        message, _ = self.create_idempotent(conversation_id, sender_id, body, kind, payload)
+        return message
+
+    def create_idempotent(self, conversation_id: int, sender_id: int, body: str,
+                          kind: str = "text", payload: dict[str, Any] | None = None,
+                          client_ref: str | None = None) -> tuple[Message, bool]:
+        if client_ref is not None:
+            existing = self.refs.get((conversation_id, sender_id, client_ref))
+            if existing is not None:
+                return existing, False
         self._seq += 1
         self.last_seq = self._seq
         # Real ids are UUIDs (chat.message.id), and the hub validates that shape.
@@ -134,7 +146,9 @@ class FakeMessages:
                           payload=dict(payload or {}),
                           created_at="2026-01-01T00:00:00+00:00")
         self.rows[message.id] = message
-        return message
+        if client_ref is not None:
+            self.refs[(conversation_id, sender_id, client_ref)] = message
+        return message, True
 
     def undelivered(self, conversation_id: int, user_id: int) -> list[Message]:
         return [m for m in self.pending_replay if m.conversation_id == conversation_id]

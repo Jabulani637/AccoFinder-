@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const Template = require('../core/Template');
 
@@ -37,7 +37,6 @@ class RequestLocals {
       res.locals.currentUrl = `${this.config.publicUrl}${req.originalUrl || path}`;
       res.locals.canonical = this.config.publicUrl + path;
       res.locals.query = req.query || {};
-      res.locals.fixturesActive = Boolean(res.locals.fixturesActive);
       res.locals.appName = 'AccoFinder';
       /**
        * Whether this response is an entry into the site and should open under the branded
@@ -48,9 +47,8 @@ class RequestLocals {
       let fromThisSite = false;
       const referer = req.headers.referer;
       if (referer) {
-        // The gateway rewrites `Host` to the upstream socket address and moves the public
-        // hostname to X-Forwarded-Host, and this service sets no `trust proxy`, so comparing
-        // the referrer against `req.headers.host` would call every in-site click an entry.
+        // The gateway keeps the public `Host` and also sets `X-Forwarded-Host`; either is
+        // the name in the address bar, and `Host` is the fallback for direct :3020 access.
         const publicHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
           .split(',')[0].trim().toLowerCase();
         try {

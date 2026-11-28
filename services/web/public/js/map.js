@@ -349,6 +349,11 @@
           .setHTML(placePopupHtml(group, place))
           .addTo(map);
         registry.popup.on('close', function () { registry.popup = null; });
+        // The map says where the place is; the page says how to get there. Hand it the click
+        // rather than drawing a second answer here, so one place has one recommendation.
+        mount.dispatchEvent(new CustomEvent('cf:place', {
+          detail: { bucket: group.bucket, label: group.label || group.bucket, place: place },
+        }));
       });
       markers.push(marker);
       bounds.extend([lng, lat]);

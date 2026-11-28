@@ -21,14 +21,14 @@
         </a>
 
         <div class="cf-card">
-            <p class="cf-auth-step">Step 2 of 2</p>
-            <h1>Enter your 6-digit code</h1>
+            <p class="cf-auth-step" id="verify-step">Step 2 of 2</p>
+            <h1 id="verify-title">Enter your 6-digit code</h1>
             <?php if (($prefillEmail ?? '') !== ''): ?>
-                <p class="cf-auth-sub">We sent a code to <strong><?= e($prefillEmail) ?></strong>.
+                <p class="cf-auth-sub" id="verify-sub">We sent a code to <strong><?= e($prefillEmail) ?></strong>.
                     <a class="cf-auth-link" href="/register<?= e($nextParam ?? '') ?>">Change</a>
                 </p>
             <?php else: ?>
-                <p class="cf-auth-sub">We sent a code to the email address you signed up with.</p>
+                <p class="cf-auth-sub" id="verify-sub">We sent a code to the email address you signed up with.</p>
             <?php endif; ?>
 
             <form id="verify-form" autocomplete="on">
@@ -53,7 +53,7 @@
                 <div class="cf-form-error" id="form-error" role="alert"></div>
                 <p class="cf-help" id="dev-hint" hidden></p>
 
-                <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Verify</button>
+                <button class="cf-btn cf-btn-primary cf-btn-block" type="submit" id="verify-submit">Verify</button>
 
                 <p class="cf-auth-foot">
                     <button class="cf-auth-linkbtn" type="button" id="resend">Send a new code</button>
@@ -86,19 +86,57 @@
             devHint.textContent = 'Dev: your code is ' + (codes.email || codes.sms || Object.values(codes)[0]);
         }
 
+        // A landlord (or any member whose role carries a second factor) finishes
+        // /api/verify with a challenge instead of a session: the code proved one
+        // address, not the second factor. The same six-digit box is reused rather than
+        // sending them back to /login to retype a password they just proved.
+        let pending = null;
+
+        function targetFor(user) {
+            return (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[user && user.role] || NEXT;
+        }
+
+        function showChallenge(challenge) {
+            pending = challenge || {};
+            form.code.value = '';
+            form.code.dispatchEvent(new Event('input'));
+            const step = document.getElementById('verify-step');
+            const heading = document.getElementById('verify-title');
+            const sub = document.getElementById('verify-sub');
+            const submit = document.getElementById('verify-submit');
+            if (step) { step.textContent = 'Last step'; }
+            if (heading) { heading.textContent = 'One more code'; }
+            if (sub) { sub.textContent = 'Enter the second-factor code we just sent you to finish signing in.'; }
+            if (submit) { submit.textContent = 'Finish sign-in'; }
+            devHint.hidden = true;
+            if (pending.dev_code) {
+                devHint.hidden = false;
+                devHint.textContent = 'Dev: this code is ' + pending.dev_code + '.';
+            }
+            form.code.focus();
+        }
+
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
             const button = form.querySelector('button[type="submit"]');
             errorBox.textContent = '';
             button.disabled = true;
             try {
-                const data = await cfAuth('/api/verify', {
-                    email: form.email.value.trim(),
-                    code: form.code.value.trim(),
-                });
-                cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null)
-                    || ROLE_LANDING[data && data.user && data.user.role]
-                    || NEXT);
+                const data = pending && pending.challenge
+                    ? await cfAuth('/api/mfa/verify', {
+                        challenge: pending.challenge,
+                        code: form.code.value.trim(),
+                    })
+                    : await cfAuth('/api/verify', {
+                        email: form.email.value.trim(),
+                        code: form.code.value.trim(),
+                    });
+                if (data && data.challenge_required) {
+                    showChallenge(data.mfa);
+                    button.disabled = false;
+                    return;
+                }
+                cfAfterSignIn(targetFor(data && data.user));
             } catch (err) {
                 errorBox.textContent = err.message;
                 button.disabled = false;
@@ -127,9 +165,16 @@
             errorBox.textContent = '';
             resend.disabled = true;
             try {
-                const data = await cfAuth('/api/verify/resend', { email: form.email.value.trim() });
-                showCode(data);
-                waitFor(data && data.cooldown_seconds ? data.cooldown_seconds : <?= (int) ($resendSeconds ?? 60) ?>);
+                const data = pending && pending.challenge
+                    ? await cfAuth('/api/mfa/request', { challenge: pending.challenge })
+                    : await cfAuth('/api/verify/resend', { email: form.email.value.trim() });
+                if (pending && pending.challenge) {
+                    showChallenge(data);
+                    waitFor(data && data.expires_in ? data.expires_in : <?= (int) ($codeTtlMinutes ?? 10) * 60 ?>);
+                } else {
+                    showCode(data);
+                    waitFor(data && data.cooldown_seconds ? data.cooldown_seconds : <?= (int) ($resendSeconds ?? 60) ?>);
+                }
             } catch (err) {
                 errorBox.textContent = err.message;
                 if (err.retryAfter > 0) {

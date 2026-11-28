@@ -99,6 +99,8 @@ function world(seed = {}) {
     find: async (landlordId, id) => withListing(rows.find((r) => String(r.id) === String(id)
       && String(r.landlord_id) === String(landlordId))) || null,
     forListing: async () => rows.map(withListing),
+    // The overlap guard takes the unit's row lock first; a single-client fake serialises anyway.
+    lockListing: async () => {},
     insert: async (listingId, values, createdBy) => {
       const row = withListing(Object.assign({
         id: String(rows.length + 100),

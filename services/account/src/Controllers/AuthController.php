@@ -126,6 +126,8 @@ final class AuthController
                 $handle,
                 $request->input('code'),
                 $request->stringInput('channel'),
+                $request->userAgent(),
+                $request->host(),
             );
 
             return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
@@ -135,6 +137,8 @@ final class AuthController
             $user,
             $request->input('code'),
             $request->stringInput('channel'),
+            $request->userAgent(),
+            $request->host(),
         );
 
         return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
@@ -227,7 +231,7 @@ final class AuthController
         ));
     }
 
-    /** POST /api/verify {email, code} → 200 {user} + Set-Cookie cf_session */
+    /** POST /api/verify {email, code} → 200 {user} + Set-Cookie cf_session (or an MFA challenge) */
     public function verifyConfirm(Request $request): Response
     {
         $result = $this->auth->confirmVerification(
@@ -236,10 +240,12 @@ final class AuthController
             $request->userAgent(),
             $request->host(),
         );
-        $cookie = $result['cookie'];
+        $cookie = $result['cookie'] ?? null;
         unset($result['cookie']);
 
-        return Response::json($result)->withCookie($cookie);
+        $response = Response::json($result);
+
+        return is_array($cookie) ? $response->withCookie($cookie) : $response;
     }
 
     /** POST /api/password/forgot {email} → {ok} (same answer whether or not the address exists) */

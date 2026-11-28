@@ -99,7 +99,8 @@ class Kernel {
     // row we write ourselves.
     this.notify = new NotifyClient({ config: this.config, logger: this.logger });
     // CONTRACTS §7: maps are a peer service, called over loopback with the internal token.
-    // A page never holds a vendor token, and a dead map service costs a pin, not a search.
+    // A page holds only the public `pk.` browser key for drawing the map; the server key
+    // stays here. A dead map service costs a pin, not a search.
     this.maps = new MapsClient({ config: this.config, logger: this.logger });
     // Brief §8: the offer state machine is portal's, not ours. A seeker's number travels as a
     // loopback call carrying the internal token and the acting user, and the private floor travels
@@ -112,6 +113,15 @@ class Kernel {
       requests: this.config.getInt('CF_MAPS_BUDGET_PER_MIN', 30),
       windowMs: 60000,
       logger: this.logger,
+    });
+    /** A report is a short note, not a chat box: one member gets a handful a minute. */
+    this.reportBudget = new RequestBudget({
+      name: 'report',
+      requests: 5,
+      windowMs: 60000,
+      logger: this.logger,
+      code: 'report_budget_exceeded',
+      refusal: 'Too many reports from here',
     });
 
     // ---- repositories (SQL only, plus the identity-API reader for user cards)
@@ -228,7 +238,8 @@ class Kernel {
     // ---- HTTP
     this.web = new WebApp({
       config: this.config, logger: this.logger, template: this.template, urls: this.urls,
-      flashes: this.flashes, sessionAuth: this.sessionAuth, controllers: this.controllers,
+      flashes: this.flashes, sessionAuth: this.sessionAuth, identity: this.identity,
+      controllers: this.controllers,
       mapBudget: this.mapBudget,
     });
   }
@@ -288,6 +299,19 @@ class Kernel {
       this.logger.warn(this.config.isProduction
         ? 'no live listings in the database — production serves the empty marketplace, and fixtures are never enabled here'
         : 'no live listings in the database; set CF_FIXTURES=1 to render fixtures/listings.json instead');
+    }
+    if (this.config.fixturesEnabled) {
+      // A fixtures-only host has no account service for a signed-in link such as /applications to reach,
+      // so the sample seeker (`Config.demoSeeker`) stands in — and is given a little to look at: a
+      // shortlist and a couple of applications, all held in memory. Seeded here, after the database has
+      // been read, because `fixturesEnabled` is already false the moment real rows were found above.
+      const demo = this.config.demoSeeker;
+      const ids = this.fixtureLoader.ids();
+      const applications = await this.applicationService.seedDemo({ userId: demo.id, listingIds: ids });
+      const saved = this.demandService.seedDemoSaves({ userId: demo.id, listingIds: ids.slice(0, 4) });
+      this.logger.info('CF_FIXTURES=1 — sample seeker ready', {
+        user_id: demo.id, applications, saved,
+      });
     }
     if (dbState !== 'ok') this.logger.warn('database unreachable — pages will fall back or show 502');
     return server;

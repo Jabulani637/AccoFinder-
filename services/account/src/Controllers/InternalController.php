@@ -8,6 +8,7 @@ use AccoFinder\Core\Config;
 use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
+use AccoFinder\Core\ValidationException;
 use AccoFinder\Models\User;
 use AccoFinder\Services\AuthService;
 
@@ -18,6 +19,7 @@ use AccoFinder\Services\AuthService;
  * exempts /api/internal/*.
  *
  *   GET  /api/session/validate
+ *   POST /api/internal/session/exchange  spends a sign-in handoff for a session on the caller's host
  *   GET  /api/internal/users            §4 staff directory
  *   GET  /api/internal/users/:user_id   §4 staff directory, one record
  *   POST /api/internal/admin/:user_id   §4 suspend|unsuspend|set_role|set_verified
@@ -42,6 +44,47 @@ final class InternalController
         }
 
         return Response::json(['user' => $user->toSessionArray()]);
+    }
+
+    /**
+     * POST /api/internal/session/exchange {ticket, audience} → {token, expires_in, user}
+     *
+     * Spends a sign-in handoff on behalf of the service the member was redirected to. That
+     * service puts the returned token in a cookie on ITS OWN host, which is the only way two
+     * apps on separate public suffixes (acco-account + acco-web on .azurewebsites.net) can each
+     * hold the session: RFC 6265 §5.2.3 forbids a Domain= that either of them could share.
+     *
+     * The token is a fresh session credential, so this response travels the internal channel only
+     * (X-Internal-Token, TLS between the apps) and the ticket that paid for it is burned by the
+     * same call — a second exchange for the same ticket answers 401 and mints nothing.
+     */
+    public function exchangeSession(Request $request): Response
+    {
+        $this->guard($request);
+
+        $audience = strtolower(trim((string) $request->stringInput('audience')));
+        if ($audience === '' || !preg_match('/^[a-z0-9.\-]+$/', $audience)) {
+            throw new ValidationException(['audience' => 'The host the ticket was minted for is required.']);
+        }
+
+        $result = $this->auth->redeemHandoffTicket(
+            (string) $request->stringInput('ticket'),
+            $audience,
+            (string) $request->stringInput('user_agent'),
+        );
+        if ($result === null) {
+            return Response::error(
+                'invalid_handoff_ticket',
+                'This sign-in handoff is unknown, already used, expired, or minted for another host.',
+                401,
+            );
+        }
+
+        return Response::json([
+            'token' => $result['token'],
+            'expires_in' => $result['expires_in'],
+            'user' => $result['user']->toSessionArray(),
+        ]);
     }
 
     /**

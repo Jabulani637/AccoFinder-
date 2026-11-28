@@ -167,8 +167,11 @@ class ApplicationService {
     // engine delivered, even if the landlord edits the template tomorrow.
     const letter = status === 'accepted' ? await this.#letterFor(before, landlordId, note) : null;
     const result = await this.db.tx(async (client) => {
+      // The status change and the outbox row commit together: a failed event insert must not
+      // leave an accepted application whose `application.status.changed` notice was never queued.
       const decided = await this.applications.decide(
-        landlordId, applicationId, status, note || null, letter ? letter.body : '',
+        landlordId, applicationId, status, note || null,
+        letter ? letter.body : '', client,
       );
       const event = await this.events.record('application.status.changed', String(actor?.id ?? landlordId), {
         application_id: String(decided.id),

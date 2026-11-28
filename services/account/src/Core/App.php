@@ -18,6 +18,7 @@ use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
 use AccoFinder\Repositories\SessionRepository;
+use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\TenantProfileRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
@@ -61,6 +62,7 @@ final class App
             $db,
             new UserRepository($db),
             new SessionRepository($db),
+            new SigninTicketRepository($db),
             new OtpRepository($db),
             CodeHash::fromConfig($config),
             new AuthThrottleRepository($db),
@@ -144,6 +146,7 @@ final class App
 
         // service-to-service API (§1 + §4), authenticated by X-Internal-Token
         $this->router->get('/api/session/validate', [$internal, 'validateSession']);
+        $this->router->post('/api/internal/session/exchange', [$internal, 'exchangeSession']);
         $this->router->get('/api/internal/users', [$internal, 'users']);
         $this->router->get('/api/internal/users/:user_id', [$internal, 'user']);
         $this->router->post('/api/internal/admin/:user_id', [$internal, 'admin']);

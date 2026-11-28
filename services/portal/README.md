@@ -24,16 +24,17 @@ cp .env.sample .env        # then set CF_INTERNAL_SECRET to the dev value
 npm start                  # or: npm run dev (node --watch), or node src/server.js
 ```
 
-`scripts/dev-up.ps1` at the repo root launches this plus account/chat/staff/web behind the
-gateway on :80. Starting the process directly is fine — hit `http://127.0.0.1:3100` for the
-API, but the browser only sends the shared `.accofinder.localhost` cookie when you go through
-`http://portal.accofinder.localhost`, which is where the HTML pages work.
+Start it alongside the other services and the gateway (:80), which routes
+`portal.accofinder.localhost` here. Starting the process directly is fine — hit
+`http://127.0.0.1:3100` for the API — but the browser only sends the shared
+`.accofinder.localhost` cookie when you go through `http://portal.accofinder.localhost`,
+which is where the HTML pages work.
 
 Requires: PostgreSQL on `CF_DB_HOST:CF_DB_PORT` with `db/schema.sql` + `db/seeds/*` loaded,
 and the account service (`services/account`, :8000) running — without it every request
 degrades to a 503 “identity service is not responding” page instead of crashing.
 
-Sign in as the dev landlord `landlord@accofinder.local` / `Landlord1234!` (user id 6).
+Sign in as the dev landlord `landlord@accofinder.local` / `Landlord1234!` (user id 3).
 The portal only serves role `landlord`; any other role gets the 403 page, and suspended
 users are rejected too (CONTRACTS §2).
 
@@ -99,7 +100,7 @@ HTML form actions (302 + flash; validation errors re-render the form):
 |---|---|
 | `POST /listings` | create (saves a draft unless the submit button asked for full validation) |
 | `POST /listings/:id/save` | update |
-| `POST /listings/:id/submit` | draft/rejected → submitted |
+| `POST /listings/:id/submit` | a landlord's own listing: draft/rejected → live; staff acting on it: draft/rejected → submitted |
 | `POST /listings/:id/deactivate`, `POST /listings/:id/reactivate` | live ⇄ deactivated |
 | `POST /listings/:id/photos` | multipart upload, field `photos`, up to `CF_MAX_PHOTOS` files |
 | `POST /photos/:id/delete` | remove a photo row and unlink the file |
@@ -126,7 +127,11 @@ answers `{"error":{"code","message"}}` with a proper status.
 
 Listing statuses and their legal moves (CONTRACTS §5): `draft → submitted → live | rejected`,
 `rejected → submitted`, `live ⇄ deactivated`; applications `pending → accepted | declined |
-withdrawn`. Staff (:3200) is the only service that turns `submitted` into `live`/`rejected`.
+withdrawn`. A landlord posting their own accommodation goes `draft/rejected → live` directly —
+it is their property and their call — via `ListingService.submit()`, which uses the `publish`
+transition for that role. The `submitted → live | rejected` queue is for listings staff add on
+another member's behalf (portal `/internal/...` with `submit=true`), where staff (:3200) is the
+only service that approves or rejects.
 
 ## Layout
 
@@ -151,5 +156,7 @@ tmp/uploads/             multer staging: verified here, then handed to the media
   `application.*` events.
 * Photo uploads are sniffed for real jpg/png/webp magic bytes, not file extensions, and rejected
   with 415 otherwise.
-* CONTRACTS §8 v2 (portal as `acco_market` owner exposing `/internal/...`) is **not**
-  implemented here yet — nothing outside this service calls it.
+* CONTRACTS §8 (portal as the listing domain's owner) is implemented as the token-guarded
+  `/internal/*` routes in `src/Portal.js` — taxonomy, listing search/create/show, photo upload,
+  transitions, pricing, promotions and reply-time batches. `services/staff` and `services/web`
+  call them with `X-Internal-Token`; no listings SQL lives outside this service.

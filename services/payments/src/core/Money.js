@@ -13,16 +13,23 @@ const MAX_ZAR = 9999999999.99; // NUMERIC(12,2)
 class Money {
   static get MAX_ZAR() { return MAX_ZAR; }
 
-  /** 'R 1 234.50' | 1234.5 | '1234.50' | 123456 cents-ish → integer cents (or null). */
+  /**
+   * 'R 1 234.50' | 1234.5 | '1234.50' | '123456' → integer cents (or null).
+   *
+   * The dot is the only decimal mark: a string that is not a plain decimal (after dropping a
+   * leading `R` and the spaces a display form uses as thousands separators) is refused rather
+   * than cleaned up. Stripping punctuation is how `"12,50"` became 1250 cents; a caller that
+   * meant R1 250 must say `"1250.00"`.
+   */
   static cents(value) {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value === 'number') {
       if (!Number.isFinite(value)) return null;
       return Money.round(value * 100);
     }
-    const cleaned = String(value).replace(/[^0-9.\-]/g, '');
-    if (!cleaned || cleaned === '-' || cleaned === '.') return null;
-    const n = Number.parseFloat(cleaned);
+    const text = String(value).trim().replace(/^R\s*/i, '').replace(/\s+/g, '');
+    if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(text)) return null;
+    const n = Number.parseFloat(text);
     if (!Number.isFinite(n)) return null;
     return Money.round(n * 100);
   }

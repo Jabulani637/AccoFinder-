@@ -232,16 +232,31 @@ class NegotiationRepository {
    * anything about *another* seeker. Without this read, two collection windows on one unit could
    * each find their own best offer and agree two different people to two different rents, with two
    * holding fees and one room.
+   *
+   * Pass the transaction's `client` when the answer decides a write, and take `lockListing()`
+   * first: a plain read at READ COMMITTED cannot see a row another transaction is about to commit,
+   * so the guard alone was what let two auto-accepted threads race each other.
    */
-  async agreedForListing(listingId) {
+  async agreedForListing(listingId, client = null) {
     const row = await this.db.one(`
       SELECT n.id, n.applicant_id, n.application_id, n.accepted_at, n.holding_fee_charge_id,
              a.agreed_rent_zar, a.price_source
         FROM applications.negotiation n
         JOIN applications.application a ON a.id = n.application_id
        WHERE n.listing_id = $1 AND n.status = 'accepted'
-       ORDER BY n.id DESC LIMIT 1`, [listingId]);
+       ORDER BY n.id DESC LIMIT 1`, [listingId], client);
     return row || null;
+  }
+
+  /**
+   * Serialise decisions about one unit.
+   *
+   * Every path that can reach `accepted` takes this row lock inside its transaction before it
+   * reads `agreedForListing()`: two seekers racing on one room are then answered one after the
+   * other, and the loser sees the winner's row instead of a snapshot taken before it committed.
+   */
+  async lockListing(listingId, client) {
+    await this.db.query('SELECT id FROM listings.listing WHERE id = $1 FOR UPDATE', [listingId], client);
   }
 
   /**

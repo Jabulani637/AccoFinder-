@@ -7,8 +7,9 @@ const path = require('path');
  * Config — the single place services/web reads environment.
  *
  * Resolution order (lowest → highest): built-in defaults, `services/web/.env`,
- * real `process.env`. That keeps `scripts/dev-up.ps1` (which can export CF_*) in
- * charge while still letting a developer edit `.env` without touching a shell.
+ * real `process.env`. That keeps the shell that starts the process (which can
+ * export CF_*) in charge while still letting a developer edit `.env` without
+ * touching a shell.
  * Implemented by hand instead of pulling in `dotenv` so the dependency list
  * stays exactly: express, ejs, pg, cookie-parser.
  */
@@ -308,6 +309,30 @@ class Config {
    */
   get fixturesEnabled() {
     return !this.isProduction && !this.fixturesSuppressed && this.getBool('CF_FIXTURES', false);
+  }
+
+  /**
+   * The stand-in identity for a fixtures-only demo.
+   *
+   * While every page is rendered from `fixtures/listings.json` the account service is not running
+   * either, so a visitor who follows a signed-in link such as /applications would otherwise be sent
+   * to a login host that cannot answer. On that one kind of host we resolve them as this sample
+   * seeker instead, so the member pages render with sample rows and no redirect. `fixturesEnabled`
+   * is dev-only by construction, so this identity exists on exactly the hosts where every page is
+   * already a demo — and is `null` on every other, including any production host, whatever .env says.
+   *
+   * @returns {{id:number,email:string,fullName:string,role:string,isVerified:boolean,city:string}|null}
+   */
+  get demoSeeker() {
+    if (!this.fixturesEnabled) return null;
+    return {
+      id: this.getInt('CF_DEMO_SEEKER_ID', 990001),
+      email: this.get('CF_DEMO_SEEKER_EMAIL', 'demo.seeker@accofinder.localhost'),
+      fullName: this.get('CF_DEMO_SEEKER_NAME', 'Demo Seeker'),
+      role: 'seeker',
+      isVerified: true,
+      city: this.get('CF_DEMO_SEEKER_CITY', 'Cape Town'),
+    };
   }
 
   /** pg Pool constructor options. */

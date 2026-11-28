@@ -216,51 +216,58 @@ class PayoutService {
    * Ask the gateway to move the net amount. Returns {ok,row,problem,code} — never
    * throws for an outage, because a failed transfer attempt must not take the caller's
    * request down with it (the row is queued for a retry).
+   *
+   * The row is read `FOR UPDATE` and held while the gateway is dialled. Two callers that
+   * both saw "pending, no reference" used to submit the same transfer twice; now the
+   * second blocks on the lock, reads a fresh row after the first commits, and answers
+   * `already_initiated`. The lock lasts only as long as the gateway's own timeout.
    */
   async initiate(row, { actor = 'system', bank = {}, netCents = null } = {}) {
     const payoutId = Number(row.id);
-    const current = await this.payouts.find({ payoutId });
-    if (!current) return { ok: false, row, problem: 'payout row disappeared', code: 'not_found' };
-    if (current.status !== 'pending') {
-      return { ok: false, row: current, problem: `payout #${payoutId} is "${current.status}"`, code: 'not_initiable' };
-    }
-    if (current.gateway_ref) {
-      return { ok: true, row: current, problem: 'transfer already initiated; waiting for the gateway to confirm it', code: 'already_initiated' };
-    }
+    return this.db.withTransaction(async (tx) => {
+      const current = await this.payouts.lock({ payoutId, target: tx });
+      if (!current) return { ok: false, row, problem: 'payout row disappeared', code: 'not_found' };
+      if (current.status !== 'pending') {
+        return { ok: false, row: current, problem: `payout #${payoutId} is "${current.status}"`, code: 'not_initiable' };
+      }
+      if (current.gateway_ref) {
+        return { ok: true, row: current, problem: 'transfer already initiated; waiting for the gateway to confirm it', code: 'already_initiated' };
+      }
 
-    if (this.gateway.breaker && !this.gateway.breaker.available) {
-      const problem = `gateway breaker is open (${this.gateway.breaker.lastProblem || 'recent failures'})`;
-      this.logger.warn(`payout initiation skipped payout=${payoutId} ${problem}`);
-      return { ok: false, row: current, problem, code: 'gateway_circuit_open' };
-    }
+      if (this.gateway.breaker && !this.gateway.breaker.available) {
+        const problem = `gateway breaker is open (${this.gateway.breaker.lastProblem || 'recent failures'})`;
+        this.logger.warn(`payout initiation skipped payout=${payoutId} ${problem}`);
+        return { ok: false, row: current, problem, code: 'gateway_circuit_open' };
+      }
 
-    const trail = Payout.feeFromNote(current.note);
-    const amountCents = netCents !== null
-      ? Money.round(Number(netCents))
-      : (trail ? Money.cents(trail.net_zar) : Money.centsOf(current.amount_zar));
-    const reference = PayoutService.referenceFor(payoutId);
+      const trail = Payout.feeFromNote(current.note);
+      const amountCents = netCents !== null
+        ? Money.round(Number(netCents))
+        : (trail ? Money.cents(trail.net_zar) : Money.centsOf(current.amount_zar));
+      const reference = PayoutService.referenceFor(payoutId);
 
-    try {
-      const result = await this.gateway.initiatePayout({
-        payout: current,
-        amountCents,
-        reference,
-        bank: { ...bank, account_name: bank.account_name || this.identity.displayName(await this.identity.user(current.user_id), current.user_id) },
-      });
-      const attached = await this.payouts.attachGatewayRef(this.db, {
-        payoutId,
-        gatewayRef: result.transfer_ref || reference,
-        bankRef: result.bank_ref || null,
-      });
-      this.logger.info(`payout #${payoutId} handed to ${this.gateway.name} ref=${result.transfer_ref || reference} net=${Money.sql(amountCents)}`);
-      return { ok: true, row: attached || current, reference: result.transfer_ref || reference };
-    } catch (err) {
-      const code = err.code || 'gateway_unavailable';
-      const problem = `${err.code ? `${err.code}: ` : ''}${err.message || 'the gateway refused the transfer'}`;
-      // Not an error response: the payout stays queued and the caller is told what to do.
-      this.logger.error(`payout #${payoutId} initiation failed: ${problem}`);
-      return { ok: false, row: current, problem, code, reference };
-    }
+      try {
+        const result = await this.gateway.initiatePayout({
+          payout: current,
+          amountCents,
+          reference,
+          bank: { ...bank, account_name: bank.account_name || this.identity.displayName(await this.identity.user(current.user_id), current.user_id) },
+        });
+        const attached = await this.payouts.attachGatewayRef(tx, {
+          payoutId,
+          gatewayRef: result.transfer_ref || reference,
+          bankRef: result.bank_ref || null,
+        });
+        this.logger.info(`payout #${payoutId} handed to ${this.gateway.name} ref=${result.transfer_ref || reference} net=${Money.sql(amountCents)}`);
+        return { ok: true, row: attached || current, reference: result.transfer_ref || reference };
+      } catch (err) {
+        const code = err.code || 'gateway_unavailable';
+        const problem = `${err.code ? `${err.code}: ` : ''}${err.message || 'the gateway refused the transfer'}`;
+        // Not an error response: the payout stays queued and the caller is told what to do.
+        this.logger.error(`payout #${payoutId} initiation failed: ${problem}`);
+        return { ok: false, row: current, problem, code, reference };
+      }
+    });
   }
 
   /** POST /internal/payouts/:id/initiate — the DB-backed retry (missing details/outage). */

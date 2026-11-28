@@ -204,9 +204,24 @@ class ChatService:
         }
 
     def presence_many(self, user_ids: Sequence[int]) -> dict[str, Any]:
+        """Online flags for a page of ids in ONE presence read and no identity fan-out.
+
+        Ids that name nobody are not an error: a caller asking about a deleted account gets
+        ``false`` for it, and the other 499 answers still arrive. The old loop called
+        ``presence_for`` per id, which did one blocking identity lookup each and raised 404
+        for the first unknown id — one stale client id could fail the whole page.
+        """
         ids = unique_ints(user_ids)
-        rows = {str(uid): self.presence_for(uid)["online"] for uid in ids}
-        return {"online": rows}
+        if not ids:
+            return {"online": {}}
+        rows = self.presence.many(ids)
+        hub = self._hub
+        online = {
+            str(user_id): bool(hub.is_online(user_id)) if hub is not None
+            else bool(rows.get(user_id) and rows[user_id].online)
+            for user_id in ids
+        }
+        return {"online": online}
 
     # -------------------------------------------------------------- serialization
     def _conversation_dict(self, conv: Conversation, caller: User, unread: int | None = None,

@@ -170,21 +170,43 @@ final class Request
     }
 
     /**
-     * Who asked for this. The gateway on :80 is our only peer in dev, so the
-     * left-most X-Forwarded-For entry is the client; REMOTE_ADDR covers a direct
-     * php -S request. Recorded on reset links, never trusted for authorisation.
+     * Who asked for this, for throttling and audit only — never for authorisation.
+     *
+     * X-Forwarded-For is client-supplied all the way up the chain except for the hop
+     * appended by the proxy nearest to us, so only that right-most entry can be
+     * believed, and only when the direct peer is a proxy-shaped address (loopback or
+     * a private/link-local network). Previously the left-most entry was taken, which
+     * meant any caller could rotate the header to enter an unlimited number of fresh
+     * throttle buckets. Recorded on reset links, never trusted for authorisation.
      */
     public function clientIp(): string
     {
+        $remote = trim((string) ($this->server['REMOTE_ADDR'] ?? ''));
         $forwarded = (string) ($this->header('x-forwarded-for') ?? '');
-        if ($forwarded !== '') {
-            $first = trim(explode(',', $forwarded)[0]);
-            if ($first !== '') {
-                return substr($first, 0, 64);
+
+        if ($forwarded !== '' && $this->isProxyPeer($remote)) {
+            $hops = array_values(array_filter(
+                array_map('trim', explode(',', $forwarded)),
+                static fn (string $hop): bool => $hop !== '',
+            ));
+            $nearest = end($hops);
+            if (is_string($nearest) && $nearest !== '') {
+                return substr($nearest, 0, 64);
             }
         }
 
-        return substr((string) ($this->server['REMOTE_ADDR'] ?? ''), 0, 64);
+        return substr($remote, 0, 64);
+    }
+
+    /** Loopback, link-local or private: the only addresses whose XFF we can believe. */
+    private function isProxyPeer(string $remote): bool
+    {
+        $remote = trim($remote, '[]');
+        if ($remote === '') {
+            return false;
+        }
+
+        return filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
     }
 
     public function host(): string

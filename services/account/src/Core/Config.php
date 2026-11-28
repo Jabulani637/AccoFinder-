@@ -6,8 +6,8 @@ namespace AccoFinder\Core;
 
 /**
  * Configuration: reads services/account/.env (CONVENTIONS.md "Configuration").
- * Real environment variables always win over the file, so dev-up.ps1 / the gateway
- * can override anything without editing .env.
+ * Real environment variables always win over the file, so whatever starts the
+ * service / the gateway can override anything without editing .env.
  */
 final class Config
 {
@@ -144,9 +144,18 @@ final class Config
         return $this->string('CF_SESSION_COOKIE', 'cf_session');
     }
 
+    /**
+     * A development-shaped environment, read from an allow-list rather than "anything
+     * but prod". `production`, `prod-1`, `staging` and a typo all used to count as dev,
+     * which silently kept Secure off the session cookie and let the repository's
+     * published internal token stand in for a real secret. The allow-list makes an
+     * unrecognised name the safe answer.
+     */
     public function isDev(): bool
     {
-        return $this->string('CF_APP_ENV', 'dev') !== 'prod';
+        $env = strtolower(trim($this->string('CF_APP_ENV', 'dev')));
+
+        return in_array($env, ['dev', 'local', 'test'], true);
     }
 
     /** Never log secrets: this strips the DB password. @return array<string,string> */

@@ -89,7 +89,7 @@ final class PageController
         }
 
         if (is_array($vars['user'])) {
-            return Response::redirect($target);
+            return Response::redirect($this->withHandoff($target, $request));
         }
 
         $vars['title'] = 'Your browser did not keep the session';
@@ -108,6 +108,41 @@ final class PageController
             || str_ends_with($vars['thisHost'], '.' . $suffix));
 
         return Response::html($this->view->render('session-check', $vars));
+    }
+
+    /**
+     * A target host that cannot receive the session cookie travels with a one-time handoff.
+     *
+     * The cookie the browser was just given is visible to `$target` only when it is this host, or
+     * when the cookie carries a shared Domain= that `$target` sits inside of. Two apps on separate
+     * public suffixes (acco-account and acco-web on .azurewebsites.net) fail both tests, and every
+     * redirect between them would land as a signed-out visitor — the dead end this route used to
+     * report. So instead of reporting it, the redirect carries a ticket the target redeems for a
+     * session of its own, and the member arrives signed in.
+     */
+    private function withHandoff(string $target, Request $request): string
+    {
+        $targetHost = strtolower((string) (parse_url($target, PHP_URL_HOST) ?: ''));
+        if ($targetHost === '') {
+            return $target;
+        }
+
+        $domain = $this->auth->cookieDomainFor($request->host());
+        $visible = $targetHost === $request->host()
+            || ($domain !== '' && $this->auth->cookieDomainFor($targetHost) === $domain);
+        if ($visible) {
+            return $target;
+        }
+
+        $ticket = $this->auth->issueHandoffTicket(
+            $request->cookie($this->config->sessionCookieName()),
+            $targetHost,
+        );
+        if ($ticket === null) {
+            return $target;
+        }
+
+        return $target . (str_contains($target, '?') ? '&' : '?') . 'signin=' . rawurlencode($ticket);
     }
 
     /** GET / — who am I (or a login prompt when there is no session). */

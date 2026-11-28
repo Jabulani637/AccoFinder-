@@ -24,8 +24,10 @@
   /**
    * @param {HTMLElement} row      the container the page put in the markup; filled here
    * @param {HTMLElement} mount    the map mount, which carries the pins
-   * @param {{load: function(string): Promise<object>, radiusKm?: number}} opts
+   * @param {{load: function(string): Promise<object>, radiusKm?: number, onGroup?: function(string, object|null), hint?: string}} opts
    *        `load(bucket)` resolves to a group — {bucket,label,letter,places:[…]} — or null.
+   *        `onGroup(bucket, group)` is told when a chip is switched on (the measured group)
+   *        or off (null), so a page can answer the press without owning this row.
    *        Each bucket is asked for on its own, because the map service caps one sweep at
    *        three buckets and the free geocoder answers about one query a second: five chips
    *        fetched at once would be a twenty-second wait for a seeker who only wanted clinics.
@@ -87,6 +89,7 @@
           chip.setAttribute('aria-pressed', 'false');
           count.hidden = true;
           say('');
+          if (options.onGroup) options.onGroup(meta.bucket, null);
           return;
         }
         busy = true;
@@ -101,6 +104,7 @@
             chip.setAttribute('aria-pressed', 'false');
             count.hidden = true;
             say(couldNotLookUp(meta.bucket));
+            if (options.onGroup) options.onGroup(meta.bucket, null);
             return;
           }
           const shown = describe(meta.bucket, group);
@@ -111,8 +115,10 @@
           // which a verb agreeing with a plural it cannot see would not.
           say(shown ? '' : 'No ' + inSentence(meta.bucket) + ' within '
             + (options.radiusKm || 10) + ' km of this pin.');
+          if (options.onGroup) options.onGroup(meta.bucket, group);
         }).catch(function () {
           say(couldNotLookUp(meta.bucket));
+          if (options.onGroup) options.onGroup(meta.bucket, null);
         }).then(function () {
           busy = false;
           chip.disabled = false;

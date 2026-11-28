@@ -204,6 +204,20 @@
 .cf-post-foot-act[disabled] { opacity: .6; cursor: default; }
 .cf-post-foot-act .cf-ic { color: var(--cf-amber); }
 .cf-post-foot-act[href] .cf-ic { color: var(--cf-text-2); }
+/* The footer's Like button is a five-star rating — see public/js/rating.js. Unset stars
+   read as outlines in the hairline tone; the chosen ones fill amber. Keyed per listing
+   id and remembered in this browser only. */
+.cf-post-rate { gap: 0 2px; cursor: default; }
+.cf-post-rate .cf-star {
+  border: 0; background: none; padding: 2px; margin: 0; line-height: 0; color: var(--cf-line);
+  cursor: pointer; border-radius: var(--cf-radius-sm);
+}
+.cf-post-rate .cf-star .cf-ic { color: currentColor; }
+.cf-post-rate .cf-star:hover { color: var(--cf-amber); }
+.cf-post-rate .cf-star.is-on { color: var(--cf-amber); }
+.cf-post-rate .cf-star.is-on .cf-ic { fill: currentColor; }
+.cf-post-rate .cf-star:focus-visible { outline: 2px solid var(--cf-primary); outline-offset: 1px; }
+.cf-post-rate-note { font-size: var(--af-type-supporting-size); font-weight: 600; color: var(--cf-text-2); }
 .cf-post .cf-avatar, .cf-people .cf-avatar { cursor: default; }
 
 /* The hi-fi tints each author's avatar by the same seed as their photo tile, so
@@ -725,8 +739,23 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 
 /* "how far would I travel" */
 .cf-commute { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--cf-line-faint); }
+.cf-commute-title { margin: 0; font-weight: 700; }
+.cf-commute-go { align-self: flex-start; }
 .cf-commute-out { display: flex; flex-direction: column; gap: 8px; }
 .cf-commute-head { margin: 0; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+.cf-commute-reco {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
+  border-radius: var(--cf-radius); border: 1px solid var(--cf-line-faint); background: var(--cf-canvas);
+}
+.cf-commute-reco.is-walk { border-color: rgba(25, 180, 120, .5); }
+.cf-commute-reco.is-drive { border-color: rgba(11, 96, 197, .45); }
+.cf-commute-reco-tag {
+  align-self: flex-start; padding: 1px 8px; border-radius: 999px;
+  background: var(--cf-primary); color: var(--cf-on-primary);
+  font-size: var(--af-type-supporting-size); font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+}
+.cf-commute-reco-line { margin: 0; font-weight: 700; }
+.cf-commute-reco-why { margin: 0; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
 .cf-commute-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .cf-commute-chip {
   display: inline-flex; gap: 4px; align-items: baseline; padding: 6px 10px;
@@ -738,6 +767,25 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-commute-chip.is-drive { border-color: rgba(11, 96, 197, .45); }
 .cf-commute-chip.is-far { opacity: .8; }
 .cf-commute-none { color: var(--cf-text-2); font-size: var(--af-type-supporting-size); }
+
+/* what a pressed place pin answers, under Location */
+.cf-place-reco {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px;
+  border: 1px solid var(--cf-line); border-radius: var(--cf-radius); background: var(--cf-surface);
+}
+.cf-place-reco-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.cf-place-reco-title { font-weight: 700; }
+.cf-place-reco-close {
+  flex: none; padding: 0 2px; border: 0; background: none; cursor: pointer;
+  font-size: 1.25rem; line-height: 1; color: var(--cf-text-2);
+}
+.cf-place-reco-close:hover { color: var(--cf-text); }
+.cf-place-reco-kind { margin: 0; }
+.cf-place-reco-body { display: flex; flex-direction: column; gap: 8px; }
+/* The other places of that kind, under the one the panel suggested: a rule sets them
+   apart from the recommendation so a seeker reads the answer before the list. */
+.cf-place-reco-list { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--cf-line-faint); }
+
 .cf-location-map .cf-map-note {
   position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2;
   padding: 8px 10px; border-radius: var(--cf-radius);

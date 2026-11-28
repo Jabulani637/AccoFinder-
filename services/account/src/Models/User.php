@@ -12,6 +12,15 @@ final class User
 {
     public const ROLES = ['seeker', 'landlord', 'provider', 'staff', 'admin'];
 
+    /**
+     * The roles the public registration form may assign. `staff` and `admin` are
+     * back-office identities: they are created by Console::seed-admins or by an
+     * existing admin through /api/internal/admin, never by whoever fills in the
+     * sign-up form. Keeping the two lists separate is what stops a self-registered
+     * account from walking into the moderation portal.
+     */
+    public const PUBLIC_ROLES = ['seeker', 'landlord', 'provider'];
+
     public function __construct(
         public readonly int $id,
         public readonly string $email,
@@ -122,7 +131,8 @@ final class User
 
     /**
      * Registration rules (task spec): email format, password >= 8 chars,
-     * role in seeker|landlord|staff|admin.
+     * role in seeker|landlord|provider — the three identities a person can own.
+     * staff/admin are assigned by the back office, never chosen at sign-up.
      *
      * @param array<string, mixed> $input
      * @return array<string, string> field => first error message (empty = valid)
@@ -155,8 +165,8 @@ final class User
         }
 
         $role = strtolower(trim((string) ($input['role'] ?? '')));
-        if (!in_array($role, self::ROLES, true)) {
-            $errors['role'] = 'Choose one of: ' . implode(', ', self::ROLES) . '.';
+        if (!in_array($role, self::PUBLIC_ROLES, true)) {
+            $errors['role'] = 'Choose one of: ' . implode(', ', self::PUBLIC_ROLES) . '.';
         }
 
         $phone = trim((self::inputString($input, 'phone')));

@@ -668,7 +668,7 @@ class Portal {
     return this.server;
   }
 
-  /** Close idle-pool/pg + in-flight sessions on SIGINT/SIGTERM (dev-up/dev-down friendly). */
+  /** Close idle-pool/pg + in-flight sessions on SIGINT/SIGTERM (process-supervisor friendly). */
   #watchdog() {
     let closing = false;
     const shutdown = (signal) => {

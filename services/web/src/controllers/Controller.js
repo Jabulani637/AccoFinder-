@@ -43,8 +43,18 @@ class Controller {
   /** Where to send the browser after a POST, if it is a safe same-site path. */
   static safeNext(value, fallback = '/') {
     const raw = String(value || '');
-    if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
-    return raw.slice(0, 200);
+    // A leading `/` alone is not proof of a local path: browsers normalise `\` to `/`,
+    // so `/\evil.com` and `//evil.com` resolve to another origin. Parse against a fixed
+    // base and keep the target only when the origin did not change.
+    if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return fallback;
+    let parsed;
+    try {
+      parsed = new URL(raw, 'http://accofinder.invalid');
+    } catch {
+      return fallback;
+    }
+    if (parsed.origin !== 'http://accofinder.invalid') return fallback;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`.slice(0, 200);
   }
 
   /** Cookie text to forward to a peer service. */

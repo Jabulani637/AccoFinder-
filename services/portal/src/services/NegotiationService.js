@@ -377,16 +377,23 @@ class NegotiationService {
     // nothing. The window is evaluated on read once it passes — see `#endCollection`.
     const collectUntil = NegotiationService.collectsUntil(rules.collectHours);
     const auto = collectUntil ? null : NegotiationService.autoDecision(values.rent_zar, rules);
-    const status = auto ? NegotiationService.OUTCOME_STATUS[auto] : 'awaiting_landlord';
 
     const written = await this.db.tx(async (client) => {
+      // A rule's yes still has to win the room: if another seeker's agreement is already on this
+      // unit, this thread opens rejected rather than becoming a second accepted row and a second
+      // holding fee. The lock is taken before the read so the race is decided, not sampled.
+      const taken = auto === 'auto_accepted'
+        ? await this.#agreedElsewhere(client, listingId, target.id)
+        : null;
+      const decision = taken ? 'auto_rejected' : auto;
+      const status = decision ? NegotiationService.OUTCOME_STATUS[decision] : 'awaiting_landlord';
       const { id, created } = await this.negotiations.insert({
         listingId, applicantId, landlordId: listing.landlord_id, applicationId: target.id,
         seekerArea, status,
         // A collecting thread is deliberately left with no turn clock: a 24-hour deadline that dies
         // inside a 48-hour window would expire the offer while the landlord is still, correctly,
         // waiting for more of them to arrive. The window is the clock until it passes.
-        turnExpiresAt: auto || collectUntil ? null : NegotiationService.expiresAt(rules.turnHours),
+        turnExpiresAt: decision || collectUntil ? null : NegotiationService.expiresAt(rules.turnHours),
         collectUntil,
       }, client);
       if (!created) return { id, duplicate: true };
@@ -395,7 +402,7 @@ class NegotiationService {
         negotiationId: id, round: 1, authorRole: 'applicant', authorId: applicantId,
         rentZar: values.rent_zar, depositZar: values.deposit_zar, leaseMonths: values.lease_months,
         moveInDate: values.move_in_date, message: values.message,
-        outcome: auto || 'open',
+        outcome: decision || 'open',
       }, client);
       // `quoted` is the number the seeker opened on. It is written before anything else so §6's
       // dispute — "what did they see when they applied" — has an answer even if the thread is
@@ -403,21 +410,21 @@ class NegotiationService {
       // An offer the rule accepted at the first press IS agreed, though: the same lock the human
       // accept writes has to land here too, or an acceptance letter quotes the listing's rent while
       // the seeker is holding a price the machine said yes to.
-      await this.negotiations.lockPrice(target.id, auto === 'auto_accepted'
+      await this.negotiations.lockPrice(target.id, decision === 'auto_accepted'
         ? { quoted: values.rent_zar, agreed: values.rent_zar }
         : { quoted: values.rent_zar }, client);
       await this.events.record('offer.created', applicantId, {
         negotiation_id: String(id), listing_id: String(listingId), listing_title: listing.title,
         landlord_id: String(listing.landlord_id), applicant_id: String(applicantId),
         offer_id: String(offer.id), round: 1, rent_zar: values.rent_zar,
-        auto: auto || null, status,
+        auto: decision || null, status,
         // Which of §4's two reply styles this offer walked into, in the log the staff page reads:
         // `null` says the landlord wanted answers as they arrived, a timestamp says it deferred them
         // all to this instant. Without it a staff member cannot tell "the rule said no" apart from
         // "nobody has asked the rule yet".
         collect_until: collectUntil ? collectUntil.toISOString() : null,
       }, client);
-      return { id, duplicate: false, offer };
+      return { id, duplicate: false, offer, decision, status, taken: taken !== null };
     });
 
     if (written.duplicate) {
@@ -431,10 +438,11 @@ class NegotiationService {
     }
 
     Logger.info(`negotiation ${written.id} opened on listing ${listingId} at R${values.rent_zar} `
-      + `${auto ? `(${auto})` : collectUntil ? '(collecting offers)' : '(awaiting landlord)'}`);
+      + `${written.decision ? `(${written.decision})` : collectUntil ? '(collecting offers)' : '(awaiting landlord)'}`);
     // The fee is the first thing an auto-accept needs, and it runs after the commit: a down
-    // payments service must not undo the agreement the seeker just got.
-    const charge = auto === 'auto_accepted' ? await this.chargeHoldingFee(written.id) : null;
+    // payments service must not undo the agreement the seeker just got. `written.decision` is the
+    // one taken under the listing lock, so a thread that lost the room raises no fee.
+    const charge = written.decision === 'auto_accepted' ? await this.chargeHoldingFee(written.id) : null;
     // Read again, after the money, for one reason: `advance` returns the raw `negotiation` row and
     // the fee stamp lives there, while the shape both the page and web render is the joined one.
     // Cheaper than assembling a partial row by hand, and it cannot present a thread whose listing
@@ -442,7 +450,10 @@ class NegotiationService {
     const thread = await this.negotiations.find(written.id);
     // The words follow the money when there is money to follow: `offer.accepted` quotes the fee, so
     // the notice carries the checkout link instead of a sentence about a fee nobody can pay.
-    await this.#announce(thread, auto || 'received', {
+    await this.#announce(thread, written.decision || 'received', {
+      // A rule's yes that found the room already taken says so in the same words the collection
+      // sweep uses, because it is the same fact: somebody else agreed first.
+      note: written.taken ? NegotiationService.TAKEN_NOTE : '',
       amount: values.rent_zar,
       payUrl: (charge && charge.charge ? charge.charge.url : '') || '',
       // An offer the rule answered never appears as the thread's open offer, so the number the
@@ -451,8 +462,8 @@ class NegotiationService {
     });
     return {
       thread: await this.#present(thread, { forRole: 'applicant' }),
-      outcome: status,
-      decided_by: auto ? 'auto' : 'landlord',
+      outcome: written.status,
+      decided_by: written.decision ? 'auto' : 'landlord',
       charge: charge ? charge.charge : null,
     };
   }
@@ -740,9 +751,16 @@ class NegotiationService {
     if (auto === 'auto_rejected') {
       throw HttpError.conflict('A lower number than that is outside the range this landlord will take');
     }
-    const status = auto === 'auto_accepted' ? 'accepted' : NegotiationService.NEXT_TURN[role];
-
     const written = await this.db.tx(async (client) => {
+      // A counter that clears auto-accept is still answered by the room, not only by the rule: if
+      // another seeker's agreement is already on this unit, this thread closes rejected instead of
+      // becoming a second accepted row with a second holding fee behind it.
+      const taken = auto === 'auto_accepted'
+        ? await this.#agreedElsewhere(client, thread.listing_id, thread.application_id)
+        : null;
+      const decision = taken ? 'auto_rejected' : auto;
+      const status = decision === 'auto_accepted' ? 'accepted'
+        : decision ? NegotiationService.OUTCOME_STATUS[decision] : NegotiationService.NEXT_TURN[role];
       const open = await this.negotiations.openOffer(negotiationId, client);
       if (open) await this.negotiations.settleOffer(open.id, 'countered', client);
       const offer = await this.negotiations.insertOffer({
@@ -750,15 +768,15 @@ class NegotiationService {
         authorRole: role, authorId: userId,
         rentZar: values.rent_zar, depositZar: values.deposit_zar, leaseMonths: values.lease_months,
         moveInDate: values.move_in_date || open?.move_in_date || null,
-        message: values.message, outcome: auto === 'auto_accepted' ? 'auto_accepted' : 'open',
+        message: values.message, outcome: decision || 'open',
       }, client);
       const moved = await this.negotiations.advance(negotiationId, {
         to: status, from: NegotiationService.LIVE, round,
-        expiresAt: auto === 'auto_accepted' ? null : NegotiationService.expiresAt(rules.turnHours),
-        accepted: auto === 'auto_accepted',
+        expiresAt: decision === 'auto_accepted' ? null : NegotiationService.expiresAt(rules.turnHours),
+        accepted: decision === 'auto_accepted',
       }, client);
       if (!moved.row) throw HttpError.conflict('That thread moved on while you were replying');
-      if (auto === 'auto_accepted') {
+      if (decision === 'auto_accepted') {
         await this.negotiations.lockPrice(moved.row.application_id,
           { agreed: values.rent_zar }, client);
       }
@@ -769,17 +787,18 @@ class NegotiationService {
         listing_title: thread.listing_title, landlord_id: String(moved.row.landlord_id),
         applicant_id: String(moved.row.applicant_id), offer_id: String(offer.id),
         round, rent_zar: values.rent_zar, by: role,
-        auto: auto || null, status: moved.row.status,
+        auto: decision || null, status: moved.row.status,
       }, client);
-      return { offer, status: moved.row.status };
+      return { offer, status: moved.row.status, decision, taken: taken !== null };
     });
 
     Logger.info(`negotiation ${negotiationId} round ${round} from ${role} at R${values.rent_zar}`);
     // Money before words, and the thread re-read after both: the notice an auto-accept sends quotes
     // the holding fee and carries its checkout link, and neither exists until payments has answered.
-    const charge = auto === 'auto_accepted' ? await this.chargeHoldingFee(negotiationId) : null;
+    const charge = written.decision === 'auto_accepted' ? await this.chargeHoldingFee(negotiationId) : null;
     const after = await this.negotiations.find(negotiationId);
-    await this.#announce(after, auto || 'countered', {
+    await this.#announce(after, written.decision || 'countered', {
+      note: written.taken ? NegotiationService.TAKEN_NOTE : '',
       amount: values.rent_zar, by: role,
       payUrl: (charge && charge.charge ? charge.charge.url : '') || '',
       offer: written.offer,
@@ -787,7 +806,7 @@ class NegotiationService {
     return {
       thread: await this.#present(after, { forRole: role }),
       outcome: written.status,
-      decided_by: auto ? 'auto' : role === 'landlord' ? 'applicant' : 'landlord',
+      decided_by: written.decision ? 'auto' : role === 'landlord' ? 'applicant' : 'landlord',
       charge: charge ? charge.charge : null,
     };
   }
@@ -809,22 +828,45 @@ class NegotiationService {
   async #close(thread, role, outcome, actor, payload = {}) {
     const status = NegotiationService.OUTCOME_STATUS[outcome];
     const accepted = status === 'accepted';
-    const note = String(payload.note ?? payload.message ?? '').trim();
+    let note = String(payload.note ?? payload.message ?? '').trim();
     const written = await this.db.tx(async (client) => {
+      let decision = outcome;
+      let finalStatus = status;
+      let acceptedNow = accepted;
+      let taken = false;
+      if (accepted) {
+        // One agreement per room. The listing row is locked before the read, so a human accept
+        // that arrives after another seeker's agreement sees it; a rule's yes is downgraded to a
+        // rejection (no fee, no second accepted row), while a human is told to decline instead.
+        const holder = await this.#agreedElsewhere(client, thread.listing_id, thread.application_id);
+        if (holder) {
+          if (!outcome.startsWith('auto_')) {
+            throw HttpError.conflict(
+              'Another seeker has already agreed a rent on this unit, so this offer cannot be '
+              + 'accepted. Decline it instead.',
+            );
+          }
+          decision = 'auto_rejected';
+          finalStatus = NegotiationService.OUTCOME_STATUS[decision];
+          acceptedNow = false;
+          taken = true;
+          if (!note) note = NegotiationService.TAKEN_NOTE;
+        }
+      }
       const open = await this.negotiations.openOffer(thread.id, client);
       if (open) {
         // The offer keeps the word the answer was given under, so §4's trail can still tell a rule's
         // yes apart from a human's after the thread has moved on.
         await this.negotiations.settleOffer(open.id,
-          accepted ? outcome : outcome === 'withdrawn' ? 'withdrawn' : 'rejected', client);
+          acceptedNow ? decision : decision === 'withdrawn' ? 'withdrawn' : 'rejected', client);
       }
       const moved = await this.negotiations.advance(thread.id, {
-        to: status, from: NegotiationService.LIVE, expiresAt: null, accepted,
+        to: finalStatus, from: NegotiationService.LIVE, expiresAt: null, accepted: acceptedNow,
       }, client);
       if (!moved.row) {
         throw HttpError.conflict('That negotiation moved on while you were deciding');
       }
-      if (accepted) {
+      if (acceptedNow) {
         // The number that is agreed is the open offer's — not the listing's, which the landlord is
         // free to re-price tomorrow, and not the seeker's first, which the counters have moved.
         await this.negotiations.lockPrice(moved.row.application_id, {
@@ -835,28 +877,29 @@ class NegotiationService {
       // `auto` says who decided: that is how `open()` and `counter()` already write it, so a rule's
       // yes accepted after §4's collection window sits in the same outbox stream as a human's and is
       // still told apart by the payload rather than by a kind nobody filters on.
-      await this.events.record(`offer.${status}`, String(actor?.id ?? thread.applicant_id), {
+      await this.events.record(`offer.${finalStatus}`, String(actor?.id ?? thread.applicant_id), {
         negotiation_id: String(thread.id), listing_id: String(thread.listing_id),
         listing_title: thread.listing_title, landlord_id: String(thread.landlord_id),
         applicant_id: String(thread.applicant_id),
         offer_id: open ? String(open.id) : null,
         rent_zar: open ? open.rent_zar : null,
-        by: role, auto: outcome.startsWith('auto_') ? outcome : null,
-        from: thread.status, to: status, note: note || null,
+        by: role, auto: decision.startsWith('auto_') ? decision : null,
+        from: thread.status, to: finalStatus, note: note || null,
       }, client);
       // The offer that was just answered travels out of the transaction, because the row that carries
       // its number stops being `open` the moment this closes: every read after this point sees a
       // thread with no open offer, and a notice that says "declined" without a rent in it — or a chat
       // card with an empty payload — reads like a bug to the person who just made a decision.
-      return { row: moved.row, offer: open || null };
+      return { row: moved.row, offer: open || null, accepted: acceptedNow, decision, taken };
     });
 
     Logger.info(`negotiation ${thread.id} ${thread.status} -> ${written.row.status} by ${role}`);
     // Money first, then the words, then one fresh read of the whole thread: `advance` returns the raw
-    // `negotiation` row, while both the page and `services/web` are handed the joined shape.
-    const charge = accepted ? await this.chargeHoldingFee(thread.id) : null;
+    // `negotiation` row, while both the page and `services/web` are handed the joined shape. The fee
+    // follows the decision taken under the lock, not the word the caller asked for.
+    const charge = written.accepted ? await this.chargeHoldingFee(thread.id) : null;
     const after = await this.negotiations.find(thread.id);
-    await this.#announce(after, outcome, {
+    await this.#announce(after, written.decision, {
       note,
       amount: NegotiationService.moneyOrNull(written.offer && written.offer.rent_zar)
         ?? thread.offer_rent_zar,
@@ -1508,6 +1551,26 @@ class NegotiationService {
     const row = await this.applications.findForApplicant(applicantId, applicationId);
     if (!row) throw HttpError.notFound('That application is not yours');
     return row;
+  }
+
+  /**
+   * Inside the caller's transaction: has somebody *else* already agreed a rent on this room?
+   *
+   * `lockListing()` comes first and is the whole point. A plain read at READ COMMITTED sees the
+   * state from before another acceptance committed, which is how two seekers could be auto-accepted
+   * on one unit and charged two holding fees. Locking the listing row serialises every path that
+   * can reach `accepted` — `open()`, `counter()` and `#close()` all call this before writing.
+   *
+   * `applicationId` is the application whose thread is being accepted; a retry of that same
+   * agreement is not "somebody else", so it may proceed.
+   *
+   * @returns {Promise<object|null>} the other agreement, or null when this one may proceed
+   */
+  async #agreedElsewhere(client, listingId, applicationId) {
+    await this.negotiations.lockListing(listingId, client);
+    const agreed = await this.negotiations.agreedForListing(listingId, client);
+    if (!agreed) return null;
+    return Number(agreed.application_id) === Number(applicationId) ? null : agreed;
   }
 
   /**

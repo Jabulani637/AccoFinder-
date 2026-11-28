@@ -72,7 +72,7 @@ npm install            # express, ejs, pg, cookie-parser
 node src/server.js     # or npm start / npm run dev (--watch)
 ```
 
-`scripts/dev-up.ps1` starts it with the other services; the gateway routes
+Start it alongside the other services (each has its own `node src/server.js`); the gateway routes
 `staff.accofinder.localhost` → `:3200`. Without the gateway: `http://127.0.0.1:3200`
 (sign-in redirects still point at the account subdomain, so the cookie must be on
 `.accofinder.localhost` — i.e. browse through the gateway for a real login).

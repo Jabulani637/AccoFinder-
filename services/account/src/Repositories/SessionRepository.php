@@ -20,16 +20,27 @@ final class SessionRepository
     {
     }
 
-    public function create(string $tokenHash, int $userId, DateTimeImmutable $expiresAt, string $userAgent): void
-    {
+    /**
+     * @param string|null $familyTokenHash the session a sign-in started with, when this row is a
+     *                                     second one handed to another host by a sign-in ticket.
+     *                                     Null means this row starts its own family.
+     */
+    public function create(
+        string $tokenHash,
+        int $userId,
+        DateTimeImmutable $expiresAt,
+        string $userAgent,
+        ?string $familyTokenHash = null,
+    ): void {
         $this->db->execute(
-            'INSERT INTO account.sessions (token_hash, user_id, expires_at, last_seen_at, user_agent)
-             VALUES (:token_hash, :user_id, :expires_at, now(), :user_agent)',
+            'INSERT INTO account.sessions (token_hash, user_id, expires_at, last_seen_at, user_agent, family_token_hash)
+             VALUES (:token_hash, :user_id, :expires_at, now(), :user_agent, :family)',
             [
                 'token_hash' => $tokenHash,
                 'user_id' => $userId,
                 'expires_at' => $expiresAt->format('Y-m-d H:i:sP'),
                 'user_agent' => $userAgent,
+                'family' => $familyTokenHash ?? $tokenHash,
             ],
         );
     }
@@ -40,7 +51,7 @@ final class SessionRepository
      * of the cookie value; convert_to(:token,'UTF8') is that same text->bytea cast
      * spelled explicitly, and matches SessionToken::hash() on the PHP side.
      *
-     * @return array{user: User, token_hash: string}|null
+     * @return array{user: User, token_hash: string, family_token_hash: string}|null
      */
     public function validate(?string $rawToken, bool $slide = true): ?array
     {
@@ -49,7 +60,9 @@ final class SessionRepository
         }
 
         $row = $this->db->fetchOne(
-            'SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_suspended, s.token_hash, s.expires_at
+            'SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_suspended,
+                    s.token_hash, COALESCE(s.family_token_hash, s.token_hash) AS family_token_hash,
+                    s.expires_at
              FROM account.sessions s
              JOIN account.users u ON u.id = s.user_id
              WHERE s.token_hash = encode(sha256(convert_to(:token, \'UTF8\')), \'hex\')
@@ -70,9 +83,19 @@ final class SessionRepository
             );
         }
 
-        return ['user' => User::fromRow($row), 'token_hash' => (string) $row['token_hash']];
+        return [
+            'user' => User::fromRow($row),
+            'token_hash' => (string) $row['token_hash'],
+            'family_token_hash' => (string) $row['family_token_hash'],
+        ];
     }
 
+    /**
+     * POST /api/logout. Deletes the whole family, not just the row the incoming cookie names:
+     * a sign-in ticket hands a second host a second session row, and "logged out" has to mean
+     * both of them are dead. Either member can start the teardown, so the head is resolved from
+     * the row first and then matched against every row that belongs to it.
+     */
     public function deleteByToken(?string $rawToken): bool
     {
         if (!SessionToken::isWellFormed($rawToken)) {
@@ -80,7 +103,13 @@ final class SessionRepository
         }
 
         return $this->db->execute(
-            'DELETE FROM account.sessions WHERE token_hash = :hash',
+            'DELETE FROM account.sessions
+             WHERE token_hash = :hash
+                OR COALESCE(family_token_hash, token_hash) IN (
+                     SELECT COALESCE(family_token_hash, token_hash)
+                     FROM account.sessions
+                     WHERE token_hash = :hash
+                   )',
             ['hash' => SessionToken::hash($rawToken)],
         ) > 0;
     }
