@@ -517,6 +517,7 @@ function html(locals) {
     selfUrl: 'http://portal.accofinder.test',
     accountUrl: 'http://account.accofinder.test',
     chatWebUrl: 'http://chat.accofinder.test',
+    opsUrl: 'http://ops.accofinder.test',
     webUrl: 'http://accofinder.test',
     flashes: [],
     ...locals,
@@ -535,7 +536,7 @@ test('the pricing screen prints the suggestion and its whole working beside the 
   assert.match(page, /\+5% demand: 90 view-day\(s\), 8 save\(s\) and 3 application\(s\)/,
     'the score is written out, not just the percentage it earned');
   assert.match(page, /\+3% season: October: the peak month for the next academic year/);
-  assert.match(page, /signed-in seekers only/, 'and what a zero in that count actually means');
+  assert.match(page, /signed-in residents only/, 'and what a zero in that count actually means');
   assert.match(page, /the written-down student-letting calendar/,
     'and where the season number comes from, so a landlord can argue with a table');
 });

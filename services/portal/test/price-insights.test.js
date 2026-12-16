@@ -544,6 +544,7 @@ function html(locals) {
     selfUrl: 'http://portal.accofinder.test',
     accountUrl: 'http://account.accofinder.test',
     chatWebUrl: 'http://chat.accofinder.test',
+    opsUrl: 'http://ops.accofinder.test',
     webUrl: 'http://accofinder.test',
     flashes: [],
     ...locals,
@@ -577,7 +578,7 @@ test('the pricing screen prints §9\'s five measures and their floors', async ()
   assert.match(card, /Gap to the asking price[\s\S]*?\-0\.5%/);
   assert.match(card, /3 of 4 agreement\(s\) the trail covers/);
   assert.match(card, /Applications decided[\s\S]*?40%[\s\S]*?2 of 5 filed · 2 waiting on you/);
-  assert.match(card, /Seeker interest[\s\S]*?40 view-day\(s\)/);
+  assert.match(card, /Resident interest[\s\S]*?40 view-day\(s\)/);
   assert.match(card, /Over 28 days · 6 save\(s\), 2 application\(s\), 8 offer\(s\)/);
   assert.match(card, /cf-insight-state-recorded">recorded</,
     'attention is "recorded", not "measured": a view count is not a rate of anything');

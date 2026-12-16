@@ -13,8 +13,14 @@ const { Logger } = require('./Logger');
  *   GET <CF_ACCOUNT_API>/api/session/validate
  *       X-Internal-Token: <CF_INTERNAL_SECRET>
  *       X-Session-Token:  <cf_session cookie value>      (+ the caller's Cookie header)
- *     200 → { user: { id, email, full_name, role, is_verified, is_suspended } }
+ *     200 → { user: { id, email, full_name, role, can_host, can_provider, capabilities, is_verified, is_suspended } }
  *     401 → { error: { code: 'unauthenticated' } }  → null (definitively signed out)
+ *
+ *   GET <CF_ACCOUNT_API>/api/internal/session/step-up   #64, brief §4
+ *       the same two headers → { required, verified_at, fresh }
+ *     Read on every guarded request and deliberately NOT cached: it is the one identity answer here that changes
+ *     the moment the member types a code, and a stale copy would either bounce them off a screen they just left
+ *     or hold a guarded page open after a logout.
  *
  *   GET <CF_ACCOUNT_API>/api/users/:id      (display cards: applicant / reviewer names)
  *
@@ -135,6 +141,60 @@ class IdentityClient {
   }
 
   /**
+   * Has this session answered the host second factor? (docs/roles-applications-contracts-brief.md §4)
+   *
+   * Deliberately not cached, and that is the whole design of the call. `validate()` may answer from a 60 s
+   * copy because "who is this member" changes rarely; "has this session proved a second factor" changes the
+   * instant they type the code, and a cached no would bounce a member who has just verified between the
+   * portal and the account host for up to a minute, which reads as a broken step-up rather than a finished
+   * one. A cached yes is worse still: it would keep the guarded pages open after a logout, and after an
+   * operator withdraws the desk. One HTTP call per guarded request is the price of the answer being true,
+   * and the account side makes it a single indexed read (`SessionRepository::validate` already does it).
+   *
+   * @param {string} token raw cf_session cookie value
+   * @param {string} [cookieHeader] the caller's Cookie header, forwarded verbatim
+   * @returns {Promise<{required: boolean, verified_at: string|null, fresh: boolean}|null>}
+   *   null when the account no longer holds this session — signed out, revoked or expired since `validate()`
+   *   last refreshed, which the cache makes possible for up to 60 s. Callers treat null as "cannot open",
+   *   never as "nothing required".
+   * @throws {HttpError} 503 identity_unavailable when account cannot answer at all
+   */
+  async stepUpState(token, cookieHeader = null) {
+    if (!IdentityClient.looksLikeToken(token)) return null;
+
+    const headers = {
+      'X-Internal-Token': this.secret,
+      'X-Session-Token': String(token),
+    };
+    if (cookieHeader) headers.Cookie = cookieHeader;
+
+    let response;
+    try {
+      response = await this.http.get('/api/internal/session/step-up', headers);
+    } catch (err) {
+      Logger.error(`identity service unreachable for a step-up check: ${err.message}`);
+      throw new HttpError(503, 'identity_unavailable', 'The identity service is not responding — try again in a moment');
+    }
+
+    const { status, data } = response;
+    if (status === 401 || status === 403) return null;
+    if (status >= 400) {
+      // Fail closed on an unreadable answer. A step-up whose failure mode is "let them in" is a step-up
+      // nobody implemented; the member gets the code screen and the desk stays shut.
+      throw new HttpError(503, 'identity_unavailable', `Identity service replied ${status} for /api/internal/session/step-up`);
+    }
+    if (!data || typeof data.required !== 'boolean') {
+      throw new HttpError(503, 'identity_unavailable', 'The identity service returned an unreadable step-up state');
+    }
+
+    return {
+      required: data.required === true,
+      verified_at: data.verified_at === undefined ? null : data.verified_at,
+      fresh: data.fresh === true,
+    };
+  }
+
+  /**
    * The desks this account may open, as the identity service computed them.
    *
    * The portal used to answer "are you a host?" from `account.users.role`, one column for a question that has
@@ -154,11 +214,54 @@ class IdentityClient {
     if (raw.can_host) list.push('host');
     if (raw.can_provider) list.push('provider');
     const role = String(raw.role || '').toLowerCase();
-    if (role === 'staff' || role === 'admin') list.push('staff');
-    if (role === 'landlord') list.push('host');
-    if (role === 'provider') list.push('provider');
+    /* An administrator is back office *and* holds the write tier, which is how services/account publishes it
+       (User::capabilities() emits 'staff' and 'admin'). Deriving the pair from the word here too is not a second
+       source of truth: staff and admin have no grant column, so the word IS the grant, and an account service
+       predating the 'admin' token would otherwise lock every administrator out of the admin tier until both
+       services were redeployed in one order (docs/roles-applications-contracts-brief.md §3, §8). */
+    if (role === 'admin') list.push('staff', 'admin');
+    if (role === 'staff') list.push('staff');
     if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    /* host and provider are the two desks with a column of their own, so where the payload states one the column
+       decides and the word cannot: brief §3 lets `role` remain for compatibility and forbids it from overriding a
+       grant the register has withdrawn — a member whose provider desk was revoked must not keep reading as a
+       provider because the label survived the decision (§11.4). The word stands in only for a payload that says
+       nothing about either desk, which is an identity service older than 2026-12-15-role-grants.sql; without that
+       arm every landlord on the platform loses the Host Portal for the length of a deploy order. */
+    const says = (key) => Array.isArray(raw.capabilities) || (raw[key] !== undefined && raw[key] !== null);
+    if (!says('can_host') && role === 'landlord') list.push('host');
+    if (!says('can_provider') && role === 'provider') list.push('provider');
     return [...new Set(list)];
+  }
+
+  /** "Does this account hold any of these desks?" — the grant question, never the label (#59). */
+  static holds(user, ...tokens) {
+    if (!user) return false;
+    const caps = IdentityClient.capabilities(user);
+    return tokens.some((token) => caps.includes(token));
+  }
+
+  /**
+   * Is this actor the back office working on somebody else's row?
+   *
+   * Two questions, and the host desk needs both. The grant says who the account is; the id says whose property
+   * this is. Three rules on this service turn on the pair (§5: a landlord's own post publishes while a listing
+   * staff prepare waits in the queue; a rent the back office moved is recorded under another reason; Premium's
+   * verification half is unreadable on a path that has no member session) and every one of them used to ask
+   * `actor.role === 'staff'`, which answered wrongly in both directions the moment an account could hold two
+   * desks — an administrator whose row reads `admin` published a colleague's listing unreviewed, and a member
+   * who works the back office and rents out their own flat had their own post sent for review.
+   *
+   * An actor with no id at all is treated as back office: that is the internal §8.3 shape, where the calling
+   * desk names an action but not a person.
+   * @param {object|null} actor session-shaped user, or the internal API's stand-in
+   * @param {string|number|null} ownerId the row's own member id
+   */
+  static actsAsStaff(actor, ownerId = null) {
+    if (!IdentityClient.holds(actor, 'staff', 'admin')) return false;
+    const asId = actor.id === undefined || actor.id === null ? '' : String(actor.id);
+    const ownId = ownerId === undefined || ownerId === null ? '' : String(ownerId);
+    return asId === '' || asId !== ownId;
   }
 
   /** The validate payload, normalised so the rest of the portal can trust the types. */

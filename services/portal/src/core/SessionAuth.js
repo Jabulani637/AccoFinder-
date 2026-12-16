@@ -41,18 +41,22 @@ class SessionAuth {
    * The portal's entry rule was `account.users.role === 'landlord'`, which was a fair question to ask a column
    * while registration picked one desk per person and stops being fair now that grants stack: the member who was
    * approved to host keeps renting and applying as themselves, and their role word is a mirror of the older
-   * model (docs/roles-applications-contracts-brief.md §1, §3). So the answer is read off `capabilities` first and
-   * from `role` only when the identity service said nothing.
+   * model (docs/roles-applications-contracts-brief.md §1, §3).
    *
-   * `config.auth.role` stays in the fallback rather than becoming a constant here, because an operator can point
-   * a portal build at a different desk word with one setting.
+   * The answer comes from `core/IdentityClient.capabilities()` alone, because that fold is already the rule with
+   * both arms spelled out: a payload that carries grants is answered from the grants, and a payload from an
+   * identity service older than 2026-12-15-role-grants.sql falls back to the `landlord` word there. Reading
+   * `role` again here as a second arm — which an earlier draft of this method did whenever the list came back
+   * empty — is not a compatibility fallback but a hole: "the list is empty" is exactly what an operator revoking
+   * the host desk looks like on the wire (§11.4), and a stale mirror word would reopen the door behind them.
+   *
+   * `config.auth.role` is therefore not consulted for authority. It was never an operator knob either: Config
+   * writes it as the literal `'landlord'`, with no `CF_` setting behind it.
    * @param {object|null} user @returns {boolean}
    */
   holdsHost(user) {
     if (!user) return false;
-    const caps = IdentityClient.capabilities(user);
-    if (caps.length) return caps.includes('host');
-    return user.role === this.config.auth.role;
+    return IdentityClient.capabilities(user).includes('host');
   }
 
   /** Why a signed-in user may not use the portal: null = allowed (CONTRACTS §2). */
@@ -119,6 +123,77 @@ class SessionAuth {
       if (denial) return next(new HttpError(denial.status, denial.code, this.#denialMessage(denial.reason)));
       next();
     });
+  }
+
+  /**
+   * The second factor brief §4 asks for at the boundary of the Host Portal, not at the sign-in.
+   *
+   * Why it sits here rather than in `requireLandlord()`: the two answers come from different places and change on
+   * different clocks. The desk question rides the 60 s identity cache, because who a member is barely moves. The
+   * factor question must not be cached at all — the moment the member types the code it changes, and a stale
+   * answer either sends them back to a screen they have just left or leaves a guarded page open after a logout.
+   * Keeping them as two middlewares is what lets one be cheap and the other be true.
+   *
+   * `fresh: true` is the same door asked again for a destructive action, against CF_STEP_UP_FRESH_MINUTES on the
+   * account side. A verification remembered this morning should not authorise a building deleted this evening.
+   *
+   * @param {{fresh?: boolean}} [options]
+   */
+  requireStepUp({ fresh = false } = {}) {
+    return Http.wrap(async (req, res, next) => {
+      if (!req.user) {
+        return Http.redirectToLogin(req, res, { accountUrl: this.config.urls.account, selfUrl: this.config.urls.self });
+      }
+      const state = await this.identity.stepUpState(req.token, req.headers.cookie);
+      if (state === null) {
+        // The account no longer holds this session. `requireLandlord()` let it through on a cached identity, so
+        // this is the one place the portal finds out the credential really ended — and the honest answer is the
+        // sign-in page, not a code screen nobody can complete.
+        return this.#closed(req, res, 'signed_out', fresh);
+      }
+      if (!state.required) return next();
+      if (state.verified_at && (!fresh || state.fresh)) return next();
+
+      return this.#closed(req, res, 'step_up_required', fresh);
+    });
+  }
+
+  /**
+   * Closes a guarded route: a browser goes to the account service's code screen and comes back here, an API
+   * caller gets the same instruction as JSON. A redirect out of a JSON API would be read as an empty response,
+   * so the two flavours answer differently and say the same thing.
+   *
+   * The address the member returns to is not always the one they asked for. A GET can name itself; a form POST
+   * cannot be replayed by a redirect into anything useful, and for a sensitive action it must not be — the
+   * member presses the destructive button again after the code, which is the point of asking twice. Hence the
+   * referer for a post, and 303 rather than 302 whenever the request had a body, so the browser follows with a
+   * GET instead of resending it.
+   */
+  #closed(req, res, reason, fresh) {
+    const step = `${this.config.urls.account}/mfa/step-up`;
+    const json = Http.wantsJson(req);
+    let back = `${this.config.urls.self}/`;
+    const referer = req.get('Referer');
+    if (referer) {
+      try {
+        if (new URL(referer).host === String(req.headers.host || '').toLowerCase()) back = referer;
+      } catch { /* a malformed referer is not a destination */ }
+    }
+    const target = req.method === 'GET' && !fresh ? `${this.config.urls.self}${req.originalUrl}` : back;
+    const stepUp = `${step}?next=${encodeURIComponent(target)}${fresh ? '&again=1' : ''}`;
+
+    if (json) {
+      return Http.fail(res, reason === 'signed_out' ? 401 : 403, reason,
+        reason === 'signed_out'
+          ? 'Your session has ended — sign in again to continue.'
+          : 'Confirm it is really you to use the host desk.',
+        { next_step: { action: 'step_up', url: stepUp } });
+    }
+    if (reason === 'signed_out') {
+      return Http.redirectToLogin(req, res, { accountUrl: this.config.urls.account, selfUrl: this.config.urls.self });
+    }
+
+    return res.redirect(req.method === 'GET' ? 302 : 303, stepUp);
   }
 
   /** Forwards the logout to the account service (§4) and drops the cached identity. */

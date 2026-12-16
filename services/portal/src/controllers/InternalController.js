@@ -92,7 +92,10 @@ class InternalController extends Controller {
     if (!Number.isFinite(landlordId) || landlordId <= 0) {
       throw HttpError.badRequest('An accommodation is added on behalf of a member: landlord_user_id is required');
     }
-    const actor = { id: Controller.id(req.body.by) || req.actingUserId, role: 'staff' };
+    /* The internal §8.3 caller acts as the back office: the token that reached this route is that claim, and
+       `capabilities` states it in the vocabulary the rules below actually ask about (#59). `role` stays because
+       `#transition` snapshots it into the audit row as the label the account carried at the time. */
+    const actor = { id: Controller.id(req.body.by) || req.actingUserId, role: 'staff', capabilities: ['staff'] };
     const { listing, errors } = await this.listingService.save(landlordId, req.body, { mode: 'full' });
     if (!listing) throw HttpError.validation(errors);
 
@@ -147,7 +150,7 @@ class InternalController extends Controller {
     const result = await this.listingService.decide(Controller.requireId(req.params.id), {
       to,
       reason: String(req.body.reason || ''),
-      actor: { id: actorId, role: 'staff' },
+      actor: { id: actorId, role: 'staff', capabilities: ['staff'] },
     });
     const full = await this.listings.platformDetail(Number(result.listing.id));
     return Http.ok(res, {

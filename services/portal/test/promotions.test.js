@@ -561,6 +561,7 @@ function html(locals) {
     selfUrl: 'http://portal.accofinder.test',
     accountUrl: 'http://account.accofinder.test',
     chatWebUrl: 'http://chat.accofinder.test',
+    opsUrl: 'http://ops.accofinder.test',
     webUrl: 'http://accofinder.test',
     LISTING_STATUSES: [],
     flashes: [],

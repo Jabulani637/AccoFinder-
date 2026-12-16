@@ -464,10 +464,27 @@ class Portal {
     this.app.mountErrorHandling();
   }
 
-  /** Middlewares: HTML pages need a landlord session; /api/* answers in JSON or 403 page style. */
-  get pageGuard() { return [this.auth.requireLandlord()]; }
+  /**
+   * Middlewares: HTML pages need a host session; /api/* answers in JSON or 403 page style.
+   *
+   * Two gates, in this order, because they answer two different questions and go stale on two different clocks.
+   * `requireLandlord()` asks whether the account holds the host desk and may reply from the 60 s identity cache;
+   * `requireStepUp()` asks whether *this session* has answered the second factor, and calls the account service
+   * every time (docs/roles-applications-contracts-brief.md §4). Folding the second into the first would have made
+   * a completed verification bounce the member back to the code screen until the cache expired, and would have
+   * kept the desk open for a minute after a logout — a cached answer is exactly wrong for a fact that changes the
+   * moment somebody types a code.
+   *
+   * `sensitivePageGuard` is brief §4's last clause: the few routes that destroy a record or end a relationship
+   * ask the factor again, and accept it only if it was answered within CF_STEP_UP_FRESH_MINUTES.
+   */
+  get hostGuard() { return [this.auth.requireLandlord()]; }
 
-  get apiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi()]; }
+  get pageGuard() { return [...this.hostGuard, this.auth.requireStepUp()]; }
+
+  get sensitivePageGuard() { return [...this.hostGuard, this.auth.requireStepUp({ fresh: true })]; }
+
+  get apiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi(), this.auth.requireStepUp()]; }
 
   /** One breaker per peer, so a dead chat cannot stop provider from being tried (§9.2). */
   #breaker(name) {
@@ -498,6 +515,17 @@ class Portal {
     const pages = (route, controller, name, method = 'get') => router[method](route, ...this.pageGuard, handler(controller, name));
     const api = (route, controller, name, method = 'get') => router[method](route, ...this.apiGuard, handler(controller, name));
     const form = (route, controller, name, method = 'post') => router[method](route, ...this.pageGuard, handler(controller, name));
+    /**
+     * The destructive few, named one line each rather than matched by a rule so the list is the documentation.
+     * Brief §4 asks for the factor again on "designated sensitive actions"; what qualifies here is an action that
+     * cannot be taken back by editing the screen afterwards — a building and its rooms gone, a bed and the
+     * allocation standing on it gone, a trade's access to the host's properties ended, a tenancy closed early.
+     * Nothing else: deciding an application or saving a price is a day's work, and stopping a host six times a
+     * day to type six digits is not protection, it is a reason to leave the desk.
+     */
+    const sensitiveForm = (route, controller, name, method = 'post') => (
+      router[method](route, ...this.sensitivePageGuard, handler(controller, name))
+    );
 
     // ---- liveness + identity (navbar.js calls /api/me on every page) -------------------------
     /** CONTRACTS §4: no auth, no DB — the platform health probe. */
@@ -615,7 +643,8 @@ class Portal {
     // lives on the first so a host never has to leave the directory to act on it.
     pages('/contracts', c.maintenance, 'contracts');
     form('/providers/invite', c.maintenance, 'invite');
-    form('/contracts/:id(\\d+)/revoke', c.maintenance, 'revoke');
+    // Ends a trade's access to everything this host has listed. Brief §4's second factor, asked again.
+    sensitiveForm('/contracts/:id(\\d+)/revoke', c.maintenance, 'revoke');
     form('/maintenance/new', c.maintenance, 'raiseJob');
 
     // ---- platform support: our own help desk, not a tenant's maintenance request (§15) --------
@@ -637,16 +666,16 @@ class Portal {
     pages('/housing/properties/:id(\\d+)', c.housing, 'property');
     pages('/housing/rooms/:id(\\d+)', c.housing, 'room');
     form('/housing/buildings', c.housing, 'addBuilding');
-    form('/housing/buildings/:id(\\d+)/delete', c.housing, 'deleteBuilding');
+    sensitiveForm('/housing/buildings/:id(\\d+)/delete', c.housing, 'deleteBuilding');
     form('/housing/floors', c.housing, 'addFloor');
-    form('/housing/floors/:id(\\d+)/delete', c.housing, 'deleteFloor');
+    sensitiveForm('/housing/floors/:id(\\d+)/delete', c.housing, 'deleteFloor');
     form('/housing/rooms/:id(\\d+)/placement', c.housing, 'placeRoom');
     form('/housing/rooms/:id(\\d+)/beds', c.housing, 'addBed');
     form('/housing/beds/:id(\\d+)/state', c.housing, 'bedState');
-    form('/housing/beds/:id(\\d+)/delete', c.housing, 'deleteBed');
+    sensitiveForm('/housing/beds/:id(\\d+)/delete', c.housing, 'deleteBed');
     form('/housing/allocations', c.housing, 'allocate');
     form('/housing/allocations/:id(\\d+)/confirm', c.housing, 'confirm');
-    form('/housing/allocations/:id(\\d+)/cancel', c.housing, 'cancel');
+    sensitiveForm('/housing/allocations/:id(\\d+)/cancel', c.housing, 'cancel');
     form('/housing/allocations/:id(\\d+)/transfer', c.housing, 'transfer');
     form('/housing/allocations/:id(\\d+)/check-in', c.housing, 'checkIn');
     form('/housing/allocations/:id(\\d+)/check-out', c.housing, 'checkOut');
