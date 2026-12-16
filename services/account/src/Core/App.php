@@ -149,6 +149,10 @@ final class App
         $this->router->get('/api/auth/providers', [$api, 'providers']);
         $this->router->post('/api/mfa/request', [$api, 'mfaRequest']);
         $this->router->post('/api/mfa/verify', [$api, 'mfaVerify']);
+        // Brief §4: the second factor that opens the Host Portal's protected pages, asked of a session that is
+        // already signed in. The matching read for another desk is GET /api/internal/session/step-up below.
+        $this->router->post('/api/mfa/step-up/request', [$api, 'stepUpRequest']);
+        $this->router->post('/api/mfa/step-up', [$api, 'stepUpConfirm']);
         $this->router->post('/api/passkeys/register', [$api, 'passkeyRegister']);
         $this->router->post('/api/passkeys/verify', [$api, 'passkeyVerify']);
         $this->router->get('/api/passkeys', [$api, 'passkeys']);
@@ -181,6 +185,7 @@ final class App
 
         // service-to-service API (§1 + §4), authenticated by X-Internal-Token
         $this->router->get('/api/session/validate', [$internal, 'validateSession']);
+        $this->router->get('/api/internal/session/step-up', [$internal, 'stepUpState']);
         $this->router->post('/api/internal/session/exchange', [$internal, 'exchangeSession']);
         $this->router->get('/api/internal/users', [$internal, 'users']);
         $this->router->post('/api/internal/users', [$internal, 'createUser']);
@@ -208,6 +213,10 @@ final class App
         $this->router->get('/reset', [$this->pages, 'resetForm']);
         // the post-sign-in door: off this host only once the cookie is proven to be there
         $this->router->get('/session-check', [$this->pages, 'sessionCheck']);
+        // the second factor that opens the Host Portal's protected pages. A desk cannot run this form itself:
+        // the channels, the attempt limits and the session row the answer is written to all live here
+        // (docs/roles-applications-contracts-brief.md §4).
+        $this->router->get('/mfa/step-up', [$this->pages, 'stepUpForm']);
         // the no-JS sign-out, and the answer for a "Log out" link aimed at this host: a redirect to the
         // sign-in page, never a 404 error screen. The guard above only covers /api/*, which is why a
         // form post with no X-Requested-With header reaches it.

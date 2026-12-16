@@ -144,6 +144,34 @@ final class AuthController
         return Response::json(['user' => $result['user']])->withCookie($result['cookie']);
     }
 
+    /**
+     * POST /api/mfa/step-up/request {channel?} → {channel, expires_in[, dev_code]}
+     *
+     * The code that opens the Host Portal's protected pages. Session-only by construction: a step-up is what an
+     * already-signed-in member owes, so unlike /api/mfa/request there is no `challenge` form of it and no
+     * anonymous door. Nothing about which desk is being unlocked is read from the body — the account's grants say
+     * that, and AuthService::stepUpState() is where the answer comes from.
+     */
+    public function stepUpRequest(Request $request): Response
+    {
+        $user = $this->userOrNull($request);
+        if ($user === null) {
+            throw HttpException::unauthenticated('Sign in first to confirm this step.');
+        }
+
+        return Response::json($this->auth->requestStepUp($user, $request->stringInput('channel')));
+    }
+
+    /** POST /api/mfa/step-up {code, channel?} → {user, step_up} */
+    public function stepUpConfirm(Request $request): Response
+    {
+        return Response::json($this->auth->confirmStepUp(
+            $this->token($request),
+            $request->input('code'),
+            $request->stringInput('channel'),
+        ));
+    }
+
     /** POST /api/passkeys/register {credential_id, public_key, rp_id?, transports?} */
     public function passkeyRegister(Request $request): Response
     {

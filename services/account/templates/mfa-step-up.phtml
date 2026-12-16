@@ -1,0 +1,223 @@
+<?php
+
+/**
+ * GET /mfa/step-up?next=…&again=1 — the second factor that opens the Host Portal's protected pages.
+ *
+ * The page deliberately does not send a code while drawing itself. A member who presses reload, or who is
+ * sent here twice for one piece of work, would then burn a resend window and postmark a code nobody asked
+ * for; the sending is a click on this screen, and the server still counts the clicks (CF_OTP_RESEND_WINDOW_SECONDS).
+ * So the card opens on the reason and the destination, and the six boxes appear only once something has
+ * actually been posted. When ?again=1 set them, the heading says so rather than pretending it is the
+ * first code of the session.
+ *
+ * Nothing here decides whether the step is needed — PageController::stepUpForm() redirects away when the
+ * account holds no host desk or has already answered, and the portal re-asks on every protected request.
+ * Vars: $target, $targetLabel, $again, $sentTo, $phoneSet, $stepUp, $isDev,
+ *       $platformUrl, $codeTtlMinutes, $resendSeconds, $nextParam.
+ */
+?>
+<main class="cf-auth-wrap">
+    <div class="cf-auth-solo cf-auth-centered">
+        <a class="cf-auth-mark" href="<?= e($platformUrl ?? '/') ?>">
+            <span class="cf-auth-mark-disc">A</span>
+            <span class="cf-auth-mark-word">AccoFinder</span>
+        </a>
+
+        <div class="cf-card">
+            <p class="cf-auth-step" id="stepup-kicker"><?= !empty($again) ? 'Sensitive action' : 'Extra check' ?></p>
+            <h1 id="stepup-title">Confirm it is really you</h1>
+            <p class="cf-auth-sub">
+                <?php if (!empty($again)): ?>
+                    You are about to do something on <strong><?= e($targetLabel) ?></strong> that
+                    AccoFinder only allows a moment after a second factor. Your earlier code opened the
+                    portal; this one is for the action itself.
+                <?php else: ?>
+                    <strong><?= e($targetLabel) ?></strong> holds your listings and tenant records, so it
+                    asks for a code the first time you reach it after signing in. Your password got you this
+                    far; this proves the code reached you too.
+                <?php endif; ?>
+            </p>
+            <p class="cf-help">
+                You will keep your normal access to the mart and the rest of AccoFinder while this is
+                pending — the check guards <?= e($targetLabel) ?> only.
+            </p>
+
+            <form id="stepup-form" autocomplete="on">
+                <div id="stepup-send">
+                    <p class="cf-auth-sub">
+                        The code goes to <strong class="cf-mono"><?= e($sentTo) ?></strong><?php if (!empty($phoneSet)): ?>
+                        by email, unless you ask for a text<?php endif; ?>.
+                    </p>
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="button" id="send">Send my code</button>
+                    <?php if (!empty($phoneSet)): ?>
+                        <p class="cf-auth-foot">
+                            <button class="cf-auth-linkbtn" type="button" id="send-sms">Text it to my phone instead</button>
+                        </p>
+                    <?php endif; ?>
+                </div>
+
+                <div id="stepup-entry" hidden>
+                    <label class="cf-label" for="code">6-digit code</label>
+                    <div class="cf-otp" data-cf-otp>
+                        <input id="code" name="code" type="text" inputmode="numeric"
+                               pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus>
+                        <?php for ($digit = 0; $digit < 6; $digit++): ?>
+                            <span class="cf-otp-cell" aria-hidden="true"></span>
+                        <?php endfor; ?>
+                    </div>
+                    <p class="cf-help" id="sent-line">Sent.</p>
+                    <p class="cf-help">Codes expire after <?= (int) ($codeTtlMinutes ?? 10) ?> minutes, and asking
+                        for another retires the one you already have.</p>
+
+                    <button class="cf-btn cf-btn-primary cf-btn-block" type="submit" id="stepup-submit">
+                        Continue to <?= e($targetLabel) ?>
+                    </button>
+
+                    <p class="cf-auth-foot">
+                        <button class="cf-auth-linkbtn" type="button" id="resend" hidden>Send a new code</button>
+                        <span id="resend-wait" hidden>· next one in <span class="cf-mono" id="resend-clock">1:00</span></span>
+<?php if (!empty($phoneSet)): ?>
+                        · <button class="cf-auth-linkbtn" type="button" id="switch-channel">Use the other channel</button>
+<?php endif; ?>
+                    </p>
+                </div>
+
+                <div class="cf-form-error" id="form-error" role="alert"></div>
+                <p class="cf-help" id="dev-hint" hidden></p>
+            </form>
+
+            <p class="cf-auth-foot">
+                <a class="cf-auth-link" href="<?= e($target) ?>">Not now — go back</a>
+                <span>·</span>
+                <a class="cf-auth-link" href="/">My account</a>
+            </p>
+        </div>
+
+        <?php if (!empty($isDev)): ?>
+            <p class="small muted">In dev the transports print the code to logs/account.log, and
+                CF_DEV_REVEAL_OTP echoes it onto this screen so the step can be walked without a mailbox.</p>
+        <?php endif; ?>
+    </div>
+</main>
+
+<script>
+    (function () {
+        // Where the member was headed. After the stamp is written the browser goes through /session-check
+        // rather than straight at TARGET, because the marker lives on the sign-in's whole family and the
+        // target may be a host that cannot see this cookie — the door mints the handoff that fixes that.
+        const TARGET = <?= ej($target ?: ($fallbackUrl ?? '/')) ?>;
+        const channel = { current: 'email' };
+        const send = document.getElementById('send');
+        const sendSms = document.getElementById('send-sms');
+        const switchChannel = document.getElementById('switch-channel');
+        const sendBlock = document.getElementById('stepup-send');
+        const entryBlock = document.getElementById('stepup-entry');
+        const errorBox = document.getElementById('form-error');
+        const devHint = document.getElementById('dev-hint');
+        const sentLine = document.getElementById('sent-line');
+        const form = document.getElementById('stepup-form');
+        const submit = document.getElementById('stepup-submit');
+        const resend = document.getElementById('resend');
+        const waitLine = document.getElementById('resend-wait');
+        const clock = document.getElementById('resend-clock');
+        // Each control's own words, taken before any of them is rewritten to "Sending…". Putting the
+        // label back from the live node would print the spinner text forever.
+        const LABELS = new Map();
+        [send, sendSms, switchChannel, submit].forEach(function (node) {
+            if (node) { LABELS.set(node, node.textContent); }
+        });
+        const RESEND_SECONDS = <?= max(1, (int) ($resendSeconds ?? 60)) ?>;
+        let cancelClock = function () {};
+
+        function waitFor(seconds) {
+            const left = Math.max(1, Math.floor(seconds));
+            resend.disabled = true;
+            waitLine.hidden = false;
+            cancelClock = cfCountdown(clock, left, function () {
+                resend.disabled = false;
+                waitLine.hidden = true;
+            });
+        }
+
+        function showCode(data) {
+            devHint.hidden = true;
+            if (data && data.dev_code) {
+                devHint.hidden = false;
+                devHint.textContent = 'Dev: your code is ' + data.dev_code + '.';
+            }
+        }
+
+        async function requestCode(chosen) {
+            errorBox.textContent = '';
+            const button = chosen === 'sms' ? sendSms : send;
+            const buttons = [send, sendSms, switchChannel].filter(Boolean);
+            buttons.forEach(function (each) { each.disabled = true; });
+            if (button) { button.textContent = 'Sending…'; }
+            try {
+                const data = await cfAuth('/api/mfa/step-up/request', { channel: chosen });
+                // The service answers with the channel it really used: SMS is switched off per account
+                // and per environment, and a screen that claimed "texted" after falling back to the
+                // mailbox would send the member to the wrong inbox.
+                channel.current = data && data.channel ? data.channel : chosen;
+                sentLine.textContent = 'Sent by ' + (channel.current === 'sms' ? 'text message' : 'email')
+                    + '. Enter it here, or ask for another in a moment.';
+                sendBlock.hidden = true;
+                entryBlock.hidden = false;
+                showCode(data);
+                if (switchChannel) {
+                    switchChannel.textContent = channel.current === 'sms'
+                        ? 'Email it instead'
+                        : LABELS.get(switchChannel);
+                }
+                // The countdown is the resend window, not the code's lifetime: the server answers 429 with
+                // a measured retry_after when the member beats it, and this line only saves them the trip.
+                waitFor(RESEND_SECONDS);
+                form.code.focus();
+            } catch (err) {
+                errorBox.textContent = err.message;
+                if (err.retryAfter > 0) {
+                    sendBlock.hidden = true;
+                    entryBlock.hidden = false;
+                    waitFor(err.retryAfter);
+                }
+            } finally {
+                buttons.forEach(function (each) {
+                    each.disabled = false;
+                    if (LABELS.has(each)) { each.textContent = LABELS.get(each); }
+                });
+                if (switchChannel && channel.current === 'sms') {
+                    switchChannel.textContent = 'Email it instead';
+                }
+            }
+        }
+
+        send.addEventListener('click', function () { requestCode('email'); });
+        if (sendSms) { sendSms.addEventListener('click', function () { requestCode('sms'); }); }
+        if (switchChannel) {
+            switchChannel.addEventListener('click', function () {
+                cancelClock();
+                requestCode(channel.current === 'sms' ? 'email' : 'sms');
+            });
+        }
+        resend.addEventListener('click', function () { requestCode(channel.current); });
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            errorBox.textContent = '';
+            submit.disabled = true;
+            submit.textContent = 'Checking…';
+            try {
+                await cfAuth('/api/mfa/step-up', {
+                    code: form.code.value.trim(),
+                    channel: channel.current,
+                });
+                cfAfterSignIn(TARGET);
+            } catch (err) {
+                errorBox.textContent = err.message;
+                submit.disabled = false;
+                submit.textContent = LABELS.get(submit);
+                if (err.retryAfter > 0) { waitFor(err.retryAfter); }
+            }
+        });
+    })();
+</script>

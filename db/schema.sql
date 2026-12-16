@@ -150,6 +150,11 @@ CREATE INDEX IF NOT EXISTS passkeys_user_idx ON account.passkeys (user_id);
 CREATE TABLE IF NOT EXISTS account.sessions (
   token_hash TEXT PRIMARY KEY,
   user_id    BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  -- Brief §4 / migrations/2026-12-16-host-step-up.sql: when this session last answered a second factor, which is
+  -- what opens the Host Portal's protected pages. Per session rather than per member on purpose — logout, a
+  -- password reset and a suspension all delete these rows, and each of them now takes the remembered
+  -- verification with it. NULL = this session has never answered one.
+  mfa_verified_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ NOT NULL,
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),

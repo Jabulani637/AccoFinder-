@@ -73,6 +73,33 @@ final class UserMfaRepository
         );
     }
 
+    /**
+     * Records that this member answered a code the platform asked for, without deciding they want one at every
+     * sign-in.
+     *
+     * markVerified() belongs to the member's own login factor: answering it proves the factor works, so leaving
+     * is_enabled true is right. A host step-up is a different question — nobody chose it, the desk asked it at
+     * its door — and routing that through markVerified() set is_enabled true as a side effect, which made every
+     * later ordinary sign-in demand a code. Brief §4 forbids exactly that ("ordinary login must remain allowed"),
+     * and it was the live walk, not the suite, that caught it: no case there signed in twice.
+     *
+     * So this writes the evidence and nothing else — the channel the member actually used, and when. is_enabled is
+     * false on a first row and absent from the UPDATE list on an existing one, which means a member who turned
+     * their own factor on keeps it, and one who never did is never enrolled by a step-up.
+     */
+    public function markStepUpVerified(int $userId, string $channel): void
+    {
+        $this->db->execute(
+            'INSERT INTO account.user_mfa (user_id, is_enabled, required_for_roles, default_channel, backup_sms_enabled, last_verified_at, updated_at)
+             VALUES (:user_id, false, ARRAY[]::text[], :default_channel, false, now(), now())
+             ON CONFLICT (user_id)
+             DO UPDATE SET default_channel = COALESCE(account.user_mfa.default_channel, :default_channel),
+                           last_verified_at = now(),
+                           updated_at = now()',
+            ['user_id' => $userId, 'default_channel' => $channel],
+        );
+    }
+
     /** @param list<string>|string $roles */
     private function roleArray(array|string $roles): array
     {

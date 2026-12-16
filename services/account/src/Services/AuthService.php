@@ -560,25 +560,166 @@ final class AuthService
         return array_values(array_unique(array_filter($values, static fn (string $value): bool => $value !== '')));
     }
 
-    /** @return list<string> */
-    private function requiredMfaRoles(): array
-    {
-        $raw = $this->config->string('CF_MFA_REQUIRED_ROLES', 'landlord');
-        $values = array_map('trim', explode(',', $raw));
-
-        return array_values(array_unique(array_filter($values, static fn (string $value): bool => $value !== '')));
-    }
-
+    /**
+     * Must this account answer a second factor *at sign-in*?
+     *
+     * Yes when the member turned two-factor on for themselves (`is_enabled`), or when their own row carries a
+     * per-account requirement (`required_for_roles`) that somebody set deliberately. What it no longer asks is the
+     * legacy role word: the third arm used to be `in_array($user->role, CF_MFA_REQUIRED_ROLES)`, whose default is
+     * `landlord`, so the factor guarded the sign-in of everyone the old column named — including a member approved
+     * to host after sign-up, at their very first ordinary login, and a member whose host desk was withdrawn but
+     * whose word still says landlord. Brief §4 asks for the opposite shape: sign in normally, and answer the
+     * factor at the boundary of the Host Portal, once per session (stepUpState(), confirmStepUp(),
+     * migrations/2026-12-16-host-step-up.sql).
+     *
+     * This is a move, not a removal. Both personal arms above are honoured exactly as before, and the desk is
+     * guarded one request later by a gate that reads the grant rather than the word. CF_MFA_REQUIRED_ROLES is now
+     * read by nothing in the service.
+     */
     private function requiresMfa(User $user): bool
     {
         $row = $this->mfa->get($user->id);
-        if ($row !== null && !empty($row['required_for_roles'])) {
-            $requiredRoles = is_array($row['required_for_roles']) ? $row['required_for_roles'] : [];
-
-            return in_array($user->role, $requiredRoles, true) || in_array($user->role, $this->requiredMfaRoles(), true);
+        if ($row === null) {
+            return false;
         }
 
-        return in_array($user->role, $this->requiredMfaRoles(), true);
+        return (bool) ($row['is_enabled'] ?? false) || !empty($row['required_for_roles']);
+    }
+
+    // ----------------------------------------------------------------- step-up
+
+    /**
+     * How recently a second factor has to have been answered for a sensitive action.
+     *
+     * A verification remembered at 09:00 should not still be authorising a listing destruction at 17:59 in one
+     * long session, which is what this window is for. It is a policy number rather than a credential, so it is
+     * config; the 15-minute default matches the lifetime the sign-in handoff already gives its own one-time
+     * ticket, so the platform has one idea of "recently proved".
+     */
+    public function stepUpFreshSeconds(): int
+    {
+        $minutes = (int) $this->config->string('CF_STEP_UP_FRESH_MINUTES', '15');
+
+        return max(60, $minutes * 60);
+    }
+
+    /**
+     * Where this session stands on the second factor — the question a desk has to ask before it opens a
+     * protected host page (brief §4).
+     *
+     * `required` comes from the grant, read at this instant rather than from a desk's cached copy: a reviewer who
+     * withdraws the host desk has closed these pages as surely as they closed the desk, and a marker left on the
+     * session row is harmless because nothing asks the marker without asking the grant first. `verified_at` is the
+     * session's own, so logout, a password reset and a suspension each take it away by deleting the row.
+     *
+     * @return array{required: bool, verified_at: string|null, fresh: bool}
+     */
+    public function stepUpState(?string $rawToken): array
+    {
+        $hit = $this->sessions->validate($rawToken, false);
+        if ($hit === null) {
+            return ['required' => false, 'verified_at' => null, 'fresh' => false];
+        }
+
+        return $this->stepUpStateFor($hit['user'], $hit['mfa_verified_at']);
+    }
+
+    /**
+     * @param User      $user       the session's account, from the same read that carried the marker
+     * @param string|null $verifiedAt the session row's mfa_verified_at, as Postgres printed it
+     * @return array{required: bool, verified_at: string|null, fresh: bool}
+     */
+    private function stepUpStateFor(User $user, ?string $verifiedAt): array
+    {
+        if ($verifiedAt === null) {
+            return ['required' => $user->hosts(), 'verified_at' => null, 'fresh' => false];
+        }
+
+        // Postgres prints a timestamptz as `2026-12-16 10:22:31.123456+00` (or with a T, depending on
+        // DateStyle), and strtotime() reads both spellings and honours the offset it carries. The seconds do not
+        // matter against a minute-scale window. A stamp this cannot read is treated as stale rather than fresh:
+        // the failure mode of a step-up must be one more code, never one fewer.
+        $stamp = strtotime(trim($verifiedAt));
+        if ($stamp === false) {
+            return ['required' => $user->hosts(), 'verified_at' => $verifiedAt, 'fresh' => false];
+        }
+
+        return [
+            'required' => $user->hosts(),
+            'verified_at' => $verifiedAt,
+            'fresh' => (time() - $stamp) <= $this->stepUpFreshSeconds(),
+        ];
+    }
+
+    /**
+     * Sends the code that opens the protected host pages: the same factor, the same channel choice and the same
+     * attempt limits as the sign-in challenge. A step-up is not a weaker thing, it is the same thing asked at a
+     * moment when it protects something.
+     *
+     * @return array<string, mixed>
+     */
+    public function requestStepUp(User $user, ?string $channel = null): array
+    {
+        $payload = $this->requestMfaChallenge($user, $channel);
+        $this->logger->info('host step-up sent user_id=' . $user->id . ' channel=' . $payload['channel']);
+
+        return $payload;
+    }
+
+    /**
+     * Answers the challenge for the session that asked, and marks that session verified.
+     *
+     * It deliberately does not mint a session the way verifyMfaChallenge() does. The member is already signed in
+     * — that is how they reached the page — and a second credential for one sign-in would leave the first one
+     * live and unverified, which is the reverse of what a step-up means. The stamp goes on the sign-in's family
+     * for the same reason (SessionRepository::markStepUp): on a deployment where two hosts each hold a row for one
+     * sign-in, the page is shown by one of them and the work is done on the other.
+     *
+     * The code's purpose is `login_2fa`, shared with the sign-in challenge on purpose: both prove the same fact
+     * (this member received what was sent to their own mailbox or phone), each is redeemed once by
+     * OtpRepository::consume(), and neither is reachable without the code. A separate purpose would need a
+     * change to a CHECK constraint to buy a distinction with no security value, which brief §1 asks me not to do.
+     *
+     * @return array{user: array<string, mixed>, step_up: array<string, mixed>}
+     */
+    public function confirmStepUp(?string $rawToken, ?string $code, ?string $channel = null): array
+    {
+        $hit = $this->sessions->validate($rawToken, false);
+        if ($hit === null) {
+            throw HttpException::unauthenticated('Sign in again to confirm this step.');
+        }
+        $user = $hit['user'];
+        if ($user->isSuspended) {
+            throw new HttpException(403, 'account_suspended', 'This account has been suspended. Contact AccoFinder support.');
+        }
+
+        $code = is_string($code) ? trim($code) : '';
+        if (!CodeHash::isWellFormed($code)) {
+            throw new ValidationException(['code' => 'Enter the 6-digit code from your email or SMS.']);
+        }
+
+        $redeemed = $this->redeemCode($user->id, ['login_2fa'], $code, 'invalid_step_up_code');
+        $this->otps->cancelAll($user->id, 'login_2fa');
+        $answeredOn = strtolower(trim((string) ($channel ?? '')));
+        // Not markVerified(): the step-up is the platform's ask, not the member's login factor, and enabling that
+        // factor here would make the next ordinary sign-in demand a code (brief §4, UserMfaRepository).
+        $this->mfa->markStepUpVerified($user->id, in_array($answeredOn, ['email', 'sms'], true)
+            ? $answeredOn
+            : strtolower((string) $redeemed['channel']));
+
+        if (!$this->sessions->markStepUp($hit['family_token_hash'])) {
+            // The whole family went away between the code and this call — signed out, or reset from another
+            // device. The factor was still spent, so say the session ended rather than report a verification
+            // nobody holds.
+            throw HttpException::unauthenticated('That session has ended. Sign in again to continue.');
+        }
+
+        $this->logger->info('host step-up verified user_id=' . $user->id . ' channel=' . $redeemed['channel']);
+
+        return [
+            'user' => $user->toSessionArray(),
+            'step_up' => $this->stepUpState($rawToken),
+        ];
     }
 
     /** @return array{enabled: bool, required: bool, default_channel: string, backup_sms_enabled: bool, last_verified_at: ?string} */
@@ -740,11 +881,41 @@ final class AuthService
         if ($selected !== 'email' && $selected !== 'sms') {
             $selected = $state['default_channel'];
         }
-        if ($selected === 'sms' && !$state['backup_sms_enabled'] && !$this->config->bool('CF_MFA_SMS_ENABLED', true)) {
+        if ($selected === 'sms' && !$this->smsAllowed($state)) {
             $selected = 'email';
         }
 
         return $this->issueLoginMfaChallenge($user, $selected);
+    }
+
+    /**
+     * Whether a text is a channel this deployment will actually send on.
+     *
+     * Either half is enough: the member's own `backup_sms_enabled`, or the platform-wide switch. That is the
+     * same OR the fallback above applies, and it has to stay the same one — a screen that hides the text
+     * because a row says off, while the service still honours a switch that says on, would take away a channel
+     * the member is entitled to.
+     *
+     * @param array<string, mixed> $state a mfaState() answer
+     */
+    private function smsAllowed(array $state): bool
+    {
+        return (bool) ($state['backup_sms_enabled'] ?? false)
+            || $this->config->bool('CF_MFA_SMS_ENABLED', true);
+    }
+
+    /**
+     * Whether the step-up screen may *offer* a text: the member has a number and the deployment will dial it.
+     *
+     * This exists because of what the fallback above does. `requestMfaChallenge()` does not refuse an SMS
+     * request when the channel is closed, it answers `channel: 'email'` and posts to the mailbox — so a screen
+     * that offered a text on the strength of `$user->phone` alone would be a button that says "texted", sends
+     * an email, and leaves the member staring at a phone. Production runs `CF_MFA_SMS_ENABLED=false` with
+     * `CF_SMS_TRANSPORT=console` today (docs/test-urls.md §6), which is exactly that button.
+     */
+    public function smsChannelOpen(User $user): bool
+    {
+        return trim((string) $user->phone) !== '' && $this->smsAllowed($this->mfaState($user));
     }
 
     /**
@@ -779,6 +950,10 @@ final class AuthService
             : strtolower((string) $hit['channel']));
 
         [$rawToken, $cookie] = array_values($this->mintSession($user, $userAgent, $requestHost));
+        // The session this challenge just paid for carries the factor that made it, so a member who answered at
+        // sign-in is not asked again on the first protected host page. Same marker confirmStepUp() writes for a
+        // session that was already open; a login that needed no challenge never reaches here.
+        $this->sessions->markStepUp(SessionToken::hash($rawToken));
         $this->users->touchLastLogin($user->id);
         $this->logger->info('mfa verified user_id=' . $user->id . ' channel=' . $hit['channel']);
 
@@ -932,7 +1107,21 @@ final class AuthService
         return $this->providers->listForUser($user->id);
     }
 
-    /** Enables MFA for the user and stores their preferred/default channel. */
+    /**
+     * Turns on the member's own second factor and remembers the channel they prefer.
+     *
+     * `is_enabled` is what requiresMfa() now asks, so this is the whole of the sign-in factor: a member who
+     * switches it on answers a code every time, whoever their legacy word used to be.
+     *
+     * What it refuses to write is required_for_roles. The line used to merge CF_MFA_REQUIRED_ROLES and
+     * $user->role into that array, which took the compatibility mirror and froze it into a per-account
+     * requirement that outlived the grant it was derived from — brief §3's "must not override or contradict the
+     * actual capability grants" in its most durable form, because it survived even a revocation. A list an
+     * operator set deliberately for this account is passed through untouched: nothing in this call was asked
+     * to change it, and a member turning on their own 2FA is not a reason to rewrite someone else's policy.
+     *
+     * @return array<string, mixed> the state as it now stands, in the shape mfaState() prints
+     */
     public function enableMfa(User $user, ?string $channel = null, bool $backupSms = false): array
     {
         $state = $this->mfaState($user);
@@ -940,10 +1129,14 @@ final class AuthService
         if (!in_array($defaultChannel, ['email', 'sms'], true)) {
             $defaultChannel = 'email';
         }
+        // A second read of a row mfaState() already fetched, rather than a wider return from it: the state
+        // payload is what a desk sees, and `required_for_roles` is policy an operator set, which belongs to
+        // neither this call's answer nor its question.
+        $row = $this->mfa->get($user->id);
 
         $this->mfa->upsert($user->id, [
             'is_enabled' => true,
-            'required_for_roles' => array_values(array_unique(array_merge($this->requiredMfaRoles(), $user->hasRole('landlord') ? ['landlord'] : [], $state['required'] ? [$user->role] : []))),
+            'required_for_roles' => is_array($row['required_for_roles'] ?? null) ? array_values($row['required_for_roles']) : [],
             'default_channel' => $defaultChannel,
             'backup_sms_enabled' => $backupSms || $this->config->bool('CF_MFA_SMS_ENABLED', true),
             'last_verified_at' => null,
@@ -1679,7 +1872,7 @@ final class AuthService
      * Staff directory reads (CONTRACTS §4): the filters arrive already normalised and
      * are only ever turned into SQL inside UserRepository.
      *
-     * @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool} $filters
+     * @param array{q?: string, role?: string, capability?: string, verified?: ?bool, suspended?: ?bool} $filters
      * @return list<User>
      */
     public function searchUsers(array $filters, int $limit, int $offset): array
@@ -1687,7 +1880,7 @@ final class AuthService
         return $this->users->search($filters, $limit, $offset);
     }
 
-    /** @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool} $filters */
+    /** @param array{q?: string, role?: string, capability?: string, verified?: ?bool, suspended?: ?bool} $filters */
     public function countUsers(array $filters): int
     {
         return $this->users->countSearch($filters);

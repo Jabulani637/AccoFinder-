@@ -150,6 +150,94 @@ final class PageController
     }
 
     /**
+     * GET /mfa/step-up?next=…&again=1 — the second factor that opens the Host Portal's protected pages.
+     *
+     * Why the page is here rather than inside the portal: the factor belongs to the identity service, along with
+     * the channels it can be sent on, the attempt limits, and the session row the answer is written to. A desk
+     * that ran its own code-entry form would need its own copy of all four and a credential to trust afterwards —
+     * which is precisely the arrangement /session-check exists to untangle. The portal asks
+     * GET /api/internal/session/step-up, and when the answer is no it sends the browser here with the address it
+     * wanted; this page sends the code, stamps the sign-in's family, and hands the member on.
+     *
+     * `?again=1` is the portal's way of asking for a *fresh* verification (CF_STEP_UP_FRESH_MINUTES) for a
+     * sensitive action. Without it a remembered verification passes straight through, because asking a member to
+     * type a code they have already typed this session is not protection, it is friction — and with it there is
+     * no loop to build: the page never answers "verified" to a request that said otherwise.
+     */
+    public function stepUpForm(Request $request): Response
+    {
+        $vars = $this->baseVars($request);
+        $user = $this->pageUser($request);
+        $target = $vars['nextExplicit'] ? $vars['next'] : $vars['fallbackUrl'];
+
+        // A ?next= naming this page would restart the step whose job is to end.
+        if (strcasecmp((string) (parse_url($target, PHP_URL_PATH) ?: '/'), '/mfa/step-up') === 0) {
+            $target = $vars['fallbackUrl'];
+        }
+
+        if ($user === null) {
+            // Nothing to stamp a verification onto. Sign in first, then come back for the step.
+            return Response::redirect(
+                rtrim($vars['accountUrl'], '/') . '/login?next=' . rawurlencode($this->stepUpAddress($target, $request)),
+            );
+        }
+
+        $state = $this->auth->stepUpState($request->cookie($this->config->sessionCookieName()));
+        if (!$state['required']) {
+            // The account holds no host desk, so there is nothing this factor could unlock. The portal still
+            // refuses the page on its own grant check; sending the member to a code form here would blame them
+            // for a desk they were never given.
+            return Response::redirect($this->withHandoff($target, $request));
+        }
+        if ($state['verified_at'] !== null && $request->queryParam('again') !== '1') {
+            return Response::redirect($this->withHandoff($target, $request));
+        }
+
+        $vars['title'] = 'Confirm it is really you';
+        $vars['bare'] = true;
+        $vars['stepUp'] = $state;
+        $vars['target'] = $target;
+        $vars['again'] = $request->queryParam('again') === '1';
+        $targetHost = strtolower((string) (parse_url($target, PHP_URL_HOST) ?: ''));
+        $vars['targetLabel'] = $targetHost === '' ? 'AccoFinder' : $targetHost;
+        // Where the code goes, printed masked: the member needs to know which mailbox to open, and a screen
+        // reached by a redirect needs to say it without becoming a way to read other people's addresses.
+        $vars['sentTo'] = $this->maskAddress((string) $user->email);
+        /* Read off the record, not $vars['user']: toSessionArray() publishes the identity a desk needs
+           (id, name, email, grants) and deliberately not the contact fields, so a phone that exists would
+           look absent here and the page would hide a channel the member actually has. And the channel is
+           asked of the service, not of the column: with the text switch off, `$user->phone` is a number
+           nothing will dial, and the button would promise a code the mailbox then receives instead. */
+        $vars['phoneSet'] = $this->auth->smsChannelOpen($user);
+
+        return Response::html($this->view->render('mfa-step-up', $vars));
+    }
+
+    /**
+     * This page, addressed at the destination it was asked for — the value a ?next= chain carries so a sign-in
+     * started from a protected host page still ends there rather than at the platform home.
+     */
+    private function stepUpAddress(string $target, Request $request): string
+    {
+        $base = rtrim($this->config->string('CF_PUBLIC_URL', $request->origin()), '/') . '/mfa/step-up';
+
+        return $base . '?next=' . rawurlencode($target);
+    }
+
+    /** cl…@accofinder.test — enough to name a mailbox, not enough to harvest one. */
+    private function maskAddress(string $address): string
+    {
+        $at = strpos($address, '@');
+        if ($at === false) {
+            return $address === '' ? 'your mailbox' : substr($address, 0, 2) . '…';
+        }
+        $local = substr($address, 0, $at);
+        $domain = substr($address, $at + 1);
+
+        return (strlen($local) <= 2 ? substr($local, 0, 1) : substr($local, 0, 2)) . '…@' . $domain;
+    }
+
+    /**
      * A target host that cannot receive the session cookie travels with a one-time handoff.
      *
      * The cookie the browser was just given is visible to `$target` only when it is this host, or
