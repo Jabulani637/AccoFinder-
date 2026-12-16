@@ -138,6 +138,34 @@ Approval sets `verification='verified'` **and** the provider grant in the same t
 ranking at `services/provider/src/repositories/DirectoryRepo.js:36` cannot disagree with the gate. Suspension
 already hides a provider from the directory; it must now also revoke the grant (§8).
 
+**Built (2026-12-16).** Two services own the two halves — account holds the grant, provider holds the profile —
+and there is no shared transaction across them, so the promise above is kept by an outbox rather than by hope:
+`ops.desk_sync`, one row per application carrying only what the *last* decision owed
+(`db/migrations/2026-12-16-desk-sync.sql`, `services/ops/src/services/DeskSyncService.js`). The intent is written
+before the call to account as `pending_decision`, so a lost approval is merely late; the drain reconciles such a row
+by asking account what the application's status is *now* rather than pushing a target nobody granted. States are
+`pending_decision → owed → synced | failed | void`; a transport failure or a 5xx keeps the row `owed` and spends a
+retry (`base × min(attempts, 6)`, ceiling `CF_DESK_SYNC_MAX_ATTEMPTS=12`), a 4xx parks it `failed` with the peer's
+own words for the reviewer to read, and a row whose application turns out not to be an approved provider voids
+itself. Only five things may leave ops — `business_name`, `trades`, `service_areas`, `description` → `bio`,
+`availability` → `available` (`DeskSyncService.PUBLISHED`, checked again from the other side by the provider's
+`Validators.publication`) — and the provider's route fills only columns that are still empty, so a member who wrote
+their own profile before approval keeps their words and a replay cannot make a second profile row. An ID number, a
+mobile, a company registration, a tax reference, an insurance reference or a reference name is not in that payload
+and is not copied anywhere ops owns.
+
+Suspension sets `verification='suspended'` and keeps the row, so the history a house later reads is intact while the
+directory drops them. Because a revocation can happen on a screen that never spoke to the provider desk, the
+directory additionally cross-checks the live grant on every search (`IdentityClient.grants()`, read column-first from
+`can_provider` rather than from the legacy `role` mirror), which hides a profile that drifted to `verified` behind a
+revoked grant; when account cannot be reached the rows are kept and the page is told
+`filters.grants='unavailable'`, because an unreadable peer is not a denial (§9.1). The timer is one
+`setInterval` in `services/ops/src/server.js` (`CF_DESK_SYNC_INTERVAL_MS`, `0` switches it off), each row is pushed
+inline as part of the reviewer's click so a normal approval publishes without waiting for a sweep, and
+`POST /admin/applications/:id/sync` re-arms a parked row for a human who has fixed the cause. The row waits ten
+seconds (`DeskSyncRepo.SETTLE_SECONDS`) after being written before the timer may take it: a reviewer's own request
+is still pushing it, and without the floor one approval produced two publication events.
+
 ## 7. Host → provider: the contract, and the job under it
 
 The chain that exists today is **tenant-initiated**: a resident reports a fault from the mart
@@ -283,6 +311,15 @@ Three dependencies that are not code, and each one weakens a promise above:
    (`docs/test-urls.md` §6), so contracts and jobs can only be exercised against fixtures until `db/seeds` are
    loaded through `tools/db-apply.js --allow-remote`.
 
+A fourth is code we deliberately did not widen in this pass. `IdentityClient.capabilities()` — duplicated in every
+desk on purpose, plus `User::capabilities()` on account — still derives its answer from the legacy `account.users.role`
+mirror, which `RoleApplicationService::revoke()` leaves alone when the member still holds the other desk. So a member
+who hosts *and* provides, whose provider grant is revoked, can still read as `provider` to a desk gate for as long as
+that mirror says so. The directory does not depend on it any more (§6 reads `can_provider` column-first), and neither
+does the search's hide-or-show decision; the landing choice on `/become-*` links and the desk gates do. Fixing it means
+one pass over nine identity clients, which belongs with §8's move of the admin surfaces rather than inside the
+publication work.
+
 ## 12. How we will know each phase worked
 
 Not by a test suite. By the running site: register an account with no role question and land on the member home;
@@ -290,3 +327,11 @@ try to open the host portal and be sent to `/become-host`; submit it with a real
 ops; watch the host tab appear in the bar without signing out; apply for a listing *as that host* to prove the
 grant stacked rather than replaced; invite a provider to a property, accept it from the provider desk, raise a job
 with no tenant in sight, confirm it, and read the invoice and payout that follow.
+
+§6 is the one phase that also carries a suite, because its failure modes are timings rather than screens:
+`services/ops/test/desk-sync.test.js` drives `DeskSyncService` and the decision controller against a fake outbox,
+fake provider desk and fake identity service — outage, refusal, ceiling, void, replay, non-admin, re-entrant drain —
+and `services/provider/test/provider-publication.test.js` covers the seeding, the five-field allowlist and the
+grant cross-check. The running desks are still the proof of the whole chain: on 2026-12-16 a fresh member registered,
+applied, was approved, appeared in a trade-filtered directory search, was suspended and disappeared again, with one
+profile row and one publication event per decision.
