@@ -19,6 +19,9 @@ class DeskSyncRepo {
   /** The two statuses the drain may act on; the rest are terminal. */
   static OPEN_STATUSES = ['pending_decision', 'owed'];
 
+  /** How long a row the last touch wrote is left to the request that wrote it. See `due()`. */
+  static SETTLE_SECONDS = 10;
+
   constructor({ db }) {
     this.db = db;
   }
@@ -77,16 +80,24 @@ class DeskSyncRepo {
    * Rows the drain may act on, oldest touch first — the partial index `desk_sync_due_idx` exists for this scan.
    *
    * The wait grows with `attempts` and stops growing at six, so a peer that is down for an hour costs a handful of
-   * dials rather than sixty, while a row nobody has retried is due the moment it is written (attempts 0 → no wait).
+   * dials rather than sixty.
    *
-   * @param {{limit?:number, baseSeconds?:number, ceiling?:number}} opts
+   * `settleSeconds` is why an unattempted row is not due the instant it is written. A reviewer's approval pushes
+   * inline, in the same request, and until that push lands the row still reads `owed` — so a timer firing beside it
+   * takes the same row and dials the provider a second time. Measured on a dev desk: one approval, two
+   * `provider.profile.published` events. The data survives it (the provider's seeding is idempotent and there is
+   * still one profile row), but a reviewer's audit trail should show one publication per decision, so the drain
+   * leaves a freshly written row alone for a few seconds — long enough for the click that created it to finish,
+   * short enough that a crashed inline attempt is still picked up on the same pass it would have been.
+   *
+   * @param {{limit?:number, baseSeconds?:number, ceiling?:number, settleSeconds?:number}} opts
    */
-  async due({ limit = 10, baseSeconds = 60, ceiling = 6 } = {}) {
+  async due({ limit = 10, baseSeconds = 60, ceiling = 6, settleSeconds = DeskSyncRepo.SETTLE_SECONDS } = {}) {
     return this.db.all(
       `SELECT ${DeskSyncRepo.COLUMNS}
          FROM ops.desk_sync
         WHERE status = ANY ($4::text[])
-          AND updated_at <= now() - make_interval(secs => ($1::int * LEAST(attempts, $2::int)))
+          AND updated_at <= now() - make_interval(secs => (GREATEST($1::int * LEAST(attempts, $2::int), $5::int)))
         ORDER BY updated_at
         LIMIT $3`,
       [
@@ -94,6 +105,7 @@ class DeskSyncRepo {
         Math.max(1, Math.floor(ceiling)),
         Math.max(1, Math.floor(limit)),
         DeskSyncRepo.OPEN_STATUSES,
+        Math.max(0, Math.floor(settleSeconds)),
       ],
     );
   }

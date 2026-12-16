@@ -245,11 +245,11 @@ class ApplicationQueueService {
       // able to see without reading a log.
       warnings.push({
         tone: 'warn',
-        text: sync.status === 'failed'
-          ? `The provider desk has not taken this publication (${sync.error || 'no reason given'}). The member is `
-            + 'approved here, but hosts cannot find them until it goes through.'
-          : `This peer sync has been retried ${sync.attempts} times and stopped. Approving again will not help; `
-            + 'the retry button on the sync card will.',
+        text: sync.exhausted
+          ? `This peer sync stopped after ${sync.attempts} attempts. Approving again will not help; the retry `
+            + 'button on the sync card will, once the cause named there is fixed.'
+          : `The provider desk has not taken this publication (${sync.error || 'no reason given'}). The member is `
+            + 'approved here, but hosts cannot find them until it goes through.',
       });
     }
 
@@ -278,7 +278,9 @@ class ApplicationQueueService {
     this.assertAdmin(user);
     if (!this.deskSync) throw HttpError.notFound('Desk sync is not wired on this console');
     const out = await this.deskSync.retry(user, id);
-    return { status: out.status, problem: out.problem || null };
+    // `target` travels with the status: the controller's sentence for a completed sync is different when the
+    // peer was told to hide the profile rather than to publish it.
+    return { status: out.status, target: out.target || null, problem: out.problem || null };
   }
 
   /**

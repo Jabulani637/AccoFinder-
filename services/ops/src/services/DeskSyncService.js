@@ -330,6 +330,11 @@ class DeskSyncService {
     const attempts = Number(row.attempts) || 0;
     const max = this.config.deskSyncMaxAttempts;
     const open = DeskSyncService.OPEN.includes(row.status);
+    // "Out of automatic tries" is a fact about the attempts, not about the status word: `#defer()` parks a row at
+    // the ceiling as `failed`, which is the same status a refusal gets. Both stop the timer, and both need the
+    // retry button — so the panel says so from the counter rather than from a status that means two things.
+    const settled = row.status === 'synced' || row.status === 'void';
+    const exhausted = !settled && attempts >= max;
     const voidReason = row.status === 'void'
       ? (row.target_state === 'verified'
         ? 'This decision left nothing for the provider desk to hold.'
@@ -345,7 +350,7 @@ class DeskSyncService {
       targetWord: DeskSyncService.TARGET_WORDS[row.target_state] || String(row.target_state || ''),
       attempts,
       maxAttempts: max,
-      exhausted: open && attempts >= max,
+      exhausted,
       open,
       error: String(row.last_error || ''),
       voidReason,
@@ -374,7 +379,9 @@ class DeskSyncService {
     const upd = await this.#setState(row.application_id, {
       status, targetState, lastError: message, bumpAttempts: true,
     });
-    const line = err && err.level === 'error' ? this.logger.error.bind(this.logger) : this.logger.warn.bind(this.logger);
+    // Warn while the timer still intends to ask again; shout the moment the row is parked for a human, because
+    // that is the last log line anyone will write before the directory entry stays wrong.
+    const line = status === 'failed' ? this.logger.error.bind(this.logger) : this.logger.warn.bind(this.logger);
     line(`desk_sync ${status} app=${row.application_id} user=${row.user_id} attempts=${attempts}: ${message}`);
     return { status, target: targetState, problem: message, row: upd };
   }

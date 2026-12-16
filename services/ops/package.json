@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "test": "node --test",
     "check": "node --check src/server.js && node -e \"const fs=require('fs'),p=require('path');const walk=(d)=>fs.readdirSync(d).forEach(f=>{const fp=p.join(d,f);if(fs.statSync(fp).isDirectory())return walk(fp);if(fp.endsWith('.js')||fp.endsWith('.mjs')){const r=require('child_process').spawnSync(process.execPath,['--check',fp],{stdio:'inherit'});if(r.status)process.exit(1)}});walk('src')\""
   },
   "engines": {

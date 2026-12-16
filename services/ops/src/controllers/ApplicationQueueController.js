@@ -108,8 +108,13 @@ class ApplicationQueueController {
       }[action] || 'Decision recorded.';
       const attempt = data && data.syncAttempt;
       if (attempt) {
+        // `synced` says the peer accepted the write; whether that means "findable" or "hidden" is the target, so
+        // the sentence reads both. A reviewer who suspends someone must not be told hosts can now find them.
+        const hidden = attempt.target === 'suspended';
         notice += {
-          synced: ' The provider desk has the profile: hosts can find them now.',
+          synced: hidden
+            ? ' The provider desk has hidden their profile: hosts can no longer find them.'
+            : ' The provider desk has the profile: hosts can find them now.',
           void: ' Nothing needed publishing for this decision.',
           owed: ` The directory push is queued and will be retried (${attempt.problem || 'provider desk busy'}).`,
           failed: ` The provider desk refused the directory push (${attempt.problem || 'see the sync card'}). `
@@ -136,8 +141,11 @@ class ApplicationQueueController {
     const id = Number.parseInt(req.params.id, 10) || 0;
     try {
       const out = await this.applications.retrySync(req.user, id);
+      const hidden = out.target === 'suspended';
       const notice = {
-        synced: 'Published — the provider desk has the profile and hosts can find this provider.',
+        synced: hidden
+          ? 'Hidden — the provider desk closed the profile and hosts can no longer find this provider.'
+          : 'Published — the provider desk has the profile and hosts can find this provider.',
         void: 'Nothing is owed for this application: the account holds no provider profile to publish or hide.',
         owed: `Still waiting on the provider desk (${out.problem || 'not answering'}). It will be tried again.`,
         failed: `The provider desk refused it (${out.problem || 'see the reason below'}). Nothing was decided again.`,
