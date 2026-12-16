@@ -4,9 +4,10 @@ const { HttpError } = require('../core/HttpError');
 /**
  * LeadService — the agency's recruitment book.
  *
- * Who may recruit: an agency owner (account role `agency`), or a manager/agent staffed
- * through ops.agency_member. Housekeepers and platform admin do not use this book; admin
- * sees the numbers on /admin/agencies instead.
+ * Who may recruit, read from the rows rather than from the account mirror (#59): an agency's principal
+ * (`ops.agencies.owner_user_id`) or a manager/agent it staffed (`ops.agency_member`, ACTIVE row at an ACTIVE agency).
+ * A housekeeper staff row recruits nothing and an administrator gets no book from his word alone — he sees the
+ * numbers on /admin/agencies instead.
  *
  * The one rule that matters: a lead is `signed` only when the property it is linked to
  * has an ACTIVE mandate to that same agency. The service checks the mandate on every
@@ -44,16 +45,24 @@ class LeadService {
     return phone;
   }
 
-  /** The agencies this session may recruit for — empty when it may recruit for none. */
+  /**
+   * The agencies this session may recruit for — empty when it may recruit for none.
+   *
+   * Both ways in are asked, and both are rows (#59, brief §3): `ops.agencies.owner_user_id` for the principal,
+   * `ops.agency_member` for a manager or agent the agency staffed. The mirror word used to pick exactly one of the
+   * two, which silently refused an owner who had also been hired as an agent elsewhere — and let an account keep
+   * recruiting from a desk the register had already renamed. Nothing widens here: the staff query already requires an
+   * ACTIVE membership at an ACTIVE agency with a role of `manager` or `agent`, so a housekeeper still reads nothing,
+   * and every lead write re-resolves this same list before touching a row.
+   * @param {object|null} user @returns {Promise<object[]>}
+   */
   async agenciesFor(user) {
-    if (!user) return [];
-    if (user.role === 'agency') {
-      return (await this.agency.agenciesOwnedBy(user.id)).filter((a) => a.status === 'active');
-    }
-    if (user.role === 'manager') {
-      return this.leads.activeAgenciesForStaff(user.id);
-    }
-    return [];
+    if (!user || !user.id) return [];
+    const owned = (await this.agency.agenciesOwnedBy(user.id)).filter((a) => a.status === 'active');
+    const staffed = await this.leads.activeAgenciesForStaff(user.id);
+    const byId = new Map();
+    for (const row of [...owned, ...staffed]) byId.set(Number(row.id), row);
+    return [...byId.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
 
   async agencyOrFail(user, requestedId) {

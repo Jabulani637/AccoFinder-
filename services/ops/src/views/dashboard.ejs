@@ -20,7 +20,7 @@
     <span class="cf-chip"><%= summary.scope.kind === 'owner' ? 'Owner' : (summary.scope.member ? summary.scope.member.role : summary.scope.role) %></span>
     <% if (summary.scope.isHousekeeper) { %><a class="cf-btn" href="/housekeeping">Housekeeping board</a><% } %>
     <% if (summary.scope.viaAgency && !summary.scope.isHousekeeper) { %><a class="cf-btn" href="/agencies/leads">Recruitment</a><% } %>
-    <% if (summary.scope.canManageStaff) { %><a class="cf-btn" href="/bookings">Front desk</a><a class="cf-btn" href="/staff">Staff</a><% } %>
+    <% if (summary.scope.canManageStaff) { %><a class="cf-btn" href="/bookings">Front desk</a><a class="cf-btn" href="/staff">Team</a><% } %>
   </div>
 </div>
 

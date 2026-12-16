@@ -4,7 +4,12 @@
   <div class="cf-auth-card">
     <div class="cf-card">
       <h1>No property yet</h1>
-      <% if (user && user.role === 'landlord') { %>
+      <% /* The host grant, not the account word (#59): a member whose payload states `host` gets the sentence about
+             owning a property even if `role` still says provider, and a member whose host desk was withdrawn gets the
+             invite sentence even if the old label survived. `holdsHostDesk` comes from SessionAuth; the fallback is
+             only for a render that never passed through it. */ %>
+      <% const hostDesk = (typeof holdsHostDesk !== 'undefined') ? holdsHostDesk : !!(user && user.role === 'landlord'); %>
+      <% if (user && hostDesk) { %>
         <p class="muted">You are signed in as <strong><%= user.full_name || user.email %></strong>, but this account does not own a property yet.
           Add one in the accommodation provider portal and it appears here.</p>
       <% } else { %>

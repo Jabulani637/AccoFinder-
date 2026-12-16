@@ -1,12 +1,15 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { Grants } = require('../core/Grants');
 const { SupportRepo } = require('../repositories/SupportRepo');
 
 /**
  * SupportService — the platform's side of the customer support desk (§15).
  *
- * Every entry point re-checks `user.role === 'admin'`: the routes are thin and a page guard that
- * admits landlords to the ops site must not admit them to a queue of other customers' tickets.
+ * Every entry point re-checks the administrator tier — `Grants.administrator`, the same question the router doors
+ * ask rather than `user.role` (#59). The routes are thin, and a page guard that admits landlords to this host must
+ * not admit them to a queue of other customers' tickets: a ticket carries a member's address, their email and
+ * whatever they wrote in frustration.
  *
  * "Customer 360" here is a read of things that already exist — identity (HTTP), the customer's
  * properties and units (SQL), their applications and the rent statement (payments). Nothing is
@@ -19,15 +22,16 @@ class SupportService {
   static PRIORITIES = SupportRepo.PRIORITIES;
   static CATEGORIES = SupportRepo.CATEGORIES;
 
-  constructor({ support, identity, payments, logger }) {
+  constructor({ support, identity, payments, config, logger }) {
     this.support = support;
     this.identity = identity;
     this.payments = payments;
+    this.config = config;
     this.logger = logger;
   }
 
   assertStaff(user) {
-    if (!user || user.role !== 'admin') throw HttpError.forbidden('That page is for platform staff');
+    if (!Grants.administrator(user, this.config)) throw HttpError.forbidden('That page is for platform staff');
   }
 
   static text(value, { min = 1, max = 4000 } = {}) {
@@ -264,10 +268,14 @@ class SupportService {
    * The people a ticket can be assigned to. The admin register is small; a search of admin users
    * through the identity API is the whole list, and a failure to read it leaves assignment to me /
    * nobody working rather than blocking the page.
+   *
+   * `capability='admin'` rather than `role='admin'` (#59): the write tier of the back office is the grant, and
+   * an account the register has since relabelled — or promoted by application instead of by hand — is assigned
+   * work on what it can actually do on this desk.
    */
   async #staffOptions() {
     try {
-      const out = await this.identity.search({ role: 'admin', perPage: 25 });
+      const out = await this.identity.search({ capability: 'admin', perPage: 25 });
       return ((out && out.users) || []).map((row) => ({ id: row.id, label: row.full_name || row.email || `User #${row.id}` }));
     } catch (err) {
       this.logger.warn(`support staff list unavailable: ${err.message}`);

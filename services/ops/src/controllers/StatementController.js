@@ -22,10 +22,18 @@ class StatementController {
     return /^https?:\/\//i.test(value) ? value : `${this.config.paymentsUrl}${value}`;
   }
 
+  /**
+   * The scope this request works in.
+   *
+   * No word is consulted (#59, brief §3). The two parties to a commission invoice are facts the databases can
+   * state — ownership rows in `org.properties` for the landlord, an ACTIVE mandate in `ops.agency_mandate` for the
+   * operator — and `MembershipService` already answers from them. `render` refuses a scope that is neither, and
+   * `StatementService.raise` requires the owner's own scope before it bills anybody, so the gate that used to live
+   * here was only a second, blunter opinion about the same question: it admitted an account labelled `agency` whose
+   * mandate had been revoked, and refused one whose word simply lagged.
+   */
   #scopeFor(user, propertyId) {
-    if (!user || !['landlord', 'agency'].includes(user.role)) {
-      throw HttpError.forbidden('Commission statements are for the property owner and the operator');
-    }
+    if (!user) throw HttpError.forbidden('Commission statements are for the property owner and the operator');
     return this.membership.scopeFor(user, propertyId);
   }
 

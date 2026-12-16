@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const { HttpError } = require('../core/HttpError');
+const { Grants } = require('../core/Grants');
 
 /**
  * AgencyService — registering an agency, staffing it, and the landlord↔agency mandate.
@@ -13,6 +14,12 @@ const { HttpError } = require('../core/HttpError');
  *
  * Tokens are the same 48-char hex shape ops.member uses; the accept pages are public
  * because the token is the credential.
+ *
+ * Two kinds of authority live here, and only one of them is a tier. The platform actions ask `Grants` the same
+ * question the router doors ask (#59, brief §3), so a stale mirror word neither admits nor refuses; everything a
+ * member does to his own business is answered by the rows — `ops.agencies.owner_user_id`, `ops.agency_member`,
+ * `org.properties` — which is why an account may hold the host desk and run an agency at the same time without one
+ * desk borrowing the other's rights.
  */
 class AgencyService {
   constructor({ agency, org, identity, config, logger }) {
@@ -63,7 +70,7 @@ class AgencyService {
   // ------------------------------------------------------------------ admin
 
   async registerAgency(adminUser, form) {
-    if (!adminUser || adminUser.role !== 'admin') {
+    if (!Grants.administrator(adminUser, this.config)) {
       throw HttpError.forbidden('Only platform staff register agencies');
     }
     const name = AgencyService.name(form.name, 'the agency name');
@@ -80,7 +87,7 @@ class AgencyService {
   }
 
   async setAgencyStatus(adminUser, id, status) {
-    if (!adminUser || adminUser.role !== 'admin') {
+    if (!Grants.administrator(adminUser, this.config)) {
       throw HttpError.forbidden('Only platform staff change an agency’s status');
     }
     if (!['active', 'suspended'].includes(status)) {
@@ -165,6 +172,18 @@ class AgencyService {
     return { member, user };
   }
 
+  /**
+   * Does this account own an agency, of any status? Asked of `ops.agencies` so that `/agencies` can pick its face
+   * from a row rather than from the mirror word (#59) — an agency owner whose `role` still says `landlord` after the
+   * platform handed him the host desk, and an administrator who runs a real agency, are both exactly this person.
+   * @param {object|null} user @returns {Promise<boolean>}
+   */
+  async ownsAgency(user) {
+    if (!user || !user.id) return false;
+    const rows = await this.agency.agenciesOwnedBy(user.id);
+    return rows.length > 0;
+  }
+
   async agencyOwnedBy(user, agencyId) {
     const rows = await this.agency.agenciesOwnedBy(user.id);
     const row = rows.find((r) => Number(r.id) === Number(agencyId));
@@ -180,7 +199,7 @@ class AgencyService {
 
   /** Platform staff staff ANY agency, including the built-in hosting one. */
   async adminInviteStaff(adminUser, agencyId, form) {
-    if (!adminUser || adminUser.role !== 'admin') {
+    if (!Grants.administrator(adminUser, this.config)) {
       throw HttpError.forbidden('Only platform staff manage agencies from here');
     }
     const agency = await this.agency.agencyById(agencyId);
@@ -220,7 +239,7 @@ class AgencyService {
   }
 
   async adminRevokeStaff(adminUser, memberId) {
-    if (!adminUser || adminUser.role !== 'admin') {
+    if (!Grants.administrator(adminUser, this.config)) {
       throw HttpError.forbidden('Only platform staff manage agencies from here');
     }
     const row = await this.agency.memberById(memberId);

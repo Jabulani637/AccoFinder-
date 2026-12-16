@@ -102,7 +102,21 @@ class Config {
      * onto this host. `opsRoles` above stays as the fallback for an identity payload that has no list to give.
      * WHICH property is still decided per request by MembershipService — this only opens the building.
      */
-    this.opsCapabilities = ['host', 'ops', 'staff'];
+    this.opsCapabilities = ['host', 'ops', 'staff', 'admin'];
+    /**
+     * The two tiers of the administration register §8 moved from staff's desk onto this host.
+     *
+     * `backOffice` is the read tier — the listing queue, the member directory, the provider board, the audit log —
+     * and `admin` is the write tier, the accounts whose actions change what another member may do. Before the
+     * account service published `admin` as its own token, the only way to ask the second question was to compare
+     * `account.users.role` to the word `'admin'`, which is a mirror that can be stale (brief §11.4) and which
+     * collapses the two tiers into "anybody from the back office". Env-overridable in the house style, because a
+     * deployment that has not yet split the vocabulary can put the old door back with one variable.
+     */
+    this.backOfficeCapabilities = this.list('CF_OPS_BOARD_CAPABILITIES', ['staff', 'admin']);
+    this.backOfficeRoles = this.list('CF_OPS_BOARD_ROLES', ['staff', 'admin']);
+    this.adminCapabilities = this.list('CF_OPS_ADMIN_CAPABILITIES', ['admin']);
+    this.adminRoles = this.list('CF_OPS_ADMIN_ROLES', ['admin']);
   }
 
   /**
@@ -156,6 +170,13 @@ class Config {
   bool(key, fallback = false) {
     const v = this.str(key, fallback ? '1' : '0').toLowerCase();
     return ['1', 'true', 'yes', 'on'].includes(v);
+  }
+
+  /** A comma-separated list setting, trimmed and de-emptied — the shape every gate vocabulary in this file uses. */
+  list(key, fallback = []) {
+    const raw = this.env[key];
+    if (raw === undefined || String(raw).trim() === '') return [...fallback];
+    return Array.from(new Set(String(raw).split(',').map((v) => v.trim().toLowerCase()).filter(Boolean)));
   }
 
   loginUrl(nextUrl) {

@@ -3,20 +3,30 @@
 <div class="cf-auth-wrap">
   <div class="cf-auth-card">
     <div class="cf-card">
-      <h1><%= reason === 'suspended' ? 'Account suspended' : (reason === 'support' || reason === 'admin' ? 'Platform staff only' : 'Operations access only') %></h1>
+      <h1><%= reason === 'suspended' ? 'Account suspended' : (reason === 'support' || reason === 'admin' || reason === 'board' ? 'Platform staff only' : 'Operations access only') %></h1>
+      <% /* #59: a refusal has to say what the account actually holds. `role` is a mirror that may name one desk while
+             the grants say two, so quoting only the word can tell an administrator "you are a landlord" while the door
+             that shut was the register's. The word is printed as well, because when it disagrees with the grants that
+             disagreement is the whole diagnosis. */ %>
+      <% const grants = (user && Array.isArray(user.capabilities) && user.capabilities.length) ? user.capabilities.join(', ') : null; %>
+      <% const who = grants ? `holds ${grants}` : `role ${user ? user.role : '—'}`; %>
       <% if (reason === 'suspended') { %>
         <p class="muted">This account is suspended, so no AccoFinder service can serve it.</p>
       <% } else if (reason === 'support') { %>
         <p class="muted">The support queue is for platform staff. You are signed in as
-          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (role <strong><%= user ? user.role : '—' %></strong>).</p>
+          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (<%= who %>).</p>
+      <% } else if (reason === 'board') { %>
+        <p class="muted">This is the AccoFinder register — the listing queue, the member directory, the provider
+          board, the audit log. It is for platform staff, because every page in it shows one member's business to
+          another. You are signed in as
+          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (<%= who %>).</p>
       <% } else if (reason === 'admin') { %>
-        <p class="muted">The desk approval queue is for platform staff: it is where a member is granted the host
-          or service-provider desk. You are signed in as
-          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (role <strong><%= user ? user.role : '—' %></strong>).</p>
+        <p class="muted">This action changes another member's account — a desk they hold, a listing's fate, an
+          approval. Only an administrator of AccoFinder may do it. You are signed in as
+          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (<%= who %>).</p>
       <% } else { %>
         <p class="muted">You are signed in as <strong><%= user ? (user.full_name || user.email) : '—' %></strong>
-          with the role <strong><%= user ? user.role : '—' %></strong>. The ops portal is for property owners,
-          managers and housekeepers.</p>
+          (<%= who %>). This portal is for the property teams of AccoFinder and for platform staff.</p>
       <% } %>
       <hr class="cf-divider">
       <div class="row wrap">

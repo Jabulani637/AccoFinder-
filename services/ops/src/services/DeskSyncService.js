@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { Grants } = require('../core/Grants');
 const { ApplicationQueueService } = require('./ApplicationQueueService');
 
 /** Yes, in every shape it travels in — the same list the queue page uses for a member's ticks. */
@@ -360,8 +361,11 @@ class DeskSyncService {
     };
   }
 
+  /** Retrying a sync re-asks a peer desk to open for a member, so it is the administrator tier (#59: grants first, word second). */
   assertAdmin(user) {
-    if (!user || user.role !== 'admin') throw HttpError.forbidden('Only platform staff can retry a desk sync');
+    if (!Grants.administrator(user, this.config)) {
+      throw HttpError.forbidden('Only platform staff with administrator access can retry a desk sync');
+    }
   }
 
   // ------------------------------------------------------------------ internals

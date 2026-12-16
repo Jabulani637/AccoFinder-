@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { Grants } = require('../core/Grants');
 
 /**
  * ApplicationQueueService — the reviewer's half of brief §5 and §6, on the admin console.
@@ -11,10 +12,11 @@ const { HttpError } = require('../core/HttpError');
  * (which is how an ID number stays sealed and out of a queue screen — `toQueueRow()` drops `id_number_enc`), and
  * a copy of the desk rules here would be the drift the brief exists to remove.
  *
- * `user.role === 'admin'` is re-checked on every entry point, not once at the router, for the same reason
+ * The administrator tier is re-checked on every entry point, not once at the router, for the same reason
  * SupportService does it (`services/ops/src/services/SupportService.js:29-31`): `pageGuard()` admits landlord,
- * manager, housekeeper and agency sessions onto this site (`core/Config.js:80`), and a queue of every
- * applicant's identity documents is not for them.
+ * manager, housekeeper and agency sessions onto this site (`core/Config.js`), and a queue of every applicant's
+ * identity documents is not for them. Since #59 the check is `Grants.administrator()` — the grant list, with the
+ * role word only as the fallback — so a member's mirror value can neither open this queue nor close it.
  */
 class ApplicationQueueService {
   static KINDS = ['host', 'provider'];
@@ -172,12 +174,25 @@ class ApplicationQueueService {
     this.deskSync = deskSync;
     /** The document proxy's ceiling: the same 10 MB the member's form was allowed (ApplicationStorage.php:30). */
     this.maxBytes = (config && config.documentMaxBytes) || 10 * 1024 * 1024;
+    /** Kept for the tier question (#59): this desk's admin vocabulary is a setting, not a word in a file. */
+    this.config = config;
     this.categoryNames = null;
     this.categoryNamesAt = 0;
   }
 
+  /**
+   * The queue holds every applicant's identity document, so it is the strictest door on this console.
+   *
+   * It used to read `user.role !== 'admin'`, the legacy mirror, and that mirror is precisely what
+   * `docs/roles-applications-contracts-brief.md` §9 forbids as an authority: it made a wrong answer of both kinds.
+   * An account promoted by grant whose word still said `staff` was refused the queue it was given, and an account
+   * whose administrator grant was withdrawn while the word lagged could still open a stranger's ID scan.
+   * `Grants` asks the capability list first and lets the word stand in only for a payload that states neither.
+   */
   assertAdmin(user) {
-    if (!user || user.role !== 'admin') throw HttpError.forbidden('The approval queue is for platform staff');
+    if (!Grants.administrator(user, this.config)) {
+      throw HttpError.forbidden('The approval queue is for platform staff with administrator access');
+    }
   }
 
   // -------------------------------------------------------------------- reads

@@ -21,7 +21,10 @@ class StaffController {
     }
     const team = await this.membership.team(req.scope);
     return res.status(status).render('staff', {
-      title: 'Staff',
+      // "Team", not "Staff". Brief §8's second bullet: in the merged console the word *staff* names the platform
+      // grant (`/admin/users` filters on it), so keeping it for "the people who work this property" gives one word
+      // two meanings in one navigation bar — which is how the old desk's name came to collide a second time.
+      title: 'Team',
       user: req.user,
       scope: req.scope,
       team,

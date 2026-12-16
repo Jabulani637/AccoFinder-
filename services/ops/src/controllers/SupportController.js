@@ -4,16 +4,14 @@ const { HttpError } = require('../core/HttpError');
 /**
  * SupportController — /support on the ops site: the platform's customer support desk.
  *
- * Admin-only, because the queue holds every customer's tickets. The service re-checks the role on
- * every action; this class only turns a form post into a service call and a sentence back.
+ * Administrator-only, because the queue holds every customer's tickets. The rule lives in `SupportService`, which
+ * re-checks it on every entry point (#59: through `Grants`, so it reads the grants rather than the mirror word);
+ * this class only turns a form post into a service call and a sentence back. It deliberately keeps no copy of the
+ * check of its own — an unused second gate is how two answers to one question come to exist.
  */
 class SupportController {
   constructor({ support }) {
     this.support = support;
-  }
-
-  assertAdmin(user) {
-    if (!user || user.role !== 'admin') throw HttpError.forbidden('That page is for platform staff');
   }
 
   // ------------------------------------------------------------------ pages

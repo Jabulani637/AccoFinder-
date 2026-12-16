@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { Grants } = require('../core/Grants');
 
 /**
  * AgencyController — the three faces of the same consent chain:
@@ -10,6 +11,11 @@ const { HttpError } = require('../core/HttpError');
  *
  * Only the owner and platform staff reach the admin actions; the service re-checks every
  * actor because the routes are deliberately thin.
+ *
+ * Which face `/agencies` shows is asked of the rows, not of `account.users.role` (#59, brief §3): the mirror names
+ * one desk, while an agency's owner may also own cottages of his own and a platform administrator may have taken
+ * the host desk. `MembershipService` resolves exactly one scope, so it cannot answer "is this also his agency?" —
+ * that question goes to `ops.agencies` directly, which is the table the face is built from anyway.
  */
 class AgencyController {
   constructor({ agencies, membership, config }) {
@@ -19,7 +25,7 @@ class AgencyController {
   }
 
   assertAdmin(user) {
-    if (!user || user.role !== 'admin') throw HttpError.forbidden('That page is for platform staff');
+    if (!Grants.administrator(user, this.config)) throw HttpError.forbidden('That page is for platform staff');
   }
 
   loginUrl() {
@@ -30,9 +36,10 @@ class AgencyController {
 
   render = async (req, res, { status = 200, error = null, invitedUrl = null } = {}) => {
     const user = req.user;
-    if (user.role === 'admin') return res.redirect(303, '/admin/agencies');
 
-    if (user.role === 'agency') {
+    /* 1. his own agency, if the register says he owns one. Active or suspended: a suspended principal still has a
+          business to look at, and the service refuses every action on it. */
+    if (await this.agencies.ownsAgency(user)) {
       const agencies = await this.agencies.agencyOverview(user);
       let shown = invitedUrl;
       if (req.query.invited) {
@@ -53,12 +60,17 @@ class AgencyController {
       });
     }
 
-    if (user.role !== 'landlord') {
-      throw HttpError.forbidden('Agencies are appointed by the property owner');
-    }
+    // 2. the platform register, for an account that holds the administrator tier and has no agency of its own.
+    if (Grants.administrator(user, this.config)) return res.redirect(303, '/admin/agencies');
 
+    /* 3. the landlord's appointment page, for an account that holds the host desk. `scopeFor` is asked here rather
+          than at the top: which building he means (`?property=`) is only a question this face has. */
     const scope = await this.membership.scopeFor(user, req.query.property);
     if (scope.kind !== 'owner') {
+      /* Two different dead ends, and the member deserves to be told which one: no host desk at all is the
+         "agencies are appointed by the owner" refusal the old role gate gave a manager, while a host desk with
+         nothing under it is the account that has not added a property yet. */
+      if (!Grants.hostDesk(user)) throw HttpError.forbidden('Agencies are appointed by the property owner');
       return res.status(403).render('no_property', { title: 'No property yet', user });
     }
     const data = await this.agencies.ownerOverview(scope);

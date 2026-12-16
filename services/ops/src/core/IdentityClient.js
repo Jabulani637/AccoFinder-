@@ -12,7 +12,7 @@ const { HttpError } = require('./HttpError');
  * deployment cannot read a column it was never given. Calls made here:
  *
  *   GET  /api/session/validate     X-Internal-Token + X-Session-Token  → {user} | 401
- *   GET  /api/internal/users?q=&role=&verified=&suspended=&page=          → {users,total} (§4)
+ *   GET  /api/internal/users?q=&role=&capability=&verified=&suspended=&page=  → {users,total} (§4)
  *   GET  /api/internal/users/:id                                          → {user} record
  *   POST /api/internal/admin/:user_id {action, role?, admin_id, reason}   (§4)
  *   GET  /api/internal/applications[/:id][/document]  the role-application queue (brief §5, §6, §8)
@@ -74,10 +74,23 @@ class IdentityClient {
     if (raw.can_host) list.push('host');
     if (raw.can_provider) list.push('provider');
     const role = String(raw.role || '').toLowerCase();
-    if (role === 'staff' || role === 'admin') list.push('staff');
-    if (role === 'landlord') list.push('host');
-    if (role === 'provider') list.push('provider');
+    /* An administrator is back office *and* holds the write tier, which is how services/account publishes it
+       (User::capabilities() emits 'staff' and 'admin'). Deriving the pair from the word here too is not a second
+       source of truth: staff and admin have no grant column, so the word IS the grant, and an account service
+       predating the 'admin' token would otherwise lock every administrator out of the admin tier until both
+       services were redeployed in one order (docs/roles-applications-contracts-brief.md §3, §8). */
+    if (role === 'admin') list.push('staff', 'admin');
+    if (role === 'staff') list.push('staff');
     if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    /* host and provider are the two desks with a column of their own, so where the payload states one the column
+       decides and the word cannot: brief §3 lets `role` remain for compatibility and forbids it from overriding a
+       grant the register has withdrawn — a member whose provider desk was revoked must not keep reading as a
+       provider because the label survived the decision (§11.4). The word stands in only for a payload that says
+       nothing about either desk, which is an identity service older than 2026-12-15-role-grants.sql; without that
+       arm every landlord on the platform loses the Host Portal for the length of a deploy order. */
+    const says = (key) => Array.isArray(raw.capabilities) || (raw[key] !== undefined && raw[key] !== null);
+    if (!says('can_host') && role === 'landlord') list.push('host');
+    if (!says('can_provider') && role === 'provider') list.push('provider');
     return [...new Set(list)];
   }
 
@@ -218,19 +231,24 @@ class IdentityClient {
   // ------------------------------------------------------- §4 user directory
 
   /**
-   * GET /api/internal/users?q=&role=&verified=&suspended=&page= — the read side of
+   * GET /api/internal/users?q=&role=&capability=&verified=&suspended=&page= — the read side of
    * staff's user management.
+   *
+   * `capability` is forwarded rather than applied to the rows this call returns: "who holds the host desk" is
+   * the register's answer (#59), and a filter run on the page that happens to have arrived reports "nobody"
+   * about a population it never read. `role` stays as the label filter it always was — see the §4 docblock on
+   * services/account for the difference between the two.
    * @returns {Promise<{users:Array, total:number, source:'api'}|null>}
    *          null when the endpoint does not exist yet (404/405), so the caller can
    *          report where the row came from instead of silently showing nothing.
    */
-  async search({ q = '', role = '', verified = '', suspended = '', page = 1, perPage = 25 } = {}) {
+  async search({ q = '', role = '', capability = '', verified = '', suspended = '', page = 1, perPage = 25 } = {}) {
     if (Date.now() < this.directoryMissingUntil) return null;
     const flag = (value) => (value === '' || value === null || value === undefined
       ? '' : (value === true || value === 'true' || value === '1' || value === 1 ? 'true' : 'false'));
     const { status, data } = await this.http.get('/api/internal/users', this.headers(), {
       query: {
-        q, role,
+        q, role, capability,
         verified: flag(verified),
         suspended: flag(suspended),
         page,
