@@ -21,6 +21,7 @@ use AccoFinder\Services\RoleApplicationService;
  *
  *   GET  /api/session/validate
  *   POST /api/internal/session/exchange  spends a sign-in handoff for a session on the caller's host
+ *   GET  /api/internal/session/step-up   brief §4: has this session answered the host second factor lately?
  *   GET  /api/internal/users            §4 staff directory
  *   GET  /api/internal/users/:user_id   §4 staff directory, one record
  *   POST /api/internal/admin/:user_id   §4 suspend|unsuspend|set_role|set_verified
@@ -49,6 +50,29 @@ final class InternalController
         }
 
         return Response::json(['user' => $user->toSessionArray()]);
+    }
+
+    /**
+     * GET /api/internal/session/step-up → {required, verified_at, fresh} | 401 unauthenticated
+     *
+     * Which desk unlocked, and how recently — asked by the Host Portal on the way to a protected page (brief §4).
+     * It is a separate endpoint rather than one more field on /api/session/validate for a reason that is about a
+     * browser rather than a shape: every desk caches the identity read for 60 seconds, so a member who has just
+     * answered the challenge would keep being told they have not, and the portal would keep bouncing them back to
+     * a page that bounces them straight again. A loop that resolves itself in a minute is still a minute of a
+     * member watching the address bar. Nothing on this path is cached, and the answer is read from the session row
+     * that carries it.
+     */
+    public function stepUpState(Request $request): Response
+    {
+        $this->guard($request);
+
+        $token = $request->header('x-session-token') ?? $request->cookie($this->config->sessionCookieName());
+        if ($token === null || $this->auth->authenticate($token) === null) {
+            return Response::error('unauthenticated', 'No valid session for this token.', 401);
+        }
+
+        return Response::json($this->auth->stepUpState($token));
     }
 
     /**
@@ -93,13 +117,18 @@ final class InternalController
     }
 
     /**
-     * GET /api/internal/users?q=&role=&verified=&suspended=&ids=&page=&per_page=
+     * GET /api/internal/users?q=&role=&capability=&verified=&suspended=&ids=&page=&per_page=
      * → {users, total, page, per_page} (CONTRACTS §4 staff management).
      *
      * `ids` is a comma list, capped at UserRepository::SEARCH_BATCH, and it is here for the batched question a
      * directory page asks: "of these people I have already selected, who still holds the grant and who has been
      * suspended since". Answering it one call per row is what makes a defence-in-depth check too expensive to
      * run, and a check too expensive to run is a check that gets dropped.
+     *
+     * `role` and `capability` both narrow the same list, and they are not the same question: `role` matches the
+     * legacy label on the row, `capability` matches the desk the applications service actually granted. A desk
+     * that lists "hosts" or "providers" asks with `capability` (#59); `role` stays for the back office reads that
+     * genuinely want the word, such as finding the rows a migration has not rewritten yet.
      */
     public function users(Request $request): Response
     {
@@ -110,6 +139,7 @@ final class InternalController
         $filters = [
             'q' => (string) $request->input('q', ''),
             'role' => (string) $request->input('role', ''),
+            'capability' => (string) $request->input('capability', ''),
             'verified' => self::tribool($request->input('verified', '')),
             'suspended' => self::tribool($request->input('suspended', '')),
             'ids' => $request->input('ids', ''),

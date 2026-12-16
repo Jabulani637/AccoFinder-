@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
-use AccoFinder\Controllers\InternalController;
 use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
+use AccoFinder\Repositories\UserMfaRepository;
+use AccoFinder\Repositories\UserRepository;
 use Closure;
 use PDOException;
 
@@ -80,9 +81,15 @@ return [
         ]), 422, 'validation_failed');
 
         $fields = $error->fields();
-        foreach (['full_name', 'email', 'password', 'role', 'phone'] as $field) {
+        // `role` is gone from this list on purpose. The form used to validate the word and refuse the clever
+        // ones, which is a rule about a label; brief §3 retired the shape, because an account is not a role
+        // any more and one member may hold three desks. There is nothing left to reject: the field is not
+        // read, so a declared `wizard` cannot make a registration fail — and cannot make one succeed either,
+        // which is the claim "§13 · privilege and factor gates" makes below.
+        foreach (['full_name', 'email', 'password', 'phone'] as $field) {
             assertTruthy(isset($fields[$field]), 'the ' . $field . ' error is named for the form');
         }
+        assertTruthy(!isset($fields['role']), 'a declared role is no longer a field the form can get wrong');
         assertSame(0, $h->count('users'), 'nothing reached the table');
         assertSame(0, $h->mailer->count(), 'and nobody was mailed');
 
@@ -1000,18 +1007,21 @@ return [
             $token = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
                 'account.accofinder.test', '127.0.0.1')['token'];
 
-            $pages = $h->pages();
+            /* One controller per request, exactly as the kernel does it. PageController reads the signed-in
+               account at most once per instance (PageController.php:24-33), which is safe in the shipped
+               service because PHP hands that object one request per process — and it is a trap here: one
+               instance asked about five different cookie jars would answer with the first one for all of them. */
             $portal = 'http://portal.accofinder.test/dashboard';
 
             // The good half: a session that arrives is a silent handoff, not a page.
-            $kept = $pages->sessionCheck(getPage('/session-check', ['next' => $portal], ['cf_session' => $token]));
+            $kept = $h->pages()->sessionCheck(getPage('/session-check', ['next' => $portal], ['cf_session' => $token]));
             assertSame(302, $kept->status(), 'a cookie that came back is a redirect');
             assertSame([$portal], $kept->headers()['location'] ?? [], 'and the target is the ?next= the whitelist accepted');
             assertSame('', $kept->body(), 'with nothing rendered in between');
 
             // The half that used to be invisible: this host cannot carry the cookie the session was
             // written for, which is exactly the deployed shape that turned a landlord login into a loop.
-            $refused = $pages->sessionCheck(getPage('/session-check', ['next' => $portal], [],
+            $refused = $h->pages()->sessionCheck(getPage('/session-check', ['next' => $portal], [],
                 'acco-account.azurewebsites.net'));
             assertSame(200, $refused->status(), 'a session nobody sent answers with a screen, not a redirect');
             assertTruthy(!isset($refused->headers()['location']), 'and no Location header to bounce the browser on');
@@ -1022,7 +1032,7 @@ return [
 
             // The other cause, drawn only when the addresses rule this one out: a browser that kept
             // nothing although it could have. Same host family as the cookie domain, no cookie sent.
-            $blocked = $pages->sessionCheck(getPage('/session-check', ['next' => '/listings'], [],
+            $blocked = $h->pages()->sessionCheck(getPage('/session-check', ['next' => '/listings'], [],
                 'account.accofinder.test'));
             assertContains($blocked->body(), 'The address is not the reason',
                 'an inside-the-domain host with no cookie is a browser problem, and the screen says so');
@@ -1031,12 +1041,12 @@ return [
 
             // Two doors this route must not open: itself (the check would restart) and an off-whitelist
             // host (the same ?next= whitelist the login page enforces, on a route that answers 302).
-            $loop = $pages->sessionCheck(getPage('/session-check', ['next' => '/session-check'],
+            $loop = $h->pages()->sessionCheck(getPage('/session-check', ['next' => '/session-check'],
                 ['cf_session' => $token]));
             assertSame(['http://accofinder.test'], $loop->headers()['location'] ?? [],
                 'a ?next= naming this route lands on the platform instead of re-running the check');
 
-            $wide = $pages->sessionCheck(getPage('/session-check', ['next' => 'https://evil.example/x'],
+            $wide = $h->pages()->sessionCheck(getPage('/session-check', ['next' => 'https://evil.example/x'],
                 ['cf_session' => $token]));
             assertSame(['http://accofinder.test'], $wide->headers()['location'] ?? [],
                 'and an off-whitelist ?next= never reaches the Location header');
@@ -1096,7 +1106,7 @@ return [
             assertSame('acco-web.azurewebsites.net', $row['audience'], 'minted for one named host');
             assertSame(null, $row['consumed_at'], 'and still unspent until somebody redeems it');
 
-            $internal = new InternalController($h->service($azure), $h->config($azure));
+            $internal = $h->internals($azure);
             $redeem = static fn (string $value, string $audience): Response => $internal->exchangeSession(
                 postRequest('/api/internal/session/exchange',
                     ['ticket' => $value, 'audience' => $audience, 'user_agent' => 'php-tests'],
@@ -1156,30 +1166,74 @@ return [
             );
         }),
 
-    caseFor('CF_MFA_REQUIRED_ROLES · the landlord door',
-        'a landlord answers the sign-in challenge and lands with a session',
+    caseFor('brief §4 · the sign-in door',
+        'an approved host signs in with a password, and only the member\'s own 2FA asks a code there',
         static function (Harness $h): void {
-            // The circular door this measures: /api/login refuses to mint a session for a role that
-            // carries a second factor, and the call that finishes the challenge used to demand a
-            // session to authenticate with. Nothing a browser holds can walk that gap, so the
-            // payload carries a signed handle instead.
-            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
-            $tag = 'case27land';
+            /* This case used to measure the circular door: /api/login refused to mint a session for any account
+               the legacy column named, and the call that finished the challenge demanded a session to
+               authenticate with, so nothing a browser holds could walk the gap. The handle was built to close
+               that gap and the door has since moved (AuthService::requiresMfa no longer reads a role word, and
+               CF_MFA_REQUIRED_ROLES is read by nothing in the service). Both halves belong here now, because
+               they are the same question asked of the same line of code: what stops a sign-in?
+
+               The register carries role=landlord on purpose. Brief §3 keeps the column as a compatibility
+               mirror, so the case has to show the mirror no longer opens the door. */
+            $service = $h->service();
+            $tag = 'case27host';
             $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
             $userId = (int) $out['user_id'];
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
                 'account.accofinder.test');
 
-            $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
+            (new UserRepository($h->db))->setCapabilities($userId, ['host' => true]);
+            $mailed = $h->mailer->count();
+
+            $plain = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
                 'account.accofinder.test', '127.0.0.1');
 
-            assertSame(true, $challenge['challenge_required'], 'the password alone does not sign a landlord in');
+            assertTruthy(!isset($plain['challenge_required']), 'the grant alone does not ask for a second factor');
+            assertTruthy((string) ($plain['token'] ?? '') !== '', 'a password signs an approved host straight in');
+            assertSame($mailed, $h->mailer->count(), 'and no code was posted at anybody to do it');
+
+            // The factor did not disappear, it moved. `required` is the answer the Host Portal reads on its
+            // first guarded request, and it comes from the grant rather than the word.
+            $state = $service->stepUpState((string) $plain['token']);
+            assertSame(true, $state['required'], 'the portal door knows this session has a desk to prove');
+            assertSame(null, $state['verified_at'], 'unanswered, which is what sends the browser to /mfa/step-up');
+            assertSame(false, $state['fresh'], 'and an unanswered step is never fresh');
+
+            // Revoking the desk closes the guarded pages without touching the member's sign-in. Nothing here
+            // deletes the session: brief §4 asks that one desk's removal leave the other capabilities alone.
+            (new UserRepository($h->db))->setCapabilities($userId, ['host' => false]);
+            assertSame(false, $service->stepUpState((string) $plain['token'])['required'],
+                'the withdrawal is visible on the very next read, cache or no cache');
+            assertTruthy($service->authenticate((string) $plain['token']) !== null,
+                'and the account itself is still signed in');
+            (new UserRepository($h->db))->setCapabilities($userId, ['host' => true]);
+
+            /* Now the half that must not regress: a member who switched their own second factor on is stopped
+               at sign-in exactly as they were before, and everything built for that challenge — the signed
+               handle, the attempt limits, the resend door — still works. It is the same code path a landlord
+               used to be pushed onto by a column; here it is entered by choice. */
+            $personal = 'case27self';
+            $enrolled = $service->register($h->seekerPayload($personal));
+            $selfId = (int) $enrolled['user_id'];
+            $service->confirmVerification($h->email($personal), $h->mailer->lastCode(), 'php-tests',
+                'account.accofinder.test');
+            $record = (new UserRepository($h->db))->findById($selfId);
+            assertTruthy($record !== null, 'the enrolling account exists');
+            $service->enableMfa($record, 'email', false);
+
+            $challenge = $service->login($h->email($personal), 'Sunfl0wer-9', 'php-tests',
+                'account.accofinder.test', '127.0.0.1');
+
+            assertSame(true, $challenge['challenge_required'], 'a member\'s own factor still stops the sign-in');
             assertTruthy(!isset($challenge['token']), 'and nothing is minted while the factor is outstanding');
             assertSame('email', $challenge['mfa']['channel'], 'the code went to the mailbox on the account');
             $handle = (string) ($challenge['mfa']['challenge'] ?? '');
             assertTruthy($handle !== '', 'the payload carries the handle that answers it');
             assertTruthy(!isset($challenge['mfa']['dev_code']), 'CF_DEV_REVEAL_OTP off, so the payload leaks no digits');
-            assertSame($userId, \AccoFinder\Core\CodeHash::fromConfig($h->config(['CF_MFA_REQUIRED_ROLES' => 'landlord']))
+            assertSame($selfId, \AccoFinder\Core\CodeHash::fromConfig($h->config())
                 ->challengeUser($handle), 'and the handle names this account and no other');
 
             $code = $h->mailer->lastCode();
@@ -1196,21 +1250,27 @@ return [
             // It used to reach user_mfa.default_channel as '' and die on the check constraint — a
             // 500 on the last step of a sign-in that had already earned a session.
             $done = $service->verifyMfaChallengeByHandle($handle, $code, '');
-            assertSame('landlord', $done['user']['role'], 'the finished challenge is this member\'s');
+            assertSame('seeker', $done['user']['role'], 'the finished challenge is this member\'s');
             assertTruthy(isset($done['token']) && (string) $done['token'] !== '', 'the session arrives only now');
-            assertSame($userId, $service->authenticate((string) $done['token'])?->id, 'and it authenticates as them');
+            assertSame($selfId, $service->authenticate((string) $done['token'])?->id, 'and it authenticates as them');
             assertSame('email', $h->fetchOne('SELECT default_channel AS c FROM account.user_mfa WHERE user_id = :id',
-                ['id' => $userId])['c'], 'the MFA row records the channel that was answered on');
+                ['id' => $selfId])['c'], 'the MFA row records the channel that was answered on');
             assertSame(true, (bool) ($h->fetchOne('SELECT last_verified_at IS NOT NULL AS v FROM account.user_mfa WHERE user_id = :id',
-                ['id' => $userId])['v'] ?? false), 'and remembers the factor was passed');
+                ['id' => $selfId])['v'] ?? false), 'and remembers the factor was passed');
 
-            // One handle, one door: the spent code cannot be offered again, and a resend over the
-            // handle reaches the same account rather than whoever asks.
+            // The step the sign-in already paid for is not asked again at the portal door. This is the pair of
+            // assertions brief §4 turns on: the factor is one event per session, wherever it happened to land.
+            $landed = $service->stepUpState((string) $done['token']);
+            assertSame(false, $landed['required'], 'this member holds no host desk, so there is nothing to prove');
+            assertTruthy($landed['verified_at'] !== null, 'but the session carries the factor it just answered');
+
+            // One handle, one door: the spent code cannot be offered again, and a resend over
+            // the handle reaches the same account rather than whoever asks.
             $h->expectHttp(static fn (): array => $service->verifyMfaChallengeByHandle($handle, $code),
                 400, 'invalid_mfa_code');
             $resent = $service->requestMfaChallengeByHandle($handle);
             assertSame('email', $resent['channel'], 'the resend went to the same channel');
-            assertSame($userId, \AccoFinder\Core\CodeHash::fromConfig($h->config(['CF_MFA_REQUIRED_ROLES' => 'landlord']))
+            assertSame($selfId, \AccoFinder\Core\CodeHash::fromConfig($h->config())
                 ->challengeUser((string) $resent['challenge']), 'and a handle for the same account');
             assertTruthy($service->verifyMfaChallengeByHandle((string) $resent['challenge'], $h->mailer->lastCode())['token']
                 !== null, 'which finishes the sign-in like the first one did');
@@ -1241,7 +1301,7 @@ return [
             assertSame(null, $unkeyed->challengeUser($hash->challengeToken(7, time() + 300)),
                 'and reads nothing, even a handle its own configured sibling made');
 
-            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
+            $service = $h->service();
             foreach (['', 'garbage', $hash->challengeToken(999999, time() + 300)] as $candidate) {
                 $h->expectHttp(static fn (): array => $service->verifyMfaChallengeByHandle($candidate, '123456'),
                     401, 'mfa_challenge_unknown');
@@ -1251,11 +1311,15 @@ return [
 
             // An account suspended inside the challenge window: the password was proved before the
             // suspension landed, so the handle half-still works and the account check does the rest.
+            // The factor here is the member's own rather than a role's, because that is the only thing that
+            // produces a challenge any more — and the suspension rule being tested is identical either way.
             $tag = 'case28sus';
-            $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
+            $out = $service->register($h->seekerPayload($tag));
             $userId = (int) $out['user_id'];
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode());
+            $service->enableMfa((new UserRepository($h->db))->findById($userId), 'email', false);
             $held = $service->login($h->email($tag), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
+            assertSame(true, (bool) ($held['challenge_required'] ?? false), 'the enrolled factor holds the door');
             $service->adminSetSuspended($userId, true, 1);
 
             $error = $h->expectHttp(
@@ -1272,16 +1336,45 @@ return [
         static function (Harness $h): void {
             $service = $h->service();
 
-            foreach (['staff', 'admin'] as $role) {
-                $error = $h->expectHttp(static fn (): array => $service->register([
+            /* Brief §3 changed how this rule is enforced, and the case has to say so rather than pretend the
+               old assertion still holds. A register used to *refuse* a payload naming `admin`; now it ignores
+               the field, because the word no longer describes what an account is — a person may seek, host and
+               provide, and the desk they reach is decided by the grants the applications service writes.
+               Rejection and indifference give the same security answer here, and only one of them survives a
+               member who legitimately holds three desks. So the proof is inverted: every word a browser can
+               type is tried, and each one comes out an ordinary account with nothing granted. */
+            foreach (['staff', 'admin', 'landlord', 'provider', 'manager', 'wizard'] as $claimed) {
+                $out = $service->register([
                     'full_name' => 'Back Office',
-                    'email' => $h->email('case29' . $role),
+                    'email' => $h->email('case29' . $claimed),
                     'password' => 'Sunfl0wer-9',
-                    'role' => $role,
-                ]), 422, 'validation_failed');
-                assertTruthy(isset($error->fields()['role']), $role . ' is refused on the role field');
+                    'role' => $claimed,
+                ]);
+                assertSame('seeker', $out['user']['role'], $claimed . ' does not survive the register');
+                assertSame([], $out['user']['capabilities'], $claimed . ' grants no desk in the payload');
+                assertSame(false, $out['user']['can_host'], $claimed . ' does not open the host desk');
+                assertSame(false, $out['user']['can_provider'], $claimed . ' does not open the provider desk');
+                assertSame('seeker', $h->userRow((int) $out['user_id'])['role'],
+                    'and the stored column agrees with what the caller was handed');
             }
-            assertSame(0, $h->count('users'), 'neither attempt wrote an account');
+            assertSame(6, $h->count('users'), 'each attempt created an ordinary account rather than an admin');
+
+            /* The half that a payload cannot fake even by accident. `toSessionArray()` is the document every
+               desk gates on — the bar, the portal's requireLandlord(), the Operations tier check — so a word
+               that survives into it would be a real grant wearing a label. Reading the stored record back
+               through the repository is the stronger form of the same claim: it is what an authenticated
+               request sees a moment later, not what the register call happened to echo. */
+            $pretender = (int) $service->register([
+                'full_name' => 'Pretend Admin',
+                'email' => $h->email('case29pretend'),
+                'password' => 'Sunfl0wer-9',
+                'role' => 'admin',
+            ])['user_id'];
+            $record = (new UserRepository($h->db))->findById($pretender);
+            assertTruthy($record !== null, 'the account exists');
+            assertSame([], $record->capabilities(), 'and it holds no desk the gates would honour');
+            assertSame(false, $record->hosts(), 'nor the host desk through the legacy word');
+            assertSame(false, $record->provides(), 'nor the provider desk');
 
             // The passkey route stays mounted but refuses: a credential id is not a proof.
             $h->expectHttp(static fn (): array => $service->verifyPasskeyLogin('any-credential-id'),
@@ -1316,14 +1409,19 @@ return [
             assertTruthy((int) $noPhone['user_id'] > 0, 'the control account exists');
         }),
 
-    caseFor('CF_MFA_REQUIRED_ROLES · the cookie a landlord keeps',
-        'the challenge mints the shared domain, not a host-only session',
+    caseFor('the challenge cookie', 'a finished second factor mints the shared domain, not a host-only session',
         static function (Harness $h): void {
-            $service = $h->service(['CF_MFA_REQUIRED_ROLES' => 'landlord']);
+            /* The claim is about the cookie, and it has not moved with the trigger: a member who answers a
+               factor at sign-in is going on to a desk on another host, so the session that challenge mints
+               has to carry the same Domain= a password login does. Only the reason this account is asked a
+               code has changed — it switched 2FA on rather than being named by a role column. */
+            $service = $h->service();
             $tag = 'case29domain';
-            $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
+            $out = $service->register($h->seekerPayload($tag));
+            $userId = (int) $out['user_id'];
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
                 'account.accofinder.test');
+            $service->enableMfa((new UserRepository($h->db))->findById($userId), 'email', false);
             $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
                 'account.accofinder.test', '127.0.0.1');
             $done = $service->verifyMfaChallengeByHandle(
@@ -1336,6 +1434,368 @@ return [
 
             assertSame('.accofinder.test', $done['cookie']['domain'],
                 'MFA finishes with the same Domain= a password login carries');
+        }),
+
+    /* Brief §4 moved the host second factor off the sign-in and onto the Host Portal's boundary, and this case is
+       the thing that moved: the state a desk reads before it opens a guarded page, the code that changes it, and
+       the row the answer is written on. Per session rather than per member is the load-bearing choice in it, so
+       most of what follows keeps coming back to one question — does this *sign-in* hold the factor? A marker on
+       account.user_mfa would have a phone's verification open a desktop session, and would need clearing on every
+       logout, reset and revocation by somebody who remembered to. On the session family it is true exactly as long
+       as the credential is true, and deleting the row is the answer to all four. */
+    caseFor('brief §4 · the host step-up', 'one session answers the factor and the whole sign-in carries it',
+        static function (Harness $h): void {
+            $azure = ['CF_PLATFORM_URL' => 'http://acco-web.azurewebsites.net'];
+            $service = $h->service();
+            $users = new UserRepository($h->db);
+            $tag = 'case30step';
+            $service->register($h->seekerPayload($tag));
+            $userId = (int) $h->fetchOne('SELECT id FROM account.users WHERE email_normalized = :e',
+                ['e' => $h->email($tag)])['id'];
+            $token = (string) $service->confirmVerification($h->email($tag), $h->mailer->lastCode(),
+                'php-tests', 'account.accofinder.test')['cookie']['value'];
+
+            assertSame(false, $service->stepUpState($token)['required'], 'a member with no desk is asked nothing');
+
+            $users->setCapabilities($userId, ['host' => true]);
+            $before = $service->stepUpState($token);
+            assertSame(true, $before['required'], 'the grant alone opens the question');
+            assertSame(null, $before['verified_at'], 'and it starts unanswered');
+            assertSame(false, $before['fresh'], 'which is the same thing as not fresh');
+
+            // Nothing outstanding, so nothing to redeem. This is the shape of a POST that arrives before the
+            // member pressed "send", and it must fail closed rather than stamp the session.
+            $h->expectHttp(static fn (): array => $service->confirmStepUp($token, '000000'),
+                400, 'invalid_step_up_code');
+            assertSame(null, $service->stepUpState($token)['verified_at'], 'a refused code writes no marker');
+
+            $sent = $service->requestStepUp((new UserRepository($h->db))->findById($userId), null);
+            assertSame('email', $sent['channel'], 'the code went out on the account\'s channel');
+            assertTruthy(isset($sent['expires_in']) && (int) $sent['expires_in'] > 0, 'and says how long it lives');
+            assertSame('login_2fa', $h->otpRow($userId, 'login_2fa')['purpose'],
+                'as a second factor, not as a second bite at the sign-up code');
+            $code = $h->mailer->lastCode();
+
+            $h->expectHttp(static fn (): array => $service->confirmStepUp($token, $h->wrongCode($code)),
+                400, 'invalid_step_up_code');
+            assertSame(null, $service->stepUpState($token)['verified_at'], 'a wrong answer writes no marker');
+
+            $done = $service->confirmStepUp($token, $code);
+            assertTruthy($done['step_up']['verified_at'] !== null, 'the right answer stamps this session');
+            assertSame(true, $done['step_up']['fresh'], 'and it is fresh immediately');
+            assertSame($userId, $done['user']['id'], 'the answer comes back with the member who gave it');
+            $again = $service->stepUpState($token);
+            assertSame(true, $again['required'], 'the step stays required: it guards a desk the member holds');
+            assertSame(true, $again['fresh'], 'and this session has answered it');
+
+            // A second read through a second AuthService is what a different desk is, an hour later: the answer
+            // has to be in the row rather than in whoever wrote it.
+            assertSame(true, $h->service()->stepUpState($token)['fresh'], 'another instance reads the same answer');
+
+            /* The family. One sign-in that was handed to a second host is one sign-in, so the factor the member
+               typed at the account host is the factor the portal has. Without this the platform would ask twice
+               in one session, which is the friction brief §4 says not to build. */
+            $ticket = $service->issueHandoffTicket($token, 'acco-portal.azurewebsites.net');
+            $portal = $service->redeemHandoffTicket($ticket, 'acco-portal.azurewebsites.net', 'php-tests');
+            assertTruthy(is_array($portal), 'the desk redeemed its own session');
+            $portalToken = (string) $portal['token'];
+            assertTruthy($portalToken !== $token, 'a credential of its own, not a copy of the account host\'s');
+            $there = $h->service($azure)->stepUpState($portalToken);
+            assertSame(true, $there['required'], 'the desk sees the grant');
+            assertTruthy($there['verified_at'] !== null, 'and inherits the factor the sign-in answered');
+            assertSame(true, $there['fresh'], 'fresh, so the portal opens without asking again');
+
+            // The window, which is the part a long session has to be able to fall out of. A verification
+            // remembered at nine is not authorisation at five, and CF_STEP_UP_FRESH_MINUTES is how long it is.
+            $h->sql('UPDATE account.sessions SET mfa_verified_at = now() - interval \'2 hours\'
+                      WHERE COALESCE(family_token_hash, token_hash) = :head',
+                ['head' => SessionToken::hash($token)]);
+            $stale = $service->stepUpState($token);
+            assertTruthy($stale['verified_at'] !== null, 'the session did answer a factor');
+            assertSame(false, $stale['fresh'], 'and it is too long ago to count now');
+            assertSame(false, $service->stepUpState($portalToken)['fresh'], 'on the handed-off row too');
+
+            /* A withdrawn desk. `required` flips on the next read because the grant is re-asked every time and
+               nothing about the answer is trusted in between — the marker survives on the row and protects
+               nothing, because no door reads a marker without first reading the grant. */
+            $users->setCapabilities($userId, ['host' => false]);
+            $revoked = $service->stepUpState($token);
+            assertSame(false, $revoked['required'], 'the withdrawal closes the guarded pages at once');
+            assertTruthy($revoked['verified_at'] !== null, 'while the member\'s other access is untouched');
+            assertTruthy($service->authenticate($token) !== null, 'and the session itself is still live');
+            $users->setCapabilities($userId, ['host' => true]);
+
+            // No session, no step: the endpoints refuse rather than answering "not required", which a desk
+            // would read as permission.
+            $h->expectHttp(static fn (): array => $service->confirmStepUp(null, $code),
+                401, 'unauthenticated');
+            assertSame(false, $service->stepUpState(null)['required'], 'and a state read on nothing asks for nothing');
+
+            // Signing out is the other way a marker goes away: not by being cleared, but by the row going.
+            $service->logout($token, 'account.accofinder.test');
+            assertSame(0, $h->count('sessions'), 'the whole family left the table');
+            assertSame(null, $service->stepUpState($token)['verified_at'], 'and the answer went with it');
+            assertSame(false, $service->stepUpState($portalToken)['fresh'], 'on the desk row too');
+        }),
+
+    /* The screen itself. #64 moved the factor, and a controller is only half of a page: `mfa-step-up.phtml` had
+       never been rendered by anything until this case, which is precisely how a template gets away with an
+       undefined variable or a branch that never fires. The assertions are the four ways this page could be wrong
+       for a member rather than merely fail to load — sending them somewhere they do not belong, posting a code
+       they did not ask for, printing the address of somebody else, or holding a door open they already answered.
+       A new controller instance per request is not fussiness: PageController caches the signed-in account for the
+       lifetime of the object, which is one request in the shipped service and five here. */
+    caseFor('brief §4 · the step-up screen',
+        'it asks once, asks again only when told, and sends a code nobody pressed never',
+        static function (Harness $h): void {
+            $service = $h->service();
+            $users = new UserRepository($h->db);
+            $tag = 'case31screen';
+            $email = $h->email($tag);
+            $service->register($h->seekerPayload($tag));
+            $userId = (int) $h->fetchOne('SELECT id FROM account.users WHERE email_normalized = :e',
+                ['e' => $email])['id'];
+            $token = (string) $service->confirmVerification($email, $h->mailer->lastCode(),
+                'php-tests', 'account.accofinder.test')['cookie']['value'];
+
+            $portal = 'http://portal.accofinder.test/properties';
+            $cookies = ['cf_session' => $token];
+            /* A new controller for every ask: PageController reads the signed-in account once per instance, so one
+               object asked about several cookie jars would answer with the first for all of them. The default
+               `?next=` is the whole point of the page — with no destination named there is nothing to guard, and
+               every branch below would be measured against the platform home instead of the desk. */
+            $screen = static fn (array $query = [], ?array $jar = null)
+                => $h->pages()->stepUpForm(getPage('/mfa/step-up', $query + ['next' => $portal], $jar ?? $cookies));
+
+            // A member who owes nothing is not parked in front of a form.
+            $notOwed = $screen();
+            assertSame(302, $notOwed->status(), 'no host desk, so no code screen');
+            assertSame([$portal], $notOwed->headers()['location'] ?? [], 'straight on to where they were going');
+            assertSame('', $notOwed->body(), 'with nothing rendered in between');
+
+            /* The grant, and the screen it now owes. Note what this does _not_ do: `login()` was called with no
+               challenge, so the session reached this page on a password alone, which is the shape brief §4 asks
+               for — ordinary sign-in first, the factor at the door that opens the desk. */
+            $users->setCapabilities($userId, ['host' => true]);
+            $mailed = $h->mailer->count();
+            $asked = $screen();
+            assertSame(200, $asked->status(), 'the first protected page is met by the step-up, not by the desk');
+            $html = $asked->body();
+            assertContains($html, 'Confirm it is really you', 'and it says what it is for');
+            assertContains($html, 'portal.accofinder.test', 'naming the desk it guards');
+            assertContains($html, '/api/mfa/step-up/request', 'the code is sent by a button, ...');
+            assertContains($html, 'Send my code', '... with the member\'s own words on it');
+            assertSame($mailed, $h->mailer->count(), 'and drawing the page sends nothing at all');
+            assertContains($html, 'id="stepup-entry" hidden', 'so the six boxes are not even on the screen yet');
+            assertContains($html, 'the first time you reach it after signing in',
+                'it says the password already worked, which is the whole point of moving this off the sign-in');
+
+            /* Masked address, phone branch off. The masking is the whole of the leak surface: this page is
+               reachable by a ?next= chain from anywhere, so printing the account's address would turn it into a
+               way to read other people's mailboxes. `phoneSet` is read off the record rather than the session
+               array, and a member with no phone must not be offered a text. */
+            assertContains($html, 'ca…@accofinder.test', 'two letters of the member\'s own mailbox, ...');
+            assertMissing($html, $email, '… not the address');
+            assertMissing($html, 'case31screen', '… and nothing of the local part to guess the rest from');
+            assertMissing($html, 'Text it to my phone instead', 'no channel the account does not have');
+            assertMissing($html, $token, 'and no credential printed into the page');
+            assertMissing($html, '<?php', 'the template rendered, it was not delivered as source');
+
+            // A phone on the record switches the optional channel on — read from the row, not the projection.
+            $h->sql('UPDATE account.users SET phone = :p WHERE id = :id',
+                ['p' => '+27820000123', 'id' => $userId]);
+            $withPhone = $screen();
+            assertContains($withPhone->body(), 'Text it to my phone instead',
+                'a member who can be texted is offered the text');
+
+            /* And the offer is real. `POST /api/mfa/step-up/request` authenticates from the cookie, which is
+               SessionRepository::validate()'s projection rather than the full row, and AuthService::issueCode()
+               sends to `$user->phone`. Phone left out of that SELECT, the button above was a lie for every
+               step-up a signed-in member pressed: the service answered "email" having quietly never dialled the
+               number the account has. This is that path, at the layer the suite drives. */
+            $sessionUser = $service->authenticate($token);
+            assertTruthy($sessionUser !== null, 'the session still names the member');
+            $texted = $service->requestStepUp($sessionUser, 'sms');
+            assertSame('sms', $texted['channel'], 'the session-loaded account can be texted');
+            assertSame(1, $h->sms->count(), 'and the text was actually sent, not re-routed to the mailbox');
+
+            /* The other half of the same promise, and the one production is living with today: the number is on
+               the record but the deployment will not dial it (docs/test-urls.md §6 — `CF_MFA_SMS_ENABLED=false`,
+               `CF_SMS_TRANSPORT=console`). `requestMfaChallenge()` does not refuse an SMS request, it answers
+               `channel: 'email'` and posts to the mailbox, so a screen offering a text on the strength of
+               `$user->phone` alone is a button that says "texted", sends an email, and leaves the member staring
+               at a phone. The offer now asks the service the same question the sender asks. */
+            $switchOff = $h->pages(['CF_MFA_SMS_ENABLED' => 'false'])
+                ->stepUpForm(getPage('/mfa/step-up', ['next' => $portal], $cookies));
+            assertSame(200, $switchOff->status(), 'the desk is still owed a code, switch or no switch');
+            assertMissing($switchOff->body(), 'Text it to my phone instead',
+                'the text is not offered where nothing will send it');
+            assertContains($switchOff->body(), 'ca…@accofinder.test',
+                '… and the mailbox arm is untouched by the setting');
+            assertContains($switchOff->body(), '/api/mfa/step-up/request', 'the one channel left is still wired');
+            $smsBefore = $h->sms->count();
+            $askedForText = $h->service(['CF_MFA_SMS_ENABLED' => 'false'])->requestStepUp($sessionUser, 'sms');
+            assertSame('email', $askedForText['channel'], 'and the service still re-routes rather than refusing');
+            assertSame($smsBefore, $h->sms->count(), 'which is precisely why the page must not offer it');
+
+            // An answered session is not asked again — the rule that stops a portal↔account bounce.
+            $sent = $service->requestStepUp($users->findById($userId), null);
+            $service->confirmStepUp($token, $h->mailer->lastCode());
+            assertSame('email', $sent['channel'], 'the step was answered on the channel the page offered');
+            $answered = $screen();
+            assertSame(302, $answered->status(), 'and the desk opens without a second code');
+            assertSame([$portal], $answered->headers()['location'] ?? [], 'to the page they first asked for');
+
+            /* Answering a step-up must not enrol anybody in a login factor. This is the assertion the live walk
+               earned: confirmStepUp() used to finish in UserMfaRepository::markVerified(), whose whole job is to
+               say "this member answered their own second factor", so it set is_enabled = true as a side effect —
+               and the next time the member typed their password they were sent a code before the desk opened.
+               Brief §4 asks for the opposite (ordinary sign-in stays ordinary), and nothing else in this suite
+               would ever notice, because no other case signs the same member in twice. */
+            $nextSignIn = $service->login($email, 'Sunfl0wer-9', 'php-tests', 'account.accofinder.test');
+            assertSame(false, $nextSignIn['challenge_required'] ?? false, 'a step-up does not put a code in front of the next sign-in');
+            assertTruthy(!empty($nextSignIn['cookie']['value'] ?? ''), '… the next sign-in ends in a session of its own');
+            $record = (new UserMfaRepository($h->db))->get($userId) ?? [];
+            assertSame(false, (bool) ($record['is_enabled'] ?? false), 'and the login factor is still off on the record');
+            assertSame([], (array) ($record['required_for_roles'] ?? []), '… with nothing frozen in from the grant either');
+
+            /* ?again=1 is the sensitive arm: the portal sends the member here for a delete even though the same
+               session already unlocked the desk an hour ago. Same marker, different question, so the page has to
+               say it is the second ask rather than pretend to be the first. */
+            $again = $screen(['next' => $portal, 'again' => '1']);
+            assertSame(200, $again->status(), 'a sensitive action asks the session that already answered');
+            assertContains($again->body(), 'Sensitive action', 'and names itself as the second one');
+            assertContains($again->body(), 'Continue to', 'with a button that says where it goes');
+
+            // Two doors this page must not open: itself, and a session that is no longer there.
+            $loop = $screen(['next' => '/mfa/step-up']);
+            assertMissing($loop->headers()['location'][0] ?? '', 'step-up',
+                'a ?next= naming this page would restart the step whose job is to end');
+            $gone = $screen([], ['cf_session' => str_repeat('0', 64)]);
+            assertSame(302, $gone->status(), 'an unknown session is not a member awaiting a code');
+            assertContains((string) ($gone->headers()['location'][0] ?? ''), '/login?next=',
+                'it goes to sign-in, ...');
+            assertContains(rawurldecode((string) ($gone->headers()['location'][0] ?? '')), '/mfa/step-up',
+                '… and comes back here, …');
+            assertContains(rawurldecode(rawurldecode((string) ($gone->headers()['location'][0] ?? ''))), $portal,
+                '… carrying the page they wanted, through both layers of the chain');
+        }),
+
+    /* #59 asked every service to stop deciding from `account.users.role`. Half of that is the gates, which the
+       desks answer from `capabilities` now; the other half is the list a back office reads a grant from, and the
+       register is the only place that can turn a desk into SQL. The two filters coexist on purpose, so this case
+       is not "the word filter is gone" — it is "the two filters name different people, and neither one is a
+       guess". The three host-shaped rows below are the three states a real row can be in after
+       2026-12-15-role-grants.sql: granted and un-worded, grandfathered (word and grant agree), and revoked
+       (grant switched off, word left behind by the compatibility mirror). */
+    caseFor('#59 · GET /api/internal/users', 'the directory answers the desk question and the label question separately',
+        static function (Harness $h): void {
+            $service = $h->service();
+            $users = new UserRepository($h->db);
+            $id = static fn (string $tag): int => (int) $service->register($h->seekerPayload($tag))['user_id'];
+
+            $granted = $id('case59granted');   // approved after sign-up: the row still reads seeker
+            $grand = $id('case59grand');       // §5 backfill: the old landlord, granted and worded
+            $revoked = $id('case59revoked');   // a reviewer withdrew the desk; the label survived it
+            $trade = $id('case59trade');
+            $officer = $id('case59officer');
+            $boss = $id('case59boss');
+            $plain = $id('case59plain');
+
+            // The desk half of an approval is setCapabilities(); the mirror is the compatibility write the
+            // service chooses separately (UserRepository::setCapabilities leaves `role` alone on purpose).
+            $users->setCapabilities($granted, ['host' => true]);
+            $users->setCapabilities($revoked, ['host' => false]);
+            $users->setCapabilities($trade, ['provider' => true]);
+            $users->setCapabilities($grand, ['host' => true]);
+            /* The mirror is written with plain SQL rather than setRole() because there is no setRole(): the
+               compat word is only ever written beside a grant, by the approval service. That is what leaves this
+               row able to say two different things, which is the disagreement brief §3 asks to be proven. */
+            $h->sql('UPDATE account.users SET role = :role WHERE id = :id', ['role' => 'landlord', 'id' => $grand]);
+            $h->sql('UPDATE account.users SET role = :role WHERE id = :id', ['role' => 'landlord', 'id' => $revoked]);
+            $h->sql('UPDATE account.users SET role = :role WHERE id = :id', ['role' => 'staff', 'id' => $officer]);
+            $h->sql('UPDATE account.users SET role = :role WHERE id = :id', ['role' => 'admin', 'id' => $boss]);
+
+            $ids = static fn (array $filters): array => array_map(
+                static fn ($user): int => $user->id,
+                $users->search($filters, 25, 0),
+            );
+            $sorted = static function (array $list): array {
+                sort($list);
+
+                return $list;
+            };
+
+            assertSame($sorted([$granted, $grand]), $sorted($ids(['capability' => 'host'])),
+                'the grant answers for both the member approved after sign-up and the one the backfill carried over');
+            assertSame($sorted([$grand, $revoked]), $sorted($ids(['role' => 'landlord'])),
+                'the same rows are not what the label filter answers — it still lists a revoked host and '
+                . 'misses the member approved after sign-up, which is exactly why the desks do not use it');
+            assertSame([$trade], $ids(['capability' => 'provider']),
+                'the trade desk is its own column, so a host list cannot leak into it');
+            assertSame([], $ids(['capability' => 'host', 'q' => 'case59trade']),
+                'a desk filter and a name filter narrow together rather than one winning');
+
+            /* staff and admin have no column, so their words are the grants — and they are stacked, the way
+               host and provider are: an administrator is back office (`staff`) and holds the write tier (`admin`).
+               A console that filtered these on a role equality would list one tier and silently drop the other. */
+            assertSame($sorted([$officer, $boss]), $sorted($ids(['capability' => 'staff'])),
+                'capability=staff is the tier pair, not a role equality');
+            assertSame([$boss], $ids(['capability' => 'admin']),
+                'and capability=admin is only the one account that holds the write tier');
+
+            assertSame(2, $users->countSearch(['capability' => 'host']),
+                'countSearch shares searchWhere, so the pager and the rows cannot disagree — and two is the grant '
+                . 'answer, not the label answer: two rows read landlord and only one of them may host, while a '
+                . 'third may host without ever having read it');
+
+            // The arms that must not match, named so a reader can see the revocation is the point of the case.
+            assertTruthy(!in_array($revoked, $ids(['capability' => 'host']), true),
+                'a withdrawn desk is not reopened by the label that survived it (brief §3)');
+            assertSame([], $ids(['capability' => 'ops']),
+                'no manager, housekeeper or agency account exists in this case, so the arm answers with nobody');
+            assertTruthy(!in_array($plain, $ids(['capability' => 'host']), true)
+                && !in_array($plain, $ids(['capability' => 'provider']), true)
+                && !in_array($plain, $ids(['capability' => 'staff']), true),
+                'a plain account holds no desk and appears under none');
+
+            // An unknown token is ignored, the way an unknown role is: a typo is not a request for a
+            // different population, and it must not become a WHERE that answers with nobody either.
+            assertSame(7, $users->countSearch(['capability' => 'wizard']),
+                'the filter drops, the list stays whole');
+
+            // And the endpoint passes it through — the HTTP shape a desk actually calls. `getPage` builds a
+            // Request from the superglobals and takes cookies, not arbitrary headers, so the internal credential
+            // goes in the same place the kernel reads it from, and is put back afterwards for the same reason the
+            // helper does it: the next case must not inherit it.
+            $config = $h->config();
+            $controller = $h->internals();
+            $server = $_SERVER;
+            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $config->string('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+            try {
+                $answer = $controller->users(getPage('/api/internal/users',
+                    ['capability' => 'host', 'per_page' => '25'],
+                    [], 'account.accofinder.test'));
+            } finally {
+                $_SERVER = $server;
+            }
+            assertSame(200, $answer->status(), 'the internal route answers a desk filter for a bearer of the secret');
+            $payload = json_decode($answer->body(), true);
+            assertSame(2, $payload['total'], 'the route answers with the register\'s count, not a trimmed page');
+            /* Keyed by id rather than read by position: search() orders by id DESC, and which of the two hosts
+               comes first here is a fact about the order this case registered them in, not about the filter. */
+            $byId = [];
+            foreach ($payload['users'] as $row) {
+                $byId[(int) $row['id']] = $row;
+            }
+            assertSame($sorted([$granted, $grand]), $sorted(array_keys($byId)),
+                'the page carries the two grantees and not the landlord whose desk was withdrawn');
+            assertSame(['host'], $byId[$granted]['capabilities'] ?? null,
+                'toStaffRecord publishes the grant list beside the word, so a desk never has to re-derive it');
+            assertSame('landlord', $byId[$grand]['role'] ?? null, 'the compat word is still sent, for the desks that '
+                . 'have not moved yet — brief §3 allows the copy to stay, it forbids it from deciding');
+            assertSame(['host'], $byId[$grand]['capabilities'] ?? null,
+                'and where the two agree, the grant list is what a desk reads');
         }),
 ];
 

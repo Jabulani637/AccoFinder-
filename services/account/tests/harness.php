@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Controllers\InternalController;
 use AccoFinder\Controllers\PageController;
+use AccoFinder\Core\ApplicationStorage;
 use AccoFinder\Core\Config;
+use AccoFinder\Core\Crypto;
 use AccoFinder\Core\Database;
 use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Logger;
 use AccoFinder\Core\NextUrl;
+use AccoFinder\Core\ServiceUrls;
 use AccoFinder\Core\View;
 use AccoFinder\Repositories\AuthProviderRepository;
 use AccoFinder\Repositories\AuthThrottleRepository;
@@ -17,12 +21,15 @@ use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
+use AccoFinder\Repositories\RoleApplicationRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use AccoFinder\Services\AuthService;
+use AccoFinder\Services\DeskLanding;
 use AccoFinder\Services\MailerInterface;
+use AccoFinder\Services\RoleApplicationService;
 use AccoFinder\Services\SmsInterface;
 use PDO;
 use ReflectionClass;
@@ -318,9 +325,12 @@ final class Harness
             'CF_ARGON2_TIME_COST' => '1',
             'CF_ARGON2_THREADS' => '1',
             'CF_SOCIAL_LOGIN_PROVIDERS' => '',
-            // Empty, so a landlord login in these cases is about verification and suspension rather
-            // than the MFA challenge the next task owns.
-            'CF_MFA_REQUIRED_ROLES' => '',
+            /* No CF_MFA_REQUIRED_ROLES pin here, and no CF_STEP_UP_FRESH_MINUTES one either. The role list was the
+               setting that asked a code at the sign-in door for every account the legacy word named; #64 retired
+               it, and the factor is now a property of the session and the grant, so these cases are isolated from
+               it by nothing reading it. Freshness keeps its shipped 15 minutes: the step-up cases make a stale
+               verification by moving `mfa_verified_at` back two hours, which is the real condition rather than a
+               number tuned until the assertion passes. */
         ], $dbValues);
 
         $this->mailer = new StubMailer();
@@ -368,6 +378,22 @@ final class Harness
     }
 
     /**
+     * The same desk-landing collaborators App::bootstrap() builds, from the same settings and the same
+     * database. PageController grew ServiceUrls and DeskLanding when the landing page became a decision
+     * instead of a template branch (brief §4), and a harness that kept passing four arguments would make
+     * every page case die before it reached the thing it means to test.
+     */
+    public function urls(array $overrides = []): ServiceUrls
+    {
+        return new ServiceUrls($this->config($overrides));
+    }
+
+    public function desks(array $overrides = []): DeskLanding
+    {
+        return new DeskLanding($this->urls($overrides), new UserRepository($this->db));
+    }
+
+    /**
      * The HTML pages over the same settings and the same database, so a case can call a browser route
      * the way the kernel does. The template directory is the one the shipped service reads, which is
      * the point: a page case that parsed a stand-in template would prove nothing about the screen a
@@ -384,6 +410,45 @@ final class Harness
             $this->service($overrides),
             $config,
             new NextUrl($config->allowedHostSuffix()),
+            $this->urls($overrides),
+            $this->desks($overrides),
+        );
+    }
+
+    /**
+     * The queue and the machine-facing directory over the same database. Built here rather than in a
+     * case because the application service is nine collaborators deep: a case that assembled it by hand
+     * would spend more lines on wiring than on the assertion, and a wiring mistake reads as a bug in
+     * the service. The mailer and the logger are the recording ones, so an approval that sends a notice
+     * is visible to the case that approved it.
+     *
+     * @param array<string, string> $overrides
+     */
+    public function applications(array $overrides = []): RoleApplicationService
+    {
+        $config = $this->config($overrides);
+        $logger = $this->log->logger();
+
+        return new RoleApplicationService(
+            $config,
+            $this->db,
+            new RoleApplicationRepository($this->db),
+            new UserRepository($this->db),
+            Crypto::fromConfig($config),
+            new ApplicationStorage($config, $logger),
+            $this->mailer,
+            $this->urls($overrides),
+            $logger,
+        );
+    }
+
+    /** @param array<string, string> $overrides */
+    public function internals(array $overrides = []): InternalController
+    {
+        return new InternalController(
+            $this->service($overrides),
+            $this->config($overrides),
+            $this->applications($overrides),
         );
     }
 

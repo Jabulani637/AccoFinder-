@@ -237,7 +237,7 @@ final class UserRepository
      * shared with countSearch() so the page and its total always agree; the hash
      * column is not even named here.
      *
-     * @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters
+     * @param array{q?: string, role?: string, capability?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters
      * @return list<User>
      */
     public function search(array $filters = [], int $limit = 25, int $offset = 0): array
@@ -252,7 +252,7 @@ final class UserRepository
         return array_map(static fn (array $row): User => User::fromRow($row), $rows);
     }
 
-    /** @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters */
+    /** @param array{q?: string, role?: string, capability?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters */
     public function countSearch(array $filters = []): int
     {
         [$where, $params] = $this->searchWhere($filters);
@@ -277,6 +277,36 @@ final class UserRepository
         if ($role !== '' && in_array($role, User::ROLES, true)) {
             $clauses[] = 'role = :role';
             $params['role'] = $role;
+        }
+
+        /* #59, and the reason the back office lists people by desk rather than by label: "who may host" is a
+           question the grants answer now. A directory filtered on `role = 'landlord'` returns a member whose host
+           desk a reviewer has withdrawn, and leaves out the person approved after sign-up whose row still reads
+           `seeker` — so staff's pick-list and ops's support picker each got a list that disagreed with the door
+           those same accounts open.
+
+           Unlike User::hosts(), the SQL consults the column and nothing else, and that is not an oversight of the
+           mirror arm: `can_host` is `BOOLEAN NOT NULL DEFAULT false` (db/schema.sql:42) and 2026-12-15-role-grants.sql
+           §5 backfills every existing landlord, so a *row* always carries a definite answer. The model's `??` exists
+           for the other case — an actor array assembled by a caller that never read the column — and a directory
+           read always reads it (STAFF_COLUMNS). Asking the word here would also be the exact leak brief §3 names:
+           role='landlord' with can_host=false is a revocation waiting to be re-granted, not a host. staff/admin/ops
+           have no column, so those three arms must compare roles: there the word *is* the grant.
+
+           The five tokens below are the whole list capabilities() publishes, so a filter cannot ask for a desk the
+           payload does not carry. An unrecognised value is ignored the way an unrecognised `role` is: it is a
+           caller's typo on a back-office read, not a request for a different population. */
+        $capability = strtolower(trim((string) ($filters['capability'] ?? '')));
+        if ($capability === 'host') {
+            $clauses[] = 'can_host = true';
+        } elseif ($capability === 'provider') {
+            $clauses[] = 'can_provider = true';
+        } elseif ($capability === 'staff') {
+            $clauses[] = "role IN ('staff', 'admin')";
+        } elseif ($capability === 'admin') {
+            $clauses[] = "role = 'admin'";
+        } elseif ($capability === 'ops') {
+            $clauses[] = "role IN ('manager', 'housekeeper', 'agency')";
         }
 
         foreach (['verified' => 'is_verified', 'suspended' => 'is_suspended'] as $key => $column) {

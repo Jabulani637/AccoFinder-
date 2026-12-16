@@ -41,8 +41,16 @@ final class User
         public readonly ?string $createdAt = null,
         public readonly ?string $lastLoginAt = null,
         public readonly bool $isSuspended = false,
-        public readonly bool $canHost = false,
-        public readonly bool $canProvider = false,
+        /**
+         * `null` means "this projection did not read the column", which is a different fact from `false`.
+         *
+         * Every repository read names `can_host` / `can_provider` (UserRepository::COLUMNS, SessionRepository's
+         * session projection), so in practice this is always a bool. It is nullable because of what §3 forbids: a
+         * role word must not open a desk the register has closed, so `capabilities()` has to be able to tell "the
+         * grant says no" apart from "nobody asked the grant".
+         */
+        public readonly ?bool $canHost = null,
+        public readonly ?bool $canProvider = null,
         public readonly string $lastDesk = 'web',
     ) {
     }
@@ -62,10 +70,29 @@ final class User
             self::stringify($row['created_at'] ?? null),
             self::stringify($row['last_login_at'] ?? null),
             (bool) ($row['is_suspended'] ?? false),
-            (bool) ($row['can_host'] ?? false),
-            (bool) ($row['can_provider'] ?? false),
+            self::tribool($row, 'can_host'),
+            self::tribool($row, 'can_provider'),
             (string) ($row['last_desk'] ?? 'web'),
         );
+    }
+
+    /**
+     * A column that is absent stays null; a column that is present is read as the boolean the driver returned.
+     *
+     * pdo_pgsql with native prepares hands back real PHP booleans, so `(bool) 'f'` is not a hazard here — but a
+     * peer or a fixture that sends 't'/'f'/'1'/'0' strings would hit exactly that trap, and `false` and `null`
+     * have to stay distinguishable for `capabilities()` to mean anything.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function tribool(array $row, string $key): ?bool
+    {
+        if (!array_key_exists($key, $row) || $row[$key] === null) {
+            return null;
+        }
+        $value = $row[$key];
+
+        return is_bool($value) ? $value : in_array(strtolower(trim((string) $value)), ['1', 't', 'true', 'yes'], true);
     }
 
     private static function stringify(mixed $value): ?string
@@ -86,32 +113,63 @@ final class User
     }
 
     /**
-     * Which desks this account may open, as every desk reads them: a sorted list of tokens, never a
-     * single value. `role` answers "what is this person" and only ever holds one of eight strings, which
-     * is why a member who hosts a flat and also fixes boilers could not have both portals until now.
+     * Which desks this account may open, as every desk reads them: a list of tokens, never a single value.
+     * `role` answers "what is this person" and only ever holds one of eight strings, which is why a member who
+     * hosts a flat and also fixes boilers could not have both portals until now.
      *
      * staff/admin stay a role rather than a grant because the back office hands them out to named people;
      * they are folded in here so a desk has one question to ask instead of two.
+     *
+     * `admin` is published beside `staff`, never instead of it. The console §8 moved onto ops is two tiers — an
+     * ordinary staff member reads the queues, only an administrator changes an identity — and with one token for
+     * both words a desk could only ask "are you back office", which is why the strength of the old
+     * `requireAdminApi` lived in a raw `role === 'admin'` comparison. A desk that only ever asks for `staff` sees
+     * the same answer as before, so the extra token cannot widen anything.
      *
      * @return list<string>
      */
     public function capabilities(): array
     {
         $caps = [];
-        if ($this->canHost || $this->hasRole('landlord')) {
+        if ($this->hosts()) {
             $caps[] = 'host';
         }
-        if ($this->canProvider || $this->hasRole('provider')) {
+        if ($this->provides()) {
             $caps[] = 'provider';
         }
-        if ($this->hasRole('staff', 'admin')) {
+        if ($this->hasRole('staff')) {
             $caps[] = 'staff';
+        }
+        if ($this->hasRole('admin')) {
+            $caps[] = 'staff';
+            $caps[] = 'admin';
         }
         if ($this->hasRole('manager', 'housekeeper', 'agency')) {
             $caps[] = 'ops';
         }
 
         return $caps;
+    }
+
+    /**
+     * The host desk, read from the grant the applications service wrote.
+     *
+     * Brief §3: the legacy word "may remain temporarily for compatibility, but it must not override or contradict
+     * the actual capability grants". So the word is consulted only when this object was hydrated from a projection
+     * that never selected the column — the case that matters is a read written before 2026-12-15-role-grants.sql,
+     * where treating an absent column as `false` would silently close the Host Portal on every landlord on the
+     * platform. Where the column was read and says no, it says no: that is a revocation, and §3 forbids a label
+     * from undoing one.
+     */
+    public function hosts(): bool
+    {
+        return $this->canHost ?? $this->hasRole('landlord');
+    }
+
+    /** The provider desk, under the same rule as `hosts()`. */
+    public function provides(): bool
+    {
+        return $this->canProvider ?? $this->hasRole('provider');
     }
 
     /**
@@ -149,8 +207,10 @@ final class User
             'is_verified' => $this->isVerified,
             'is_suspended' => $this->isSuspended,
             'status' => $this->status(),
-            'can_host' => $this->canHost,
-            'can_provider' => $this->canProvider,
+            // Resolved rather than raw: a desk must never receive `null` here and decide for itself what an
+            // unread column meant. `capabilities` is the same answer in token form, for a desk that asks that.
+            'can_host' => $this->hosts(),
+            'can_provider' => $this->provides(),
             'capabilities' => $this->capabilities(),
             'last_desk' => $this->lastDesk,
         ];

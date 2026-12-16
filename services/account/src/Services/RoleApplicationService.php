@@ -31,12 +31,16 @@ use AccoFinder\Repositories\UserRepository;
  *    so an approval can be explained by one row in `account.role_application` and nothing else. That is also
  *    why the decision and the grant share a transaction: a member who was told "approved" and then bounced by
  *    a gate is worse than a member kept waiting.
- * 2. **The legacy `role` mirror only widens, except when a reviewer says stop.** Approving a host moves a plain
- *    member's role to `landlord`, because nine services still gate on that column. Nothing here sets a role back
- *    for the sake of tidiness — but a suspension does clear the mirror word it minted, because `capabilities()`
- *    reads `can_host || role = 'landlord'` and an uncleared word would leave a suspended member holding the desk
- *    they were just told they lost. The mirror is deleted in the last phase, once every gate reads capabilities
- *    (brief §3).
+ * 2. **The legacy `role` mirror never contradicts a grant.** Approving a host moves a plain member's role to
+ *    `landlord`, because services still gate on that column. Nothing here sets a role back for the sake of
+ *    tidiness — but every word this class minted follows the grants it was minted from: a suspension clears it,
+ *    and a revocation that leaves the member holding the *other* desk repoints the word to that desk rather than
+ *    abandoning it. The reason is `capabilities()`, which answers `host` from `can_host` and only falls back to
+ *    `role = 'landlord'` when the read never selected the column: a landlord row predating the grant columns must
+ *    still read as a host, and a landlord row whose grant was withdrawn must not. An uncleared word makes that
+ *    fallback outrank a reviewer's "stop": the member who lost their provider grant keeps reading as a provider to
+ *    every gate in brief §3 (that was §11.4). The mirror is deleted in the last phase, once every gate reads
+ *    capabilities.
  */
 final class RoleApplicationService
 {
@@ -353,7 +357,7 @@ final class RoleApplicationService
         // the test: somebody approved who then sent an edited form is `pending` again while their portal is still
         // open, and a queue reading "declined" over a live desk is the one state pair a dispute about a bad
         // tenant or a botched job cannot survive.
-        $held = $application->kind === 'host' ? $user->canHost : $user->canProvider;
+        $held = $application->kind === 'host' ? $user->hosts() : $user->provides();
         $decided = $this->db->transaction(function () use ($application, $decision, $action, $id, $reviewerId, $reason, $requestedItem, $user, $held): ?RoleApplication {
             $row = $this->applications->decide($id, $decision, $reviewerId, $reason, $requestedItem);
             if ($row === null) {
@@ -388,12 +392,20 @@ final class RoleApplicationService
      * The mirror is guarded by `role === 'seeker'` on purpose: an account that is already `agency` or
      * `manager` keeps that value, because their role carries an invitation to a building that the capability
      * list cannot express. Overwriting it would silently move an operations user into the landlord desk.
+     *
+     * The one word that *is* repointed is the other desk's mirror, on an account that no longer holds that desk.
+     * Approving a host who is only a host should not leave the row reading `role = 'provider'`, which is what a
+     * revocation made before this class repointed words left behind — and while that word stands, `capabilities()`
+     * hands the member a provider desk nobody approved. Repairing it here means the stale rows from that era are
+     * fixed by the next decision instead of by a data migration.
      */
     private function grant(User $user, string $kind): void
     {
         $this->users->setCapabilities($user->id, [$kind === 'host' ? 'host' : 'provider' => true]);
         $mirror = $kind === 'host' ? 'landlord' : 'provider';
-        if ($user->role === 'seeker') {
+        $other = $kind === 'host' ? 'provider' : 'landlord';
+        $otherHeld = $kind === 'host' ? $user->provides() : $user->hosts();
+        if ($user->role === 'seeker' || ($user->role === $other && !$otherHeld)) {
             $this->users->setRole($user->id, $mirror);
         }
     }
@@ -401,25 +413,29 @@ final class RoleApplicationService
     /**
      * Turns the desk off — and turns off the door with it.
      *
-     * `User::capabilities()` answers `host` from `can_host` *or* `role = 'landlord'`, because a landlord row
-     * written before the grant columns exists and must not read as a member who lost their desk. That widening
-     * is a migration fallback, and a fallback cannot outrank a reviewer's explicit "suspend". So the role has to
-     * be considered here, or a suspended host keeps publishing the capability every gate in brief §3 tests and
-     * walks straight back into the portal.
+     * `User::capabilities()` reads `host` from `can_host`, falling back to `role = 'landlord'` only for a row that
+     * was never selected with the grant column — a landlord written before the columns exist must not read as a
+     * member who lost their desk. That widening is a migration fallback, and a fallback cannot outrank a
+     * reviewer's explicit "suspend". So the role has to be considered here, or a suspended host keeps publishing
+     * the capability every gate in brief §3 tests and walks straight back into the portal. Even where the column
+     * alone decides, an uncorrected word is a lie in the register and in every log line that prints it.
      *
-     * Which role writes this class is knowable: `grant()` only ever set a role, and only to this desk's mirror
-     * word. So a role still equal to that word — on an account that is left holding neither desk — is either the
-     * mirror this class minted or the old sign-up radio's self-declaration, and neither of those survives a
-     * suspension. A role that says anything else (staff, agency, manager) is untouched, and so is any account
-     * that still holds the other desk, because that desk is the only thing its role could be vouching for.
+     * Which role writes this class is knowable: `grant()` only ever sets a role, and only to one of these two
+     * mirror words. So a role still equal to the desk being closed is either the mirror this class minted or the
+     * old sign-up radio's self-declaration, and neither of those survives the reviewer closing the desk. What it
+     * becomes depends on whether the member keeps the other desk: the word follows the grant that is still open,
+     * because leaving it pointing at the closed one would contradict `can_host` / `can_provider` — the exact
+     * state brief §11.4 documented and §3 forbids. A role that says anything else (staff, agency, manager) is
+     * untouched: it vouches for an invitation, not for a desk.
      */
     private function revoke(User $user, string $kind): void
     {
         $this->users->setCapabilities($user->id, [$kind === 'host' ? 'host' : 'provider' => false]);
         $mirror = $kind === 'host' ? 'landlord' : 'provider';
-        $otherHeld = $kind === 'host' ? $user->canProvider : $user->canHost;
-        if ($user->role === $mirror && !$otherHeld) {
-            $this->users->setRole($user->id, 'seeker');
+        $other = $kind === 'host' ? 'provider' : 'landlord';
+        $otherHeld = $kind === 'host' ? $user->provides() : $user->hosts();
+        if ($user->role === $mirror) {
+            $this->users->setRole($user->id, $otherHeld ? $other : 'seeker');
         }
     }
 
