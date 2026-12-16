@@ -1,0 +1,119 @@
+<%- include('partials/header') %>
+
+<% const p = scope.property; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Document vault</h1>
+    <p class="muted"><%= p.name %> · licences, certificates, insurance and policies in one place.</p>
+  </div>
+  <div class="row wrap">
+    <span class="cf-chip"><%= scope.kind === 'owner' ? 'Owner' : (scope.member ? scope.member.role : scope.role) %></span>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-value"><%= counts.total %></div>
+    <div class="cf-stat-label">Documents on file</div>
+    <div class="cf-stat-note">for this property and the owner</div>
+  </div>
+  <div class="cf-stat-card cf-stat-bad">
+    <div class="cf-stat-value"><%= counts.expired %></div>
+    <div class="cf-stat-label">Expired</div>
+    <div class="cf-stat-note">replace before an inspection</div>
+  </div>
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-value"><%= counts.expiring %></div>
+    <div class="cf-stat-label">Expiring within 30 days</div>
+    <div class="cf-stat-note">renew now, not on the last day</div>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">On file</div>
+  <div class="cf-card-sub">Every certificate is stored with what it is, who issued it and when it stops protecting you.</div>
+  <nav class="cf-tabs" aria-label="Document categories">
+    <a class="<%= !category ? 'active' : '' %>" href="/documents">All</a>
+    <% categories.forEach((c) => { %><a class="<%= category === c ? 'active' : '' %>" href="/documents?category=<%= c %>"><%= c %></a><% }) %>
+  </nav>
+  <% if (rows.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Document</th><th>Category</th><th>Property</th><th>Issued</th><th>Expires</th><th></th></tr></thead>
+        <tbody>
+          <% rows.forEach((d) => { %>
+            <tr>
+              <td class="cf-row-title">
+                <a href="/documents/<%= d.id %>/file" target="_blank" rel="noopener"><%= d.title %></a>
+                <div class="small muted"><%= d.issuer || 'no issuer recorded' %><%= d.reference ? ' · ' + d.reference : '' %></div>
+              </td>
+              <td><%= d.category %></td>
+              <td><%= d.property_id ? (d.property_name || 'this property') : 'All properties' %></td>
+              <td class="small muted"><%= d.issued_on ? fmt.date(d.issued_on) : '—' %></td>
+              <td>
+                <% if (!d.expires_on) { %><span class="small muted">No expiry</span>
+                <% } else if (d.expired) { %><span class="cf-status cf-doc-expired">Expired <%= fmt.date(d.expires_on) %></span>
+                <% } else if (d.expiring) { %><span class="cf-status cf-doc-expiring"><%= d.days_left %> days left</span>
+                <% } else { %><span class="cf-status cf-doc-valid"><%= fmt.date(d.expires_on) %></span><% } %>
+              </td>
+              <td class="cf-num">
+                <form method="post" action="/documents/<%= d.id %>/delete" class="cf-inline-form">
+                  <button class="cf-btn cf-btn-ghost" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <div class="cf-empty">
+      <p><strong>Nothing on file<%= category ? ' in this category' : '' %>.</strong></p>
+      <p class="muted small">Upload the business registration, the electrical certificate and the insurance policy first — those are asked for most often.</p>
+    </div>
+  <% } %>
+</section>
+
+<section class="cf-card cf-ops-section" id="upload">
+  <div class="cf-card-title">Add a document</div>
+  <div class="cf-card-sub">PDF, JPG, PNG or WEBP, up to <%= maxMb %> MB.</div>
+  <form method="post" action="/documents" enctype="multipart/form-data" class="cf-form cf-form-grid">
+    <label>Title
+      <input class="cf-input" type="text" name="title" required maxlength="140" placeholder="e.g. Electrical compliance certificate 2026" value="<%= form.title || '' %>">
+    </label>
+    <label>Category
+      <select class="cf-input" name="category">
+        <% categories.forEach((c) => { %><option value="<%= c %>" <%= form.category === c ? 'selected' : '' %>><%= c %></option><% }) %>
+      </select>
+    </label>
+    <label>Issued by
+      <input class="cf-input" type="text" name="issuer" maxlength="120" placeholder="e.g. Cape Electrical Services" value="<%= form.issuer || '' %>">
+    </label>
+    <label>Reference / number
+      <input class="cf-input" type="text" name="reference" maxlength="120" placeholder="e.g. ECC-2026-1187" value="<%= form.reference || '' %>">
+    </label>
+    <label>Issued on
+      <input class="cf-input" type="date" name="issued_on" value="<%= form.issued_on || '' %>">
+    </label>
+    <label>Expires on
+      <input class="cf-input" type="date" name="expires_on" value="<%= form.expires_on || '' %>">
+    </label>
+    <label>File
+      <input class="cf-input" type="file" name="document" required accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp">
+    </label>
+    <label>Notes
+      <input class="cf-input" type="text" name="notes" maxlength="500" placeholder="Optional" value="<%= form.notes || '' %>">
+    </label>
+    <% if (scope.kind === 'owner') { %>
+      <label class="cf-form-check">
+        <input type="checkbox" name="owner_wide" <%= form.owner_wide ? 'checked' : '' %>>
+        Applies to all my properties (e.g. the business registration)
+      </label>
+    <% } %>
+    <div class="cf-form-actions"><button class="cf-btn cf-btn-primary" type="submit">Upload document</button></div>
+  </form>
+</section>
+
+<%- include('partials/footer') %>

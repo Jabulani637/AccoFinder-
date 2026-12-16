@@ -20,9 +20,13 @@ class SessionController extends Controller {
         role: req.user.role,
         is_verified: req.user.is_verified,
         is_suspended: req.user.is_suspended,
+        // The shared bar builds its tabs from this list rather than from `role`, so a member who hosts a flat and
+        // fixes boilers gets both doors (brief §1, §4). A session cached from before §3 answers with the same
+        // words the gate on this request reads, never with a stale column.
+        capabilities: req.user.capabilities || [],
       },
       portal: {
-        landlord: req.user.role === this.config.auth.role,
+        landlord: this.auth.holdsHost(req.user),
         self: this.config.urls.self,
       },
       session_cache: this.auth.stats,

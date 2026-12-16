@@ -20,19 +20,19 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
     <span class="cf-composer-ask">Log in to report an issue</span>
   </a>
 
-<% } else if (!user.isSeeker) { %>
-  <div class="cf-composer-collapsed">
-    <span class="cf-avatar" aria-hidden="true"><%= user.initials %></span>
-    <span class="cf-composer-ask">Reports are raised by the tenant living in the home</span>
-  </div>
-  <div class="cf-composer-foot"><span class="small muted">Landlords approve reports and assign providers in the <a href="<%= urls.portalUrl %>" rel="nofollow">landlord portal</a>.</span></div>
-
 <% } else if (!homes.length) { %>
+  <%/* There used to be a branch above this one that refused the composer to any account whose role word was
+      not `seeker` — "reports are raised by the resident living in the home" — while IssueService asked a better
+      question (do you have a tenancy? §2.6's whole point). A member who hosts a flat and rents another one is a
+      resident of the second, so the role test hid a control the service would have accepted. The host guidance
+      survives, now keyed to the grant it is actually about. */%>
   <div class="cf-composer-collapsed">
     <span class="cf-avatar" aria-hidden="true"><%= user.initials %></span>
     <span class="cf-composer-ask">Report an issue once you have moved in</span>
   </div>
-  <div class="cf-composer-foot"><span class="small muted">You can raise a report about a home whose application a landlord accepted. <a href="<%= urls.myApplications %>">See my applications</a>.</span></div>
+  <% if (user.canHost) { %>
+  <div class="cf-composer-foot"><span class="small muted">Accommodation Providers approve reports and assign service professionals in the <a href="<%= urls.portalUrl %>" rel="nofollow">accommodation provider portal</a>.</span></div>
+  <% } %>
 
 <% } else if (paused) { %>
   <div class="cf-composer-collapsed">
@@ -52,7 +52,7 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
       <span class="cf-avatar" aria-hidden="true"><%= user.initials %></span>
       <div class="cf-composer-who">
         <strong><%= user.fullName || 'You' %></strong>
-        <span class="cf-composer-audience">Only your landlord and AccoFinder staff see this</span>
+        <span class="cf-composer-audience">Only your accommodation provider and AccoFinder staff see this</span>
       </div>
       <button type="button" class="cf-modal-x" data-cf-composer-close aria-label="Close">✕</button>
     </div>
@@ -73,7 +73,7 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
     <input id="cf-issue-title" class="cf-input" type="text" name="title" maxlength="200"
            placeholder="e.g. The bathroom geyser has stopped heating">
 
-    <label class="cf-label" for="cf-issue-desc">Details <span class="muted">(optional, but it helps the provider arrive ready)</span></label>
+    <label class="cf-label" for="cf-issue-desc">Details <span class="muted">(optional, but it helps the service professional arrive ready)</span></label>
     <textarea id="cf-issue-desc" class="cf-textarea" name="description" maxlength="4000"
               placeholder="e.g. It started Tuesday morning. The bathroom is flooding and the heater is still switched on."></textarea>
 
@@ -98,7 +98,7 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
     <p class="cf-form-error" data-cf-composer-error aria-live="polite"></p>
     <input type="hidden" name="next" value="/">
     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Post report</button>
-    <p class="small muted">Your landlord is asked to approve it before a service provider is assigned. Nothing here appears in the public feed.</p>
+    <p class="small muted">Your accommodation provider is asked to approve it before a service professional is assigned. Nothing here appears in the public feed.</p>
   </form>
 
   <div class="cf-composer-foot">

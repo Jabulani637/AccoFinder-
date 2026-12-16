@@ -20,7 +20,7 @@ const { Config } = require('../src/core/Config');
 const { MediaUrl } = require('../src/core/MediaUrl');
 const { MarketGateway } = require('../src/gateways/MarketGateway');
 
-const PORTAL = 'http://portal.accofinder.localhost';
+const PORTAL = 'http://portal.accofinder.test';
 const CDN_URL = 'https://cdn.accofinder.com/photos/6f1c.jpg';
 
 const silentLogger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -49,8 +49,8 @@ function configWith(env) {
 test('MediaUrl passes an absolute url through untouched', () => {
   const media = new MediaUrl(PORTAL);
   assert.equal(media.photo(CDN_URL), CDN_URL);
-  assert.equal(media.photo('http://portal.accofinder.localhost/media/photos/6f1c.jpg'),
-    'http://portal.accofinder.localhost/media/photos/6f1c.jpg');
+  assert.equal(media.photo('http://portal.accofinder.test/media/photos/6f1c.jpg'),
+    'http://portal.accofinder.test/media/photos/6f1c.jpg');
 });
 
 test('MediaUrl resolves a stored path against the base it was given', () => {

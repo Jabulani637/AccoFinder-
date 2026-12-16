@@ -89,7 +89,7 @@
         const id = req && req.id;
         const suffix = req && req.unverified
           ? ' — we could not re-check the property, so staff will confirm it.'
-          : ' — your landlord is asked to approve it.';
+          : ' — your accommodation provider is asked to approve it.';
         node.reset();
         close();
         CF.toast((id ? 'Issue #' + id + ' reported' : 'Issue reported') + suffix);

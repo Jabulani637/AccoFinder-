@@ -48,20 +48,22 @@ class RoleGate {
   }
 
   /**
-   * Throws 403 unless the caller is a verified seeker.
-   * Landlords/staff browsing are allowed everywhere else — this is only for
-   * apply / withdraw / open-conversation.
+   * Throws 403 unless the caller is a verified member.
+   *
+   * It was `requireVerifiedSeeker`, and the difference is the whole point of brief §2.6: applying to a listing
+   * is an act a person does, not a role. Landlords/staff browsing are allowed everywhere else — this is only
+   * for apply / withdraw / open-conversation, and it asks the one question that matters, whether the account
+   * is confirmed and in good standing.
    */
-  static requireVerifiedSeeker(user) {
+  static requireVerifiedMember(user) {
     const u = RoleGate.requireUser(user);
     if (u.canApply) return u;
-    if (!u.isSeeker) {
-      throw HttpError.forbidden(
-        `Your account is a ${u.role || 'unknown'} account. Applying needs a seeker account.`,
-        'role_not_seeker',
-      );
-    }
     throw HttpError.forbidden('Verify your account before applying — it takes a minute.', 'account_not_verified');
+  }
+
+  /** @deprecated the seeker-only gate is gone; `requireVerifiedMember` is the same call without the role test. */
+  static requireVerifiedSeeker(user) {
+    return RoleGate.requireVerifiedMember(user);
   }
 
   /** Logged-in-or-die middleware. */
@@ -79,18 +81,21 @@ class RoleGate {
     };
   }
 
-  /** Verified-seeker-or-die middleware. */
-  requireVerifiedSeeker(opts = {}) {
+  /** Verified-member-or-die middleware. */
+  requireVerifiedMember(opts = {}) {
     return async (req, res, next) => {
       const user = await this.userOf(req);
       if (user && user.canApply) return next();
       const detail = !user
         ? { status: 401, code: 'unauthenticated', message: 'Log in to continue', login: true }
-        : !user.isSeeker
-          ? { status: 403, code: 'role_not_seeker', message: `Your ${user.role || 'unknown'} account cannot apply; seeker accounts only.` }
-          : { status: 403, code: 'account_not_verified', message: 'Your account still needs verification before you can apply.' };
+        : { status: 403, code: 'account_not_verified', message: 'Your account still needs verification before you can apply.' };
       return this.deny(req, res, next, { ...detail, ...opts });
     };
+  }
+
+  /** @deprecated renamed; see requireVerifiedMember. */
+  requireVerifiedSeeker(opts = {}) {
+    return this.requireVerifiedMember(opts);
   }
 
   async userOf(req) {

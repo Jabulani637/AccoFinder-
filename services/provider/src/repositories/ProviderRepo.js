@@ -20,14 +20,46 @@ class ProviderRepo {
     );
   }
 
-  async find(userId) {
-    return this.db.one(
+  /**
+   * The row as it stands, readable inside someone else's transaction.
+   *
+   * `target` exists for the publication write (§6): deciding which columns are still empty has to be answered
+   * from the same snapshot the UPDATE runs against, or a provider saving their own profile between the read and
+   * the write would be overwritten by a reviewer's stale copy of what they said on the form.
+   */
+  async find(userId, target = this.db) {
+    return target.one(
       `SELECT user_id, business_name, trades, service_areas, bio, phone_public, available,
               verification, created_at
          FROM maintenance.provider_profile
         WHERE user_id = $1`,
       [userId]
     );
+  }
+
+  /**
+   * Trading names for a whole page of rows in one read (§7's decoration pass).
+   *
+   * A host invites a business — "Demo Plumbing & Electrical" is what the directory card leads with — so a
+   * roster that prints the account holder's personal name underneath shows them a stranger for a row they
+   * created themselves. Providers who never opened the desk have no profile row and simply get no entry.
+   *
+   * @returns {Promise<Map<string, string>>} user id → business_name
+   */
+  async businessNames(userIds) {
+    const ids = [];
+    for (const raw of userIds || []) {
+      const id = Number(raw);
+      if (Number.isInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+    }
+    if (!ids.length) return new Map();
+    const rows = await this.db.all(
+      `SELECT user_id, business_name
+         FROM maintenance.provider_profile
+        WHERE user_id = ANY($1::int[]) AND business_name IS NOT NULL AND business_name <> ''`,
+      [ids]
+    );
+    return new Map(rows.map((row) => [String(row.user_id), row.business_name]));
   }
 
   /** PUT /api/mine/profile — the editable columns only (verification is staff-owned). */
@@ -47,6 +79,45 @@ class ProviderRepo {
         values.bio,
         values.phone_public,
         values.available,
+      ]
+    );
+  }
+
+  /**
+   * The publication write (roles brief §6): the four directory columns, each filled **only where it is still
+   * empty**, plus `verification`, which is the one column this caller exists to set.
+   *
+   * The CASEs are the rule, not an optimisation. An approval carries what the member typed on `/become-provider`
+   * before a reviewer read it, and a second approval — approve, suspend, approve again — carries the same
+   * snapshot. A provider who has since edited their trades owns them, and a `COALESCE(new, old)` would be wrong
+   * precisely because the incoming value is never NULL: it is `''` or `'{}'` for a field the form left blank.
+   * Testing the column instead of the argument means an empty answer publishes nothing and a real answer can
+   * never stomp a better one.
+   *
+   * `available` is the exception and takes it honestly: the switch belongs to the provider, so it is written
+   * only on the row this call creates (`$6` arrives NULL otherwise). A provider who approved with "available
+   * right now" ticked and never opened the desk is still findable at the top of the list.
+   */
+  async seedProfile(userId, values, target = this.db) {
+    return target.one(
+      `UPDATE maintenance.provider_profile
+          SET business_name = CASE WHEN business_name = '' THEN $2::text ELSE business_name END,
+              trades        = CASE WHEN cardinality(trades) = 0 THEN $3::int[] ELSE trades END,
+              service_areas = CASE WHEN cardinality(service_areas) = 0 THEN $4::text[] ELSE service_areas END,
+              bio           = CASE WHEN bio = '' THEN $5::text ELSE bio END,
+              available     = COALESCE($6::boolean, available),
+              verification  = $7
+        WHERE user_id = $1
+        RETURNING user_id, business_name, trades, service_areas, bio, phone_public, available,
+                  verification, created_at`,
+      [
+        userId,
+        values.business_name || '',
+        values.trades || [],
+        values.service_areas || [],
+        values.bio || '',
+        values.available === true || values.available === false ? values.available : null,
+        values.verification,
       ]
     );
   }

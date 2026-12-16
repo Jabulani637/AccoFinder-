@@ -28,7 +28,7 @@
       '<span class="small muted"> · ' + CF.esc(link.dataset.city || '') + '</span></span>',
       '<span class="cf-price">' + CF.esc(link.dataset.price || '') + '</span></div>',
       '<form novalidate>',
-      '<label class="cf-label" for="qa-message">Message to the landlord</label>',
+      '<label class="cf-label" for="qa-message">Message to the accommodation provider</label>',
       '<textarea id="qa-message" class="cf-textarea" name="message" maxlength="2000" required',
       ' placeholder="e.g. I am a contract developer moving for work in November. Two adults, no car."></textarea>',
       '<label class="cf-label" for="qa-move">Preferred move-in date</label>',
@@ -37,7 +37,7 @@
       '<input id="qa-occ" class="cf-input" type="number" name="occupants" min="1" max="20" value="1" required>',
       '<p class="cf-form-error" aria-live="polite"></p>',
       '<button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send application</button>',
-      '<p class="small muted">By applying you agree your details are shared with this landlord and our review team.</p>',
+      '<p class="small muted">By applying you agree your details are shared with this accommodation provider and our review team.</p>',
       '</form></div></div>',
     ].join('');
 
@@ -99,7 +99,7 @@
       const button = form.querySelector('[type=submit]');
       errorBox.textContent = '';
       if (!body.message || body.message.trim().length < 20) {
-        errorBox.textContent = 'Tell the landlord a little more — at least 20 characters.';
+        errorBox.textContent = 'Tell the accommodation provider a little more — at least 20 characters.';
         return;
       }
       button.disabled = true;
@@ -111,7 +111,7 @@
           markApplied(link, data && data.status);
           CF.toast((data && data.fixture)
             ? 'Application sent (demo listing — nothing was written to the database).'
-            : 'Application sent — the landlord will see it in their portal.');
+            : 'Application sent — the accommodation provider will see it in their portal.');
         })
         .catch(function (err) {
           if (!current) return;

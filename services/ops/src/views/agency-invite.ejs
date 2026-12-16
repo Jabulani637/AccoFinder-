@@ -1,0 +1,39 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <% if (kind === 'owner') { %>
+        <h1>Set up <%= invite.name %></h1>
+        <p class="muted">AccoFinder has registered <strong><%= invite.name %></strong> as an agency. Create its owner account to start accepting mandates from property owners.</p>
+        <p class="small muted">This invite is for <strong><%= invite.invited_email %></strong>.</p>
+      <% } else { %>
+        <h1>Join <%= invite.agency_name %></h1>
+        <p class="muted">You have been invited as <strong><%= invite.role === 'housekeeper' ? 'a housekeeper' : (invite.role === 'manager' ? 'a manager' : 'an agent') %></strong>
+          at <strong><%= invite.agency_name %></strong>. Set your name and a password to finish.</p>
+        <p class="small muted">This invite is for <strong><%= invite.email %></strong>.</p>
+      <% } %>
+
+      <% if (error) { %>
+        <div class="cf-flash cf-flash-error" role="alert"><%= error %></div>
+      <% } %>
+
+      <form method="post" action="/agency-invite/<%= token %>" class="cf-form">
+        <label>Your full name
+          <input class="cf-input" type="text" name="full_name" required minlength="2" maxlength="120" value="<%= form.full_name || '' %>">
+        </label>
+        <label>Password
+          <input class="cf-input" type="password" name="password" required minlength="8" autocomplete="new-password">
+        </label>
+        <label>Repeat password
+          <input class="cf-input" type="password" name="password_confirm" required minlength="8" autocomplete="new-password">
+        </label>
+        <div class="cf-form-actions">
+          <button class="cf-btn cf-btn-primary" type="submit">Create my account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

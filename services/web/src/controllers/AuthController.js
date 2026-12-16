@@ -45,7 +45,7 @@ class AuthController extends Controller {
       }
     }
     this.clearCookie(res);
-    return res.redirect(this.config.publicUrl === 'http://accofinder.localhost' ? '/' : '/');
+    return res.redirect('/');
   }
 
   readToken(req) {

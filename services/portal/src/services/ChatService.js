@@ -42,6 +42,54 @@ class ChatService {
   }
 
   /**
+   * The landlord's inbox for the dashboard: chat's own `GET /api/conversations`, with the
+   * landlord's cookie forwarded so chat — not this service — decides who is asking.
+   *
+   * It cannot throw. A dashboard is the page a landlord opens first; if chat is down the
+   * Messages card says so and the rest of the page still renders.
+   *
+   * @returns {Promise<{ok: boolean, conversations: Array, count: number,
+   *          unread_total: number, unread_threads: number}>}
+   */
+  async inbox(cookie, landlordId) {
+    const empty = { ok: false, conversations: [], count: 0, unread_total: 0, unread_threads: 0 };
+    try {
+      const headers = { 'X-Acco-Service': this.config.service };
+      if (cookie) headers.Cookie = cookie;
+      const { ok, status, data } = await this.http.get('/api/conversations', headers);
+      if (!ok) {
+        Logger.warn(`chat inbox refused ${status}`);
+        return empty;
+      }
+      const me = String(landlordId ?? '');
+      const conversations = (Array.isArray(data.conversations) ? data.conversations : []).map((row) => {
+        const last = row.last_message || null;
+        return {
+          id: row.id,
+          url: `${this.config.urls.chatWeb}/conversation/${row.id}`,
+          counterpart_name: (row.counterpart && row.counterpart.full_name) || 'A seeker',
+          listing_title: row.listing && row.listing.title ? row.listing.title : null,
+          unread: Number(row.unread_count) || 0,
+          last_body: last ? String(last.body || '') : '',
+          last_at: last ? last.created_at : row.created_at,
+          last_from_me: Boolean(last && String(last.sender_id) === me),
+        };
+      });
+      const unreadThreads = conversations.filter((c) => c.unread > 0);
+      return {
+        ok: true,
+        conversations,
+        count: conversations.length,
+        unread_total: unreadThreads.reduce((sum, c) => sum + c.unread, 0),
+        unread_threads: unreadThreads.length,
+      };
+    } catch (err) {
+      Logger.warn(`chat inbox unavailable: ${err.message}`);
+      return empty;
+    }
+  }
+
+  /**
    * An offer card into a pair's existing conversation (hybrid pricing §8, services/chat
    * `app/api/internal.py`).
    *

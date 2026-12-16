@@ -54,7 +54,9 @@ class HttpClient {
   /**
    * @param {string} method
    * @param {string} path           e.g. `/api/conversations`
-   * @param {{json?: object, query?: object, headers?: object, cookie?: string, retries?: number}} [opts]
+   * @param {{json?: object, raw?: Buffer, binary?: boolean, query?: object, headers?: object, cookie?: string, retries?: number}} [opts]
+   *   `raw` sends the bytes it is given (with the caller's own `content-type`); `binary` keeps the
+   *   reply as a Buffer in `body` instead of parsing it.
    * @returns {Promise<{status:number, ok:boolean, body:any, text:string, headers:object}>}
    */
   async request(method, path, opts = {}) {
@@ -93,15 +95,22 @@ class HttpClient {
   /** One socket, one timeout. Rejects only when the peer could not be reached. */
   #once(method, path, opts) {
     const target = this.buildUrl(path, opts.query);
-    const payload = opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json), 'utf8');
+    // Two body shapes, deliberately. `json` is the common one; `raw` exists for the role-application
+    // form, whose multipart bytes must reach the account service exactly as the browser sent them —
+    // the boundary is generated client-side, and re-encoding it here would mean owning a multipart
+    // parser in a service that has no business being a file store.
+    const payload = opts.raw !== undefined && opts.raw !== null
+      ? (Buffer.isBuffer(opts.raw) ? opts.raw : Buffer.from(opts.raw))
+      : (opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json), 'utf8'));
 
     const headers = { ...this.defaultHeaders, ...(opts.headers || {}) };
     if (opts.cookie) headers.cookie = opts.cookie;
     if (payload) {
-      headers['content-type'] = 'application/json';
+      if (opts.json !== undefined) headers['content-type'] = 'application/json';
       headers['content-length'] = String(payload.length);
     }
 
+    const wantsBytes = !!opts.binary;
     const started = Date.now();
     let deadline = false;
     return new Promise((resolve, reject) => {
@@ -118,10 +127,18 @@ class HttpClient {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => {
-            const text = Buffer.concat(chunks).toString('utf8');
             const status = res.statusCode || 0;
-            const body = HttpClient.parseBody(text, res.headers['content-type']);
-            if (status >= 500 && this.logger) {
+            let body;
+            let text = '';
+            if (wantsBytes) {
+              // Bytes stay bytes. `toString('utf8')` on a PDF is not a loss you can detect at read
+              // time: the file downloads, the browser calls it corrupt, and nothing in the log says why.
+              body = Buffer.concat(chunks);
+            } else {
+              text = Buffer.concat(chunks).toString('utf8');
+              body = HttpClient.parseBody(text, res.headers['content-type']);
+            }
+            if (status >= 500 && this.logger && !wantsBytes) {
               this.logger.warn(`${this.name} answered ${status}`, { path: target.pathname, ms: Date.now() - started });
             }
             resolve({ status, ok: status >= 200 && status < 300, body, text, headers: res.headers });

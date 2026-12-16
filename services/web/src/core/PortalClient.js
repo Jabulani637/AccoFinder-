@@ -265,7 +265,7 @@ class PortalClient {
       this.#fail(err.message);
       return {
         ok: false, status: 503, code: 'portal_unreachable',
-        message: 'The landlord service is not answering right now, so nothing was sent. '
+        message: 'The accommodation provider service is not answering right now, so nothing was sent. '
           + 'Try again in a moment.',
       };
     }

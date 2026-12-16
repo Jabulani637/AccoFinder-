@@ -6,8 +6,8 @@
     return raw === null || raw === undefined ? '' : String(raw);
   };
   const MODES = [
-    { key: 'fixed', label: 'Fixed rent', hint: 'Seekers apply at the price on the page. Nothing is negotiated.' },
-    { key: 'negotiable', label: 'Offers only', hint: 'The page shows a rent, and seekers make offers against it.' },
+    { key: 'fixed', label: 'Fixed rent', hint: 'Residents apply at the price on the page. Nothing is negotiated.' },
+    { key: 'negotiable', label: 'Offers only', hint: 'The page shows a rent, and residents make offers against it.' },
     { key: 'both', label: 'Apply or offer', hint: 'Both buttons: apply at the asking price, or offer a number.' },
   ];
   // Brief §3's tiers arrive as the specs themselves, so the words the select offers and the words
@@ -68,7 +68,7 @@
             <select class="cf-select" id="pricing_tier" name="pricing_tier">
               <% tiers.forEach(function (spec) { %>
                 <option value="<%= spec.tier %>" <%= val('pricing_tier') === spec.tier ? 'selected' : '' %>>
-                  <%= spec.label %> — <%= spec.windowPct %>% window<%= spec.requiresVerification ? ', verified landlords only' : '' %><%= spec.allowsPromotion ? ', scheduled discounts' : '' %>
+                  <%= spec.label %> — <%= spec.windowPct %>% window<%= spec.requiresVerification ? ', verified accommodation providers only' : '' %><%= spec.allowsPromotion ? ', scheduled discounts' : '' %>
                 </option>
               <% }); %>
             </select>
@@ -78,7 +78,7 @@
             %>
             <% if (tier.requiresVerification) { %>
               <div class="small muted">
-                Premium is for a verified landlord account with at least <%= tier.minPhotos %> photographs
+                Premium is for a verified accommodation provider account with at least <%= tier.minPhotos %> photographs
                 of this unit — this one has <%= Number(listing.photo_count) || 0 %>.
               </div>
             <% } %>
@@ -101,8 +101,8 @@
             <input class="cf-input" id="price_floor_zar" name="price_floor_zar" type="number" min="0" step="1"
                    value="<%= val('price_floor_zar') %>" placeholder="e.g. 5800">
             <div class="small muted">
-              Never shown to a seeker, and never quoted back to one: an offer below this is declined as
-              "outside the landlord's range". It is also what your automatic reject falls back to, and
+              Never shown to a resident, and never quoted back to one: an offer below this is declined as
+              "outside the accommodation provider's range". It is also what your automatic reject falls back to, and
               the line no scheduled discount may advertise a figure under.
             </div>
             <div class="cf-form-error"><%= errors.price_floor_zar || '' %></div>
@@ -114,7 +114,7 @@
                    value="<%= val('price_cap_zar') %>" placeholder="e.g. 6800">
             <div class="small muted">
               Brief §6's ceiling, and it binds only the suggestion tool: a price above it is never
-              proposed for this unit, whatever the demand looks like. It is not shown to a seeker and
+              proposed for this unit, whatever the demand looks like. It is not shown to a resident and
               it does not cap the rent you set yourself — you stay the one who prices your own room.
             </div>
             <div class="cf-form-error"><%= errors.price_cap_zar || '' %></div>
@@ -176,7 +176,7 @@
             <input class="cf-input" id="max_offer_rounds" name="max_offer_rounds" type="number" min="1" max="3" step="1"
                    value="<%= val('max_offer_rounds') %>">
             <div class="small muted">
-              Counts <strong>offers</strong>, not exchanges: three means you, the seeker, and one more
+              Counts <strong>offers</strong>, not exchanges: three means you, the resident, and one more
               each way at most. The cap is also a database constraint, so a thread cannot exceed it
               because a screen forgot to check.
             </div>
@@ -199,7 +199,7 @@
                 <strong>0</strong> means an offer comes to you as it arrives and your automatic rules run
                 the moment it lands. Any other number collects them instead: the rules wait, the thread
                 carries no answer deadline while it is collecting, and the window is measured from the
-                instant each seeker's offer lands — so two offers an hour apart are due an answer an hour
+                instant each resident's offer lands — so two offers an hour apart are due an answer an hour
                 apart. Your <a href="/negotiations">offers page</a> groups them per unit and says which
                 ones are ready to decide. A thread already open keeps the window it was promised when the
                 offer landed; changing this number only reaches offers made after it.
@@ -211,7 +211,7 @@
           <hr class="cf-divider">
           <div class="cf-card-body">
             <p class="small muted">
-              When a seeker's offer lands in the agree band, the price is locked onto their application
+              When a resident's offer lands in the agree band, the price is locked onto their application
               and a <%= fmt.money(holdingFeeZar) %> holding fee is raised against them by the payments
               service. Agreeing a price does not accept the tenancy — you still decide the application
               itself, on its page.
@@ -224,12 +224,12 @@
     </div>
 
     <div class="cf-card">
-      <div class="cf-card-head"><h2>Suggested opening for a seeker</h2></div>
+      <div class="cf-card-head"><h2>Suggested opening for a resident</h2></div>
       <div class="cf-card-body">
         <p class="small">
           The offer form hints <%= fmt.money(suggested.low) %> to <%= fmt.money(listing.rent_zar) %>.
           That hint is built from the asking price and never from your floor — quoting the floor would
-          teach a seeker exactly how low to bid.
+          teach a resident exactly how low to bid.
         </p>
       </div>
     </div>
@@ -267,7 +267,7 @@
           </div>
           <p class="small muted">
             Three things this can only ever count, and what each one means:
-            <strong>demand</strong> is signed-in seekers only — a view once per person per day, the saves
+            <strong>demand</strong> is signed-in residents only — a view once per person per day, the saves
             people are holding right now, and the applications filed in the last
             <%= suggestion.window_days %> days, so an anonymous refresh changes nothing;
             <strong>vacancy</strong> is measured from the move-in date you advertise on this unit, because
@@ -283,7 +283,7 @@
             <% if (listing.status === 'live' && suggestion.suggested_zar > suggestion.current_zar) { %>
               <div class="cf-form-error">
                 This unit is live. Applying a higher rent sends it back to AccoFinder staff for a look at
-                the new price — seekers keep seeing the listing while that review runs, and your asking
+                the new price — residents keep seeing the listing while that review runs, and your asking
                 rent does not reach them until it clears.
               </div>
             <% } %>
@@ -331,7 +331,7 @@
             <%= fmt.money(listing.rent_zar) %> has been your asking rent for
             <%= priceHistoryDays === null ? 'an unmeasured time' : `${priceHistoryDays} day${priceHistoryDays === 1 ? '' : 's'}` %>.
             A struck-through price on a discount needs <%= genuineDays %> — that is the only way the
-            crossed-out figure is a price a seeker was actually asked to pay.
+            crossed-out figure is a price a resident was actually asked to pay.
           </p>
           <% priceHistory.forEach(function (row) { %>
             <div class="cf-tile">
@@ -442,7 +442,7 @@
               </div>
             </div>
             <div>
-              <dt>Seeker interest</dt>
+              <dt>Resident interest</dt>
               <dd>
                 <%= insights.interest.views %> view-day(s)
                 <span class="cf-status cf-insight-state-<%= insights.interest.state %>"><%= stateWord(insights.interest.state) %></span>
@@ -459,14 +459,14 @@
             <% }); %>
           </div>
           <p class="small muted">
-            Where each figure comes from, so a landlord can argue with one: <strong>vacancy</strong> is
+            Where each figure comes from, so an accommodation provider can argue with one: <strong>vacancy</strong> is
             counted from the move-in date on this listing, because AccoFinder is never told who actually
             lives there; <strong>offer acceptance</strong> divides the offers that reached an end by those
             agreed, and an offer still on the table is counted beside the rate rather than inside it;
             <strong>the gap</strong> compares an agreed rent to the asking price that stood on the day it
             was agreed, read off your own price trail, and an agreement the trail does not cover is left
-            out and named; <strong>applications decided</strong> counts rows seekers filed; and
-            <strong>interest</strong> is signed-in seekers over <%= insights.window_days %> days, a view
+            out and named; <strong>applications decided</strong> counts rows residents filed; and
+            <strong>interest</strong> is signed-in residents over <%= insights.window_days %> days, a view
             once per person per day, so an anonymous refresh is not demand.
           </p>
           <p class="small muted">

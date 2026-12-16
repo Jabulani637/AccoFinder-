@@ -22,39 +22,146 @@
         </a>
         <div>
             <p class="cf-auth-hero">Find a place.<br>Meet your people.</p>
-            <p>Rooms, flats and houses in Cape Town, with landlords, students and services in one place.</p>
+            <p>Rooms, flats and houses in Cape Town, with tenants, students and services in one place.</p>
         </div>
 
-        <!-- The three props on the design's left panel are drawn, not live: they show
-             what a filled-in AccoFinder looks like. aria-hidden keeps a screen reader
-             out of a picture, and there is nothing to click. -->
-        <div class="cf-auth-props" aria-hidden="true">
-            <div class="cf-auth-prop cf-auth-prop-post">
-                <span class="cf-avatar">N</span>
-                <span>
-                    <strong>Naledi Dlamini</strong>
-                    <span>Looking for a room near UCT from February. Any leads?</span>
-                </span>
-            </div>
+        <?php
+        /* Twenty small windows into what AccoFinder does, shown one at a time. They are
+           drawn, not live: aria-hidden keeps a screen reader out, there is nothing to
+           click, and with scripting off the first card simply stays on screen. Each scene
+           is data — icon, copy, and one small art variant — so the reel reads like a
+           catalogue of the product rather than twenty hand-built mockups. */
+        $reel = [
+            ['icon' => 'i-search', 'title' => 'Search by area', 'sub' => 'Observatory · 12 places within 2 km',
+                'art' => ['type' => 'search']],
+            ['icon' => 'i-shield-check', 'title' => 'Verified landlords only', 'sub' => 'Checked before a listing goes live',
+                'art' => ['type' => 'status', 'icon' => 'i-shield-check', 'strong' => 'Verified landlord', 'small' => 'ID and ownership checked']],
+            ['icon' => 'i-house', 'title' => 'A new listing goes live', 'sub' => 'Posted in minutes, seen by seekers nearby',
+                'art' => ['type' => 'listing', 'icon' => 'i-house', 'strong' => 'Studio · Observatory', 'small' => '1 bed · Furnished', 'price' => 'R6 500']],
+            ['icon' => 'i-send', 'title' => 'Your application is in', 'sub' => 'The landlord has 24 hours to respond',
+                'art' => ['type' => 'steps', 'steps' => [['Sent', true], ['Reviewed', true], ['Shortlisted', false]]]],
+            ['icon' => 'i-messages', 'title' => 'Chat with your landlord', 'sub' => 'Replies usually within minutes',
+                'art' => ['type' => 'chat', 'them' => 'Is Saturday 10am okay?', 'me' => 'Perfect — see you then.']],
+            ['icon' => 'i-heart', 'title' => 'Save your favourites', 'sub' => 'Your shortlist, kept across devices',
+                'art' => ['type' => 'rows', 'items' => [['i-heart', 'Studio · Observatory', 'Saved'], ['i-heart', 'Flat · Salt River', 'Saved']]]],
+            ['icon' => 'i-list', 'title' => 'Compare places', 'sub' => 'Rent, deposit and distance side by side',
+                'art' => ['type' => 'bars']],
+            ['icon' => 'i-pin', 'title' => 'Know the walk to campus', 'sub' => 'Every listing shows its commute',
+                'art' => ['type' => 'rows', 'items' => [['i-pin', 'To UCT', '8 min walk'], ['i-pin', 'To the station', '12 min walk']]]],
+            ['icon' => 'i-cal', 'title' => 'Book a viewing', 'sub' => 'Pick a time the landlord keeps open',
+                'art' => ['type' => 'calendar']],
+            ['icon' => 'i-wallet', 'title' => 'Rent paid on time', 'sub' => 'Receipts kept, disputes avoided',
+                'art' => ['type' => 'paid', 'amount' => 'R8 400', 'note' => 'Paid on time · receipt sent']],
+            ['icon' => 'i-file', 'title' => 'Lease signed online', 'sub' => 'Both signatures, one document',
+                'art' => ['type' => 'status', 'icon' => 'i-file', 'strong' => 'Lease signed', 'small' => 'Both signatures collected']],
+            ['icon' => 'i-wrench', 'title' => 'Book a trusted plumber', 'sub' => 'Rated providers, clear call-outs',
+                'art' => ['type' => 'chat', 'them' => 'Leak under the kitchen sink', 'me' => 'Booked for 08:00 tomorrow']],
+            ['icon' => 'i-alert', 'title' => 'Log a maintenance issue', 'sub' => 'Tracked until it is fixed',
+                'art' => ['type' => 'steps', 'steps' => [['Logged', true], ['Assigned', true], ['Fixed', false]]]],
+            ['icon' => 'i-car', 'title' => 'Your provider is on the way', 'sub' => 'Live status, no phone calls',
+                'art' => ['type' => 'status', 'icon' => 'i-car', 'strong' => 'Sipho is on the way', 'small' => 'Arrives in 15 minutes']],
+            ['icon' => 'i-star', 'title' => 'Rate your stay', 'sub' => 'Real reviews from verified tenants',
+                'art' => ['type' => 'stars', 'note' => '4.9 · 32 verified reviews']],
+            ['icon' => 'i-bell', 'title' => 'Never miss a reply', 'sub' => 'Alerts for messages and offers',
+                'art' => ['type' => 'rows', 'items' => [['i-messages', 'New message from Thabo', 'Now'], ['i-bell', 'Viewing confirmed', '2 min']]]],
+            ['icon' => 'i-profile', 'title' => 'Know who you are dealing with', 'sub' => 'Names and numbers checked',
+                'art' => ['type' => 'status', 'icon' => 'i-profile', 'strong' => 'Identity verified', 'small' => 'Name and phone checked']],
+            ['icon' => 'i-key', 'title' => 'Move in made simple', 'sub' => 'Checklist, handover and keys in one place',
+                'art' => ['type' => 'steps', 'steps' => [['Checklist', true], ['Handover', true], ['Keys', false]]]],
+            ['icon' => 'i-community', 'title' => 'Split rent with housemates', 'sub' => 'Each share paid from their own account',
+                'art' => ['type' => 'rows', 'items' => [['i-person', 'Naledi · share 1', 'R2 800'], ['i-person', 'Thabo · share 2', 'R2 800']]]],
+            ['icon' => 'i-cam', 'title' => 'Handover in photos', 'sub' => 'Condition recorded, deposit protected',
+                'art' => ['type' => 'photos']],
+        ];
 
-            <div class="cf-auth-prop cf-auth-prop-place">
-                <div class="cf-auth-prop-photo">
-                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-house"></use></svg>
-                </div>
-                <div class="cf-auth-prop-body">
-                    <span>
-                        <strong>Studio in Observatory</strong>
-                        <small>1 bed · Furnished</small>
+        $icon = static function (string $name, string $class = 'cf-ic'): void {
+            echo '<svg class="' . e($class) . '" aria-hidden="true"><use href="/static/icons.svg#' . e($name) . '"></use></svg>';
+        };
+
+        $renderArt = static function (array $art) use ($icon): void {
+            $type = $art['type'];
+            if ($type === 'search') { ?>
+                <span class="cf-art-field"><?php $icon('i-search', 'cf-ic cf-ic-sm'); ?>Observatory</span>
+                <span class="cf-art-chip">Flats</span>
+                <span class="cf-art-chip">Under R7 000</span>
+            <?php } elseif ($type === 'status') { ?>
+                <span class="cf-art-status">
+                    <?php $icon($art['icon']); ?>
+                    <span><strong><?= e($art['strong']) ?></strong><small><?= e($art['small']) ?></small></span>
+                </span>
+            <?php } elseif ($type === 'listing') { ?>
+                <span class="cf-art-listing">
+                    <span class="cf-art-thumb"><?php $icon($art['icon']); ?></span>
+                    <span class="cf-art-lines"><strong><?= e($art['strong']) ?></strong><small><?= e($art['small']) ?></small></span>
+                    <span class="cf-art-price"><?= e($art['price']) ?></span>
+                </span>
+            <?php } elseif ($type === 'steps') { ?>
+                <span class="cf-art-steps">
+                    <?php foreach ($art['steps'] as $step): ?>
+                        <span class="cf-art-step <?= $step[1] ? 'is-done' : 'is-now' ?>"><?= e($step[0]) ?></span>
+                    <?php endforeach; ?>
+                </span>
+            <?php } elseif ($type === 'chat') { ?>
+                <span class="cf-art-bubble is-them"><?= e($art['them']) ?></span>
+                <span class="cf-art-bubble is-me"><?= e($art['me']) ?></span>
+                <span class="cf-art-typing" aria-hidden="true"><i></i><i></i><i></i></span>
+            <?php } elseif ($type === 'rows') { ?>
+                <?php foreach ($art['items'] as $row): ?>
+                    <span class="cf-art-row">
+                        <?php $icon($row[0]); ?>
+                        <span><?= e($row[1]) ?></span>
+                        <b><?= e($row[2]) ?></b>
                     </span>
-                    <span class="cf-auth-prop-price">R6,500</span>
-                </div>
-                <div class="cf-auth-prop cf-auth-prop-verify">
-                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>
-                    <span>
-                        <strong>Verified landlord</strong>
-                        <small>ID and ownership checked</small>
-                    </span>
-                </div>
+                <?php endforeach; ?>
+            <?php } elseif ($type === 'bars') { ?>
+                <span class="cf-art-bars" aria-hidden="true">
+                    <span></span><span></span><span></span><span class="is-peak"></span>
+                </span>
+            <?php } elseif ($type === 'calendar') { ?>
+                <span class="cf-art-cal">
+                    <span class="cf-art-day"><small>Thu</small>10</span>
+                    <span class="cf-art-day"><small>Fri</small>11</span>
+                    <span class="cf-art-day is-pick"><small>Sat</small>12</span>
+                    <span class="cf-art-day"><small>Sun</small>13</span>
+                </span>
+            <?php } elseif ($type === 'paid') { ?>
+                <span class="cf-art-money"><?= e($art['amount']) ?></span>
+                <span class="cf-art-tick"><?php $icon('i-check', 'cf-ic cf-ic-sm'); ?><?= e($art['note']) ?></span>
+            <?php } elseif ($type === 'stars') { ?>
+                <span class="cf-art-star-line" aria-hidden="true">
+                    <?php for ($star = 0; $star < 5; $star++) { $icon('i-star', 'cf-ic cf-ic-sm'); } ?>
+                </span>
+                <small class="cf-art-note"><?= e($art['note']) ?></small>
+            <?php } elseif ($type === 'photos') { ?>
+                <span class="cf-art-photos" aria-hidden="true">
+                    <span><?php $icon('i-cam'); ?></span>
+                    <span><?php $icon('i-bed'); ?></span>
+                    <span><?php $icon('i-door'); ?></span>
+                </span>
+            <?php }
+        };
+        ?>
+        <div class="cf-auth-reel" id="cf-auth-reel" aria-hidden="true">
+            <div class="cf-auth-reel-stage">
+                <?php foreach ($reel as $sceneIndex => $scene): ?>
+                    <div class="cf-auth-scene<?= $sceneIndex === 0 ? ' is-current' : '' ?>">
+                        <div class="cf-auth-scene-card">
+                            <div class="cf-auth-scene-head">
+                                <span class="cf-auth-scene-icon"><?php $icon($scene['icon']); ?></span>
+                                <span class="cf-auth-scene-copy">
+                                    <strong><?= e($scene['title']) ?></strong>
+                                    <small><?= e($scene['sub']) ?></small>
+                                </span>
+                            </div>
+                            <div class="cf-auth-scene-art"><?php $renderArt($scene['art']); ?></div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="cf-auth-reel-dots" aria-hidden="true">
+                <?php foreach ($reel as $sceneIndex => $scene): ?>
+                    <span class="cf-auth-reel-dot<?= $sceneIndex === 0 ? ' is-current' : '' ?>"></span>
+                <?php endforeach; ?>
             </div>
         </div>
     </section>
@@ -68,7 +175,7 @@
                 <p class="cf-auth-foot"><button class="cf-btn cf-btn-block" type="button" id="logout-here">Log out</button></p>
             <?php else: ?>
                 <h1 id="login-title">Welcome back</h1>
-                <p class="cf-auth-sub" id="login-sub">Log in to apply, save places and message landlords.</p>
+                <p class="cf-auth-sub" id="login-sub">Log in to apply for accommodation, save your favourites and connect with accommodation providers.</p>
 
                 <form id="login-form" autocomplete="on" novalidate>
                     <?php /* A landlord whose role carries a 2FA requirement is answered with a
@@ -156,7 +263,6 @@
     (function () {
         const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
         const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
-        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
         const form = document.getElementById('login-form');
         const errorBox = document.getElementById('form-error');
         const recovery = document.getElementById('recovery');
@@ -227,8 +333,11 @@
             clearRecovery();
         }
 
-        function mfaTarget(user) {
-            return (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[user && user.role] || NEXT;
+        function landingTarget() {
+            // Only a destination somebody asked for is honoured. With none the page sends an empty target
+            // and /session-check picks the desk this account's grants allow — the table this line consulted
+            // was keyed on `role`, so one person with two desks could only ever be sent to one of them.
+            return NEXT_EXPLICIT ? NEXT : '';
         }
 
         async function finishMfa() {
@@ -243,7 +352,7 @@
                     challenge: challenge.challenge,
                     code: mfaCode.value.trim(),
                 });
-                cfAfterSignIn(mfaTarget(done && done.user));
+                cfAfterSignIn(landingTarget());
             } catch (err) {
                 mfaError.textContent = err.message;
                 mfaVerify.disabled = false;
@@ -319,8 +428,8 @@
                         button.disabled = false;
                         return;
                     }
-                    // CONTRACTS §2: without an explicit ?next= every role goes to its own portal
-                    cfAfterSignIn(mfaTarget(res));
+                    // No target: the server picks the desk the grants allow (brief §4).
+                    cfAfterSignIn(landingTarget());
                 } catch (err) {
                     if (err.code === 'account_unverified' && err.nextStep) {
                         const channels = (err.nextStep.channels || []).join(' or ');
@@ -350,9 +459,55 @@
         const logout = document.getElementById('logout-here');
         if (logout) {
             logout.addEventListener('click', async function () {
-                await cfAuth('/api/logout', {});
-                location.reload();
+                // /logout is a form route on the server and it answers with a redirect to /login. Going
+                // through it rather than reloading means the cookie is expired by the response the
+                // browser is about to render, so a sign-out cannot leave a live session behind.
+                logout.disabled = true;
+                try {
+                    await cfAuth('/api/logout', {});
+                } catch (e) {
+                    // A store that cannot answer is not a reason to keep the member on the page.
+                }
+                location.href = '/login';
             });
         }
+    })();
+</script>
+
+<script>
+    /* The left panel's reel. Decoration only: the panel is aria-hidden, and reduced motion
+       gets a slower, animation-free slideshow instead of the loop. */
+    (function () {
+        const reel = document.getElementById('cf-auth-reel');
+        if (!reel) return;
+        const scenes = Array.from(reel.querySelectorAll('.cf-auth-scene'));
+        const dots = Array.from(reel.querySelectorAll('.cf-auth-reel-dot'));
+        if (scenes.length < 2) return;
+
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const HOLD = reduce ? 7000 : 3000;
+        let index = 0;
+        let timer = null;
+
+        function show(next) {
+            index = (next + scenes.length) % scenes.length;
+            scenes.forEach(function (scene, k) { scene.classList.toggle('is-current', k === index); });
+            dots.forEach(function (dot, k) { dot.classList.toggle('is-current', k === index); });
+        }
+
+        function stop() {
+            if (timer) { window.clearInterval(timer); timer = null; }
+        }
+
+        function start() {
+            stop();
+            timer = window.setInterval(function () { show(index + 1); }, HOLD);
+        }
+
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) { stop(); } else { start(); }
+        });
+
+        start();
     })();
 </script>

@@ -59,6 +59,23 @@
 .cf-columns .cf-side .cf-card { padding: 0; }
 .cf-card-body-tight { padding-bottom: 8px; }
 
+/* ---------- tablet band: 701–1000px ----------------------------------------
+   accofinder.css collapses the feed to a single column and hides BOTH rails at the 1000px
+   breakpoint, and the phone layer (700 and below) brings them back stacked. Between the two
+   — an iPad in portrait is 768 wide, a common small laptop 1024 — the home and community
+   pages were a bare, full-width feed: the area picker, the type counts, the budget bands and
+   the verify prompt were all gone, and the account page lost its rail with them. Rather than
+   move the shared breakpoint for every service, web.css keeps the two columns the desktop
+   already uses at 1240 (left rail + feed, right rail dropped) down to 701. The :has() guard
+   covers the absent-rail case: with no left rail to fill the first track, the single column
+   the shared sheet chose stands, so the feed is never squeezed into a 288px track. */
+@media (min-width: 701px) and (max-width: 1000px) {
+  .cf-columns:has(.cf-side-left) { grid-template-columns: 288px minmax(0, 1fr); }
+  .cf-columns .cf-side-left { display: block; }
+  .cf-columns .cf-side-right { display: none; }
+  .cf-columns-2 { grid-template-columns: 280px minmax(0, 1fr); }
+}
+
 /* ---------- left rail: area, type, budget (hi-fi 04) --------------------- */
 .cf-area {
   position: relative; display: flex; align-items: center;
@@ -422,8 +439,21 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 /* The shared card stack rule puts 16px between sibling cards; in a grid that
    offset only lands on the first card of each row, which staggers the pair. */
 .cf-find-grid > .cf-card + .cf-card { margin-top: 0; }
+/* The property page's two groups: the doors still open first, then the ones already let. */
+.cf-property-heading { margin: 28px 0 12px; }
 
-/* filter rail */
+/* filter rail — stands still while the results scroll past, the same way the map does;
+   the rail scrolls its own overflow so the lower groups stay reachable on a short screen */
+.cf-find-rail {
+  position: sticky;
+  top: calc(var(--cf-nav-h) + var(--cf-pad-top));
+  align-self: start;
+  max-height: calc(100vh - var(--cf-nav-h) - var(--cf-pad-top) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cf-line) transparent;
+}
 .cf-filter-card { padding: var(--cf-space-4) var(--cf-space-5) var(--cf-space-5); }
 .cf-filter-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-3); }
 .cf-filter-head strong { font-size: var(--af-type-subheading-size); line-height: var(--af-type-subheading-line); font-weight: 700; }
@@ -532,7 +562,45 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-listing-foot .cf-btn { height: var(--cf-btn-h-sm); padding: 0 var(--cf-space-4); font-size: var(--af-type-button-size); flex: none; }
 .cf-listing-extra { display: flex; gap: 4px; margin: 8px -6px -4px; padding-top: 4px; border-top: 1px solid var(--cf-line-faint); }
 
-/* map column */
+/* Occupancy (rooms are let one bed at a time). The badge rides the top-left of the photo, away from
+   the heart on the right, and reads as a state rather than a price; the detail strip under the page
+   title says the same thing in a sentence. Colour is never the only signal: the word is always there. */
+.cf-occupancy-badge {
+  position: absolute; top: 12px; left: 12px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 72px);
+  height: 24px; padding: 0 10px; border-radius: var(--cf-radius-full);
+  background: var(--cf-surface); color: var(--cf-text-2);
+  font-size: var(--af-type-caption-size); line-height: 1; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: var(--cf-shadow);
+}
+.cf-occupancy-badge--open { color: var(--cf-green); }
+.cf-occupancy-badge--reserved { color: var(--cf-amber); }
+.cf-occupancy-badge--taken, .cf-occupancy-badge--closed { color: var(--cf-text-2); }
+
+.cf-occupancy { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; color: var(--cf-text-2); }
+.cf-occupancy strong { color: var(--cf-text); }
+.cf-occupancy-dot { width: 8px; height: 8px; border-radius: var(--cf-radius-full); background: var(--cf-text-2); flex: none; }
+.cf-occupancy--open .cf-occupancy-dot { background: var(--cf-green); }
+.cf-occupancy--reserved .cf-occupancy-dot { background: var(--cf-amber); }
+.cf-occupancy--taken .cf-occupancy-dot, .cf-occupancy--closed .cf-occupancy-dot { background: var(--cf-text-2); }
+
+/* map column — stands still while the filter rail and results scroll past it, then
+   lets go at the end of the grid. It is capped to the window so the preview card at
+   its foot and the "This area" note never slide under the fold on a short screen. */
+.cf-find-map {
+  position: sticky;
+  top: calc(var(--cf-nav-h) + var(--cf-pad-top));
+  align-self: start;
+  /* The place chips under the map can make the column taller than the window; the
+     rail scrolls its own overflow so the map's foot and the chips are both reachable. */
+  max-height: calc(100vh - var(--cf-nav-h) - var(--cf-pad-top) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cf-line) transparent;
+}
+.cf-find-map .cf-map { height: clamp(420px, calc(100vh - var(--cf-nav-h) - var(--cf-pad-top) - 16px), 828px); }
 .cf-map {
   position: relative; height: 828px; overflow: hidden;
   background: var(--cf-canvas); border-radius: var(--cf-radius-lg);
@@ -582,11 +650,19 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
   background: var(--cf-surface); border: 4px solid var(--cf-text);
   box-shadow: 0 0 0 2px rgba(255, 255, 255, .8);
 }
+/* Sits on top of the basemap, so it gets the same white card treatment as the
+   preview underneath: dark copy on an almost-opaque chip reads at any zoom level,
+   and the "This area" action stays a bold primary link inside it. */
 .cf-map-note {
   position: absolute; left: 16px; right: 16px; bottom: 108px; z-index: 2;
-  margin: 0; font-size: var(--af-type-supporting-size); line-height: 1.4;
-  color: var(--cf-text-2);
+  margin: 0; padding: 10px 12px;
+  font-size: var(--af-type-supporting-size); line-height: 1.4;
+  color: var(--cf-text);
+  background: rgba(255, 255, 255, .96);
+  border-radius: var(--cf-radius);
+  box-shadow: var(--cf-shadow);
 }
+.cf-map-note .cf-linkbtn { font-weight: 700; }
 .cf-map.has-real-map .cf-map-note { bottom: 108px; }
 /* A button that reads as a link, because it is one action inside a sentence. */
 .cf-linkbtn {
@@ -684,6 +760,13 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 .cf-location-panel {
   display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.9fr); gap: 16px;
   margin: 20px 0 28px; padding: 16px; background: var(--cf-surface); border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius-lg);
+}
+/* The copy column keeps a 220 floor, so on anything narrower than a small laptop the
+   measured 1.4fr beside it leaves the map a sliver (about 60px on a 360 phone). Below
+   900 the two stop sharing a row: the stack reads map first, then what it is telling you. */
+@media (max-width: 900px) {
+  .cf-location-panel { grid-template-columns: minmax(0, 1fr); }
+  .cf-location-map { min-height: 220px; }
 }
 .cf-location-map {
   position: relative; min-height: 260px; overflow: hidden; border-radius: var(--cf-radius-lg); background:
@@ -797,13 +880,16 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 
 @media (max-width: 1180px) {
   .cf-find { grid-template-columns: 288px minmax(0, 1fr); }
-  .cf-find-map { grid-column: 1 / -1; }
-  .cf-map { height: 420px; }
+  /* Below this width the map drops to a full-width band under the rail, where pinning
+     it to the top edge would just cover the results it belongs to. */
+  .cf-find-map { grid-column: 1 / -1; position: static; max-height: none; overflow: visible; }
+  .cf-map, .cf-find-map .cf-map { height: 420px; }
 }
 @media (max-width: 760px) {
   .cf-find { grid-template-columns: minmax(0, 1fr); }
   .cf-find-grid { grid-template-columns: minmax(0, 1fr); }
   .cf-results-head { flex-direction: column; }
+  .cf-find-rail { position: static; max-height: none; overflow: visible; }
 }
 
 
@@ -881,8 +967,23 @@ button.cf-composer-collapsed, .cf-composer-bar { display: none; }
 
 .cf-qa { background: var(--cf-surface); border-radius: var(--cf-radius-lg); padding: 16px; }
 .cf-qa-empty { margin: 0 0 12px; color: var(--cf-text-2); }
-.cf-qa-ask { display: flex; gap: 8px; }
+.cf-qa-ask { display: flex; gap: 8px; margin-top: 16px; }
 .cf-qa-ask .cf-input { flex: 1; }
+.cf-qa-list, .cf-qa-replies { list-style: none; margin: 0; padding: 0; }
+.cf-qa-thread + .cf-qa-thread { border-top: 1px solid var(--cf-line-faint); margin-top: 16px; padding-top: 16px; }
+.cf-qa-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cf-qa-who { font-weight: 600; }
+.cf-qa-role {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--cf-primary); border: 1px solid var(--cf-primary);
+  border-radius: 999px; padding: 1px 8px;
+}
+.cf-qa-when { color: var(--cf-text-2); font-size: var(--af-type-supporting-size); }
+.cf-qa-body { margin: 6px 0 0; overflow-wrap: anywhere; }
+.cf-qa-replies { margin: 12px 0 0 16px; padding-left: 14px; border-left: 2px solid var(--cf-line-faint); }
+.cf-qa-reply + .cf-qa-reply { margin-top: 10px; }
+.cf-qa-reply-form { display: flex; gap: 8px; margin-top: 10px; }
+.cf-qa-reply-form .cf-input { flex: 1; }
 
 /* The price card is the page's only call-to-action column. */
 .cf-price-card {
@@ -1501,7 +1602,8 @@ h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
   }
   .cf-find-filters::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
   .cf-find-filters .cf-ic { width: 16px; height: 16px; }
-  .cf-find-rail { order: 2; margin-top: 28px; }
+  /* One column: the rail is an ordinary block under the results, so it scrolls with the page. */
+  .cf-find-rail { order: 2; margin-top: 28px; position: static; max-height: none; overflow: visible; }
   /* The 760px rule stacks the head; C1 keeps the count and the pill on one line, with
      the pill sitting on the count's baseline rather than the title's. */
   .cf-results-head { flex-direction: row; align-items: flex-end; }
@@ -1603,3 +1705,61 @@ h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
 }
 .cf-save::after { content: ""; position: absolute; inset: -4px; }
 .cf-gallery-more::after { content: ""; position: absolute; inset: -8px; }
+
+/* ---------- 49. applying for a desk (/become-host, /become-provider, /desk-applications) --------
+   Brief roles-applications-contracts §5/§6. These pages hold the longest forms on the mart, so the one
+   thing the layout has to do is make the length feel finite: a group per question-theme, a full-width
+   field by default and a half-width pair where two short answers belong side by side. Chips rather than
+   a select for the trade lists, because "which of these 14 do you do" is a multi-select and a
+   multi-select is a list of boxes a thumb can hit, not a control you hold a finger down on. */
+.cf-desk { padding-bottom: var(--cf-space-8); }
+.cf-desk > .cf-card + .cf-card { margin-top: var(--cf-space-5); }
+.cf-desk-head { display: flex; align-items: center; justify-content: space-between; gap: var(--cf-space-4); }
+.cf-desk-head h1, .cf-desk-head h2 { margin: 0; font-size: 20px; }
+.cf-desk-group { border-top: 1px solid var(--cf-line-faint); margin-top: var(--cf-space-6); padding-top: 2px; }
+.cf-desk-group:first-of-type { border-top: 0; margin-top: 0; }
+.cf-desk-group > h2 { margin: 10px 0 2px; font-size: 16px; }
+.cf-desk-group .cf-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr)); }
+/* A field that is not one of the short pairs takes the whole row: a name, an address line and a
+   textarea side by side in 232px columns is three things nobody can read. */
+.cf-desk-group .cf-grid > .cf-field:not(.cf-desk-half) { grid-column: 1 / -1; }
+.cf-desk-half { grid-column: span 1; }
+.cf-desk-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.cf-desk-fieldset > legend { padding: 0; margin-bottom: 4px; font-size: var(--af-type-label-size); font-weight: 700; color: var(--cf-text-2); }
+.cf-desk-check {
+  display: flex; align-items: center; gap: 8px; min-height: var(--cf-target); width: 100%;
+  font-size: var(--af-type-supporting-size); font-weight: 600; color: var(--cf-text-2); cursor: pointer;
+}
+.cf-desk-check input { width: 18px; height: 18px; flex: none; accent-color: var(--cf-primary); }
+.cf-desk-consent { align-items: flex-start; padding-top: 6px; }
+.cf-desk-consent input { margin-top: 3px; }
+.cf-desk-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
+.cf-desk-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px;
+  border: 1px solid var(--cf-line); border-radius: var(--cf-radius-pill); background: var(--cf-surface);
+  font-size: var(--af-type-supporting-size); font-weight: 600; color: var(--cf-text-2); cursor: pointer;
+}
+.cf-desk-chip input { width: 16px; height: 16px; accent-color: var(--cf-primary); }
+.cf-desk-chip:has(input:checked) { border-color: var(--cf-primary); background: var(--cf-tile); color: var(--cf-primary); }
+.cf-desk-ref { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.cf-desk-file { padding-top: 10px; }
+.cf-desk-state { border-left: 3px solid var(--cf-primary); padding: 2px 0 2px 12px; margin: var(--cf-space-4) 0; }
+.cf-desk-state-approved { border-left-color: var(--cf-green); }
+.cf-desk-state-declined, .cf-desk-state-suspended { border-left-color: var(--cf-red); }
+.cf-desk-state-action_required { border-left-color: var(--cf-amber); }
+.cf-desk-state-note { margin: 0 0 8px; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
+.cf-desk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.cf-desk-summary { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 12px 0; font-size: var(--af-type-supporting-size); }
+.cf-desk-summary dt { color: var(--cf-text-3, var(--cf-text-2)); }
+.cf-desk-summary dd { margin: 0; font-weight: 600; }
+.cf-desk-form .cf-card-body { padding-top: var(--cf-space-5); }
+.cf-desk-foot { border-top: 1px solid var(--cf-line-faint); margin-top: var(--cf-space-6); padding-top: var(--cf-space-4); }
+.cf-desk-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.cf-desk-buttons .cf-btn { flex: 1 1 180px; }
+.cf-desk-progress { background: var(--cf-tile); border-radius: var(--cf-radius); padding: 10px 12px; margin-bottom: var(--cf-space-4); font-size: var(--af-type-supporting-size); }
+.cf-desk-progress strong { display: block; }
+.cf-desk-aside { margin: var(--cf-space-5) 4px 0; }
+.cf-desk-card .cf-card-body > p.small { margin-top: 0; }
+/* The three states the shared pill set does not carry. */
+.cf-status-action_required { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-suspended, .cf-status-not_started { background: var(--cf-line-faint); color: var(--cf-text-2); }

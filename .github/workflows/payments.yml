@@ -26,5 +26,5 @@ jobs:
       # Only five tests here today (peer resilience). The charge/payout/payout-idempotency
       # probes are the remaining work on task #17, and this gate is why they belong in `test`:
       # a money path that never fails a pipeline is not a protected path.
-      app_name: acco-pay
+      app_name: acco-pay-588
       deploy_flag: PAYMENTS_DEPLOY

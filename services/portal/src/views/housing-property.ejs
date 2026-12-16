@@ -1,0 +1,151 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const floorsByBuilding = {};
+  floors.forEach(function (f) {
+    const key = String(f.building_id);
+    if (!floorsByBuilding[key]) floorsByBuilding[key] = [];
+    floorsByBuilding[key].push(f);
+  });
+  const ROOM_STATE_WORDS = {
+    available: 'available', partially_occupied: 'partly full', fully_occupied: 'full',
+    reserved: 'reserved', held: 'held', maintenance: 'no active beds',
+    under_maintenance: 'under maintenance', inactive: 'inactive',
+  };
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= property.name %> · Buildings</h1>
+          <div class="small muted">
+            <%= property.address %><%= property.suburb ? ` · ${property.suburb}` : '' %> · <%= property.city %>
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>">Property page</a>
+          <a class="cf-btn cf-btn-sm" href="/housing">All housing</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <p class="small muted">
+          A building groups the floors and rooms at this address — Block A, the main house, the annex.
+          A room with no building is still yours; place it from its own page.
+        </p>
+        <form method="post" action="/housing/buildings" class="cf-grid">
+          <input type="hidden" name="property_id" value="<%= property.id %>">
+          <div class="cf-field">
+            <label class="cf-label" for="building-name">Building name</label>
+            <input class="cf-input" id="building-name" type="text" name="name" maxlength="80" required placeholder="Block A">
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="building-desc">Description (optional)</label>
+            <input class="cf-input" id="building-desc" type="text" name="description" maxlength="500" placeholder="Two-storey, street entrance">
+          </div>
+          <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Add building</button></div>
+        </form>
+      </div>
+    </div>
+
+    <% if (!buildings.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No building on this property yet</h2>
+        <p class="muted">Add one above and its floors and rooms appear here.</p>
+      </div></div>
+    <% } %>
+
+    <% buildings.forEach(function (building) { %>
+      <% const here = floorsByBuilding[String(building.id)] || []; %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= building.name %></h2>
+            <div class="small muted">
+              <%= here.length %> floor(s) · <%= building.rooms %> room(s) placed here
+              <% if (building.description) { %> · <%= building.description %><% } %>
+            </div>
+          </div>
+          <% if (Number(building.rooms) === 0 && here.length === 0) { %>
+            <form method="post" action="/housing/buildings/<%= building.id %>/delete" class="row wrap"
+                  data-portal="confirm" data-confirm="Remove this building? It has no floors or rooms on it.">
+              <input type="hidden" name="property_id" value="<%= property.id %>">
+              <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Remove building</button>
+            </form>
+          <% } else { %>
+            <span class="small muted">Move its rooms and floors away before removing it.</span>
+          <% } %>
+        </div>
+        <div class="cf-card-body">
+          <% if (!here.length) { %>
+            <div class="small muted">No floors yet.</div>
+          <% } %>
+          <% here.forEach(function (floor) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong>Floor <%= floor.level %></strong><%= floor.name ? ` · ${floor.name}` : '' %></div>
+                <div class="small muted"><%= floor.rooms %> room(s) on this floor</div>
+              </div>
+              <% if (Number(floor.rooms) === 0) { %>
+                <form method="post" action="/housing/floors/<%= floor.id %>/delete" class="row wrap"
+                      data-portal="confirm" data-confirm="Remove floor <%= floor.level %>?">
+                  <input type="hidden" name="property_id" value="<%= property.id %>">
+                  <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Remove floor</button>
+                </form>
+              <% } else { %>
+                <span class="small muted">Has rooms</span>
+              <% } %>
+            </div>
+          <% }); %>
+
+          <hr class="cf-divider">
+          <form method="post" action="/housing/floors" class="row wrap">
+            <input type="hidden" name="building_id" value="<%= building.id %>">
+            <input type="hidden" name="property_id" value="<%= property.id %>">
+            <div class="cf-field">
+              <label class="cf-label" for="floor-level-<%= building.id %>">Floor number</label>
+              <input class="cf-input" id="floor-level-<%= building.id %>" type="number" name="level" min="-10" max="200" required placeholder="0">
+            </div>
+            <div class="cf-field grow">
+              <label class="cf-label" for="floor-name-<%= building.id %>">Floor name (optional)</label>
+              <input class="cf-input" id="floor-name-<%= building.id %>" type="text" name="name" maxlength="40" placeholder="Ground">
+            </div>
+            <button type="submit" class="cf-btn">Add floor</button>
+          </form>
+        </div>
+      </div>
+    <% }); %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Rooms on this property (<%= rooms.length %>)</h2>
+        <a class="cf-btn cf-btn-sm" href="/listings/new?property_id=<%= property.id %>">Create listing</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!rooms.length) { %>
+          <div class="small muted">No rooms yet. A room is a listing — create one and it appears here.</div>
+        <% } %>
+        <% rooms.forEach(function (room) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div>
+                <strong><a href="/housing/rooms/<%= room.listing_id %>"><%= room.room_number ? `Room ${room.room_number}` : room.title %></a></strong>
+                <% if (room.room_number) { %><span class="small muted"> · <%= room.title %></span><% } %>
+              </div>
+              <div class="small muted">
+                <%= room.building_name || 'No building' %><%= room.floor_level !== null ? ` · floor ${room.floor_level}` : '' %>
+                · <%= room.beds %> bed(s), <%= room.available_beds %> free ·
+                <span class="cf-chip"><%= ROOM_STATE_WORDS[room.room_state] || room.room_state %></span>
+              </div>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/housing/rooms/<%= room.listing_id %>">Open room</a>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

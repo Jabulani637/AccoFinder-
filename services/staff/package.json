@@ -2,7 +2,7 @@
   "name": "accofinder-staff",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder staff review portal (staff.accofinder.localhost) — listing moderation",
+  "description": "AccoFinder staff review portal (staff.accofinder.test) — listing moderation",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

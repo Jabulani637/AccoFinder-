@@ -70,7 +70,7 @@ class Config {
 
     // ---- SSO cookie (set only by services/account; we read + validate) ------
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
-    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
     this.sessionCacheMax = this.int('CF_SESSION_CACHE_MAX', 512);
 
@@ -87,9 +87,9 @@ class Config {
     }
 
     // ---- peers -------------------------------------------------------------
-    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
     this.accountApi = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000');
-    this.marketUrl = this.str('CF_PORTAL', 'http://portal.accofinder.localhost');
+    this.marketUrl = this.str('CF_PORTAL', 'http://portal.accofinder.test');
     /**
      * Base for a photo row that carries only its stored relative path — CONTRACTS §8.1 hands
      * an absolute url with every row, so this is the fallback. CF_MEDIA_BASE lets an operator
@@ -97,13 +97,13 @@ class Config {
      */
     this.mediaBaseUrl = this.str('CF_MEDIA_BASE', this.marketUrl);
     this.marketApi = this.str('CF_MARKET', 'http://127.0.0.1:3100');
-    this.maintUrl = this.str('CF_PROVIDER', 'http://provider.accofinder.localhost');
+    this.maintUrl = this.str('CF_PROVIDER', 'http://provider.accofinder.test');
     this.maintApi = this.str('CF_MAINT', 'http://127.0.0.1:3300');
     this.payApi = this.str('CF_PAY', 'http://127.0.0.1:3500');
     /** Notification engine (§6) — the only way a staff decision reaches a user's bell. */
     this.notifyApi = this.str('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, '');
-    this.webUrl = this.str('CF_WEB', 'http://accofinder.localhost');
-    this.selfUrl = this.str('CF_SELF_URL', 'http://staff.accofinder.localhost');
+    this.webUrl = this.str('CF_WEB', 'http://accofinder.test');
+    this.selfUrl = this.str('CF_SELF_URL', 'http://staff.accofinder.test');
 
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     this.peerTimeoutMs = this.int('CF_PEER_TIMEOUT_MS', 2000);

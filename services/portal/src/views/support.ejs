@@ -1,0 +1,129 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const STATUS_PILL = { open: 'submitted', in_progress: 'pending', waiting: 'draft', resolved: 'accepted', closed: 'rejected' };
+  const activeStatuses = ['open', 'in_progress', 'waiting'];
+  const isActive = (s) => activeStatuses.includes(s);
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Support</h1>
+          <div class="small muted">
+            Help with your account, a listing's verification, billing, visibility or a technical fault.
+            Maintenance for a resident's repair stays on the <a href="/maintenance">maintenance desk</a>.
+          </div>
+        </div>
+        <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance</a>
+      </div>
+      <div class="cf-card-body row wrap">
+        <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="/support">all</a>
+        <a class="cf-chip <%= status === 'open' ? 'selected' : '' %>" href="/support?status=open">open</a>
+        <a class="cf-chip <%= status === 'resolved' ? 'selected' : '' %>" href="/support?status=resolved">resolved</a>
+        <a class="cf-chip <%= status === 'closed' ? 'selected' : '' %>" href="/support?status=closed">closed</a>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= counts.active %> active</span>
+        <% if (counts.awaiting_you) { %><span class="cf-status cf-status-pending"><%= counts.awaiting_you %> waiting on you</span><% } %>
+        <span class="cf-chip"><%= counts.with_platform %> with platform support</span>
+        <span class="cf-chip"><%= counts.settled %> settled</span>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Open a request</h2></div>
+      <div class="cf-card-body">
+        <form method="post" action="/support" class="cf-grid">
+          <div class="cf-field">
+            <label class="cf-label" for="support-category">What is it about?</label>
+            <select class="cf-select" id="support-category" name="category" required>
+              <% Object.entries(categories).forEach(function ([key, word]) { %>
+                <option value="<%= key %>"><%= word %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="support-priority">How urgent is it?</label>
+            <select class="cf-select" id="support-priority" name="priority">
+              <% priorities.forEach(function (level) { %>
+                <option value="<%= level %>" <%= level === 'normal' ? 'selected' : '' %>><%= level %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="support-property">Which property? (optional)</label>
+            <select class="cf-select" id="support-property" name="property_id">
+              <option value="">Not about one property</option>
+              <% properties.forEach(function (p) { %>
+                <option value="<%= p.id %>"><%= p.name %><%= p.city ? ` · ${p.city}` : '' %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="support-subject">Subject</label>
+            <input class="cf-input" id="support-subject" type="text" name="subject" required
+                   minlength="5" maxlength="160" placeholder="Short summary of the problem">
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="support-body">Tell us what happened</label>
+            <textarea class="cf-input" id="support-body" name="body" rows="4" required minlength="10"
+                      maxlength="4000" placeholder="What you were doing, what you expected, and what happened instead."></textarea>
+          </div>
+          <div class="row wrap">
+            <button type="submit" class="cf-btn cf-btn-primary">Send to support</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <% if (!tickets.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No requests<%= status === 'all' ? ' yet' : ` with this filter` %></h2>
+        <p class="muted">When you open one above, the thread and every answer appear here.</p>
+      </div></div>
+    <% } %>
+
+    <% tickets.forEach(function (ticket) { %>
+      <div class="cf-card" data-ticket-id="<%= ticket.id %>">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><a href="/support/<%= ticket.id %>"><%= ticket.subject %></a></h2>
+            <div class="small muted">
+              <%= ticket.ref %> · <%= categories[ticket.category] || ticket.category %>
+              <% if (ticket.property_name) { %> · <%= ticket.property_name %><% } %>
+              · opened <%= fmt.ago(ticket.created_at) %>
+            </div>
+          </div>
+          <span class="cf-status cf-status-<%= STATUS_PILL[ticket.status] || 'draft' %>">
+            <%= statusWords[ticket.status] || ticket.status %>
+          </span>
+        </div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <span class="cf-chip"><%= ticket.priority %> priority</span>
+            <% if (isActive(ticket.status) && ticket.last_reply_by === 'staff') { %>
+              <span class="cf-status cf-status-pending">new reply from support</span>
+            <% } %>
+            <% if (ticket.message_count) { %><span class="cf-chip"><%= ticket.message_count %> message(s)</span><% } %>
+            <% if (isActive(ticket.status) && ticket.due_at) { %><span class="small muted">answer due <%= fmt.datetime(ticket.due_at) %></span><% } %>
+          </div>
+          <% if (ticket.last_preview) { %>
+            <p class="small muted">
+              <%= ticket.last_author === 'staff' ? 'Support' : 'You' %>:
+              <%= fmt.truncate(ticket.last_preview, 220) %>
+            </p>
+          <% } %>
+          <div class="row wrap">
+            <a class="cf-btn cf-btn-sm" href="/support/<%= ticket.id %>">Open thread</a>
+          </div>
+        </div>
+      </div>
+    <% }); %>
+  </main>
+</div>
+<%- include('partials/foot') %>

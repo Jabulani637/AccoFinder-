@@ -42,17 +42,19 @@ const DESKTOP_FILE = path.join(
   'apply-settings.sh'
 );
 
-/** The nine App Service names, exactly as `.github/workflows/*.yml` targets them. */
+/** The App Service names, exactly as `.github/workflows/*.yml` targets them. */
+const APP_SUFFIX = process.env.CF_APP_SUFFIX || '';
 const APPS = {
-  web: 'acco-web',
-  account: 'acco-account',
-  portal: 'acco-portal',
-  staff: 'acco-staff',
-  provider: 'acco-provider',
-  notify: 'acco-notify',
-  payments: 'acco-pay',
-  chat: 'acco-chat',
-  maps: 'acco-maps',
+  web: 'acco-web' + APP_SUFFIX,
+  account: 'acco-account' + APP_SUFFIX,
+  portal: 'acco-portal' + APP_SUFFIX,
+  staff: 'acco-staff' + APP_SUFFIX,
+  provider: 'acco-provider' + APP_SUFFIX,
+  notify: 'acco-notify' + APP_SUFFIX,
+  payments: 'acco-pay' + APP_SUFFIX,
+  chat: 'acco-chat' + APP_SUFFIX,
+  maps: 'acco-maps' + APP_SUFFIX,
+  ops: 'acco-ops' + APP_SUFFIX,
 };
 
 /** Directory each app's code lives in, used by --check to look for the key names. */
@@ -66,10 +68,11 @@ const SRC = {
   payments: 'services/payments/src',
   chat: 'services/chat/app',
   maps: 'services/maps/src',
+  ops: 'services/ops/src',
 };
 
-const BLOB_HOST = 'accofinderstore.blob.core.windows.net';
-const MAPS_HOST_ONLY = 'acco-maps.azurewebsites.net';
+const BLOB_HOST = process.env.CF_BLOB_HOST || 'accofinderstore.blob.core.windows.net';
+const MAPS_HOST_ONLY = 'acco-maps' + APP_SUFFIX + '.azurewebsites.net';
 
 /**
  * A deployed origin. With a domain these are the pretty host names the product was designed around;
@@ -77,7 +80,7 @@ const MAPS_HOST_ONLY = 'acco-maps.azurewebsites.net';
  */
 function origin(sub, domain) {
   if (domain) return `https://${sub ? `${sub}.` : ''}${domain}`;
-  const app = { '': 'web', account: 'account', portal: 'portal', staff: 'staff', provider: 'provider', notify: 'notify', pay: 'payments', chat: 'chat' }[sub || ''];
+  const app = { '': 'web', account: 'account', portal: 'portal', staff: 'staff', provider: 'provider', notify: 'notify', pay: 'payments', chat: 'chat', ops: 'ops' }[sub || ''];
   return `https://${APPS[app]}.azurewebsites.net`;
 }
 
@@ -98,6 +101,11 @@ function common(key, env, domain) {
     CF_ENV: 'production',
     CF_LOG_LEVEL: key === 'chat' ? 'INFO' : 'info',
     ...(env.CF_COOKIE_SECURE === undefined && key !== 'maps' ? { CF_COOKIE_SECURE: 'true' } : {}),
+    // The shared cf_session cookie has no correct value until a real domain exists (docs §5.0): with
+    // one, every service that reads the key must agree on `.domain`, or sign-in stops carrying from
+    // `account.` to `portal.` and back. Only services that actually read the key receive it — notify
+    // and maps never touch a cookie, so they are dropped below rather than given a setting they ignore.
+    ...(domain ? { CF_COOKIE_DOMAIN: `.${domain}` } : {}),
   };
 }
 
@@ -114,11 +122,17 @@ const MAP = {
     CF_ACCOUNT_INTERNAL: origin('account', domain),
     CF_PORTAL: origin('portal', domain),
     // The billing site's browser origin, without which a guest's "Rent" pill and a receipt link
-    // point at pay.accofinder.localhost from production -- the code default, not a host. This is the
+    // point at pay.accofinder.test from production -- the code default, not a host. This is the
     // one name all three services read for that origin (docs/rent-payments-brief.md §7); web used to
     // call the key CF_PAYMENTS and still honours it when this one is absent.
     CF_PAY_URL: origin('pay', domain),
     CF_STAFF: origin('staff', domain),
+    // roles-applications-contracts-brief §1, §8: administration is ops.accofinder.com, and the member's tab bar
+    // puts that door on it for a staff account. services/web deliberately has no built-in default for this one --
+    // every other origin above is a host the bar has linked to for months, while an unset CF_OPS here means the
+    // staff pill keeps pointing at the desk the estate already serves (shared/ui/navbar.js resolves the alternate),
+    // which is a stale name rather than a dead hostname.
+    CF_OPS: origin('ops', domain),
     CF_PROVIDER: origin('provider', domain),
     CF_PROVIDER_INTERNAL: origin('provider', domain),
     CF_NOTIFY: origin('notify', domain),
@@ -205,6 +219,25 @@ const MAP = {
     CF_DB_POOL_MAX: '4',
   }),
 
+  // The operations portal (front desk, housekeeping, agency mandates, statements, recruitment).
+  // It renders its own pages but mints nothing: identity is account's cookie, so it has no secure
+  // flag to set. Uploaded compliance documents live on the mounted /home disk rather than in
+  // wwwroot, because every zip deploy replaces that directory.
+  ops: (domain) => ({
+    CF_SERVICE: 'ops',
+    CF_SELF_URL: origin('ops', domain),
+    CF_ACCOUNT: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: origin('account', domain),
+    CF_WEB: origin('', domain),
+    CF_PORTAL: origin('portal', domain),
+    CF_PAY_INTERNAL: origin('pay', domain),
+    CF_PAY_URL: origin('pay', domain),
+    CF_NOTIFY: origin('notify', domain),
+    CF_STORAGE_DIR: '/home/data/ops-storage',
+    CF_DB_POOL_MAX: '3',
+    CF_SESSION_CACHE_MS: '60000',
+  }),
+
   provider: (domain) => ({
     CF_SERVICE: 'provider',
     CF_ACCOUNT: origin('account', domain),
@@ -282,7 +315,7 @@ const MAP = {
     CF_DB_POOL_MAX: '4',
     CF_ALLOWED_ORIGIN_REGEX: domain
       ? `https://([a-z0-9-]+\\.)*${domain.replace('.', '\\.')}(:[0-9]+)?`
-      : 'https://acco-[a-z]+\\.azurewebsites\\.net',
+      : 'https://acco-[a-z0-9-]+\\.azurewebsites\\.net',
   }),
 
   maps: () => ({
@@ -290,7 +323,7 @@ const MAP = {
     CF_MAPBOX_ACCESS_TOKEN: '$CF_MAPBOX_ACCESS_TOKEN',
     CF_MAPS_PROVIDER: 'auto',
     CF_MAPS_COUNTRY: 'za',
-    CF_GEOCODE_USER_AGENT: 'accofinder-maps/1.0 (https://acco-web.azurewebsites.net)',
+    CF_GEOCODE_USER_AGENT: `accofinder-maps/1.0 (https://${APPS.web}.azurewebsites.net)`,
   }),
 };
 
@@ -354,10 +387,11 @@ const REMOVE = {
   portal: ['CF_LOG_LEVEL', 'CF_CHAT_PUBLIC', 'CF_SESSION_COOKIE'],
   staff: ['CF_LOG_LEVEL', 'CF_COOKIE_SECURE'],
   provider: ['CF_LOG_LEVEL', 'CF_COOKIE_SECURE'],
-  notify: ['CF_COOKIE_SECURE'],
+  notify: ['CF_COOKIE_SECURE', 'CF_COOKIE_DOMAIN'],
   payments: ['CF_COOKIE_SECURE'],
   chat: ['CF_COOKIE_SECURE'],
-  maps: [],
+  maps: ['CF_COOKIE_DOMAIN'],
+  ops: ['CF_LOG_LEVEL', 'CF_COOKIE_SECURE'],
 };
 
 function build(domain) {
@@ -380,6 +414,14 @@ function build(domain) {
 const args = process.argv.slice(2);
 const domain = args.includes('--domain') ? args[args.indexOf('--domain') + 1] : '';
 const dbHost = args.includes('--db-host') ? args[args.indexOf('--db-host') + 1] : '$AZURE_PG_FQDN';
+// A single app can be pushed without rewriting the others — useful when one service is new (or is
+// the only one whose settings changed) and the rest are already deployed and healthy.
+const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : '';
+const outFile = args.includes('--out') ? args[args.indexOf('--out') + 1] : DESKTOP_FILE;
+if (only && !APPS[only]) {
+  console.error(`--only "${only}" is not one of: ${Object.keys(APPS).join(', ')}`);
+  process.exit(1);
+}
 const map = build(domain);
 
 if (args.includes('--check')) {
@@ -455,6 +497,7 @@ const lines = [
 ];
 
 for (const [service, settings] of Object.entries(map)) {
+  if (only && only !== service) continue;
   const specs = Object.entries(settings).map(([k, v]) => {
     const mark = OPTIONAL_KEYS.has(k) || v === '$CF_AZURE_BLOB_SAS' ? '?' : '';
     return `"${k}${mark}=${v}"`;
@@ -463,9 +506,9 @@ for (const [service, settings] of Object.entries(map)) {
   lines.push('  ' + specs.join(' \\\n  ') + '\n');
 }
 
-lines.push('echo "done — verify with: az webapp config appsettings list -g $RG -n acco-web --query [].name"');
+lines.push(`echo "done — verify with: az webapp config appsettings list -g $RG -n ${APPS[only || 'web']} --query [].name"`);
 
-fs.mkdirSync(path.dirname(DESKTOP_FILE), { recursive: true });
-fs.writeFileSync(DESKTOP_FILE, lines.join('\n'), { mode: 0o700 });
-console.log('wrote ' + DESKTOP_FILE);
+fs.mkdirSync(path.dirname(outFile), { recursive: true });
+fs.writeFileSync(outFile, lines.join('\n'), { mode: 0o700 });
+console.log('wrote ' + outFile);
 console.log('keys per app: ' + Object.entries(map).map(([s, v]) => `${APPS[s]}=${Object.keys(v).length}`).join(', '));

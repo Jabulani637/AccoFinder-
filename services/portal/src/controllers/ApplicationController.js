@@ -1,11 +1,17 @@
 'use strict';
 const { Controller } = require('./Controller');
 const { Http } = require('../core/Http');
+const { Logger } = require('../core/Logger');
 const { AvailabilityService } = require('../services/AvailabilityService');
 
 /**
  * Applications: read the applicant rows for own listings, record Accept/Decline decisions,
  * and hand an accepted applicant over to the chat service (CONTRACTS §4/§5).
+ *
+ * Accepting now places the person: the unit stops being empty at the same moment it stops being
+ * on offer. The bed is chosen *before* the decision is recorded, because recording it is final —
+ * a room with nowhere to put them has to be refused while the application is still pending, not
+ * after it has been accepted into nothing.
  */
 class ApplicationController extends Controller {
   /** GET /api/applications?status=&listing= */
@@ -67,15 +73,79 @@ class ApplicationController extends Controller {
     const me = this.user(req);
     const applicationId = Controller.requireId(req.params.id);
     try {
+      /* Which bed this acceptance will occupy, asked while the row is still pending.
+         `beds` comes from the same view `allocate()` will read a moment later, so "free" here
+         and "free" there cannot disagree. A unit with no beds set up (a whole flat) is placed
+         by the acceptance itself — the row is a room whether or not anybody split it into beds. */
+      const accepting = ApplicationController.wantsAccept(req.body);
+      const before = accepting ? await this.applicationService.row(me.id, applicationId) : null;
+      const beds = accepting && this.housingService
+        ? await this.housingService.beds(me, before.listing_id)
+        : [];
+      const free = beds.filter((bed) => bed.state === 'available');
+      if (accepting && beds.length && !free.length) {
+        throw HttpError.conflict(
+          'Every bed in this room is taken, held or out of service, so there is nowhere to place this applicant yet. '
+          + 'Free a bed under Housing, or decline — nothing was decided.',
+        );
+      }
+      let bed = null;
+      if (accepting && free.length) {
+        const wanted = Number.parseInt(String(req.body.bed_id ?? ''), 10);
+        bed = free.find((row) => Number(row.bed_id) === wanted) || (free.length === 1 ? free[0] : null);
+        if (!bed) throw HttpError.validation({ bed_id: 'Choose which free bed this applicant goes into' });
+      }
+
       const result = await this.applicationService.decide(me.id, applicationId, req.body, me);
       const accepted = result.to === 'accepted';
       const by = result.letter_channels && result.letter_channels.length
         ? result.letter_channels.map((c) => ({ inapp: 'in-app', email: 'email', sms: 'SMS' }[c] || c)).join(' + ')
         : '';
+      const letter = `your acceptance letter went out${by ? ` by ${by}` : ''}.`;
+
+      /* The decision is committed, so a failed placement must not become an error page — the person
+         is accepted either way. It is said on the flash instead, in the same shape the rent rail
+         uses for a payments outage: accepted, one thing still to do, and where to do it. */
+      let placement = null;
+      let placementProblem = null;
+      if (accepted && bed) {
+        try {
+          const allocation = await this.housingService.allocate(me, {
+            application_id: applicationId,
+            bed_id: bed.bed_id,
+            move_in_on: before.move_in_date || undefined,
+          });
+          placement = {
+            allocation_id: String(allocation.id),
+            bed_id: String(bed.bed_id),
+            number: bed.number,
+            label: bed.label || '',
+          };
+        } catch (err) {
+          placementProblem = err.message || 'the bed could not be assigned';
+          Logger.warn(`application ${applicationId} accepted but not placed: ${placementProblem}`);
+        }
+      }
+
+      let message;
+      if (!accepted) {
+        message = 'Applicant declined.';
+      } else if (placement) {
+        message = `Applicant accepted and placed in bed ${placement.number}`
+          + `${placement.label ? ` (${placement.label})` : ''} — held for 72 hours, so the room shows `
+          + `reserved to other seekers until you confirm them. ${letter.charAt(0).toUpperCase()}${letter.slice(1)}`;
+      } else if (placementProblem) {
+        message = `Applicant accepted — ${letter} The bed could not be assigned automatically `
+          + `(${placementProblem}). Place them from Housing so the room shows it is taken.`;
+      } else if (beds.length) {
+        message = `Applicant accepted — ${letter} You can start a chat from the applications list.`;
+      } else {
+        message = `Applicant accepted — ${letter} This unit has no beds set up, so it is now marked `
+          + 'taken as a whole.';
+      }
+
       return this.done(req, res, {
-        message: accepted
-          ? `Applicant accepted — your acceptance letter went out by ${by}. You can start a chat from the applications list.`
-          : 'Applicant declined.',
+        message,
         redirect: '/applications',
         json: {
           application: this.applicationService.toApi(result.application),
@@ -85,6 +155,8 @@ class ApplicationController extends Controller {
           notified: Boolean(result.notified),
           letter: result.letter || '',
           letter_channels: result.letter_channels || [],
+          placement,
+          placement_error: placementProblem,
           links: { chat: `/applications/${applicationId}/chat` },
         },
       });
@@ -93,9 +165,15 @@ class ApplicationController extends Controller {
     }
   }
 
+  /** Accept, in the two spellings `Validators.decision` accepts. */
+  static wantsAccept(body = {}) {
+    const raw = String(body.decision ?? body.accept ?? '').trim().toLowerCase();
+    return raw === 'accept' || raw === 'true';
+  }
+
   /**
-   * POST /applications/:id/chat — accepted rows only. Creates (or re-uses) the conversation in
-   * services/chat with the landlord cookie forwarded, then 302s to chat.accofinder.localhost.
+   * POST /applications/:id/chat — a pending or accepted row. Creates (or re-uses) the conversation
+   * in services/chat with the landlord cookie forwarded, then 302s to chat.accofinder.test.
    * A down chat service flashes an error instead of breaking the page.
    */
   async chat(req, res) {

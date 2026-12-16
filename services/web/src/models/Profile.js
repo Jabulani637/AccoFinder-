@@ -89,7 +89,7 @@ class Profile {
   }
 
   get roleLabel() {
-    return { seeker: 'Seeker', landlord: 'Landlord', provider: 'Provider', staff: 'Staff', admin: 'Admin' }[this.role]
+    return { seeker: 'Resident', landlord: 'Accommodation Provider', provider: 'Service Professional', staff: 'Staff', admin: 'Admin' }[this.role]
       || (this.role ? this.role : 'Member');
   }
 

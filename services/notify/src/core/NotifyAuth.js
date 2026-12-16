@@ -52,12 +52,44 @@ class NotifyAuth {
     return `${req.protocol}://${host}${req.originalUrl}`;
   }
 
+  /**
+   * Which grant each legacy role word stood for (docs/roles-applications-contracts-brief.md §3).
+   *
+   * The engine's own rules were written as role lists in Config — `ownerRoles: ['landlord','admin']` — and those
+   * two words are now two permissions a member can hold alongside others. Translating the list rather than
+   * replacing it means every caller keeps its own vocabulary and the answer comes from the grant.
+   */
+  static ROLE_CAPABILITY = { landlord: 'host', provider: 'provider', staff: 'staff', admin: 'staff' };
+
   /** Why a signed-in user may not do this: null = allowed. */
   denialFor(user, { roles = null } = {}) {
     if (!user) return null;
     if (user.is_suspended) return { status: 403, code: 'suspended', reason: 'suspended' };
-    if (roles && !roles.includes(user.role)) return { status: 403, code: 'wrong_role', reason: 'role' };
+    if (!roles) return null;
+    const caps = IdentityClient.capabilities(user);
+    // No list at all means an identity payload predating §3: answer the legacy question rather than reading an
+    // absent array as "this member lost every desk they were approved for".
+    const allowed = caps.length
+      ? roles.some((role) => caps.includes(NotifyAuth.ROLE_CAPABILITY[role] || ''))
+      : roles.includes(user.role);
+    if (!allowed) return { status: 403, code: 'wrong_role', reason: 'role' };
     return null;
+  }
+
+  /**
+   * Does this account hold the grant that one of these legacy role words stood for?
+   *
+   * The same translation `denialFor` makes, without the suspension clause — for a caller that decorates a page
+   * rather than gating it. The premium card beside the bell belongs to an owner (brief §2.4 of CONTRACTS), and a
+   * `manager` or `agency` account that was approved for the host desk is one, even though `grant()` deliberately
+   * leaves its mirrored `role` alone (RoleApplicationService's guard): the role word would answer "no".
+   */
+  holdsRole(user, roles) {
+    if (!user || !roles || !roles.length) return false;
+    const caps = IdentityClient.capabilities(user);
+    return caps.length
+      ? roles.some((role) => caps.includes(NotifyAuth.ROLE_CAPABILITY[role] || ''))
+      : roles.includes(user.role);
   }
 
   /** Resolve identity for a request (throws 503 identity_unavailable if account is down). */
@@ -92,7 +124,7 @@ class NotifyAuth {
     return {
       role: 'The premium channel settings belong to the property owner account they are billed to',
       suspended: 'Your account is suspended — contact AccoFinder support',
-      unverified: 'Verify your account first at account.accofinder.localhost',
+      unverified: 'Verify your account first at account.accofinder.test',
     }[reason] || 'Not allowed';
   }
 
@@ -139,10 +171,16 @@ class NotifyAuth {
             user,
             reason: denial.reason,
             loginUrl: this.config.loginUrl(NotifyAuth.selfUrl(req, this.config)),
-            registerUrl: `${this.config.registerUrl}&next=${encodeURIComponent(NotifyAuth.selfUrl(req, this.config))}`,
+            // Owner status comes from an approved host desk, so this is an application, not a sign-up (§2.5).
+            applyUrl: this.config.deskApplyUrl,
             accountUrl: this.config.accountUrl,
           });
         }
+        // The two pages this admits — /settings and /usage — render the sidebar without computing an owner
+        // answer of their own, so the same gate that opened the door tells the bar to keep its doors lit.
+        // Left to the view it reads `user.role`, and a manager approved for the host desk would sit on the
+        // premium page with no link to it.
+        res.locals.isOwner = true;
         next();
       } catch (err) {
         next(err);

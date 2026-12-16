@@ -1,0 +1,185 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Recruitment</h1>
+    <p class="muted">Accommodation Providers your agency is bringing to AccoFinder. A lead signs when its mandate goes active, and the commission on that property's statements is credited here.</p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<% const stageClass = (s) => (s === 'signed' ? 'live' : (s === 'lost' ? 'rejected' : 'submitted')); %>
+
+<% sections.forEach((a) => { %>
+  <section class="cf-stat-grid">
+    <div class="cf-stat-card cf-stat-accent">
+      <div class="cf-stat-value"><%= a.stats.open %></div>
+      <div class="cf-stat-label">Open prospects</div>
+      <div class="cf-stat-note"><%= a.stats.new %> new · <%= a.stats.contacted %> contacted · <%= a.stats.viewing %> viewing</div>
+    </div>
+    <div class="cf-stat-card cf-stat-ok">
+      <div class="cf-stat-value"><%= a.stats.signed %></div>
+      <div class="cf-stat-label">Signed accommodation providers</div>
+      <div class="cf-stat-note">of <%= a.stats.total %> prospects<%= a.stats.lost ? ` · ${a.stats.lost} lost` : '' %></div>
+    </div>
+    <div class="cf-stat-card">
+      <div class="cf-stat-value">R <%= fmt.decimal(a.stats.earned_zar, 2) %></div>
+      <div class="cf-stat-label">Commission earned to date</div>
+      <div class="cf-stat-note">from statements on signed properties</div>
+    </div>
+  </section>
+
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title"><%= a.name %> · the book</div>
+    <div class="cf-card-sub">
+      Your fee on each mandate: <%= fmt.decimal(a.fee_pct, 2) %>%<%= a.is_platform ? ' · AccoFinder hosting keeps the commission' : ' · payments pays you the net after its 10%' %>
+    </div>
+
+    <details class="cf-card" style="margin-top: 1rem" <%= sections.length === 1 && !a.leads.length ? 'open' : '' %>>
+      <summary class="cf-card-title">Add a prospect</summary>
+      <form method="post" action="/agencies/leads" class="cf-form cf-form-grid" style="margin-top: .75rem">
+        <input type="hidden" name="agency_id" value="<%= a.id %>">
+        <label>Accommodation Provider's name
+          <input class="cf-input" type="text" name="contact_name" required minlength="2" maxlength="120" value="<%= form.contact_name || '' %>">
+        </label>
+        <label>Email (optional)
+          <input class="cf-input" type="email" name="email" maxlength="254" value="<%= form.email || '' %>">
+        </label>
+        <label>Phone (optional)
+          <input class="cf-input" type="tel" name="phone" maxlength="30" value="<%= form.phone || '' %>">
+        </label>
+        <label>Building name (optional)
+          <input class="cf-input" type="text" name="property_name" maxlength="160" value="<%= form.property_name || '' %>">
+        </label>
+        <label>Address (optional)
+          <input class="cf-input" type="text" name="address" maxlength="200" value="<%= form.address || '' %>">
+        </label>
+        <label>Suburb (optional)
+          <input class="cf-input" type="text" name="suburb" maxlength="80" value="<%= form.suburb || '' %>">
+        </label>
+        <label>City (optional)
+          <input class="cf-input" type="text" name="city" maxlength="80" value="<%= form.city || '' %>">
+        </label>
+        <label>How you found them
+          <select class="cf-input" name="source">
+            <option value="field" <%= (form.source || 'field') === 'field' ? 'selected' : '' %>>Field visit</option>
+            <option value="referral" <%= form.source === 'referral' ? 'selected' : '' %>>Referral</option>
+            <option value="walk_in" <%= form.source === 'walk_in' ? 'selected' : '' %>>Walk-in</option>
+            <option value="call" <%= form.source === 'call' ? 'selected' : '' %>>Phone call</option>
+            <option value="online" <%= form.source === 'online' ? 'selected' : '' %>>Online</option>
+          </select>
+        </label>
+        <label style="grid-column: 1 / -1">Notes
+          <textarea class="cf-input" name="note" rows="2" maxlength="2000" placeholder="What did they say? When should you follow up?"><%= form.note || '' %></textarea>
+        </label>
+        <div class="cf-form-actions">
+          <button class="cf-btn cf-btn-primary" type="submit">Add prospect</button>
+        </div>
+      </form>
+    </details>
+
+    <% if (!a.leads.length) { %>
+      <div class="cf-empty">
+        <p><strong>No prospects yet.</strong></p>
+        <p class="muted small">Add the accommodation providers you are talking to. Nothing here is committed until they propose a mandate — this book exists so supply work does not live in someone's phone.</p>
+      </div>
+    <% } else { %>
+      <div class="cf-table-wrap" style="margin-top: 1rem">
+        <table class="cf-table">
+          <thead><tr><th>Prospect</th><th>Building</th><th>Stage</th><th class="cf-num">Commission</th><th>Updated</th><th></th></tr></thead>
+          <tbody>
+            <% a.leads.forEach((l) => { %>
+              <tr>
+                <td class="cf-row-title">
+                  <%= l.contact_name %>
+                  <div class="small muted"><%= [l.email, l.phone].filter(Boolean).join(' · ') || 'no contact details' %></div>
+                </td>
+                <td>
+                  <% if (l.linked_property_name) { %>
+                    <%= l.linked_property_name %>
+                    <div class="small muted">mandate <%= l.mandate_status %><%= l.fee_pct != null ? ` · ${fmt.decimal(l.fee_pct, 2)}%` : '' %></div>
+                  <% } else { %>
+                    <%= l.property_name || l.address || '—' %>
+                    <div class="small muted"><%= [l.suburb, l.city].filter(Boolean).join(', ') || 'not linked to a property yet' %></div>
+                  <% } %>
+                </td>
+                <td><span class="cf-status cf-status-<%= stageClass(l.stage) %>"><%= l.stage %></span></td>
+                <td class="cf-num">
+                  <% if (l.stage === 'signed') { %>
+                    R <%= fmt.decimal(l.earned_zar, 2) %>
+                    <div class="small muted"><%= l.statement_months %> statement<%= l.statement_months === 1 ? '' : 's' %></div>
+                  <% } else { %>
+                    <span class="muted">—</span>
+                  <% } %>
+                </td>
+                <td class="small muted"><%= fmt.date(l.updated_at) %></td>
+                <td class="cf-num"><span class="small muted">details below</span></td>
+              </tr>
+              <tr class="cf-invite-row">
+                <td colspan="6">
+                  <details>
+                    <summary class="small">Update this prospect</summary>
+                    <div class="row wrap" style="gap: 1.5rem; align-items: flex-start; margin-top: .75rem">
+                      <form method="post" action="/agencies/leads/<%= l.id %>/update" class="cf-form" style="min-width: 260px">
+                        <input type="hidden" name="agency_id" value="<%= a.id %>">
+                        <label>Stage
+                          <select class="cf-input" name="stage">
+                            <% ['new','contacted','viewing','signed','lost'].forEach((s) => { %>
+                              <option value="<%= s %>" <%= l.stage === s ? 'selected' : '' %>><%= s %></option>
+                            <% }) %>
+                          </select>
+                        </label>
+                        <label>Notes
+                          <textarea class="cf-input" name="note" rows="2" maxlength="2000"><%= l.note || '' %></textarea>
+                        </label>
+                        <label>If lost, why?
+                          <input class="cf-input" type="text" name="lost_reason" maxlength="300" value="<%= l.lost_reason || '' %>">
+                        </label>
+                        <div class="cf-form-actions">
+                          <button class="cf-btn cf-btn-primary" type="submit">Save</button>
+                        </div>
+                      </form>
+
+                      <% if (['new','contacted','viewing'].includes(l.stage)) { %>
+                        <form method="post" action="/agencies/leads/<%= l.id %>/link" class="cf-form" style="min-width: 260px">
+                          <input type="hidden" name="agency_id" value="<%= a.id %>">
+                          <% if (a.linkable.length) { %>
+                            <label>Property with your mandate
+                              <select class="cf-input" name="property_id" required>
+                                <option value="">Choose…</option>
+                                <% a.linkable.forEach((m) => { %>
+                                  <option value="<%= m.property_id %>"><%= m.property_name %> (<%= m.status %><%= m.status === 'proposed' ? ', signs on activation' : '' %>)</option>
+                                <% }) %>
+                              </select>
+                            </label>
+                            <div class="cf-form-actions">
+                              <button class="cf-btn" type="submit">Link property</button>
+                            </div>
+                          <% } else { %>
+                            <p class="muted small">No property carries a mandate with you yet. The accommodation provider proposes one from their own Agencies page; once it appears here, you can link this prospect and the lead signs when the mandate is active.</p>
+                          <% } %>
+                        </form>
+                      <% } else if (l.stage === 'signed') { %>
+                        <p class="muted small" style="max-width: 320px">
+                          Signed on <%= fmt.date(l.signed_at) %>. Commission is read from the monthly statement for
+                          <%= l.linked_property_name || 'the linked property' %> — raise it from the Statements page when the desk has taken money.
+                          <br><a class="cf-btn" style="margin-top: .5rem" href="/agencies/statements?property=<%= l.property_id %>">Open statements</a>
+                        </p>
+                      <% } else { %>
+                        <p class="muted small" style="max-width: 320px"><%= l.lost_reason ? `Lost: ${l.lost_reason}` : 'Closed. Move it back a stage above to work it again.' %></p>
+                      <% } %>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+  </section>
+<% }) %>
+
+<%- include('partials/footer') %>

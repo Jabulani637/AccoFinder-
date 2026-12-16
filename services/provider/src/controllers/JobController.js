@@ -18,11 +18,19 @@ class JobController {
     this.decline = this.decline.bind(this);
   }
 
-  /** GET /jobs?state=open|active|done */
+  /** GET /jobs?state=open|active|done|returned|invitations */
   async page(req, res, next) {
     try {
       const list = await this.jobs.list(req.user, req.query.state);
-      res.render('jobs', { title: 'My jobs', state: list.state, jobs: list.jobs, counts: list.counts });
+      res.render('jobs', {
+        title: 'My jobs',
+        state: list.state,
+        // The invitations lane carries agreements instead of jobs, and only one of the two is ever
+        // populated: the tab strip stays one component, and each lane renders its own row shape.
+        jobs: list.jobs || [],
+        contracts: list.contracts || [],
+        counts: list.counts,
+      });
     } catch (err) {
       next(err);
     }
@@ -50,7 +58,10 @@ class JobController {
   async apiList(req, res, next) {
     try {
       const list = await this.jobs.list(req.user, req.query.state);
-      res.json({ state: list.state, counts: list.counts, jobs: list.jobs });
+      res.json({
+        state: list.state, counts: list.counts,
+        jobs: list.jobs || [], contracts: list.contracts || [],
+      });
     } catch (err) {
       next(err);
     }

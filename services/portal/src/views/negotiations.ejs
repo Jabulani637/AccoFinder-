@@ -43,8 +43,8 @@
       <div class="cf-card-body">
         <% if (!hybrid) { %>
           <div class="cf-form-error">
-            Offers are not enabled on this account yet. A landlord who has not opted in still prices
-            every unit at a fixed rent, so seekers apply at the number on the page — there is nothing
+            Offers are not enabled on this account yet. An accommodation provider who has not opted in still prices
+            every unit at a fixed rent, so residents apply at the number on the page — there is nothing
             to answer here.
           </div>
           <hr class="cf-divider">
@@ -113,7 +113,7 @@
                   <div class="cf-avatar"><%= initial(thread.applicant.name) %></div>
                   <div class="grow">
                     <div>
-                      <strong><%= thread.applicant.name || 'A seeker' %></strong>
+                      <strong><%= thread.applicant.name || 'A resident' %></strong>
                       <% if (thread.seeker_area) { %><span class="small muted">· <%= thread.seeker_area %></span><% } %>
                     </div>
                     <div class="small muted">
@@ -161,7 +161,7 @@
       <div class="cf-card"><div class="cf-empty">
         <h2>No offers yet</h2>
         <p class="muted">
-          A thread appears the moment a seeker makes an offer on one of your units. Turn offers on for
+          A thread appears the moment a resident makes an offer on one of your units. Turn offers on for
           a listing from its <strong>pricing</strong> screen.
         </p>
         <a class="cf-btn cf-btn-primary" href="/listings">My listings</a>

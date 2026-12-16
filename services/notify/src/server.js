@@ -34,7 +34,7 @@ const { EventController } = require('./controllers/EventController');
 
 /**
  * NotifyEngine — composition root for services/notify
- * (http://notify.accofinder.localhost, port 3400, database `acco_notify`).
+ * (http://notify.accofinder.test, port 3400, database `acco_notify`).
  *
  * Layering, top to bottom: Router → Controllers → Services → Repositories → Db, with
  * identity resolved over HTTP (IdentityClient) and transports reached through
@@ -135,6 +135,7 @@ class NotifyEngine {
       inbox: new InboxController({
         inbox: this.services.inbox,
         config: this.config,
+        auth: this.auth,
         entitlementService: this.services.entitlement,
         billing: this.services.billing,
         logger: this.logger,

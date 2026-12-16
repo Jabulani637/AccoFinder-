@@ -1,0 +1,140 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const bedsByListing = {};
+  beds.forEach(function (b) {
+    const key = String(b.listing_id);
+    if (!bedsByListing[key]) bedsByListing[key] = [];
+    bedsByListing[key].push(b);
+  });
+  const PILL = { pending: 'pending', confirmed: 'submitted', active: 'accepted', completed: 'live', cancelled: 'rejected', transferred: 'draft' };
+  const live = allocations.filter(function (a) { return ['pending', 'confirmed', 'active'].includes(a.status); });
+  const past = allocations.filter(function (a) { return !['pending', 'confirmed', 'active'].includes(a.status); });
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Allocations</h1>
+          <div class="small muted">
+            Who holds which bed. A pending allocation is a hold; confirming it reserves the bed; a
+            check-in marks the bed occupied. The database allows only one live allocation per bed and
+            per person, so a double booking is refused rather than shown.
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/housing">Housing</a>
+          <a class="cf-btn cf-btn-sm" href="/housing/tenants">Residents</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= live.length %> live</span>
+        <span class="cf-chip"><%= past.length %> closed</span>
+        <span class="cf-chip"><%= awaiting.length %> applicant(s) waiting for a bed</span>
+        <span class="cf-chip"><%= beds.length %> free bed(s)</span>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Accepted applicants with no bed</h2></div>
+      <div class="cf-card-body">
+        <% if (!awaiting.length) { %>
+          <p class="small muted">Every accepted applicant has a bed. Nothing is waiting.</p>
+        <% } %>
+        <% awaiting.forEach(function (a) { %>
+          <% const options = bedsByListing[String(a.listing_id)] || []; %>
+          <div class="cf-tile">
+            <div class="row spread wrap">
+              <div class="grow">
+                <div><strong><%= a.applicant_name %></strong> · <%= a.applicant_email %></div>
+                <div class="small muted">
+                  <%= a.property_name %> · <%= a.room_number ? `Room ${a.room_number} ` : '' %><%= a.room_title %>
+                  · rent <%= fmt.money(a.agreed_rent_zar || a.quoted_rent_zar || a.rent_zar) %>/month
+                  <% if (a.move_in_date) { %> · wants <%= fmt.date(a.move_in_date) %><% } %>
+                </div>
+              </div>
+            </div>
+            <% if (!options.length) { %>
+              <div class="cf-form-error">
+                No free bed in that room. <a href="/housing/rooms/<%= a.listing_id %>">Open the room</a> to add a bed or free one.
+              </div>
+            <% } else { %>
+              <form method="post" action="/housing/allocations" class="row wrap">
+                <input type="hidden" name="application_id" value="<%= a.id %>">
+                <input type="hidden" name="return_to" value="/housing/allocations">
+                <select class="cf-select" name="bed_id" aria-label="Bed for <%= a.applicant_name %>" required>
+                  <% options.forEach(function (b) { %>
+                    <option value="<%= b.bed_id %>">Bed <%= b.number %><%= b.label ? ` · ${b.label}` : '' %> — <%= b.property_name %></option>
+                  <% }); %>
+                </select>
+                <input class="cf-input" type="date" name="move_in_on" aria-label="Move-in date" value="<%= a.move_in_date ? String(a.move_in_date).slice(0, 10) : '' %>">
+                <input class="cf-input" type="number" name="rent_zar" min="0" step="0.01" placeholder="Rent" aria-label="Monthly rent"
+                       value="<%= a.agreed_rent_zar || a.quoted_rent_zar || a.rent_zar || '' %>">
+                <label class="row wrap"><input type="checkbox" name="confirm" value="1"> Confirm now</label>
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Allocate</button>
+              </form>
+            <% } %>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Live allocations (<%= live.length %>)</h2></div>
+      <div class="cf-card-body">
+        <% if (!live.length) { %>
+          <p class="small muted">No bed is held, reserved or occupied right now.</p>
+        <% } %>
+        <% live.forEach(function (al) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div>
+                <strong><a href="/housing/allocations/<%= al.id %>"><%= al.ref %></a></strong> · <%= al.tenant_name %>
+                <span class="cf-status cf-status-<%= PILL[al.status] || 'draft' %>"><%= statusWords[al.status] || al.status %></span>
+                <% if (al.checked_in) { %><span class="cf-chip">checked in</span><% } %>
+              </div>
+              <div class="small muted">
+                <%= al.property_name %> · <%= al.building_name ? `${al.building_name} · ` : '' %><%= al.room_number ? `Room ${al.room_number} ` : '' %><%= al.room_title %>
+                · bed <%= al.bed_number %> · from <%= fmt.date(al.move_in_on) %>
+                <% if (al.move_out_on) { %> · to <%= fmt.date(al.move_out_on) %><% } %>
+              </div>
+              <% if (al.student_elsewhere) { %>
+                <div class="cf-form-error">A second live allocation exists for this person somewhere else.</div>
+              <% } %>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/housing/allocations/<%= al.id %>">Open</a>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Closed allocations (<%= past.length %>)</h2></div>
+      <div class="cf-card-body">
+        <% if (!past.length) { %>
+          <p class="small muted">Nothing has been cancelled, transferred or checked out yet.</p>
+        <% } %>
+        <% past.forEach(function (al) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div>
+                <strong><a href="/housing/allocations/<%= al.id %>"><%= al.ref %></a></strong> · <%= al.tenant_name %>
+                <span class="cf-status cf-status-<%= PILL[al.status] || 'draft' %>"><%= statusWords[al.status] || al.status %></span>
+              </div>
+              <div class="small muted">
+                <%= al.property_name %> · <%= al.room_title %> · bed <%= al.bed_number %>
+                · <%= fmt.date(al.move_in_on) %><% if (al.move_out_on) { %> → <%= fmt.date(al.move_out_on) %><% } %>
+              </div>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/housing/allocations/<%= al.id %>">Open</a>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

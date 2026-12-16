@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 /**
  * Templates — the kind→copy catalog the trigger API renders from, so calling
@@ -27,7 +27,7 @@ class Templates {
     'application.new': {
       premium: ['email'],
       title: () => 'New application received',
-      body: (v) => `${v.applicant_name || 'A seeker'} applied for ${v.listing_title || 'your listing'}.`,
+      body: (v) => `${v.applicant_name || 'A resident'} applied for ${v.listing_title || 'your listing'}.`,
     },
     'application.decision': {
       premium: ['email', 'sms'],
@@ -48,7 +48,7 @@ class Templates {
     'job.assigned': {
       premium: ['email', 'sms'],
       title: () => 'New job assigned to you',
-      body: (v) => `${v.landlord_name || 'A landlord'} assigned ${v.request_title || 'a maintenance job'} to you.${v.scheduled_for ? ` Scheduled for ${v.scheduled_for}.` : ''}`,
+      body: (v) => `${v.landlord_name || 'An accommodation provider'} assigned ${v.request_title || 'a maintenance job'} to you.${v.scheduled_for ? ` Scheduled for ${v.scheduled_for}.` : ''}`,
     },
     'job.status': {
       premium: ['email', 'sms'],
@@ -65,6 +65,20 @@ class Templates {
       title: (v) => `New message from ${v.sender_name || 'your counterpart'}`,
       body: (v) => Templates.clip(v.body || '', 160),
     },
+    // The public "Questions and comments" block on a listing: a verified seeker asks, the
+    // landlord and other seekers answer. Two kinds rather than one, because the two readers do
+    // different jobs — the landlord decides whether to answer, the asker wants the answer —
+    // and the bell's grouping is the reader, not the URL.
+    'question.new': {
+      premium: ['email'],
+      title: () => 'New question on your listing',
+      body: (v) => `${v.asker_name || 'A resident'} asked about ${v.listing_title || 'your listing'}: ${Templates.clip(v.body || '', 160)}`,
+    },
+    'question.reply': {
+      premium: ['email'],
+      title: (v) => `${v.author_name || 'Someone'} answered your question`,
+      body: (v) => `${v.listing_title ? `On ${v.listing_title}: ` : ''}${Templates.clip(v.body || '', 160)}`,
+    },
     // The negotiation family (docs/hybrid-pricing-brief.md §2/§4): portal raises one of these
     // per offer state change and payments raises the holding-fee receipt, so the engine is the
     // only copy writer. A body names at most one first name and the listing title — the ceiling
@@ -75,7 +89,7 @@ class Templates {
     'offer.received': {
       premium: ['email', 'sms'],
       title: () => 'New offer on your listing',
-      body: (v) => `${v.applicant_name || 'A seeker'} offered ${Templates.money(v.offer_rent, 'a rent')} for ${v.listing_title || 'your listing'} — round ${v.round || 1} of ${v.max_rounds || 3}.`
+      body: (v) => `${v.applicant_name || 'A resident'} offered ${Templates.money(v.offer_rent, 'a rent')} for ${v.listing_title || 'your listing'} — round ${v.round || 1} of ${v.max_rounds || 3}.`
         + `${v.hours_left ? ` You have ${v.hours_left} to respond.` : ''}`
         // §4's collection style: the landlord who asked for 48 hours is told the window, not a
         // countdown, and portal sends `hours_left` empty on exactly those threads.
@@ -94,8 +108,8 @@ class Templates {
     },
     'offer.countered': {
       premium: ['email', 'sms'],
-      title: () => 'The landlord countered your offer',
-      body: (v) => `For ${v.listing_title || 'that listing'} the landlord came back with ${Templates.money(v.counter_rent, 'a new rent')} against ${v.offer_rent ? `your ${Templates.money(v.offer_rent)} offer` : 'your offer'} — round ${v.round || 1} of ${v.max_rounds || 3}.`
+      title: () => 'The accommodation provider countered your offer',
+      body: (v) => `For ${v.listing_title || 'that listing'} the accommodation provider came back with ${Templates.money(v.counter_rent, 'a new rent')} against ${v.offer_rent ? `your ${Templates.money(v.offer_rent)} offer` : 'your offer'} — round ${v.round || 1} of ${v.max_rounds || 3}.`
         + `${v.hours_left ? ` You have ${v.hours_left} to respond.` : ''}`,
     },
     'offer.accepted': {
@@ -107,7 +121,7 @@ class Templates {
     'offer.rejected': {
       premium: ['email'],
       title: () => 'Your offer was declined',
-      body: (v) => `The landlord declined ${v.offer_rent ? `your ${Templates.money(v.offer_rent)} offer` : 'your offer'} for ${v.listing_title || 'that listing'}.`
+      body: (v) => `The accommodation provider declined ${v.offer_rent ? `your ${Templates.money(v.offer_rent)} offer` : 'your offer'} for ${v.listing_title || 'that listing'}.`
         + `${v.reason ? ` They said: ${v.reason}` : ''}`,
     },
     'offer.expired': {
@@ -168,7 +182,7 @@ class Templates {
       title: () => 'Payout reversed by the bank',
       body: (v) => `The bank returned your ${Templates.money(v.amount, 'payout')}${v.reference ? ` (reference ${v.reference})` : ''}`
         + `${v.reason ? `: ${v.reason}.` : '. The account details may not have matched.'}`
-        + ' Check your banking details on your provider profile, then contact support.',
+        + ' Check your banking details on your service professional profile, then contact support.',
     },
     'bill.issued': {
       premium: ['email', 'sms'],
@@ -235,8 +249,41 @@ class Templates {
     },
     'provider.verified': {
       premium: ['email'],
-      title: () => 'Your provider profile is verified',
-      body: () => 'Staff verified your provider profile — you now rank in the landlord directory.',
+      title: () => 'Your service professional profile is verified',
+      body: () => 'Staff verified your service professional profile — you now rank in the accommodation provider directory.',
+    },
+    /*
+     * §7 of roles-applications-contracts-brief: the four moves on a host↔provider agreement. They are
+     * catalogued here rather than left as caller-defined slugs for one concrete reason — an uncatalogued
+     * kind makes `title` a required field (NotifyRequest.build), and the maintenance service sends an event
+     * and its variables, not copy. Every contract notice it raised was therefore answered 422 and dropped.
+     * Each of these reads from whichever side receives it: `#tell` only ever sends to the other party.
+     */
+    'contract.invited': {
+      premium: ['email'],
+      title: (v) => `${v.host_name || 'A host'} wants you on their properties`,
+      body: (v) => `${v.host_name || 'A host'} invited you to work on ${v.property_label || 'their properties'}`
+        + `${v.rate_note ? `, on these terms: ${v.rate_note}` : '.'}`
+        + ' Answer it from the invitations on your desk.',
+    },
+    'contract.accepted': {
+      premium: ['email'],
+      title: () => 'Your provider accepted',
+      body: (v) => `${v.provider_name || 'The service professional'} accepted your invitation and can now be`
+        + ` assigned work on ${v.property_label || 'your properties'}.`,
+    },
+    'contract.declined': {
+      premium: ['email'],
+      title: () => 'Invitation declined',
+      body: (v) => `${v.provider_name || 'That service professional'} declined your invitation`
+        + `${v.decision_note ? `: ${v.decision_note}` : '.'} You can still assign them a single job.`,
+    },
+    'contract.revoked': {
+      premium: ['email'],
+      title: () => 'Agreement ended',
+      body: (v) => `The agreement between ${v.host_name || 'the host'} and ${v.provider_name || 'the service professional'}`
+        + ` for ${v.property_label || 'those properties'} has ended`
+        + `${v.decision_note ? `: ${v.decision_note}` : '.'} Jobs already raised are not affected.`,
     },
     generic: {
       premium: ['email'],
@@ -278,6 +325,10 @@ class Templates {
     'subscription.past_due': 'i-settings',
     'subscription.renewed': 'i-check',
     'provider.verified': 'i-shield-check',
+    'contract.invited': 'i-file',
+    'contract.accepted': 'i-check',
+    'contract.declined': 'i-close',
+    'contract.revoked': 'i-close',
     generic: 'i-bell',
   };
 

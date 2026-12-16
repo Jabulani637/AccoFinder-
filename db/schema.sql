@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS account.users (
   -- transparently on the next correct login (AuthService::rehashOnLogin).
   password_hash TEXT NOT NULL,
   full_name     TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN ('seeker','landlord','provider','staff','admin')),
+  role          TEXT NOT NULL CHECK (role IN ('seeker','landlord','provider','staff','admin','manager','housekeeper','agency')),
   is_verified   BOOLEAN NOT NULL DEFAULT false,
   is_suspended  BOOLEAN NOT NULL DEFAULT false,
   -- The account states the recovery spec names, derived from the two flags above rather than stored
@@ -35,12 +35,54 @@ CREATE TABLE IF NOT EXISTS account.users (
   email_verified_at TIMESTAMPTZ,
   password_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   avatar_seed   TEXT NOT NULL DEFAULT substr(md5(random()::text), 1, 16),
+  -- The two granted desks. `role` says which hat the account signed up wearing; these say what the platform has
+  -- approved, which is a question with a separate history (an account can hold both). Written only in the same
+  -- transaction as the approved account.role_application row, and rebuildable from it — db/migrations/
+  -- 2026-12-15-role-grants.sql §1 explains why the answer sits on the user row instead of being joined per request.
+  can_host      BOOLEAN NOT NULL DEFAULT false,
+  can_provider  BOOLEAN NOT NULL DEFAULT false,
+  -- Which desk the member lands on. Kept separate from the grants because a host who mostly rents still wants to
+  -- arrive at the mart.
+  last_desk     TEXT NOT NULL DEFAULT 'web'
+                CHECK (last_desk IN ('web','portal','provider','ops','staff')),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_login_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_key ON account.users (email_normalized);
 -- Not UNIQUE (email): see email_normalized. A database created before 2026-10-26 still carries the
 -- constraint and the migration drops it; a fresh one never has it.
+
+-- One row carries both halves of a desk application: what the member asked for, and whether the platform said
+-- yes. 'approved' IS the grant — there is no second grants table to fall out of step with it. The host and
+-- provider forms ask for different things, so the form itself lives in `answers` and the decisions live in
+-- columns the queue filters on. ops.mandate is the precedent for the status vocabulary.
+CREATE TABLE IF NOT EXISTS account.role_application (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id         BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  kind            TEXT   NOT NULL CHECK (kind IN ('host','provider')),
+  status          TEXT   NOT NULL DEFAULT 'draft'
+                  CHECK (status IN ('draft','pending','action_required',
+                                    'approved','declined','withdrawn','suspended')),
+  answers         JSONB  NOT NULL DEFAULT '{}'::jsonb,
+  -- A storage key on the account service's disk, never a public URL: an ownership document is not a listing
+  -- photo and does not get to live behind CF_MEDIA_BASE.
+  document_path   TEXT,
+  document_mime   TEXT,
+  document_bytes  INT,
+  document_name   TEXT,
+  submitted_at    TIMESTAMPTZ,
+  decided_by      BIGINT REFERENCES account.users(id),
+  decided_at      TIMESTAMPTZ,
+  reason          TEXT   NOT NULL DEFAULT '',
+  requested_item  TEXT   NOT NULL DEFAULT '',
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, kind)
+);
+CREATE INDEX IF NOT EXISTS role_application_queue_idx
+  ON account.role_application (kind, status, submitted_at);
+CREATE INDEX IF NOT EXISTS role_application_user_idx
+  ON account.role_application (user_id, kind, status);
 
 CREATE TABLE IF NOT EXISTS account.profiles (
   user_id    BIGINT PRIMARY KEY REFERENCES account.users(id) ON DELETE CASCADE,
@@ -761,6 +803,36 @@ CREATE TABLE IF NOT EXISTS listings.bed (
 CREATE INDEX IF NOT EXISTS bed_listing_idx ON listings.bed (listing_id, number);
 CREATE INDEX IF NOT EXISTS bed_state_idx   ON listings.bed (state) WHERE state <> 'active';
 
+-- ── 3B · public questions and comments on a listing ───────────────────────────────────────────
+-- Behind the "Questions and comments" block: a verified seeker asks in public, the landlord and
+-- other seekers reply. Questions and replies share one table, split by parent_id; a reply's parent
+-- is always a root post, which the service enforces because a CHECK cannot read another row.
+-- author_name/author_role are snapshots taken from the signed-in member (portal and web read this
+-- table, account.users belongs to neither), and author_id survives so the person a landlord answers
+-- can be notified. `hidden` is the landlord's reversible lever; nothing is ever deleted.
+CREATE TABLE IF NOT EXISTS listings.listing_post (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id   BIGINT NOT NULL REFERENCES listings.listing(id) ON DELETE CASCADE,
+  parent_id    BIGINT REFERENCES listings.listing_post(id) ON DELETE CASCADE,
+  author_id    BIGINT REFERENCES account.users(id) ON DELETE SET NULL,
+  author_name  TEXT NOT NULL DEFAULT '',
+  author_role  TEXT NOT NULL DEFAULT 'seeker'
+               CHECK (author_role IN ('seeker','landlord','staff')),
+  body         TEXT NOT NULL
+               CHECK (char_length(btrim(body)) BETWEEN 2 AND 1200),
+  status       TEXT NOT NULL DEFAULT 'visible'
+               CHECK (status IN ('visible','hidden')),
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (parent_id IS NULL OR parent_id <> id)
+);
+CREATE INDEX IF NOT EXISTS listing_post_listing_idx
+  ON listings.listing_post (listing_id, created_at);
+CREATE INDEX IF NOT EXISTS listing_post_parent_idx
+  ON listings.listing_post (parent_id, created_at) WHERE parent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS listing_post_open_idx
+  ON listings.listing_post (listing_id) WHERE parent_id IS NULL AND status = 'visible';
+
 -- ── 4 · the structured address (§3B) ──────────────────────────────────────────────────────────
 -- Additive columns on the row that already holds the address, following the precedent this database
 -- set for a person's address at account.tenant_profiles (schema.sql:215): country, province, city,
@@ -1267,6 +1339,24 @@ CREATE TABLE IF NOT EXISTS placement_document (
 );
 CREATE INDEX IF NOT EXISTS placement_document_allocation_idx ON placement_document (allocation_id);
 
+-- §"what other hosts say about this person" (owner request 2026-12-08): a host reviewing a resident
+-- after their stay ends, so the next host reads the verdict before accepting them. One review per
+-- completed stay, keyed on the allocation — the reviewer is always that allocation's own landlord,
+-- checked in HousingService. A rating is required (1–5) and the words are optional. Held as user
+-- ids like everything else here; names stay in account.
+CREATE TABLE IF NOT EXISTS tenant_review (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  allocation_id  BIGINT NOT NULL REFERENCES allocation(id),
+  reviewer_id    BIGINT NOT NULL REFERENCES account.users(id),
+  tenant_user_id BIGINT NOT NULL REFERENCES account.users(id),
+  rating         SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment        TEXT NOT NULL DEFAULT '' CHECK (char_length(comment) <= 1200),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (allocation_id)
+);
+CREATE INDEX IF NOT EXISTS tenant_review_tenant_idx ON tenant_review (tenant_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS tenant_review_reviewer_idx ON tenant_review (reviewer_id, created_at DESC);
+
 RESET search_path;
 
 CREATE SCHEMA IF NOT EXISTS chat;
@@ -1354,7 +1444,43 @@ CREATE TABLE IF NOT EXISTS provider_profile (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Landlord's own shortlist of providers ("pick a service provider from his portal")
+-- A host's standing arrangement with a provider: the thing that was missing when the only record of "this host
+-- uses this plumber" was one shortlist table nobody read (landlord_provider, below, still declared for that
+-- reason) and a provider_id on one tenant's fault report. Lifecycle verbs are copied from ops.mandate on
+-- purpose, and the columns a job needs to be quotable (rate_note, valid dates) live here rather than on the job.
+CREATE TABLE IF NOT EXISTS contract (
+  id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  landlord_user_id  BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  provider_user_id  BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  property_id       BIGINT REFERENCES listings.property(id) ON DELETE SET NULL,  -- NULL = every property this host has
+  trades            INT[]    NOT NULL DEFAULT '{}',        -- empty = any trade
+  rate_note         TEXT     NOT NULL DEFAULT '',
+  scope_note        TEXT     NOT NULL DEFAULT '',
+  -- What the decision said, in the deciding party's own words: a provider's reason for declining, a host's
+  -- reason for revoking. `role_application.reason` carries the same idea for a desk grant, for the same
+  -- reason — a refusal the other side cannot re-read is a refusal they cannot answer.
+  decision_note     TEXT     NOT NULL DEFAULT '',
+  status            TEXT     NOT NULL DEFAULT 'proposed'
+                    CHECK (status IN ('proposed','active','declined','revoked')),
+  proposed_by       BIGINT REFERENCES account.users(id),
+  decided_by        BIGINT REFERENCES account.users(id),
+  proposed_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at        TIMESTAMPTZ,
+  valid_from        DATE,
+  valid_to          DATE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (landlord_user_id <> provider_user_id),
+  CHECK (valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS contract_one_active
+  ON contract (landlord_user_id, provider_user_id, COALESCE(property_id, 0))
+  WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS contract_provider_idx ON contract (provider_user_id, status, proposed_at DESC);
+CREATE INDEX IF NOT EXISTS contract_landlord_idx ON contract (landlord_user_id, status);
+
+-- Landlord's own shortlist of providers ("pick a service provider from his portal"). Kept: a host can favour a
+-- provider without any agreement being in force. `maintenance.contract` is what carries terms.
 CREATE TABLE IF NOT EXISTS landlord_provider (
   landlord_id  BIGINT REFERENCES account.users(id),
   provider_id  BIGINT REFERENCES account.users(id),
@@ -1365,11 +1491,24 @@ CREATE TABLE IF NOT EXISTS landlord_provider (
 
 -- The work order. approval by landlord, assignment + confirmation by landlord,
 -- execution status by provider (documented per-transition writers).
+--
+-- 2026-12-15: the host became able to originate work, not only to react to a tenant's report. That is why
+-- tenant_id and listing_id are both nullable now — a geyser in an empty flat has no occupant and, depending on
+-- how the property is sold, no listing either — and why `property_id` and `contract_id` exist to point at the
+-- place and the arrangement instead. `service_request_has_a_place` is the guard that keeps that honest: a job
+-- must resolve to somebody's home one way or the other. Status values did not change, because RequestTransition
+-- already permits the landlord to move pending → approved (services/provider/src/models/RequestTransition.js:46);
+-- the new path only decides who is allowed to create the row.
 CREATE TABLE IF NOT EXISTS service_request (
   id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  listing_id     BIGINT NOT NULL REFERENCES listings.listing(id),
-  tenant_id      BIGINT NOT NULL REFERENCES account.users(id),   -- accepted applicant (occupant)
+  listing_id     BIGINT REFERENCES listings.listing(id),
+  tenant_id      BIGINT REFERENCES account.users(id),   -- accepted applicant (occupant), when there is one
+  property_id    BIGINT REFERENCES listings.property(id) ON DELETE SET NULL,   -- the host's building
+  contract_id    BIGINT REFERENCES contract(id) ON DELETE SET NULL,
   landlord_id    BIGINT NOT NULL REFERENCES account.users(id),   -- denormalized from listing
+  source         TEXT NOT NULL DEFAULT 'tenant_report'
+                 CHECK (source IN ('tenant_report','host_request','scheduled')),
+  raised_by      BIGINT REFERENCES account.users(id) ON DELETE SET NULL,   -- who filed it, whichever desk
   category_id    INT REFERENCES service_category(id),
   title          TEXT NOT NULL,
   description    TEXT NOT NULL DEFAULT '',
@@ -1388,12 +1527,16 @@ CREATE TABLE IF NOT EXISTS service_request (
   -- landlord close-out
   confirmed_at   TIMESTAMPTZ, rating INT CHECK (rating BETWEEN 1 AND 5),
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT service_request_has_a_place CHECK (tenant_id IS NOT NULL OR property_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS sr_status_idx ON service_request (status);
 CREATE INDEX IF NOT EXISTS sr_landlord_idx ON service_request (landlord_id);
 CREATE INDEX IF NOT EXISTS sr_provider_idx ON service_request (provider_id);
 CREATE INDEX IF NOT EXISTS sr_tenant_idx ON service_request (tenant_id);
+CREATE INDEX IF NOT EXISTS sr_property_idx ON service_request (property_id) WHERE property_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sr_contract_idx ON service_request (contract_id) WHERE contract_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sr_source_idx ON service_request (source, status);
 
 CREATE TABLE IF NOT EXISTS request_photo (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1505,7 +1648,7 @@ INSERT INTO amenity (slug, name) VALUES
  ('balcony','Balcony'),('garden','Garden'),('dsm','DSM/TV'),('bakkies_share','Share transport nearby')
 ON CONFLICT (slug) DO NOTHING;
 
--- ============ payments (owned by services/payments — pay.accofinder.localhost) ============
+-- ============ payments (owned by services/payments — pay.accofinder.test) ============
 -- Money doctrine: this service is the ONLY place card/charge/payout state lives.
 -- Other services never move money themselves — they create invoices through the
 -- internal API (CONTRACTS §4/§8) and read status back. Amounts are ZAR NUMERIC(12,2),
@@ -1575,9 +1718,12 @@ CREATE INDEX IF NOT EXISTS charge_user_idx ON charge (user_id, status);
 -- lines it settled; a per-line kind would force one charge per line and make a part-payment a lie.
 -- `booking_fee` is the guest-facing confirmation charge the booking flow raises; it carries the
 -- add-on platform fee (Charge.feePolicy), which is why it is a kind and not a bill line.
+-- `hosting_fee` is the built-in AccoFinder Hosting agency's share of a property's desk receipts
+-- (db/migrations/2026-12-03-hosting-fee-kind.sql): the platform's own money, so fee policy is
+-- `none` and no provider payout is created.
 ALTER TABLE payments.charge DROP CONSTRAINT IF EXISTS charge_kind_check;
 ALTER TABLE payments.charge ADD CONSTRAINT charge_kind_check
-  CHECK (kind IN ('application_fee','deposit','holding_fee','plan','invoice','usage','rent','booking_fee'));
+  CHECK (kind IN ('application_fee','deposit','holding_fee','plan','invoice','usage','rent','booking_fee','hosting_fee'));
 
 CREATE TABLE IF NOT EXISTS payout (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1874,7 +2020,7 @@ ALTER TABLE payments.money_history DROP CONSTRAINT IF EXISTS money_history_table
 ALTER TABLE payments.money_history ADD CONSTRAINT money_history_table_check
   CHECK (table_name IN ('charge','payout','subscription','lease','bill','mandate'));
 
--- ============ notifications (owned by services/notify — notify.accofinder.localhost, Phase 5 brief) ============
+-- ============ notifications (owned by services/notify — notify.accofinder.test, Phase 5 brief) ============
 CREATE SCHEMA IF NOT EXISTS notify;
 SET search_path TO notify;
 
@@ -1884,6 +2030,15 @@ CREATE TABLE IF NOT EXISTS entitlement (
   email_enabled  BOOLEAN NOT NULL DEFAULT false,
   sms_enabled    BOOLEAN NOT NULL DEFAULT false,
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- the RECIPIENT's own consent (Phase 5 §5): no row = consented, nothing muted
+CREATE TABLE IF NOT EXISTS recipient_preference (
+  recipient_user_id BIGINT PRIMARY KEY,
+  email_enabled     BOOLEAN NOT NULL DEFAULT true,
+  sms_enabled       BOOLEAN NOT NULL DEFAULT true,
+  muted_kinds       TEXT[]  NOT NULL DEFAULT '{}',
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS notification (
@@ -2095,5 +2250,438 @@ SELECT l.id       AS listing_id,
 -- the word maintenance for it.
 
 RESET search_path;
+
+-- ============ ops (owned by services/ops Node — accommodation operations portal) ============
+-- Mirrors db/migrations/2026-11-29-ops-portal.sql (minus the constraint-swap DO block, because a
+-- fresh install creates account.users with the widened role list above). Privileges are granted by
+-- tools/db-apply.js for every schema it applies, exactly as for the blocks above.
+CREATE SCHEMA IF NOT EXISTS ops;
+SET search_path TO ops;
+
+-- One person, one property, one role. The owner (landlord) needs no row: he reaches every
+-- property he owns by listings.property.landlord_id. A member row grants a manager or housekeeper
+-- access to exactly one building, which is why the unique key is (property, email).
+CREATE TABLE IF NOT EXISTS member (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  landlord_id  BIGINT NOT NULL REFERENCES account.users(id),
+  property_id  BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  user_id      BIGINT REFERENCES account.users(id),
+  email        TEXT NOT NULL,
+  full_name    TEXT NOT NULL DEFAULT '',
+  role         TEXT NOT NULL CHECK (role IN ('admin','manager','housekeeper')),
+  status       TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','active','revoked')),
+  token        TEXT UNIQUE,
+  invited_by   BIGINT REFERENCES account.users(id),
+  invited_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  accepted_at  TIMESTAMPTZ,
+  UNIQUE (property_id, email)
+);
+CREATE INDEX IF NOT EXISTS member_user_idx ON member (user_id);
+CREATE INDEX IF NOT EXISTS member_landlord_idx ON member (landlord_id);
+
+-- The legal guest register: what a check-in form records about the person, kept once per guest
+-- so a repeat visitor is one row and their history is the bookings that point here.
+CREATE TABLE IF NOT EXISTS guest (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  landlord_id  BIGINT NOT NULL REFERENCES account.users(id),
+  property_id  BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  full_name    TEXT NOT NULL,
+  id_type      TEXT NOT NULL DEFAULT 'sa_id' CHECK (id_type IN ('sa_id','passport','other')),
+  id_number    TEXT NOT NULL DEFAULT '',
+  phone        TEXT NOT NULL DEFAULT '',
+  email        TEXT NOT NULL DEFAULT '',
+  vehicle_reg  TEXT NOT NULL DEFAULT '',
+  notes        TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS guest_property_idx ON guest (property_id, lower(full_name));
+
+-- A reservation from enquiry to check-out. `ref` is the number a guest quotes on the phone and
+-- the desk writes on the receipt; it is derived from the id so it can never disagree with it.
+CREATE TABLE IF NOT EXISTS booking (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ref             TEXT GENERATED ALWAYS AS ('AFB-' || lpad(id::text, 6, '0')) STORED,
+  landlord_id     BIGINT NOT NULL REFERENCES account.users(id),
+  property_id     BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  room_listing_id BIGINT REFERENCES listings.listing(id) ON DELETE SET NULL,
+  guest_id        BIGINT NOT NULL REFERENCES guest(id),
+  check_in        DATE NOT NULL,
+  check_out       DATE NOT NULL,
+  guests          INT NOT NULL DEFAULT 1 CHECK (guests > 0),
+  nightly_rate    NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (nightly_rate >= 0),
+  status          TEXT NOT NULL DEFAULT 'confirmed'
+                  CHECK (status IN ('enquiry','confirmed','checked_in','checked_out','cancelled','no_show')),
+  source          TEXT NOT NULL DEFAULT 'phone',
+  notes           TEXT NOT NULL DEFAULT '',
+  created_by      BIGINT REFERENCES account.users(id),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  confirmed_at    TIMESTAMPTZ,
+  checked_in_at   TIMESTAMPTZ,
+  checked_out_at  TIMESTAMPTZ,
+  cancelled_at    TIMESTAMPTZ,
+  cancel_reason   TEXT,
+  CHECK (check_out > check_in)
+);
+CREATE INDEX IF NOT EXISTS booking_property_idx ON booking (property_id, check_in);
+CREATE INDEX IF NOT EXISTS booking_status_idx ON booking (property_id, status);
+
+-- Extras on a folio. Room nights are computed, never stored; a discount is a negative amount.
+CREATE TABLE IF NOT EXISTS folio_line (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  booking_id  BIGINT NOT NULL REFERENCES booking(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('extra','meal','damage','discount')),
+  description TEXT NOT NULL,
+  amount      NUMERIC(12,2) NOT NULL,
+  added_by    BIGINT REFERENCES account.users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS folio_booking_idx ON folio_line (booking_id);
+
+-- Every rand received, with the day it was taken, so the cash-up sheet and the receipt both
+-- read the same rows. A refund is its own kind rather than a negative payment.
+CREATE TABLE IF NOT EXISTS payment (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  booking_id  BIGINT NOT NULL REFERENCES booking(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL DEFAULT 'deposit' CHECK (kind IN ('deposit','balance','refund')),
+  amount      NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  method      TEXT NOT NULL DEFAULT 'cash' CHECK (method IN ('cash','card','eft','other')),
+  reference   TEXT NOT NULL DEFAULT '',
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  received_by BIGINT REFERENCES account.users(id),
+  notes       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS payment_booking_idx ON payment (booking_id);
+CREATE INDEX IF NOT EXISTS payment_received_idx ON payment (received_at);
+
+-- One row per room per day. Absence means "nobody has touched it today", which the board shows
+-- as `to_clean`; a row exists once a housekeeper or the manager says anything about that room.
+CREATE TABLE IF NOT EXISTS housekeeping (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  listing_id  BIGINT NOT NULL REFERENCES listings.listing(id) ON DELETE CASCADE,
+  on_date     DATE NOT NULL DEFAULT CURRENT_DATE,
+  state       TEXT NOT NULL DEFAULT 'to_clean'
+              CHECK (state IN ('to_clean','cleaning','inspected','ready')),
+  notes       TEXT NOT NULL DEFAULT '',
+  updated_by  BIGINT REFERENCES account.users(id),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (listing_id, on_date)
+);
+CREATE INDEX IF NOT EXISTS housekeeping_date_idx ON housekeeping (property_id, on_date);
+
+-- Linen, toiletries, cleaning supplies: a running count with a reorder floor.
+CREATE TABLE IF NOT EXISTS supply (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  item        TEXT NOT NULL,
+  qty         INT NOT NULL DEFAULT 0,
+  min_qty     INT NOT NULL DEFAULT 0,
+  updated_by  BIGINT REFERENCES account.users(id),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (property_id, item)
+);
+
+CREATE TABLE IF NOT EXISTS lost_property (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id     BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  room_listing_id BIGINT REFERENCES listings.listing(id) ON DELETE SET NULL,
+  found_on        DATE NOT NULL DEFAULT CURRENT_DATE,
+  description     TEXT NOT NULL,
+  held_by         TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'stored' CHECK (status IN ('stored','returned','disposed')),
+  notes           TEXT NOT NULL DEFAULT '',
+  created_by      BIGINT REFERENCES account.users(id),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The maintenance log: anything the desk or a housekeeper reports, with what it cost to fix.
+CREATE TABLE IF NOT EXISTS fault (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id     BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  room_listing_id BIGINT REFERENCES listings.listing(id) ON DELETE SET NULL,
+  title           TEXT NOT NULL,
+  detail          TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','fixed')),
+  cost            NUMERIC(12,2) NOT NULL DEFAULT 0,
+  reported_by     BIGINT REFERENCES account.users(id),
+  opened_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at       TIMESTAMPTZ,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fault_property_idx ON fault (property_id, status);
+
+-- Compliance and staff paperwork: the certificate is a stored file plus the facts that make it
+-- findable — what it is, who issued it, and the date it stops protecting anyone.
+CREATE TABLE IF NOT EXISTS document (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  landlord_id   BIGINT NOT NULL REFERENCES account.users(id),
+  property_id   BIGINT REFERENCES listings.property(id) ON DELETE CASCADE,
+  category      TEXT NOT NULL
+                CHECK (category IN ('licence','certificate','insurance','staff','supplier','policy','tax','other')),
+  title         TEXT NOT NULL,
+  issuer        TEXT NOT NULL DEFAULT '',
+  reference     TEXT NOT NULL DEFAULT '',
+  issued_on     DATE,
+  expires_on    DATE,
+  storage_key   TEXT NOT NULL,
+  original_name TEXT NOT NULL,
+  mime          TEXT NOT NULL,
+  size_bytes    BIGINT NOT NULL DEFAULT 0,
+  notes         TEXT NOT NULL DEFAULT '',
+  uploaded_by   BIGINT REFERENCES account.users(id),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS document_property_idx ON document (property_id, category);
+CREATE INDEX IF NOT EXISTS document_expiry_idx ON document (expires_on);
+
+-- Who operates a property, when it is not the owner himself. An agency is an org whose
+-- owner holds the account role `agency`; its staff reach a building through agency_member,
+-- never through ops.member. A mandate is the landlord's consent: one ACTIVE mandate per
+-- property (partial unique index), with declined/revoked rows kept as history.
+CREATE TABLE IF NOT EXISTS agency (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner_user_id  BIGINT REFERENCES account.users(id),
+  name           TEXT NOT NULL,
+  reg_no         TEXT NOT NULL DEFAULT '',
+  invited_email  TEXT NOT NULL DEFAULT '',
+  status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+  fee_pct        NUMERIC(5,2) NOT NULL DEFAULT 15.00 CHECK (fee_pct >= 0 AND fee_pct <= 50),
+  token          TEXT UNIQUE,
+  created_by     BIGINT REFERENCES account.users(id),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  owner_joined_at TIMESTAMPTZ,
+  suspended_at   TIMESTAMPTZ,
+  is_platform    BOOLEAN NOT NULL DEFAULT false    -- the built-in AccoFinder Hosting row
+);
+CREATE INDEX IF NOT EXISTS agency_owner_idx ON agency (owner_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS agency_one_platform ON agency (is_platform) WHERE is_platform;
+
+CREATE TABLE IF NOT EXISTS agency_member (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agency_id   BIGINT NOT NULL REFERENCES agency(id) ON DELETE CASCADE,
+  user_id     BIGINT REFERENCES account.users(id),
+  email       TEXT NOT NULL,
+  full_name   TEXT NOT NULL DEFAULT '',
+  role        TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('manager','agent','housekeeper')),
+  status      TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','active','revoked')),
+  token       TEXT UNIQUE,
+  invited_by  BIGINT REFERENCES account.users(id),
+  invited_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  accepted_at TIMESTAMPTZ,
+  UNIQUE (agency_id, email)
+);
+CREATE INDEX IF NOT EXISTS agency_member_user_idx ON agency_member (user_id);
+
+CREATE TABLE IF NOT EXISTS mandate (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  agency_id   BIGINT NOT NULL REFERENCES agency(id) ON DELETE CASCADE,
+  scope       TEXT NOT NULL DEFAULT 'manage' CHECK (scope IN ('manage','market','recruit')),
+  fee_pct     NUMERIC(5,2) NOT NULL DEFAULT 15.00 CHECK (fee_pct >= 0 AND fee_pct <= 50),
+  status      TEXT NOT NULL DEFAULT 'proposed'
+              CHECK (status IN ('proposed','active','declined','revoked')),
+  note        TEXT NOT NULL DEFAULT '',
+  proposed_by BIGINT REFERENCES account.users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_by  BIGINT REFERENCES account.users(id),
+  decided_at  TIMESTAMPTZ,
+  revoked_by  BIGINT REFERENCES account.users(id),
+  revoked_at  TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mandate_one_active ON mandate (property_id) WHERE status = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS mandate_one_proposal ON mandate (property_id, agency_id) WHERE status = 'proposed';
+CREATE INDEX IF NOT EXISTS mandate_agency_idx ON mandate (agency_id, status);
+
+-- The built-in hosting agency: one of the three ways a property can be run (see
+-- db/migrations/2026-12-02-platform-agency.sql). A proposal to it is stored active at once.
+INSERT INTO agency (name, reg_no, invited_email, status, fee_pct, is_platform)
+SELECT 'AccoFinder Hosting', 'AccoFinder', '', 'active', 15.00, true
+WHERE NOT EXISTS (SELECT 1 FROM agency WHERE is_platform);
+
+-- One cash-up sheet per property per day: what came in, what went to the bank, what was spent.
+CREATE TABLE IF NOT EXISTS cashup (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  property_id BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  on_date     DATE NOT NULL DEFAULT CURRENT_DATE,
+  takings     NUMERIC(12,2) NOT NULL DEFAULT 0,
+  cash_banked NUMERIC(12,2) NOT NULL DEFAULT 0,
+  expenses    NUMERIC(12,2) NOT NULL DEFAULT 0,
+  notes       TEXT NOT NULL DEFAULT '',
+  by_user     BIGINT REFERENCES account.users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (property_id, on_date)
+);
+
+-- The operator's share of one property's desk receipts for one month, frozen when the
+-- landlord raises the invoice (db/migrations/2026-12-03-commission-statements.sql).
+-- Desk money comes from ops.payment; online rent is shown but not commissioned, because
+-- payments already applied its platform fee at settlement.
+CREATE TABLE IF NOT EXISTS commission_statement (
+  id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  mandate_id        BIGINT NOT NULL REFERENCES mandate(id) ON DELETE CASCADE,
+  property_id       BIGINT NOT NULL REFERENCES listings.property(id) ON DELETE CASCADE,
+  agency_id         BIGINT NOT NULL REFERENCES agency(id) ON DELETE CASCADE,
+  period_start      DATE NOT NULL,
+  period_end        DATE NOT NULL,
+  receipts_zar      NUMERIC(12,2) NOT NULL DEFAULT 0,
+  refunds_zar       NUMERIC(12,2) NOT NULL DEFAULT 0,
+  gross_zar         NUMERIC(12,2) NOT NULL DEFAULT 0,
+  fee_pct           NUMERIC(5,2) NOT NULL,
+  commission_zar    NUMERIC(12,2) NOT NULL DEFAULT 0,
+  platform_pct      NUMERIC(5,2),                    -- null for the platform's own hosting fee
+  platform_cut_zar  NUMERIC(12,2) NOT NULL DEFAULT 0,
+  agency_net_zar    NUMERIC(12,2) NOT NULL DEFAULT 0,
+  landlord_net_zar  NUMERIC(12,2) NOT NULL DEFAULT 0,
+  online_zar        NUMERIC(12,2) NOT NULL DEFAULT 0,
+  charge_id         BIGINT,                          -- payments.charge (plain id, no FK)
+  charge_kind       TEXT,                            -- hosting_fee | invoice
+  raised_by         BIGINT REFERENCES account.users(id),
+  raised_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (mandate_id, period_start)
+);
+CREATE INDEX IF NOT EXISTS commission_statement_property_idx
+  ON commission_statement (property_id, period_start DESC);
+CREATE INDEX IF NOT EXISTS commission_statement_agency_idx
+  ON commission_statement (agency_id, period_start DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS commission_statement_charge
+  ON commission_statement (charge_id) WHERE charge_id IS NOT NULL;
+
+-- The agency's book of prospective landlords — everything before a mandate exists
+-- (db/migrations/2026-12-03-recruitment-leads.sql). `signed` is only reached through a
+-- property whose mandate to that agency is ACTIVE; earned commission is read from
+-- commission_statement for the linked mandate, never copied here.
+CREATE TABLE IF NOT EXISTS lead (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agency_id       BIGINT NOT NULL REFERENCES agency(id) ON DELETE CASCADE,
+  created_by      BIGINT REFERENCES account.users(id),
+  contact_name    TEXT NOT NULL,
+  email           TEXT NOT NULL DEFAULT '',
+  phone           TEXT NOT NULL DEFAULT '',
+  property_name   TEXT NOT NULL DEFAULT '',
+  address         TEXT NOT NULL DEFAULT '',
+  suburb          TEXT NOT NULL DEFAULT '',
+  city            TEXT NOT NULL DEFAULT '',
+  stage           TEXT NOT NULL DEFAULT 'new'
+                  CHECK (stage IN ('new','contacted','viewing','signed','lost')),
+  source          TEXT NOT NULL DEFAULT 'field'
+                  CHECK (source IN ('referral','walk_in','call','online','field')),
+  note            TEXT NOT NULL DEFAULT '',
+  lost_reason     TEXT NOT NULL DEFAULT '',
+  property_id     BIGINT REFERENCES listings.property(id) ON DELETE SET NULL,
+  mandate_id      BIGINT REFERENCES mandate(id) ON DELETE SET NULL,
+  last_contact_at TIMESTAMPTZ,
+  signed_at       TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS lead_agency_idx ON lead (agency_id, stage);
+CREATE INDEX IF NOT EXISTS lead_property_idx ON lead (property_id) WHERE property_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS lead_mandate_idx ON lead (mandate_id) WHERE mandate_id IS NOT NULL;
+
+-- The peer-sync outbox for a desk decision (roles brief §6; mirrors db/migrations/2026-12-16-desk-sync.sql).
+-- One row per application, holding the state the last decision asked the peer desk to publish. It is here because
+-- an approval has two effects in two services and this platform has no distributed transaction: `approve` grants
+-- the desk on account's side and opens the directory on provider's side, and a provider desk that is restarting
+-- when the reviewer clicks must not lose it. `pending_decision` means the decision itself is not yet confirmed by
+-- account, which is what lets the intent be written before the call without ever publishing an unapproved desk.
+CREATE TABLE IF NOT EXISTS desk_sync (
+  application_id  BIGINT PRIMARY KEY,
+  user_id         BIGINT NOT NULL,
+  kind            TEXT NOT NULL CHECK (kind IN ('host','provider')),
+  desk            TEXT NOT NULL CHECK (desk IN ('provider','portal')),
+  target_state    TEXT NOT NULL CHECK (target_state IN ('pending','verified','unverified','suspended')),
+  status          TEXT NOT NULL DEFAULT 'pending_decision'
+                  CHECK (status IN ('pending_decision','owed','synced','failed','void')),
+  attempts        INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_error      TEXT NOT NULL DEFAULT '',
+  requested_by    BIGINT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  synced_at       TIMESTAMPTZ
+);
+-- The drain's only scan, partial for the same reason the notifications queue is: settled rows are the majority
+-- of the table within a week, and `updated_at` is the backoff column.
+CREATE INDEX IF NOT EXISTS desk_sync_due_idx ON desk_sync (updated_at)
+  WHERE status IN ('pending_decision','owed');
+
+RESET search_path;
+
+-- ============ support (platform customer support — master prompt §15) ============
+-- Mirrors db/migrations/2026-12-03-platform-support.sql. A customer of AccoFinder asking
+-- AccoFinder for help (account, listing verification, billing, visibility, technical, complaint),
+-- kept apart from maintenance.service_request, which is a tenant reporting a fault to a landlord.
+-- Privileges are granted by tools/db-apply.js for every schema it applies, exactly as above.
+CREATE SCHEMA IF NOT EXISTS support;
+SET search_path TO support;
+
+CREATE TABLE IF NOT EXISTS ticket (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ref            TEXT NOT NULL
+                   GENERATED ALWAYS AS ('AF-S-' || lpad(id::text, 6, '0')) STORED,
+  created_by     BIGINT NOT NULL REFERENCES account.users(id),
+  requester_role TEXT NOT NULL DEFAULT 'landlord',
+  property_id    BIGINT REFERENCES listings.property(id) ON DELETE SET NULL,
+  category       TEXT NOT NULL DEFAULT 'other'
+                 CHECK (category IN ('account','listing_verification','billing',
+                                     'marketing','technical','complaint','other')),
+  subject        TEXT NOT NULL,
+  body           TEXT NOT NULL DEFAULT '',
+  priority       TEXT NOT NULL DEFAULT 'normal'
+                 CHECK (priority IN ('low','normal','high','urgent')),
+  status         TEXT NOT NULL DEFAULT 'open'
+                 CHECK (status IN ('open','in_progress','waiting','resolved','closed')),
+  assigned_to    BIGINT REFERENCES account.users(id),
+  channel        TEXT NOT NULL DEFAULT 'portal'
+                 CHECK (channel IN ('portal','email','phone','chat','call')),
+  due_at         TIMESTAMPTZ,
+  last_reply_at  TIMESTAMPTZ,
+  last_reply_by  TEXT CHECK (last_reply_by IS NULL OR last_reply_by IN ('requester','staff')),
+  resolved_at    TIMESTAMPTZ,
+  closed_at      TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ticket_ref_key ON ticket (ref);
+CREATE INDEX IF NOT EXISTS ticket_creator_idx ON ticket (created_by, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ticket_queue_idx ON ticket (status, priority, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ticket_assignee_idx ON ticket (assigned_to, status)
+  WHERE assigned_to IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ticket_property_idx ON ticket (property_id)
+  WHERE property_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ticket_due_idx ON ticket (due_at)
+  WHERE status IN ('open','in_progress','waiting');
+
+CREATE TABLE IF NOT EXISTS interaction (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ticket_id   BIGINT NOT NULL REFERENCES ticket(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL DEFAULT 'message'
+              CHECK (kind IN ('message','call','note','status','assignment','follow_up')),
+  direction   TEXT NOT NULL DEFAULT 'inbound'
+              CHECK (direction IN ('inbound','outbound','internal')),
+  author_id   BIGINT REFERENCES account.users(id),
+  author_role TEXT NOT NULL DEFAULT 'requester'
+              CHECK (author_role IN ('requester','staff','system')),
+  body        TEXT NOT NULL DEFAULT '',
+  metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+  visibility  TEXT NOT NULL DEFAULT 'public'
+              CHECK (visibility IN ('public','internal')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS interaction_ticket_idx ON interaction (ticket_id, created_at, id);
+CREATE INDEX IF NOT EXISTS interaction_public_idx ON interaction (ticket_id, visibility, created_at);
+
+CREATE TABLE IF NOT EXISTS follow_up (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ticket_id   BIGINT NOT NULL REFERENCES ticket(id) ON DELETE CASCADE,
+  due_on      DATE NOT NULL,
+  assigned_to BIGINT REFERENCES account.users(id),
+  note        TEXT NOT NULL DEFAULT '',
+  done_at     TIMESTAMPTZ,
+  created_by  BIGINT REFERENCES account.users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS follow_up_ticket_idx ON follow_up (ticket_id, done_at);
+CREATE INDEX IF NOT EXISTS follow_up_due_idx ON follow_up (due_on) WHERE done_at IS NULL;
 
 RESET search_path;

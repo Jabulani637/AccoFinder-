@@ -2,11 +2,12 @@
   phone-preview.ps1 - run AccoFinder on this PC and open it on a phone.
 
   Every service in this repo normally talks to its neighbours through
-  <name>.accofinder.localhost, which only exists because of entries in this PC's hosts
-  file. A phone on the same wifi has no such entries, so this script re-points the whole
+  <name>.accofinder.test, which only exists because of entries in this PC's hosts
+  file (create them once with tools\dev-hosts.ps1 -Install; see docs\CONVENTIONS.md).
+  A phone on the same wifi has no such entries, so this script re-points the whole
   cluster at this PC's LAN address instead: one host, one port per service, so a browser
   anywhere on the network can reach it. It changes no files and no database - the new
-  addresses live in this process's environment only, and the normal accofinder.localhost
+  addresses live in this process's environment only, and the normal accofinder.test
   setup comes back the moment this window closes.
 
   Usage (from a terminal):
@@ -215,7 +216,7 @@ if (-not $ruleOpen) {
 # ---------------------------------------------------------------- the LAN overlay
 # Both services read CF_* from the real environment in preference to their .env file, so
 # setting these here rewrites only where this PC points. The .env on disk is not touched,
-# and the next ordinary run gets accofinder.localhost back.
+# and the next ordinary run gets accofinder.test back.
 #
 # CF_PUBLIC_URL means "this site" to the web service and "this login page" to the account
 # service, so it cannot be one value for both: it is set again immediately before each
@@ -401,9 +402,9 @@ try {
         Say  '      powershell -ExecutionPolicy Bypass -File tools\phone-preview.ps1 -OpenFirewall' Yellow
         Say  ''
     }
-    Say '  Known rough edge: after Log out the browser is sent to a name a phone cannot' Yellow
-    Say  '  resolve, so you get an error page instead of the logged-out home. Sign back in' Yellow
-    Say  '  by opening the address above again. One line in shared/ui/navbar.js to fix.' Yellow
+    Say '  Sign-out goes to the login page on this PC''s address and port, because the bar now' DarkGray
+    Say  '  reads the sign-in URL from the page that mounts it (shared/ui/navbar.js). If a desk' DarkGray
+    Say  '  is missing from this window, its own pages still send you somewhere that answers.' DarkGray
     Say ''
 
     Wait-Process -Id $web.Id

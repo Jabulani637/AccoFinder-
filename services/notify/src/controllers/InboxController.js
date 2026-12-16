@@ -16,9 +16,10 @@ const { Validators } = require('../core/Validators');
  * trigger.
  */
 class InboxController {
-  constructor({ inbox, config, entitlementService = null, billing = null, logger = null }) {
+  constructor({ inbox, config, auth = null, entitlementService = null, billing = null, logger = null }) {
     this.inbox = inbox;
     this.config = config;
+    this.auth = auth;
     this.entitlements = entitlementService;
     this.billing = billing;
     this.logger = logger;
@@ -39,12 +40,17 @@ class InboxController {
   }
 
   /**
-   * The premium card beside the bell. Only an owner (landlord/admin) has an
-   * entitlement to show, and a billing lookup that fails must never take the inbox
-   * down with it — the list is the important half (ARCHITECTURE §9.1).
+   * The premium card beside the bell. Only an account with the owner grant has an entitlement to show —
+   * `manager`/`agency` rows the desk admits (brief §3) included, since `grant()` deliberately leaves their
+   * mirrored role alone — and a billing lookup that fails must never take the inbox down with it: the list is
+   * the important half (ARCHITECTURE §9.1).
    */
   async #sidebar(user) {
-    if (!this.entitlements || !user || !this.config.ownerRoles.includes(user.role)) return null;
+    if (!this.entitlements || !user) return null;
+    const holds = this.auth
+      ? this.auth.holdsRole(user, this.config.ownerRoles)
+      : this.config.ownerRoles.includes(user.role);
+    if (!holds) return null;
     try {
       const [entitlement, usage] = await Promise.all([
         this.entitlements.show(user),

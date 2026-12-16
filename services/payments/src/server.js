@@ -44,7 +44,7 @@ const { EventController } = require('./controllers/EventController');
 
 /**
  * PaymentsEngine — composition root for services/payments
- * (http://pay.accofinder.localhost, port 3500), the one service that touches money.
+ * (http://pay.accofinder.test, port 3500), the one service that touches money.
  *
  * Layering, top to bottom: Router → Controllers → Services → Repositories → Db, with the
  * gateway behind GatewayAdapter and identity resolved over HTTP through IdentityClient

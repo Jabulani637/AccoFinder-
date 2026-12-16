@@ -3,6 +3,7 @@ const { HttpError } = require('../core/HttpError');
 const { Validators } = require('../core/Validators');
 const { RequestTransition } = require('../models/RequestTransition');
 const { EventRepo } = require('../repositories/EventRepo');
+const { REQUEST_SOURCES } = require('../repositories/MaintenanceRepo');
 
 /**
  * MaintenanceService — the business rules behind the internal domain API
@@ -29,9 +30,11 @@ const { EventRepo } = require('../repositories/EventRepo');
  * Every state move is one transaction: row lock → guarded UPDATE → history → outbox.
  */
 class MaintenanceService {
-  constructor({ db, requests, profiles, directory, events, identity, market, logger }) {
+  constructor({ db, requests, contracts = null, profiles, directory, events, identity, market, logger }) {
     this.db = db;
     this.requests = requests;
+    /** §7: assigning a job is the second way an agreement comes into existence, and it is the same row. */
+    this.contracts = contracts;
     this.profiles = profiles;
     this.directory = directory;
     this.events = events;
@@ -52,6 +55,37 @@ class MaintenanceService {
     return id;
   }
 
+  /**
+   * A refused foreign key on the insert, said as the field the caller has to fix.
+   *
+   * Only reachable when the listings service was not answering (§9.3 lets an unverified id through on the
+   * caller's word), so the database is the last component that knows whether the building exists. Its
+   * constraint name is the only reliable signal of which reference failed, so this reads the constraint and
+   * not the message text. Anything that is not a foreign-key violation is rethrown untouched — a dead
+   * connection is not the caller's bad id, and saying so would send them chasing the wrong thing.
+   */
+  static referenceError(err, ids = {}) {
+    if (!err || err.code !== '23503') return err;
+    const constraint = String(err.constraint || err.message || '');
+    if (constraint.includes('property_id')) {
+      return HttpError.badRequest('unknown_property',
+        `No building with id ${ids.propertyId ?? ids.listingId ?? '?'} exists on AccoFinder.`);
+    }
+    if (constraint.includes('listing_id')) {
+      return HttpError.badRequest('unknown_listing', `No listing with id ${ids.listingId ?? '?'} exists on AccoFinder.`);
+    }
+    if (constraint.includes('tenant_id')) {
+      return HttpError.badRequest('unknown_tenant', `No member with id ${ids.tenantId ?? '?'} exists on AccoFinder.`);
+    }
+    if (constraint.includes('landlord_id')) {
+      return HttpError.badRequest('unknown_landlord', `No member with id ${ids.landlordId ?? '?'} exists on AccoFinder.`);
+    }
+    if (constraint.includes('raised_by') || constraint.includes('created_by')) {
+      return HttpError.badRequest('unknown_user', 'The member named as the raiser of this job does not exist.');
+    }
+    return HttpError.badRequest('unknown_reference', 'This job names something that does not exist on AccoFinder.');
+  }
+
   /** A request row as consumers see it, plus what §5 allows next from its state. */
   static shape(row) {
     if (!row) return null;
@@ -60,6 +94,13 @@ class MaintenanceService {
       next_states: RequestTransition.nextStates(row.status),
       is_terminal: RequestTransition.nextStates(row.status).length === 0,
       listing_label: row.listing_title || (row.listing_id ? `Listing #${row.listing_id}` : ''),
+      // §7: a host-raised job has no listing at all — the building is the whole claim. Consumers that
+      // printed `listing_label` would show a blank card, so "where is it" is one word for both kinds.
+      place_label: row.listing_title
+        || (row.listing_id ? `Listing #${row.listing_id}`
+          : (row.property_name || (row.property_id ? `Property #${row.property_id}` : ''))),
+      is_host_raised: row.source === 'host_request',
+      has_contract: Boolean(row.contract_id),
     };
   }
 
@@ -87,21 +128,24 @@ class MaintenanceService {
   }
 
   /**
-   * Property context for §8.2 consumers, over HTTP (CONTRACTS §8.1). A response to
-   * another service must not fail because the listings service is down, so any problem
-   * leaves the rows as they are with `listing_context:'unavailable'` and the consumer
-   * still gets ids + statuses it can act on.
+   * Place context for §8.2 consumers, over HTTP (CONTRACTS §8.1): the listing for an occupant's report,
+   * the building for a host-raised job, and both for a row that somehow has each. A response to another
+   * service must not fail because the listings service is down, so any problem leaves the rows as they are
+   * with `listing_context`/`property_context:'unavailable'` and the consumer still gets ids + statuses it
+   * can act on.
    */
-  async #withListingContext(rows) {
+  async #withPlaceContext(rows) {
     const list = Array.isArray(rows) ? rows : [rows].filter(Boolean);
     if (!this.market || !list.length) {
       for (const row of list) if (row) row.listing_context = row.listing_context || 'unavailable';
       return rows;
     }
     try {
-      return await this.market.decorate(list);
+      const decorated = await this.market.decorate(list);
+      await this.market.decorateProperties(list);
+      return decorated;
     } catch (err) {
-      if (this.logger) this.logger.warn(`listing context decoration failed: ${err.message}`);
+      if (this.logger) this.logger.warn(`place context decoration failed: ${err.message}`);
       for (const row of list) row.listing_context = 'unavailable';
       return rows;
     }
@@ -124,6 +168,11 @@ class MaintenanceService {
       tenantId: Validators.positiveId(query.tenant_id),
       providerId: Validators.positiveId(query.provider_id),
       listingId: Validators.positiveId(query.listing_id),
+      // §7: a host's jobs list spans two origins — units a tenant reported and buildings the host raised
+      // work on — so the read needs the property and the source, not only the listing.
+      propertyId: Validators.positiveId(query.property_id),
+      contractId: Validators.positiveId(query.contract_id),
+      source: Validators.oneOf(query.source, REQUEST_SOURCES, { name: 'source' }).value,
       requestId: Validators.positiveId(query.request_id),
       fromId: Validators.positiveId(query.after_id),
       statuses: statuses.length ? statuses : null,
@@ -136,7 +185,7 @@ class MaintenanceService {
       this.requests.list(filters, { limit, offset }),
       this.requests.count(filters),
     ]);
-    const rows = await this.#withListingContext(rawRows);
+    const rows = await this.#withPlaceContext(rawRows);
     return {
       requests: rows.map((r) => MaintenanceService.shape(r)),
       total,
@@ -156,26 +205,36 @@ class MaintenanceService {
   // ------------------------------------------------------- §8.2 POST /internal/requests
 
   /**
-   * web calls this on the tenant's behalf (CONTRACTS §4 "services/web — maintenance
-   * additions"). The row is always `pending`. The two ownership facts are resolved
-   * OVER HTTP against portal (§8.1), never with SQL against `listings`/`applications`:
+   * Two ways a job enters the table, and they differ in who is speaking
+   * (docs/roles-applications-contracts-brief.md §7):
    *
-   *  - landlord_id comes from the LISTING when the listings service can answer, and a
-   *    caller that passes one anyway is refused when it disagrees;
-   *  - the §5 tenancy rule (tenant = holder of an accepted application) is re-checked
-   *    here, so a bad caller cannot invent a work order on someone's house.
+   *  - a TENANT reports a fault (web raises this): `listing_id` + `tenant_id` are both required, because the
+   *    listing is what proves the reporter lives there. The two ownership facts are resolved OVER HTTP against
+   *    portal (§8.1), never with SQL against `listings`/`applications`: landlord_id comes from the LISTING
+   *    (and a caller that passes one anyway is refused when it disagrees), and the §5 tenancy rule (tenant =
+   *    holder of an accepted application) is re-checked here, so a bad caller cannot invent a work order on
+   *    someone's house;
+   *  - a HOST raises work on their own building (portal's host desk): the flat may be empty between lettings,
+   *    so there is no listing and no occupant to prove anything — `property_id` is the whole claim, and the
+   *    check that replaces the tenancy proof is "portal says this building is yours".
    *
-   * When the listings service cannot answer at all (breaker open / §8.1 not shipped),
-   * the response says so — `context.listing_verified` / `context.tenancy_verified`
-   * false, landlord_id taken from the internal caller, one WARN in the log — instead of
-   * either blocking the tenant's request or pretending it was verified (ARCHITECTURE §9.3).
+   * When portal cannot answer at all (breaker open / §8.1 not shipped), the response says so — `context.*`
+   * flags false, the caller's ids accepted, one WARN in the log — instead of either blocking the job or
+   * pretending it was verified (ARCHITECTURE §9.3).
    */
   async createRequest(input = {}) {
     const errors = {};
     const listingId = Validators.positiveId(input.listing_id);
-    if (!listingId) errors.listing_id = 'listing_id is required';
+    const propertyId = Validators.positiveId(input.property_id);
     const tenantId = Validators.positiveId(input.tenant_id);
-    if (!tenantId) errors.tenant_id = 'tenant_id is required';
+    const byUser = Validators.positiveId(input.by_user !== undefined ? input.by_user : input.created_by);
+
+    if (!listingId && !propertyId) {
+      errors.listing_id = 'listing_id (the occupied home) or property_id (a building you own) is required';
+    }
+    if (listingId && !tenantId) {
+      errors.tenant_id = 'tenant_id is required with a listing_id — a report from inside a unit names its occupant';
+    }
 
     const title = Validators.text(input.title, { min: 3, max: 200, required: true, name: 'title' });
     if (title.error) errors.title = title.error;
@@ -190,44 +249,97 @@ class MaintenanceService {
 
     if (Object.keys(errors).length) throw HttpError.validation('Check the highlighted fields', errors);
 
-    // --- who owns the property: portal answers, we do not read its schema ------------
-    const listingHit = this.market
-      ? await this.market.listing(listingId)
-      : { state: 'down', data: null };
-    if (listingHit.state === 'missing') {
-      throw HttpError.notFound(`Listing ${listingId} does not exist (per the listings service)`);
-    }
+    // The caller may name the source; what it may not do is claim a tenant's report for a row that has no
+    // tenant. `source` is a statement about who raised the job, and the row's own shape outranks the body.
+    const source = Validators.oneOf(input.source, REQUEST_SOURCES, {
+      name: 'source', fallback: listingId ? 'tenant_report' : 'host_request',
+    });
+    if (source.error) throw HttpError.badRequest('bad_source', source.error);
+    if (!listingId && source.value === 'tenant_report') source.value = 'host_request';
+
+    const context = {
+      listing_verified: false, tenancy_verified: false, property_verified: false, listing_source: null,
+    };
     let landlordId = claimedLandlord;
-    if (listingHit.state === 'ok') {
-      const owner = Validators.positiveId(listingHit.data.landlord_id);
-      if (!owner) {
-        throw HttpError.badRequest('listing_without_landlord', `Listing ${listingId} has no landlord id — it cannot take maintenance work`);
+
+    if (listingId) {
+      // --- who owns the property: portal answers, we do not read its schema ------------
+      const listingHit = this.market
+        ? await this.market.listing(listingId)
+        : { state: 'down', data: null };
+      if (listingHit.state === 'missing') {
+        throw HttpError.notFound(`Listing ${listingId} does not exist (per the listings service)`);
       }
-      if (landlordId && landlordId !== owner) {
-        throw HttpError.forbidden(`landlord_id ${landlordId} does not own listing ${listingId} — its landlord is ${owner}`);
+      if (listingHit.state === 'ok') {
+        const owner = Validators.positiveId(listingHit.data.landlord_id);
+        if (!owner) {
+          throw HttpError.badRequest('listing_without_landlord', `Listing ${listingId} has no landlord id — it cannot take maintenance work`);
+        }
+        if (landlordId && landlordId !== owner) {
+          throw HttpError.forbidden(`landlord_id ${landlordId} does not own listing ${listingId} — its landlord is ${owner}`);
+        }
+        landlordId = owner;
+        context.listing_verified = true;
+        context.listing_source = listingHit.data.source;
+      } else if (!landlordId) {
+        throw HttpError.validation('Check the highlighted fields', {
+          landlord_id: `The listings service (${this.market ? this.market.baseUrl : 'not wired'}) is not answering, `
+            + 'so an internal caller must state landlord_id explicitly.',
+        });
       }
-      landlordId = owner;
-    } else if (!landlordId) {
-      throw HttpError.validation('Check the highlighted fields', {
-        landlord_id: `The listings service (${this.market ? this.market.baseUrl : 'not wired'}) is not answering, `
-          + 'so an internal caller must state landlord_id explicitly.',
-      });
+
+      // --- is this user actually the occupant? (§5, again portal's data over HTTP) -----
+      const tenancyHit = this.market
+        ? await this.market.tenancy({ listingId, tenantId })
+        : { state: 'down', data: null };
+      if (tenancyHit.state === 'missing') {
+        throw HttpError.forbidden(
+          `User ${tenantId} has no accepted application on listing ${listingId}, so they are not its tenant (§5)`
+        );
+      }
+      context.tenancy_verified = tenancyHit.state === 'ok';
+    } else {
+      // --- a building, not a unit: the host's claim, checked against portal's own roll-up -------
+      const hit = this.market
+        ? await this.market.property(propertyId)
+        : { state: 'down', data: null };
+      if (hit.state === 'missing') {
+        throw HttpError.notFound(`Property ${propertyId} does not exist (per the listings service)`);
+      }
+      if (hit.state === 'ok') {
+        const owner = Validators.positiveId(hit.data.landlord_id);
+        if (!owner) {
+          throw HttpError.badRequest('property_without_landlord', `Property ${propertyId} has no landlord id — it cannot take maintenance work`);
+        }
+        if (landlordId && landlordId !== owner) {
+          throw HttpError.forbidden(`landlord_id ${landlordId} does not own property ${propertyId} — its landlord is ${owner}`);
+        }
+        landlordId = owner;
+        context.property_verified = true;
+      } else if (!landlordId) {
+        throw HttpError.validation('Check the highlighted fields', {
+          landlord_id: `The listings service (${this.market ? this.market.baseUrl : 'not wired'}) is not answering, `
+            + `so an internal caller must state landlord_id explicitly for property ${propertyId}.`,
+        });
+      }
+      // A host raises this as themselves on their own portal, so the raiser and the owner are one account.
+      // `scheduled` is the only source that legitimately arrives from somebody else — a planned inspection —
+      // which is why the check is skipped for it rather than widened into a rule nothing asked for.
+      if (source.value === 'host_request' && byUser && landlordId && byUser !== landlordId) {
+        throw HttpError.forbidden(
+          `property ${propertyId} belongs to landlord ${landlordId}, so only that account can raise a job on it`
+          + ` — you passed by_user ${byUser}`
+        );
+      }
     }
 
-    // --- is this user actually the occupant? (§5, again portal's data over HTTP) -----
-    const tenancyHit = this.market
-      ? await this.market.tenancy({ listingId, tenantId })
-      : { state: 'down', data: null };
-    if (tenancyHit.state === 'missing') {
-      throw HttpError.forbidden(
-        `User ${tenantId} has no accepted application on listing ${listingId}, so they are not its tenant (§5)`
-      );
-    }
-    const verified = listingHit.state === 'ok' && tenancyHit.state === 'ok';
-    if (!verified && this.logger) {
+    const verified = context.listing_verified && context.tenancy_verified;
+    const ownershipVerified = listingId ? verified : context.property_verified;
+    if (!ownershipVerified && this.logger) {
       this.logger.warn(
-        `request for listing=${listingId} tenant=${tenantId} accepted on the caller's assertion — `
-        + `listings service state listing=${listingHit.state} tenancy=${tenancyHit.state} (§9.3)`
+        `request ${listingId ? `listing=${listingId} tenant=${tenantId}` : `property=${propertyId}`} `
+        + `accepted on the caller's assertion — listings service states listing=${context.listing_verified ? 'ok' : 'down'}`
+        + ` tenancy=${context.tenancy_verified ? 'ok' : 'down'} property=${context.property_verified ? 'ok' : 'down'} (§9.3)`
       );
     }
 
@@ -236,44 +348,57 @@ class MaintenanceService {
       if (!category) throw HttpError.badRequest('unknown_category', `service_category ${categoryId} does not exist`);
     }
 
-    const byUser = Number(input.by_user || input.created_by || tenantId);
+    const raiser = byUser || (listingId && tenantId ? tenantId : landlordId);
     const created = await this.db.withTransaction(async (tx) => {
       const row = await this.requests.insert(tx, {
-        listingId,
-        tenantId,
+        listingId: listingId || null,
+        tenantId: tenantId || null,
         landlordId,
         categoryId,
         title: title.value,
         description: description.value,
         urgency: urgency.value,
+        propertyId: propertyId || null,
+        source: source.value,
+        raisedBy: raiser,
       });
       await this.requests.insertHistory(tx, {
         requestId: row.id, fromStatus: 'created', toStatus: 'pending',
-        note: verified ? 'Maintenance request raised' : 'Maintenance request raised (ownership asserted by the calling service)',
-        byUserId: byUser,
+        note: ownershipVerified
+          ? (source.value === 'host_request' ? 'Job raised by the host' : 'Maintenance request raised')
+          : 'Job raised on the calling service’s assertion of ownership',
+        byUserId: raiser,
       });
       await this.#emit(tx, {
         type: 'service_request.status.changed',
-        actor: String(byUser),
+        actor: String(raiser),
         payload: {
           request_id: Number(row.id), from: 'created', to: 'pending',
-          listing_id: Number(listingId), landlord_id: Number(landlordId),
-          tenant_id: Number(tenantId), urgency: urgency.value,
-          ownership_verified: verified,
+          listing_id: listingId ? Number(listingId) : null,
+          property_id: propertyId ? Number(propertyId) : null,
+          landlord_id: Number(landlordId),
+          tenant_id: tenantId ? Number(tenantId) : null,
+          urgency: urgency.value,
+          source: source.value,
+          ownership_verified: ownershipVerified,
         },
       });
       return row;
+    }).catch((err) => {
+      // The foreign keys are the last true statement about an id when the listings service was not answering
+      // (§9.3 lets the caller's assertion through), so a database error here is a fact about the request, not
+      // a fault in this service. Left as it is, it surfaces as a 500 and the host's desk says "Something went
+      // wrong on our side. Try again." — which invites them to retry the impossible building.
+      throw MaintenanceService.referenceError(err, { propertyId, listingId, tenantId, landlordId });
     });
 
-    this.logger.info(`request #${created.id} created listing=${listingId} tenant=${tenantId} landlord=${landlordId} verified=${verified ? 'yes' : 'caller-asserted'}`);
+    this.logger.info(`request #${created.id} ${source.value} `
+      + `${listingId ? `listing=${listingId} tenant=${tenantId}` : `property=${propertyId}`} `
+      + `landlord=${landlordId} verified=${ownershipVerified ? 'yes' : 'caller-asserted'}`);
     const full = await this.requests.find(created.id);
-    const [decorated] = await this.#withListingContext([full || created]);
+    const [decorated] = await this.#withPlaceContext([full || created]);
     const shaped = MaintenanceService.shape(decorated);
-    shaped.context = {
-      listing_verified: listingHit.state === 'ok',
-      tenancy_verified: tenancyHit.state === 'ok',
-      listing_source: listingHit.state === 'ok' ? listingHit.data.source : null,
-    };
+    shaped.context = { ...context, verified: ownershipVerified };
     return shaped;
   }
 
@@ -325,6 +450,19 @@ class MaintenanceService {
       const expectProviderId = edge.by.length === 1 && edge.by[0] === 'provider' ? current.provider_id : null;
       const columns = RequestTransition.columnsFor(edge, values);
 
+      // §7: a job that names a provider always names an agreement too. When the host and that provider have
+      // live terms, the job reads its rate off them; when they do not, one is opened with
+      // `scope_note = 'single job'` rather than the assignment being refused — a burst pipe must never wait
+      // on paperwork. Inside this transaction, so the pair is never half-written.
+      if (values.to === 'assigned' && this.contracts) {
+        columns.contract_id = await this.contracts.contractForJob(tx, {
+          landlordId: current.landlord_id,
+          providerId: values.provider_id,
+          propertyId: current.property_id,
+          requestId,
+        });
+      }
+
       const updated = await this.requests.applyTransition(tx, {
         requestId,
         from: current.status,
@@ -345,8 +483,12 @@ class MaintenanceService {
         actor: String(values.by_user),
         payload: {
           request_id: Number(requestId), from: current.status, to: values.to,
-          listing_id: Number(current.listing_id), landlord_id: Number(current.landlord_id),
-          tenant_id: Number(current.tenant_id), provider_id: updated.provider_id ? Number(updated.provider_id) : null,
+          listing_id: current.listing_id ? Number(current.listing_id) : null,
+          property_id: current.property_id ? Number(current.property_id) : null,
+          landlord_id: Number(current.landlord_id),
+          tenant_id: current.tenant_id ? Number(current.tenant_id) : null,
+          provider_id: updated.provider_id ? Number(updated.provider_id) : null,
+          contract_id: updated.contract_id ? Number(updated.contract_id) : null,
           rating: updated.rating ? Number(updated.rating) : null,
         },
       });
@@ -358,7 +500,10 @@ class MaintenanceService {
           actor: String(values.by_user),
           payload: {
             request_id: Number(requestId), provider_id: Number(updated.provider_id),
-            listing_id: Number(current.listing_id), landlord_id: Number(current.landlord_id),
+            listing_id: current.listing_id ? Number(current.listing_id) : null,
+            property_id: current.property_id ? Number(current.property_id) : null,
+            contract_id: updated.contract_id ? Number(updated.contract_id) : null,
+            landlord_id: Number(current.landlord_id),
             quote_zar: updated.quote_zar === null || updated.quote_zar === undefined ? null : Number(updated.quote_zar),
             scheduled_for: updated.scheduled_for || null,
           },
@@ -370,7 +515,7 @@ class MaintenanceService {
     this.logger.info(`request #${requestId} ${result.edge.actor} move → ${values.to} by=${values.by_user}`);
     // Listing context is NOT part of the transaction — a slow listings service must not
     // hold the row lock (§9.2). Decoration happens after commit and can only degrade.
-    const [decorated] = await this.#withListingContext([result.row]);
+    const [decorated] = await this.#withPlaceContext([result.row]);
     const shaped = MaintenanceService.shape(decorated);
     shaped.context = { listing_verified: shaped.listing_context === 'live' };
     return shaped;
@@ -403,12 +548,49 @@ class MaintenanceService {
       this.directory.totals(),
     ]);
     const tradeNames = new Map(categories.map((c) => [Number(c.id), c.name]));
-    const cards = await this.identity.users(rows.map((r) => r.user_id));
+    const ids = rows.map((r) => r.user_id);
+    // Names and grants travel together: both are one identity read for the same page, and the row cannot be
+    // listed until both are in.
+    const [cards, permitted] = await Promise.all([
+      this.identity.users(ids),
+      this.identity.grants(ids),
+    ]);
+
+    /**
+     * Requirement 4's second layer. `DirectoryRepo` already refuses `verification = 'suspended'`, which handles
+     * every state this desk was told about; this one handles the state it was *not* told about — a grant taken
+     * back on another screen, or an account suspended outright, while the profile still reads `verified`.
+     *
+     * A row account does not answer for is kept, not dropped: an id past the batch ceiling, and every id when the
+     * identity service is down, are unknowns, and an unknown is not a denial (§9.1). The response says which of
+     * the three happened so a host's picker can never quietly lose a provider over a peer outage.
+     */
+    const hidden = [];
+    const listed = rows.filter((row) => {
+      const key = String(row.user_id);
+      if (!permitted.ok || !permitted.asked.has(key)) return true;
+      const record = permitted.records.get(key);
+      if (!record) return true;
+      if (record.suspended || !record.provider) {
+        hidden.push(`${key}:${record.suspended ? 'suspended account' : 'no provider grant'}`);
+        return false;
+      }
+      return true;
+    });
+    if (hidden.length) {
+      this.logger.warn(`directory hid ${hidden.length} profile(s) the grants disagree with: ${hidden.join(' ')}`);
+    }
 
     return {
-      totals,
-      filters: { trade: tradeId, trade_slug: tradeRaw ? String(tradeRaw).toLowerCase() : null, area, q },
-      providers: rows.map((row) => ({
+      totals: { ...totals, hidden_by_grant: hidden.length },
+      filters: {
+        trade: tradeId,
+        trade_slug: tradeRaw ? String(tradeRaw).toLowerCase() : null,
+        area,
+        q,
+        grants: !permitted.ok ? 'unavailable' : (permitted.asked.size < ids.length ? 'partial' : 'checked'),
+      },
+      providers: listed.map((row) => ({
         ...MaintenanceService.numbers(row),
         display_name: this.identity.displayName(cards.get(String(row.user_id)), row.user_id),
         trade_names: (row.trades || []).map((t) => tradeNames.get(Number(t)) || `#${t}`),
@@ -486,6 +668,115 @@ class MaintenanceService {
         ...provider,
         trade_names: (provider.trades || []).map((t) => tradeNames.get(Number(t)) || `#${t}`),
       },
+      previous: outcome.previous,
+      verification: state.value,
+    };
+  }
+
+  // -------- §8.2 POST /internal/provider-profiles/:user_id/publication (roles brief §6)
+
+  /**
+   * The approval sync: one call carries both halves of what a reviewer's "approve" means — the desk state on
+   * this row, and the four fields a host searches on — written in one transaction.
+   *
+   * Why beside `setVerification()` rather than inside it: the two serve different peers asking for different
+   * things. staff's queue moves a flag on a profile it can already see. An approval has to make somebody
+   * *findable*, and a provider approved without ever opening their own desk is the normal case, not the edge —
+   * setting only `verification` would leave the directory that brief §6 promises a host can filter empty of the
+   * people it just cleared. The flag half is unchanged, so staff's surface keeps working exactly as it did.
+   *
+   * Three properties the shape of this method exists to hold:
+   *   - **retryable** (requirement 6): `ensure()` is `ON CONFLICT DO NOTHING` and the write fills only empty
+   *     columns, so a second call after a lost response lands on the same row and changes nothing it should not;
+   *   - **the provider's own edits win** (requirement 5): see `ProviderRepo.seedProfile()`;
+   *   - **nothing sensitive leaves** (requirement 7): the caller's `profile` block goes through
+   *     `Validators.publication()`, which names the five keys it will read and ignores every other one.
+   */
+  async publishProfile(rawUserId, input = {}) {
+    const userId = MaintenanceService.userId(rawUserId);
+    const state = Validators.oneOf(input.verification || input.state, RequestTransition.VERIFICATION_STATES, {
+      name: 'verification', required: true,
+    });
+    if (state.error || !state.value) {
+      throw HttpError.validation('Check the highlighted fields', { verification: state.error || 'verification is required' });
+    }
+    const byStaff = Validators.positiveId(
+      input.by_staff !== undefined ? input.by_staff : (input.staff_id !== undefined ? input.staff_id : input.by_user)
+    );
+    if (!byStaff) throw HttpError.badRequest('bad_staff_id', 'by_staff must be the positive id of the person who decided');
+    const note = Validators.text(input.note, { max: 500, name: 'note' });
+    if (note.error) throw HttpError.validation('Check the highlighted fields', { note: note.error });
+
+    const categories = await this.profiles.categories();
+    const { values, errors } = Validators.publication(input.profile || {}, categories);
+    if (Object.keys(errors).length > 0) {
+      throw HttpError.validation('Check the highlighted fields', errors);
+    }
+    const source = Validators.text(input.source, { max: 60, name: 'source' }).value || 'internal';
+    const applicationId = Validators.positiveId(input.application_id) || null;
+
+    const outcome = await this.db.withTransaction(async (tx) => {
+      // Read before creating: `created` is what makes publishing the applicant's availability tick legal at all,
+      // and it can only be answered by the snapshot this transaction writes against.
+      const previous = await this.profiles.find(userId, tx);
+      await this.profiles.ensure(userId, tx);
+      const updated = await this.profiles.seedProfile(userId, {
+        business_name: values.business_name,
+        trades: values.trades,
+        service_areas: values.service_areas,
+        bio: values.bio,
+        available: previous ? null : values.available,
+        verification: state.value,
+      }, tx);
+      const before = previous || { business_name: '', trades: [], service_areas: [], bio: '', available: true, verification: null };
+      const seeded = [
+        ['business_name', () => before.business_name === '' && (updated.business_name || '') !== ''],
+        ['trades', () => (before.trades || []).length === 0 && (updated.trades || []).length > 0],
+        ['service_areas', () => (before.service_areas || []).length === 0 && (updated.service_areas || []).length > 0],
+        ['bio', () => before.bio === '' && (updated.bio || '') !== ''],
+        ['available', () => !previous && values.available !== null],
+      ].filter(([, filled]) => filled()).map(([column]) => column);
+
+      await this.#emit(tx, {
+        type: 'provider.profile.published',
+        actor: `staff:${byStaff}`,
+        payload: {
+          provider_user_id: Number(userId),
+          from: before.verification,
+          to: state.value,
+          by_staff: byStaff,
+          created: !previous,
+          seeded,
+          trades_dropped: values.trades_dropped || 0,
+          source,
+          application_id: applicationId,
+          note: note.value || '',
+        },
+      });
+      return { updated, previous: before.verification, created: !previous, seeded };
+    }).catch((err) => {
+      // Same reasoning as setVerification(): the FK onto account.users is the only existence check this service
+      // is allowed, because it holds no SELECT grant on `account`.
+      if (err && err.code === '23503') throw HttpError.notFound(`User ${userId} does not exist`);
+      throw err;
+    });
+
+    this.logger.info(
+      `publication user=${userId} ${outcome.previous || 'none'}→${state.value}`
+      + ` created=${outcome.created} seeded=${outcome.seeded.join(',') || 'nothing'}`
+      + ` by staff=${byStaff} source=${source}`
+    );
+    const tradeNames = new Map(categories.map((c) => [Number(c.id), c.name]));
+    const profile = MaintenanceService.numbers(outcome.updated || {});
+    return {
+      ok: true,
+      profile: {
+        ...profile,
+        trade_names: (profile.trades || []).map((t) => tradeNames.get(Number(t)) || `#${t}`),
+      },
+      created: outcome.created,
+      seeded: outcome.seeded,
+      trades_dropped: values.trades_dropped || 0,
       previous: outcome.previous,
       verification: state.value,
     };

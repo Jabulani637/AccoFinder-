@@ -17,7 +17,7 @@ class Application {
   static PRICE_SOURCES = ['listed', 'offer', 'promotion'];
   static PRICE_SOURCE_WORDS = {
     listed: 'the listed rent',
-    offer: 'a number you and the landlord agreed',
+    offer: 'a number you and the accommodation provider agreed',
     promotion: 'a discount that was running when you applied',
   };
   static LIMITS = { message: 2000, employment: 200, occupants: 20, income: 10000000 };
@@ -73,7 +73,7 @@ class Application {
     const errors = {};
     const message = String(body.message ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
     if (!opts.allowEmptyMessage && message.length < 20) {
-      errors.message = 'Tell the landlord a little more — at least 20 characters.';
+      errors.message = 'Tell the accommodation provider a little more — at least 20 characters.';
     } else if (message.length > Application.LIMITS.message) {
       errors.message = `Keep your message under ${Application.LIMITS.message} characters.`;
     }

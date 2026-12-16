@@ -1,0 +1,23 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>No property yet</h1>
+      <% if (user && user.role === 'landlord') { %>
+        <p class="muted">You are signed in as <strong><%= user.full_name || user.email %></strong>, but this account does not own a property yet.
+          Add one in the accommodation provider portal and it appears here.</p>
+      <% } else { %>
+        <p class="muted">You are signed in as <strong><%= user ? (user.full_name || user.email) : '—' %></strong>.
+          Your account does not have active access to a property. Ask the owner to send you a fresh invite.</p>
+      <% } %>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="<%= config.portalUrl %>/">Accommodation Provider portal</a>
+        <a class="cf-btn" href="<%= config.martUrl %>/">Marketplace</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

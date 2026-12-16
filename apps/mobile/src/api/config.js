@@ -8,7 +8,7 @@ import { LAN_PORTS, classifyHost, lanUrl, platformUrl } from './origins';
  * AccoFinder is one platform: one Postgres cluster, one account table, one session cookie
  * (`cf_session`, minted only by the PHP identity service and validated by every other service
  * over HTTP), and many interfaces. A browser reaches the services through the gateway by
- * hostname (`accofinder.localhost` and its subdomains). A phone cannot resolve that hostname,
+ * hostname (`accofinder.test` and its subdomains). A phone cannot resolve that hostname,
  * so it addresses the same processes by this machine's LAN address — a transport difference,
  * not a second deployment.
  *

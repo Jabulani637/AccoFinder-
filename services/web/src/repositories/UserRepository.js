@@ -51,6 +51,17 @@ class UserRepository {
     const cards = await this.identity.users(clean);
     return [...cards.values()].filter(Boolean).map(UserRepository.toRow);
   }
+
+  /**
+   * Landlord ids whose name matches a search term. The listing row holds only the id and
+   * names belong to account (CONTRACTS §1/§8), so the search page asks the directory first
+   * and then filters its SQL on the answer.
+   * @returns {Promise<number[]>}
+   */
+  async searchLandlordIds(term) {
+    if (!this.identity || typeof this.identity.searchUserIds !== 'function') return [];
+    return this.identity.searchUserIds(term, { role: 'landlord' });
+  }
 }
 
 module.exports = UserRepository;

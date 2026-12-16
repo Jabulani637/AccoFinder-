@@ -1,0 +1,17 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>This invite is not valid</h1>
+      <p class="muted">It may have been used already or revoked by the owner. Ask the property owner for a new invite link.</p>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn" href="<%= config.accountUrl %>/login">Sign in</a>
+        <a class="cf-btn" href="<%= config.martUrl %>">AccoFinder</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

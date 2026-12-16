@@ -16,35 +16,35 @@
   <div class="row">
     <a class="cf-btn cf-btn-sm" href="/jobs?state=<%= job.status === 'assigned' ? 'open' : (job.status === 'in_progress' ? 'active' : 'done') %>">&larr; Job list</a>
     <% if (chatUrl) { %>
-      <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= chatUrl %>" rel="noopener">Message landlord about this job</a>
+      <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= chatUrl %>" rel="noopener">Message accommodation provider about this job</a>
     <% } %>
   </div>
 </div>
 
 <div class="cf-card">
   <div class="cf-card-head"><h2>What needs doing</h2></div>
-  <div class="cf-block-text"><%= fmt.label(job.description, 'The tenant gave no description — use Messages to ask.') %></div>
+  <div class="cf-block-text"><%= fmt.label(job.description, 'The resident gave no description — use Messages to ask.') %></div>
   <% if (job.landlord_note) { %>
-    <div class="pf-callout"><div class="cf-warning grow">Landlord note: <%= job.landlord_note %></div></div>
+    <div class="pf-callout"><div class="cf-warning grow">Accommodation Provider note: <%= job.landlord_note %></div></div>
   <% } %>
   <dl class="cf-kv">
     <div><dt>Property</dt><dd><%= fmt.label(job.listing_title, `Listing #${job.listing_id} (no title)`) %></dd></div>
     <div><dt>Address</dt><dd><%= fmt.label(job.listing_address, 'not recorded') %></dd></div>
     <div><dt>Area</dt><dd><%= fmt.label(job.listing_city, '—') %></dd></div>
-    <div><dt>Landlord</dt><dd><%= job.landlord_name %></dd></div>
-    <div><dt>Tenant (occupant)</dt><dd><%= job.tenant_name %></dd></div>
+    <div><dt>Accommodation Provider</dt><dd><%= job.landlord_name %></dd></div>
+    <div><dt>Resident (occupant)</dt><dd><%= job.tenant_name %></dd></div>
     <div><dt>Your quote</dt><dd><%= job.quote_zar ? fmt.money(job.quote_zar) : 'not set' %></dd></div>
     <div><dt>Scheduled for</dt><dd><%= job.scheduled_for ? `${fmt.date(job.scheduled_for)} (${fmt.inDays(job.scheduled_for)})` : 'to be agreed' %></dd></div>
     <div><dt>Started</dt><dd><%= job.started_at ? fmt.dateTime(job.started_at) : '—' %></dd></div>
     <div><dt>Completed</dt><dd><%= job.completed_at ? fmt.dateTime(job.completed_at) : '—' %></dd></div>
-    <div><dt>Landlord rating</dt><dd><%= job.rating ? fmt.stars(job.rating) : (job.status === 'confirmed' ? 'not rated' : 'after confirmation') %></dd></div>
+    <div><dt>Accommodation Provider rating</dt><dd><%= job.rating ? fmt.stars(job.rating) : (job.status === 'confirmed' ? 'not rated' : 'after confirmation') %></dd></div>
   </dl>
   <% const listingNote = fmt.listingCaveat(job); if (listingNote) { %>
     <div class="pf-callout"><div class="cf-warning grow"><%= listingNote %></div></div>
   <% } %>
   <div class="pf-getting-in">
     <div class="cf-card-title">Getting in</div>
-    <p class="small muted">No access instructions on this job<% if (chatUrl) { %> — message the landlord<% } %>.</p>
+    <p class="small muted">No access instructions on this job<% if (chatUrl) { %> — message the accommodation provider<% } %>.</p>
     <% if (job.listing_context === 'live' && job.listing_address) { %>
       <a class="cf-btn cf-btn-sm" rel="noopener noreferrer"
          href="https://maps.google.com/?q=<%= encodeURIComponent(job.listing_address) %>">Open in maps</a>
@@ -78,7 +78,7 @@
             <div class="cf-error-text" data-for="scheduled_for"></div>
           </div>
           <div class="pf-grid-full">
-            <label class="cf-label" for="accept_note">Note for the landlord (optional)</label>
+            <label class="cf-label" for="accept_note">Note for the accommodation provider (optional)</label>
             <input class="cf-input" id="accept_note" name="note" maxlength="500" placeholder="Tool van first thing Tuesday.">
             <div class="cf-error-text" data-for="note"></div>
           </div>
@@ -90,10 +90,10 @@
       </div>
 
       <div class="pf-action-box">
-        <h3>Hand it back to the landlord</h3>
-        <p class="cf-hint">assigned &rarr; approved: the job returns to the landlord's pool for re-assignment.</p>
+        <h3>Hand it back to the accommodation provider</h3>
+        <p class="cf-hint">assigned &rarr; approved: the job returns to the accommodation provider's pool for re-assignment.</p>
         <form data-api="/api/jobs/<%= job.id %>/decline-assignment" data-method="POST" data-redirect="/jobs?state=open">
-          <label class="cf-label" for="decline_reason">Reason (shared with the landlord)</label>
+          <label class="cf-label" for="decline_reason">Reason (shared with the accommodation provider)</label>
           <input class="cf-input" id="decline_reason" name="reason" maxlength="500"
                  placeholder="Fully booked that week / outside my area / no correct trade">
           <div class="cf-error-text" data-for="reason"></div>
@@ -110,7 +110,7 @@
       <div class="pf-action-box" id="complete">
         <h3>Mark the job complete</h3>
         <p class="cf-hint">in_progress &rarr; completed. Sets completed_at. 10+ characters of notes —
-          what you did, parts used, anything left for the landlord to check.</p>
+          what you did, parts used, anything left for the accommodation provider to check.</p>
         <form data-api="/api/jobs/<%= job.id %>/complete" data-method="POST" data-redirect="/jobs/<%= job.id %>">
           <label class="cf-label" for="completion_notes">Completion notes</label>
           <textarea class="cf-textarea" id="completion_notes" name="completion_notes" maxlength="2000"
@@ -126,8 +126,8 @@
 
     <% if (job.awaiting_confirmation) { %>
       <div class="pf-action-box">
-        <h3>Waiting on the landlord</h3>
-        <p class="cf-hint">completed &rarr; confirmed is the landlord's move (<%= config.portalUrl %>
+        <h3>Waiting on the accommodation provider</h3>
+        <p class="cf-hint">completed &rarr; confirmed is the accommodation provider's move (<%= config.portalUrl %>
           &rarr; Maintenance): they confirm the work and leave a 1–5 rating, which is what builds your
           directory rank.</p>
       </div>
@@ -158,7 +158,7 @@
         </div>
       <% } else if (money.billed_zar !== null) { %>
         <div>
-          <dt>Billed to the landlord</dt>
+          <dt>Billed to the accommodation provider</dt>
           <dd><%= fmt.money(money.billed_zar) %></dd>
         </div>
       <% } %>

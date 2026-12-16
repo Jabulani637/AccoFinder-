@@ -9,7 +9,7 @@ namespace AccoFinder\Core;
  * subdomain points at, so a naive redirect would be an open redirect.
  *
  * Accepted: relative paths ("/listings/5") and absolute URLs whose host is
- * accofinder.localhost or a subdomain of it. Everything else -> fallback.
+ * accofinder.test or a subdomain of it. Everything else -> fallback.
  */
 final class NextUrl
 {

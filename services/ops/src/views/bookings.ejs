@@ -1,0 +1,57 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Front desk</h1>
+    <p class="muted"><%= scope.property.name %> · reservations, check-ins and payments.</p>
+  </div>
+  <div class="row wrap">
+    <a class="cf-btn" href="/guests">Guest register</a>
+    <a class="cf-btn cf-btn-primary" href="/bookings/new">New booking</a>
+  </div>
+</div>
+
+<form method="get" action="/bookings" class="cf-search-bar">
+  <input type="hidden" name="tab" value="<%= tab %>">
+  <input class="cf-input" type="search" name="q" value="<%= q %>" placeholder="Guest name, reference or room">
+  <button class="cf-btn" type="submit">Search</button>
+</form>
+
+<% const tabs = [['all','All'],['arriving','Arriving today'],['in_house','In house'],['departing','Departing'],['upcoming','Upcoming'],['past','Past'],['cancelled','Cancelled']]; %>
+<nav class="cf-tabs" aria-label="Booking filters">
+  <% tabs.forEach(([key,label]) => { %>
+    <a class="<%= tab === key ? 'active' : '' %>" href="/bookings?tab=<%= key %><%= q ? '&q=' + encodeURIComponent(q) : '' %>"><%= label %></a>
+  <% }) %>
+</nav>
+
+<section class="cf-card">
+  <% if (!rows.length) { %>
+    <div class="cf-empty">
+      <p><strong>Nothing here.</strong></p>
+      <p class="muted small">Take a booking or change the filter above.</p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead>
+          <tr><th>Reference</th><th>Guest</th><th>Room</th><th>Stay</th><th class="cf-num">Guests</th><th class="cf-num">Nightly</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <% rows.forEach((b) => { %>
+            <tr class="is-clickable" data-href="/bookings/<%= b.id %>">
+              <td class="cf-row-title"><a href="/bookings/<%= b.id %>"><%= b.ref %></a></td>
+              <td><%= b.guest_name %><br><span class="small muted"><%= b.guest_phone || b.guest_email || '' %></span></td>
+              <td><%= b.room_title || '—' %></td>
+              <td><%= fmt.date(b.check_in) %> → <%= fmt.date(b.check_out) %><br><span class="small muted"><%= b.nights %> night<%= Number(b.nights) === 1 ? '' : 's' %></span></td>
+              <td class="cf-num"><%= b.guests %></td>
+              <td class="cf-num"><%= fmt.money(b.nightly_rate) %></td>
+              <td><span class="<%= fmt.statusClass(b.status === 'checked_in' ? 'live' : (b.status === 'cancelled' ? 'rejected' : (b.status === 'checked_out' ? 'deactivated' : b.status))) %>"><%= b.status.replace('_', ' ') %></span></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

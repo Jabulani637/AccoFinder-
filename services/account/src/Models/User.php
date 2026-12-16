@@ -10,16 +10,24 @@ namespace AccoFinder\Models;
  */
 final class User
 {
-    public const ROLES = ['seeker', 'landlord', 'provider', 'staff', 'admin'];
+    public const ROLES = ['seeker', 'landlord', 'provider', 'staff', 'admin', 'manager', 'housekeeper', 'agency'];
 
     /**
-     * The roles the public registration form may assign. `staff` and `admin` are
-     * back-office identities: they are created by Console::seed-admins or by an
-     * existing admin through /api/internal/admin, never by whoever fills in the
-     * sign-up form. Keeping the two lists separate is what stops a self-registered
-     * account from walking into the moderation portal.
+     * The roles that are invitation-only: created by the account service on the ops
+     * portal's internal call, never by whoever fills in the sign-up form. A manager or
+     * housekeeper is invited to a building; an `agency` account is the owner of an
+     * agency org, invited once the platform has registered the agency.
      */
-    public const PUBLIC_ROLES = ['seeker', 'landlord', 'provider'];
+    public const INVITED_ROLES = ['manager', 'housekeeper', 'agency'];
+
+    /**
+     * What a sign-up is. Not a choice any more: `account.users.role` is NOT NULL and eight values exist for
+     * the desks that were built before grants did, so registration writes the member role and the host and
+     * provider desks arrive later as `can_host` / `can_provider` (docs/roles-applications-contracts-brief.md §2).
+     * Deleting this constant is the eventual win; deleting `role` is not, because every legacy gate still reads
+     * it and the migration that flips them all is deliberately the last phase rather than the first.
+     */
+    public const DEFAULT_ROLE = 'seeker';
 
     public function __construct(
         public readonly int $id,
@@ -33,6 +41,9 @@ final class User
         public readonly ?string $createdAt = null,
         public readonly ?string $lastLoginAt = null,
         public readonly bool $isSuspended = false,
+        public readonly bool $canHost = false,
+        public readonly bool $canProvider = false,
+        public readonly string $lastDesk = 'web',
     ) {
     }
 
@@ -43,7 +54,7 @@ final class User
             (int) ($row['id'] ?? 0),
             (string) ($row['email'] ?? ''),
             (string) ($row['full_name'] ?? ''),
-            (string) ($row['role'] ?? 'seeker'),
+            (string) ($row['role'] ?? self::DEFAULT_ROLE),
             (bool) ($row['is_verified'] ?? false),
             $row['phone'] ?? null,
             (string) ($row['password_hash'] ?? ''),
@@ -51,6 +62,9 @@ final class User
             self::stringify($row['created_at'] ?? null),
             self::stringify($row['last_login_at'] ?? null),
             (bool) ($row['is_suspended'] ?? false),
+            (bool) ($row['can_host'] ?? false),
+            (bool) ($row['can_provider'] ?? false),
+            (string) ($row['last_desk'] ?? 'web'),
         );
     }
 
@@ -72,6 +86,35 @@ final class User
     }
 
     /**
+     * Which desks this account may open, as every desk reads them: a sorted list of tokens, never a
+     * single value. `role` answers "what is this person" and only ever holds one of eight strings, which
+     * is why a member who hosts a flat and also fixes boilers could not have both portals until now.
+     *
+     * staff/admin stay a role rather than a grant because the back office hands them out to named people;
+     * they are folded in here so a desk has one question to ask instead of two.
+     *
+     * @return list<string>
+     */
+    public function capabilities(): array
+    {
+        $caps = [];
+        if ($this->canHost || $this->hasRole('landlord')) {
+            $caps[] = 'host';
+        }
+        if ($this->canProvider || $this->hasRole('provider')) {
+            $caps[] = 'provider';
+        }
+        if ($this->hasRole('staff', 'admin')) {
+            $caps[] = 'staff';
+        }
+        if ($this->hasRole('manager', 'housekeeper', 'agency')) {
+            $caps[] = 'ops';
+        }
+
+        return $caps;
+    }
+
+    /**
      * The account state the spec names explicitly, read off the two flags rather than
      * the generated account.users.status column: hydration paths differ in which
      * columns they select (the session projection has no status), and one suspension
@@ -86,7 +129,16 @@ final class User
         return $this->isVerified ? 'ACTIVE' : 'PENDING_VERIFICATION';
     }
 
-    /** @return array<string, mixed> Shape used by /api/me + /api/login (CONTRACTS §1 column list). */
+    /**
+     * Shape used by /api/me + /api/login (CONTRACTS §1 column list).
+     *
+     * `capabilities` and `last_desk` are additive, so a desk built before grants existed ignores them and
+     * keeps reading `role`; a desk built for them no longer has to guess. This is the payload /api/session/validate
+     * hands every other service, so adding the two keys here is what makes the grant visible platform-wide
+     * without a single new request (docs/roles-applications-contracts-brief.md §3).
+     *
+     * @return array<string, mixed>
+     */
     public function toSessionArray(): array
     {
         return [
@@ -97,6 +149,10 @@ final class User
             'is_verified' => $this->isVerified,
             'is_suspended' => $this->isSuspended,
             'status' => $this->status(),
+            'can_host' => $this->canHost,
+            'can_provider' => $this->canProvider,
+            'capabilities' => $this->capabilities(),
+            'last_desk' => $this->lastDesk,
         ];
     }
 
@@ -130,9 +186,12 @@ final class User
     }
 
     /**
-     * Registration rules (task spec): email format, password >= 8 chars,
-     * role in seeker|landlord|provider — the three identities a person can own.
-     * staff/admin are assigned by the back office, never chosen at sign-up.
+     * Registration rules: an email, a name and a password. Nothing else.
+     *
+     * There used to be a fourth rule here — `role` had to be one of seeker|landlord|provider — and it was
+     * the reason a person who signed up as a renter could never find the host side of the platform. Role is
+     * no longer something a sign-up declares (see DEFAULT_ROLE); a host or provider desk is applied for and
+     * approved afterwards, so there is nothing on this form to validate.
      *
      * @param array<string, mixed> $input
      * @return array<string, string> field => first error message (empty = valid)
@@ -162,11 +221,6 @@ final class User
             $errors['password'] = 'Your password must be at least 8 characters.';
         } elseif (strlen($password) > 200) {
             $errors['password'] = 'Your password must be 200 characters or fewer.';
-        }
-
-        $role = strtolower(trim((string) ($input['role'] ?? '')));
-        if (!in_array($role, self::PUBLIC_ROLES, true)) {
-            $errors['role'] = 'Choose one of: ' . implode(', ', self::PUBLIC_ROLES) . '.';
         }
 
         $phone = trim((self::inputString($input, 'phone')));

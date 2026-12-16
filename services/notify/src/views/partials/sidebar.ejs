@@ -4,7 +4,11 @@
   const ent = (typeof entitlement !== 'undefined' && entitlement) ? entitlement : null;
   const ownerView = (typeof isOwner !== 'undefined' && isOwner !== null)
     ? !!isOwner
-    : !!(user && (user.role === 'landlord' || user.role === 'admin'));
+    // Only a render that forgot to say ever lands here, so answer from the grants (brief §3) and fall back to
+    // the role word solely for an identity payload that carries no list at all.
+    : !!(user && (Array.isArray(user.capabilities) && user.capabilities.length
+      ? user.capabilities.some((c) => c === 'host' || c === 'staff')
+      : (user.role === 'landlord' || user.role === 'admin')));
   const isActive = (href) => (href === '/' ? path === '/' : path.indexOf(href) === 0);
 %>
 <div class="cf-card">
@@ -64,6 +68,6 @@
   <div class="nf-pad">
     <div class="small muted">Every AccoFinder service hands its notifications to this one engine —
       nothing else sends mail or SMS. The bell on
-      <a href="<%= config.webUrl %>">accofinder.localhost</a> reads the same feed.</div>
+      <a href="<%= config.webUrl %>">accofinder.test</a> reads the same feed.</div>
   </div>
 </div>

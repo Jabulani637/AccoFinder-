@@ -9,12 +9,12 @@
 
 <div class="cf-page-head">
   <div>
-    <h1>Provider directory</h1>
-    <p class="muted small">The same ranked list landlords browse when they pick someone for a job.
-      Verified providers come first, then ratings from confirmed jobs.</p>
+    <h1>Service Professional directory</h1>
+    <p class="muted small">The same ranked list accommodation providers browse when they pick someone for a job.
+      Verified service professionals come first, then ratings from confirmed jobs.</p>
   </div>
   <div class="row">
-    <span class="cf-chip"><%= fmt.count(totals.providers) %> providers</span>
+    <span class="cf-chip"><%= fmt.count(totals.providers) %> service professionals</span>
     <span class="cf-chip selected"><%= fmt.count(totals.verified) %> verified</span>
     <span class="cf-chip"><%= fmt.count(totals.available_now) %> available now</span>
   </div>
@@ -30,7 +30,7 @@
           <%- include('partials/verification-pill', { verification: me.verification }) %>
         </div>
         <div class="small muted">
-          Your place among <%= fmt.count(rows.length) %> provider<%= rows.length === 1 ? '' : 's' %> matching this filter &middot;
+          Your place among <%= fmt.count(rows.length) %> service professional<%= rows.length === 1 ? '' : 's' %> matching this filter &middot;
           <%= me.rated_jobs > 0 ? fmt.stars(me.avg_rating) : 'not rated yet' %> &middot;
           <%= fmt.count(me.confirmed_jobs) %> confirmed jobs
         </div>
@@ -41,10 +41,14 @@
       <a class="cf-btn cf-btn-sm" href="/profile">Improve profile</a>
     </div>
   </div>
+<% } else if (filters.trade || filters.area) { %>
+  <div class="cf-card"><div class="pf-callout"><div class="cf-warning grow">
+    This filter does not include you — the trade or area you picked is outside your own profile.
+  </div><a class="cf-btn cf-btn-sm cf-btn-primary" href="/directory">Clear the filter</a></div></div>
 <% } else { %>
   <div class="cf-card"><div class="pf-callout"><div class="cf-warning grow">
-    You are not in this list — a provider needs a business name, at least one trade and one service area
-    before landlords can find them.
+    You are not in this list — a service professional needs a business name, at least one trade and one service area
+    before accommodation providers can find them.
   </div><a class="cf-btn cf-btn-sm cf-btn-primary" href="/profile">Complete profile</a></div></div>
 <% } %>
 
@@ -69,20 +73,20 @@
 
 <div class="cf-card">
   <div class="cf-card-head spread">
-    <h2><%= fmt.count(rows.length) %> provider<%= rows.length === 1 ? '' : 's' %></h2>
+    <h2><%= fmt.count(rows.length) %> service professional<%= rows.length === 1 ? '' : 's' %></h2>
     <span class="small muted">ratings are display-only, computed by SQL from confirmed jobs</span>
   </div>
   <div class="cf-table-wrap">
     <table class="cf-table">
       <thead>
         <tr>
-          <th class="cf-num">#</th><th>Provider</th><th>Business</th><th>Trades</th><th>Areas</th>
+          <th class="cf-num">#</th><th>Service Professional</th><th>Business</th><th>Trades</th><th>Areas</th>
           <th>Verified</th><th class="cf-num">Rating</th><th class="cf-num">Confirmed</th><th class="cf-num">Busy</th>
         </tr>
       </thead>
       <tbody>
         <% if (!rows.length) { %>
-          <tr><td colspan="9" class="cf-empty">No provider matches that trade and area yet.</td></tr>
+          <tr><td colspan="9" class="cf-empty">No service professional matches that trade and area yet.</td></tr>
         <% } %>
         <% for (const row of rows) { %>
           <tr class="<%= row.is_me ? 'pf-is-me' : '' %>">
@@ -110,7 +114,7 @@
   </div>
 </div>
 
-<p class="cf-hint">Provider shortlists (“my providers”) and assigning jobs are landlord actions on
+<p class="cf-hint">Service Professional shortlists (“my service professionals”) and assigning jobs are accommodation provider actions on
   <%= config.portalUrl %> — this portal only shows the directory.</p>
 
 <%- include('partials/foot') %>

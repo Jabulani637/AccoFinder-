@@ -7,9 +7,15 @@
     { href: '/listings', label: 'Listings', key: 'listings', hint: 'manage & submit' },
     { href: '/listings/new', label: 'New listing', key: 'new', hint: 'create a draft' },
     { href: '/applications', label: 'Applications', key: 'applications', hint: 'accept or decline' },
+    { href: '/housing', label: 'Housing', key: 'housing', hint: 'buildings & rooms' },
+    { href: '/housing/allocations', label: 'Allocations', key: 'allocations', hint: 'place & move residents' },
+    { href: '/housing/tenants', label: 'Residents', key: 'tenants', hint: 'who lives where' },
     { href: '/rent', label: 'Rent', key: 'rent', hint: 'billed, paid, owing' },
-    { href: '/negotiations', label: 'Offers', key: 'offers', hint: 'what seekers are bidding' },
+    { href: '/negotiations', label: 'Offers', key: 'offers', hint: 'what residents are bidding' },
     { href: '/maintenance', label: 'Maintenance', key: 'maintenance', hint: 'approve & assign' },
+    { href: '/providers', label: 'Providers', key: 'providers', hint: 'find & invite' },
+    { href: '/contracts', label: 'My providers', key: 'contracts', hint: 'agreements you hold' },
+    { href: '/support', label: 'Support', key: 'support', hint: 'help from AccoFinder' },
   ];
 %>
 <aside class="cf-side">
@@ -19,12 +25,12 @@
         <div class="cf-avatar"><%= String(me.full_name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
         <div class="grow">
           <div><strong><%= me.full_name %></strong></div>
-          <div class="small muted">Landlord · <%= me.email %></div>
+          <div class="small muted">Accommodation Provider · <%= me.email %></div>
         </div>
       </div>
       <hr class="cf-divider">
     <% } else { %>
-      <div class="small muted">Landlord portal</div>
+      <div class="small muted">Accommodation Provider portal</div>
       <hr class="cf-divider">
     <% } %>
     <% nav.forEach(function (item) { %>
@@ -38,6 +44,10 @@
     <hr class="cf-divider">
     <div class="cf-tile"><a href="<%= accountUrl %>/login?next=<%= encodeURIComponent(selfUrl + '/') %>">Account settings</a></div>
     <div class="cf-tile"><a href="<%= chatWebUrl %>" target="_self">Messages (chat)</a></div>
+    <div class="cf-tile">
+      <a href="<%= opsUrl %>/" target="_self">Operations desk</a>
+      <div class="small muted">front desk, housekeeping, cash-up, documents</div>
+    </div>
     <% if (typeof me !== 'undefined' && me) { %>
       <form method="post" action="/logout" data-portal="logout">
         <button type="submit" class="cf-btn cf-btn-block">Log out</button>

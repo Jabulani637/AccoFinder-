@@ -1,0 +1,157 @@
+<%- include('partials/header') %>
+
+<% const b = booking; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= b.ref %> · <%= b.guest_name %></h1>
+    <p class="muted">
+      <span class="<%= fmt.statusClass(b.status === 'checked_in' ? 'live' : (b.status === 'cancelled' ? 'rejected' : (b.status === 'checked_out' ? 'deactivated' : b.status))) %>"><%= b.status.replace('_', ' ') %></span>
+      · <%= b.room_title || 'no room' %> · <%= fmt.date(b.check_in) %> → <%= fmt.date(b.check_out) %>
+    </p>
+  </div>
+  <div class="row wrap">
+    <a class="cf-btn" href="/bookings">All bookings</a>
+    <a class="cf-btn" href="/bookings/<%= b.id %>/receipt">Receipt</a>
+    <% if (b.status === 'enquiry') { %>
+      <form method="post" action="/bookings/<%= b.id %>/action" class="cf-inline-form"><input type="hidden" name="action" value="confirm"><button class="cf-btn cf-btn-primary" type="submit">Confirm</button></form>
+    <% } else if (b.status === 'confirmed') { %>
+      <form method="post" action="/bookings/<%= b.id %>/action" class="cf-inline-form"><input type="hidden" name="action" value="check_in"><button class="cf-btn cf-btn-primary" type="submit">Check in</button></form>
+      <form method="post" action="/bookings/<%= b.id %>/action" class="cf-inline-form"><input type="hidden" name="action" value="no_show"><button class="cf-btn" type="submit">No show</button></form>
+    <% } else if (b.status === 'checked_in') { %>
+      <form method="post" action="/bookings/<%= b.id %>/action" class="cf-inline-form"><input type="hidden" name="action" value="check_out"><button class="cf-btn cf-btn-primary" type="submit">Check out</button></form>
+    <% } %>
+    <% if (['enquiry','confirmed'].includes(b.status)) { %>
+      <form method="post" action="/bookings/<%= b.id %>/action" class="cf-inline-form"><input type="hidden" name="action" value="cancel"><button class="cf-btn cf-btn-danger" type="submit">Cancel booking</button></form>
+    <% } %>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<div class="cf-detail-grid">
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Guest</div>
+    <dl class="cf-kv">
+      <div><dt>Name</dt><dd><%= b.guest_name %></dd></div>
+      <div><dt>ID / passport</dt><dd><%= b.guest_id_type.replace('_',' ') %> · <%= b.guest_id_number || 'not recorded' %></dd></div>
+      <div><dt>Phone</dt><dd><%= b.guest_phone || '—' %></dd></div>
+      <div><dt>Email</dt><dd><%= b.guest_email || '—' %></dd></div>
+      <div><dt>Vehicle</dt><dd><%= b.guest_vehicle_reg || '—' %></dd></div>
+      <div><dt>Party size</dt><dd><%= b.guests %> guest<%= Number(b.guests) === 1 ? '' : 's' %></dd></div>
+    </dl>
+    <% if (b.notes) { %><div class="cf-block-text"><strong>Notes:</strong> <%= b.notes %></div><% } %>
+    <div class="cf-block-text small muted">
+      Source <%= b.source.replace('_',' ') %> · created <%= fmt.dateTime(b.created_at) %>
+      <%= b.checked_in_at ? ' · checked in ' + fmt.dateTime(b.checked_in_at) : '' %>
+      <%= b.checked_out_at ? ' · checked out ' + fmt.dateTime(b.checked_out_at) : '' %>
+      <%= b.cancelled_at ? ' · cancelled ' + fmt.dateTime(b.cancelled_at) : '' %>
+    </div>
+  </section>
+
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">The bill</div>
+    <div class="cf-money-list">
+      <div><span><%= money.nights %> night<%= money.nights === 1 ? '' : 's' %> × <%= fmt.money(money.rate) %></span><strong><%= fmt.money(money.room) %></strong></div>
+      <div><span>Extras and adjustments</span><strong><%= fmt.money(money.extras) %></strong></div>
+      <div class="cf-money-total"><span>Total</span><strong><%= fmt.money(money.total) %></strong></div>
+      <div><span>Paid</span><strong><%= fmt.money(money.paid) %></strong></div>
+      <div class="<%= money.balance > 0 ? 'cf-money-due' : 'cf-money-ok' %>"><span>Balance due</span><strong><%= fmt.money(money.balance) %></strong></div>
+    </div>
+  </section>
+</div>
+
+<section class="cf-card cf-ops-section" id="folio">
+  <div class="cf-card-title">Folio — extras, meals, damages</div>
+  <div class="cf-card-sub">Room nights are calculated from the stay; add only what sits on top of the room charge.</div>
+  <% if (lines.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Kind</th><th>Description</th><th class="cf-num">Amount</th><th></th></tr></thead>
+        <tbody>
+          <% lines.forEach((l) => { %>
+            <tr>
+              <td><%= l.kind %></td>
+              <td><%= l.description %></td>
+              <td class="cf-num"><%= fmt.money(l.amount) %></td>
+              <td class="cf-num">
+                <form method="post" action="/bookings/<%= b.id %>/folio/<%= l.id %>/delete" class="cf-inline-form">
+                  <button class="cf-btn cf-btn-ghost" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <p class="cf-empty small muted">No extras on this folio.</p>
+  <% } %>
+  <form method="post" action="/bookings/<%= b.id %>/folio" class="cf-form cf-form-grid cf-form-inline">
+    <label>Kind
+      <select class="cf-input" name="kind">
+        <option value="extra">Extra</option>
+        <option value="meal">Meal</option>
+        <option value="damage">Damage</option>
+        <option value="discount">Discount</option>
+      </select>
+    </label>
+    <label>Description
+      <input class="cf-input" type="text" name="description" required maxlength="200" placeholder="e.g. laundry, dinner, broken lamp">
+    </label>
+    <label>Amount (R)
+      <input class="cf-input" type="number" name="amount" required step="0.01" min="0" max="100000">
+    </label>
+    <div class="cf-form-actions"><button class="cf-btn" type="submit">Add charge</button></div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section" id="payments">
+  <div class="cf-card-title">Payments received</div>
+  <% if (payments.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>When</th><th>Kind</th><th>Method</th><th>Reference</th><th class="cf-num">Amount</th></tr></thead>
+        <tbody>
+          <% payments.forEach((p) => { %>
+            <tr>
+              <td><%= fmt.dateTime(p.received_at) %></td>
+              <td><%= p.kind %></td>
+              <td><%= p.method %></td>
+              <td><%= p.reference || '—' %></td>
+              <td class="cf-num"><%= fmt.money(p.amount) %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <p class="cf-empty small muted">No money received yet.</p>
+  <% } %>
+  <% if (!['cancelled','no_show'].includes(b.status)) { %>
+    <form method="post" action="/bookings/<%= b.id %>/payment" class="cf-form cf-form-grid cf-form-inline">
+      <label>Kind
+        <select class="cf-input" name="kind">
+          <option value="deposit">Deposit</option>
+          <option value="balance">Balance</option>
+        </select>
+      </label>
+      <label>Amount (R)
+        <input class="cf-input" type="number" name="amount" required step="0.01" min="0.01" max="1000000">
+      </label>
+      <label>Method
+        <select class="cf-input" name="method">
+          <option value="cash">Cash</option>
+          <option value="card">Card</option>
+          <option value="eft">EFT</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label>Reference
+        <input class="cf-input" type="text" name="reference" maxlength="120" placeholder="EFT ref / slip no.">
+      </label>
+      <div class="cf-form-actions"><button class="cf-btn cf-btn-primary" type="submit">Record payment</button></div>
+    </form>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

@@ -37,7 +37,7 @@ class CompareController extends Controller {
     return this.render(req, res, 'compare', {
       title: 'Compare your saved places — AccoFinder',
       description: 'Rank the places you saved on what could be measured about each one: the rent, how '
-        + 'soon you could move in, how fast this landlord answers, and the trip to the place you chose.',
+        + 'soon you could move in, how fast this accommodation provider answers, and the trip to the place you chose.',
       activeNav: 'compare',
       page,
       destination,

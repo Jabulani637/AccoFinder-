@@ -1,0 +1,69 @@
+<%
+  /*
+   * The operations watch: rent that has not arrived, applications waiting on a decision, leases
+   * ending, work orders at a stage that needs the host. Each fact comes from the service that
+   * owns the row (payments' host statement, applications, provider's requests) — this page only
+   * prints what they answered. Listing hygiene joins the same list so there is one band, not two.
+   */
+  const ops = attention;
+  const rand = (cents) => fmt.money(Number(cents) / 100);
+  const checks = [];
+  if (summary.attention.past_dates > 0) {
+    checks.push({ count: summary.attention.past_dates, noun: 'live unit(s) advertise a date that has passed', detail: '', href: '/listings', tone: '' });
+  }
+  if (summary.attention.unassigned > 0) {
+    checks.push({ count: summary.attention.unassigned, noun: 'unit(s) have no property yet', detail: '', href: '/properties', tone: '' });
+  }
+  const rows = ops.items.concat(checks);
+  const total = rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+%>
+<div class="cf-card" data-attention-home>
+  <div class="cf-card-head row spread">
+    <div>
+      <h2>Needs your attention</h2>
+      <div class="small muted">Decisions, money and work orders — read from your live records, today.</div>
+    </div>
+    <% if (total > 0) { %><span class="cf-chip"><%= total %> thing<%= total === 1 ? '' : 's' %> need<%= total === 1 ? 's' : '' %> you</span><% } %>
+  </div>
+  <div class="cf-card-body">
+    <% if (!rows.length) { %>
+      <div class="cf-empty small">
+        Nothing needs you today. Rent is settled, no application is waiting, no lease is ending
+        in the next <%= ops.rent.lease_window_days %> days and no repair is waiting on your word.
+      </div>
+    <% } else { %>
+      <% rows.forEach(function (row) { %>
+        <div class="cf-tile row spread wrap">
+          <div class="grow">
+            <div class="small">
+              <strong><%= row.count %></strong> <%= row.noun %>
+            </div>
+            <% if (row.detail) { %><div class="small muted"><%= row.detail %></div><% } %>
+          </div>
+          <a class="cf-btn cf-btn-sm<%= row.tone === 'danger' ? ' cf-btn-primary' : '' %>" href="<%= row.href %>">Open</a>
+        </div>
+      <% }); %>
+    <% } %>
+  </div>
+  <% if (ops.rent.available) { %>
+    <div class="cf-card-body">
+      <dl class="cf-spec">
+        <div><dt>Outstanding rent</dt><dd><%= rand(ops.rent.outstanding_cents) %></dd></div>
+        <div><dt>Overdue</dt><dd><%= rand(ops.rent.overdue_cents) %></dd></div>
+        <div><dt>Stays owing</dt><dd><%= ops.rent.owing_stays %></dd></div>
+      </dl>
+    </div>
+  <% } %>
+  <% if (!ops.rent.available || !ops.maintenance.available) { %>
+    <div class="cf-card-body">
+      <div class="small muted">
+        <% if (!ops.rent.available) { %>
+          Rent figures are unavailable right now, so this card shows none — <a href="/rent">open the rent ledger</a>.
+        <% } %>
+        <% if (!ops.maintenance.available) { %>
+          Maintenance figures are unavailable right now — <a href="/maintenance">open maintenance</a>.
+        <% } %>
+      </div>
+    </div>
+  <% } %>
+</div>

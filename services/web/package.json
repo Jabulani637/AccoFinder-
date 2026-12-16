@@ -2,7 +2,7 @@
   "name": "@accofinder/web",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder public marketplace site (accofinder.localhost + www.accofinder.localhost)",
+  "description": "AccoFinder public marketplace site (accofinder.test + www.accofinder.test)",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

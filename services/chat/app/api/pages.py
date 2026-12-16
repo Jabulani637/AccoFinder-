@@ -44,14 +44,17 @@ PAGE = """<!doctype html>
   <!-- left: conversation list -->
   <aside class="cf-threads" aria-label="Conversations">
     <header class="cf-threads-head">
-      <h1>Chats</h1>
+      <div class="cf-threads-title">
+        <h1>Chats</h1>
+        <div id="cf-thread-summary" class="small muted" aria-live="polite">Loading…</div>
+      </div>
       <button id="cf-refresh" class="cf-icon-btn" type="button" title="Refresh">&#8635;</button>
     </header>
     <div class="cf-search"><input id="cf-thread-search" class="cf-input" type="search" placeholder="Search chats" autocomplete="off"></div>
     <ul id="cf-thread-list" class="cf-threadlist" role="listbox" aria-label="Conversations"></ul>
     <div id="cf-thread-empty" class="cf-empty" hidden>
       <p>No conversations yet.</p>
-      <p class="small muted">Open a listing on accofinder.localhost and message the landlord about it.</p>
+      <p class="small muted">Open a listing on accofinder.test and message the landlord about it.</p>
     </div>
   </aside>
 

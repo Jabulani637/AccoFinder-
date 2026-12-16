@@ -290,6 +290,27 @@ class IdentityClient {
     this.cache.delete(`u:${value.length === 64 ? value : IdentityClient.hashToken(value)}`);
   }
 
+  /**
+   * The grants this account holds, computed the way every desk computes them — see services/portal's
+   * `IdentityClient.capabilities()`. Billing is the one surface that cannot afford to get this wrong twice: whose
+   * money is whose is decided here, and a host whose role still reads `landlord` must keep the landlord's view of
+   * the same ledger an approved host grant now describes.
+   * @param {object} raw @returns {string[]}
+   */
+  static capabilities(raw) {
+    const list = Array.isArray(raw.capabilities)
+      ? raw.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (raw.can_host) list.push('host');
+    if (raw.can_provider) list.push('provider');
+    const role = String(raw.role || '').toLowerCase();
+    if (role === 'staff' || role === 'admin') list.push('staff');
+    if (role === 'landlord') list.push('host');
+    if (role === 'provider') list.push('provider');
+    if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    return [...new Set(list)];
+  }
+
   static normalize(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
     return {
@@ -299,6 +320,7 @@ class IdentityClient {
       role: String(raw.role === undefined ? '' : raw.role),
       is_verified: raw.is_verified === true || raw.is_verified === 1 || raw.is_verified === 't' || raw.is_verified === 'true',
       is_suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
+      capabilities: IdentityClient.capabilities(raw),
     };
   }
 

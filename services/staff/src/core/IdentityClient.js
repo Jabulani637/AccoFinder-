@@ -57,6 +57,27 @@ class IdentityClient {
     return value === true || value === 1 || value === 't' || value === '1';
   }
 
+  /**
+   * The grants this account holds, computed the way every desk computes them — see services/portal's
+   * `IdentityClient.capabilities()` for the reasoning. staff's desk is the platform review console, so the word it
+   * has to get right is `staff`; the rest travel with it because this is the same payload §4's admin console
+   * reads back for every member it lists.
+   * @param {object} raw @returns {string[]}
+   */
+  static capabilities(raw) {
+    const list = Array.isArray(raw.capabilities)
+      ? raw.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (raw.can_host) list.push('host');
+    if (raw.can_provider) list.push('provider');
+    const role = String(raw.role || '').toLowerCase();
+    if (role === 'staff' || role === 'admin') list.push('staff');
+    if (role === 'landlord') list.push('host');
+    if (role === 'provider') list.push('provider');
+    if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    return [...new Set(list)];
+  }
+
   /** The /api/session/validate projection, normalised so the portal can trust types. */
   static sessionUser(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
@@ -67,6 +88,7 @@ class IdentityClient {
       role: String(raw.role || ''),
       is_verified: IdentityClient.flag(raw.is_verified),
       is_suspended: IdentityClient.flag(raw.is_suspended),
+      capabilities: IdentityClient.capabilities(raw),
     };
   }
 
@@ -243,6 +265,9 @@ class IdentityClient {
       role: String(raw.role || ''),
       is_verified: IdentityClient.flag(raw.is_verified),
       is_suspended: IdentityClient.flag(raw.is_suspended),
+      // A directory row that prints only `role` hides the grants stacked underneath it, which is the one thing
+      // an admin console exists to show (brief §8).
+      capabilities: IdentityClient.capabilities(raw),
       avatar_seed: String(raw.avatar_seed || ''),
       created_at: raw.created_at || null,
       last_login_at: raw.last_login_at || null,

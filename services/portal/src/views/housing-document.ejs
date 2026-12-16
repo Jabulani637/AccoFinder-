@@ -1,0 +1,114 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const al = allocation;
+  const issuer = (documents || []).find(function (d) { return String(d.id) === String(document.id); });
+  const kind = document.kind;
+  const keys = function (list) { return Array.isArray(list) && list.length ? list.join(', ') : '—'; };
+  const meters = al.meter_readings && typeof al.meter_readings === 'object' ? al.meter_readings : {};
+  const place = `${al.property_name}${al.building_name ? ` · ${al.building_name}` : ''}${al.room_number ? ` · Room ${al.room_number}` : ''} — ${al.room_title}, bed ${al.bed_number}`;
+%>
+<div class="cf-container">
+  <main>
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1><%= docWords[kind] || kind %></h1>
+          <div class="small muted"><%= document.number %> · issued <%= fmt.datetime(document.issued_at) %><%= issuer && issuer.issued_by_name ? ` by ${issuer.issued_by_name}` : '' %></div>
+        </div>
+        <div class="row wrap">
+          <button type="button" class="cf-btn cf-btn-primary" onclick="window.print()">Print</button>
+          <a class="cf-btn cf-btn-sm" href="/housing/allocations/<%= al.id %>">Back to allocation</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <div class="row spread wrap">
+          <div>
+            <strong>AccoFinder</strong>
+            <div class="small muted">Accommodation placement record</div>
+          </div>
+          <div style="text-align:right">
+            <div class="small">Document <strong><%= document.number %></strong></div>
+            <div class="small muted"><%= al.ref %></div>
+          </div>
+        </div>
+        <hr class="cf-divider">
+
+        <h2><%= al.tenant_name %></h2>
+        <div class="small muted"><%= al.tenant_email %><%= al.tenant_phone ? ` · ${al.tenant_phone}` : '' %></div>
+
+        <hr class="cf-divider">
+        <dl class="cf-spec">
+          <div><dt>Property</dt><dd><%= al.property_name %><%= al.property_city ? `, ${al.property_city}` : '' %></dd></div>
+          <div><dt>Unit</dt><dd><%= place %></dd></div>
+          <div><dt>Move-in</dt><dd><%= fmt.date(al.move_in_on) %></dd></div>
+          <% if (al.move_out_on) { %><div><dt>Ends</dt><dd><%= fmt.date(al.move_out_on) %></dd></div><% } %>
+          <div><dt>Monthly rent</dt><dd><%= fmt.money(al.rent_zar) %></dd></div>
+          <div><dt>Deposit</dt><dd><%= fmt.money(al.deposit_zar) %></dd></div>
+          <div><dt>Status</dt><dd><%= statusWords[al.status] || al.status %></dd></div>
+          <% if (al.lease_id) { %><div><dt>Billing stay</dt><dd>lease #<%= al.lease_id %></dd></div><% } %>
+          <div><dt>Reference</dt><dd><%= al.ref %></dd></div>
+        </dl>
+
+        <% if (kind === 'check_in_form') { %>
+          <hr class="cf-divider">
+          <h2>Check-in record</h2>
+          <dl class="cf-spec">
+            <div><dt>Checked in on</dt><dd><%= fmt.date(al.checked_in_on) %></dd></div>
+            <div><dt>Identity method</dt><dd><%= al.identity_method || '—' %></dd></div>
+            <div><dt>Room condition</dt><dd><%= al.check_in_rating || 'not rated' %></dd></div>
+            <div><dt>Keys issued</dt><dd><%= keys(al.keys_issued) %></dd></div>
+            <div><dt>Meter readings</dt><dd>
+              water <%= meters.water !== undefined ? meters.water : '—' %>,
+              electricity <%= meters.electricity !== undefined ? meters.electricity : '—' %>
+              <% if (meters.gas !== undefined) { %>, gas <%= meters.gas %><% } %>
+            </dd></div>
+            <% if (al.check_in_note) { %><div><dt>Note</dt><dd><%= al.check_in_note %></dd></div><% } %>
+          </dl>
+        <% } %>
+
+        <% if (kind === 'check_out_form') { %>
+          <hr class="cf-divider">
+          <h2>Check-out record</h2>
+          <dl class="cf-spec">
+            <div><dt>Checked out on</dt><dd><%= fmt.date(al.checked_out_on) %></dd></div>
+            <div><dt>Room condition</dt><dd><%= al.check_out_rating || 'not rated' %></dd></div>
+            <div><dt>Keys returned</dt><dd><%= keys(al.keys_returned) %></dd></div>
+            <div><dt>Keys missing</dt><dd><%= keys(al.keys_missing) %></dd></div>
+            <div><dt>Outstanding charges</dt><dd><%= fmt.money(al.outstanding_charges_zar) %></dd></div>
+            <% if (al.outstanding_issues) { %><div><dt>Issues</dt><dd><%= al.outstanding_issues %></dd></div><% } %>
+            <% if (al.check_out_note) { %><div><dt>Note</dt><dd><%= al.check_out_note %></dd></div><% } %>
+          </dl>
+        <% } %>
+
+        <% if (kind === 'placement_confirmation' || kind === 'allocation_letter') { %>
+          <hr class="cf-divider">
+          <p>
+            This confirms that <%= al.tenant_name %> has been
+            <%= kind === 'placement_confirmation' ? 'placed' : 'allocated a bed' %>
+            at <%= place %>, from <%= fmt.date(al.move_in_on) %> at
+            <%= fmt.money(al.rent_zar) %> per month.
+            <% if (al.checked_in_on) { %> The resident checked in on <%= fmt.date(al.checked_in_on) %>.<% } %>
+          </p>
+        <% } %>
+
+        <hr class="cf-divider">
+        <div class="row spread wrap">
+          <div>
+            <div class="small muted">Accommodation Provider signature</div>
+            <div style="border-top:1px solid #999; width:14rem; margin-top:2rem"></div>
+          </div>
+          <div>
+            <div class="small muted">Resident signature</div>
+            <div style="border-top:1px solid #999; width:14rem; margin-top:2rem"></div>
+          </div>
+          <div>
+            <div class="small muted">Date</div>
+            <div style="border-top:1px solid #999; width:10rem; margin-top:2rem"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

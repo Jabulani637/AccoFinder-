@@ -1,7 +1,7 @@
 <main class="cf-container cf-narrow cf-apps">
   <header class="cf-page-head">
     <h1>Application history</h1>
-    <p class="muted">Every listing you have applied for, newest first. Landlords answer from their portal.</p>
+    <p class="muted">Every listing you have applied for, newest first. Accommodation Providers answer from their portal.</p>
   </header>
 
   <% if (!applications.length) { %>
@@ -60,14 +60,14 @@
               </div>
             <% } %>
             <% if (app.decisionNote) { %>
-              <p class="small"><strong>Landlord note:</strong> <%= app.decisionNote %></p>
+              <p class="small"><strong>Accommodation provider note:</strong> <%= app.decisionNote %></p>
             <% } %>
           </div>
           <div class="cf-app-side">
             <% if (app.isFixture) { %><span class="cf-chip">sample listing</span><% } %>
             <div class="row wrap cf-app-actions">
               <% if (!app.isFixture) { %>
-                <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+                <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>/conversation">Message accommodation provider</a>
               <% } %>
               <% /* Only an approved row has money behind it: accepting the application is what opens the
                      stay, and the deposit and the first rent live on the billing service's own page rather

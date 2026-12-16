@@ -42,7 +42,7 @@ class IssueController extends Controller {
       const request = await this.submit(req, user);
       req.flash('success', request.unverified
         ? `Issue #${request.id} reported — the maintenance service could not re-check the property just now, so staff will confirm it.`
-        : `Issue #${request.id} reported. Your landlord is asked to approve it before a provider is sent.`);
+        : `Issue #${request.id} reported. Your accommodation provider is asked to approve it before a service professional is sent.`);
       return res.redirect(Controller.safeNext(req.body && req.body.next, '/'));
     } catch (err) {
       if (err instanceof HttpError && err.status === 400) {

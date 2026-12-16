@@ -1,0 +1,20 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1><%= title %></h1>
+      <p class="muted"><%= error ? error.message : 'Unexpected error.' %></p>
+      <% if (error && error.code && error.code !== 'internal_error') { %>
+        <p class="small muted">Error code: <code><%= error.code %></code></p>
+      <% } %>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Dashboard</a>
+        <a class="cf-btn" href="<%= config.martUrl %>/">Marketplace</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

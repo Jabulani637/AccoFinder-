@@ -28,16 +28,16 @@ class Config {
     // reached without one. See Config.dbSsl.
     CF_DB_SSL: '',
     CF_COOKIE_NAME: 'cf_session',
-    CF_COOKIE_DOMAIN: '.accofinder.localhost',
-    CF_ACCOUNT: 'http://account.accofinder.localhost',
+    CF_COOKIE_DOMAIN: '.accofinder.test',
+    CF_ACCOUNT: 'http://account.accofinder.test',
     // CONTRACTS §1: identity is validated over HTTP. CF_ACCOUNT is the *browser*
     // origin (gateway subdomain, used for login/register links); CF_ACCOUNT_INTERNAL
     // is the server-side origin we call for /api/session/validate.
     CF_ACCOUNT_INTERNAL: 'http://127.0.0.1:8000',
     CF_INTERNAL_SECRET: 'acco-dev-secret-2026',
     CF_CHAT: 'http://127.0.0.1:4000',
-    CF_CHAT_PUBLIC: 'http://chat.accofinder.localhost',
-    CF_PORTAL: 'http://portal.accofinder.localhost',
+    CF_CHAT_PUBLIC: 'http://chat.accofinder.test',
+    CF_PORTAL: 'http://portal.accofinder.test',
     // Hybrid pricing (docs/hybrid-pricing-brief.md §8 phase 1). The offer state machine is portal's,
     // so a seeker's number is *asked of that service* over the same loopback-plus-token face maps and
     // provider are called on; CF_PORTAL above stays the browser origin for links.
@@ -49,11 +49,11 @@ class Config {
     // operator setting one flag twice should not get two answers.
     CF_HYBRID_PRICING: 'false',
     CF_HYBRID_LANDLORD_IDS: '',
-    CF_STAFF: 'http://staff.accofinder.localhost',
+    CF_STAFF: 'http://staff.accofinder.test',
     // Maintenance issues are written by services/provider, never by us: CF_PROVIDER is
     // the browser origin, CF_PROVIDER_INTERNAL the server-side origin of its §8.2
     // /internal API.
-    CF_PROVIDER: 'http://provider.accofinder.localhost',
+    CF_PROVIDER: 'http://provider.accofinder.test',
     CF_PROVIDER_INTERNAL: 'http://127.0.0.1:3300',
     // Billing lives on its own host, and its receipts are the destination of a payment
     // notification — so the bell has to know that origin exists to follow one.
@@ -62,17 +62,17 @@ class Config {
     // portal and notify already use for the same host (docs/rent-payments-brief.md §7). This service
     // called the key `CF_PAYMENTS` first, and that spelling is still honoured below — an App Setting
     // somebody already typed is not silently ignored in favour of a rename.
-    CF_PAY_URL: 'http://pay.accofinder.localhost',
+    CF_PAY_URL: 'http://pay.accofinder.test',
     // Notification engine (CONTRACTS §6): the only way this service can tell a user
     // anything — it holds no notification table of its own. CF_NOTIFY is the loopback
     // origin we POST to; CF_NOTIFY_PUBLIC is the gateway host a member's browser opens.
     CF_NOTIFY: 'http://127.0.0.1:3400',
-    CF_NOTIFY_PUBLIC: 'http://notify.accofinder.localhost',
+    CF_NOTIFY_PUBLIC: 'http://notify.accofinder.test',
     // The map service (CONTRACTS §7): loopback origin of geocoding, place search and
     // routing. A seeker's browser never sees a vendor token — it asks www, www asks this.
     CF_MAPS_INTERNAL: 'http://127.0.0.1:3600',
     CF_MAPS_TIMEOUT_MS: '4000',
-    CF_PUBLIC_URL: 'http://accofinder.localhost',
+    CF_PUBLIC_URL: 'http://accofinder.test',
     CF_MAPBOX_ACCESS_TOKEN: '',
     // The branded look the brief asks Mapbox for. A Studio style URL, so an operator can
     // change the map's appearance without a deploy. The default is Mapbox's light style:
@@ -263,6 +263,20 @@ class Config {
    */
   get mediaBaseUrl() { return this.url('CF_MEDIA_BASE') || this.portalUrl; }
   get staffUrl() { return this.url('CF_STAFF'); }
+  /**
+   * The administration desk (roles-applications-contracts-brief §1: `ops.accofinder.com`).
+   *
+   * Deliberately has no built-in default. Every other origin above is a service that already has an App
+   * Setting on the estate; ops is the one a member's tab bar is about to start pointing at, and a
+   * development hostname printed into a live page is the failure that ships quietly — the bar would hand
+   * an admin a link to `ops.accofinder.test` that resolves nowhere. Unset therefore means "no door", and
+   * `shared/ui/navbar.js` falls back to `CF_STAFF`, which is the same console under the name the estate
+   * already serves. `tools/dev-hosts.ps1` does list ops locally, so development gets the host by name.
+   */
+  get opsUrl() {
+    if (this.isProduction) return this.url('CF_OPS');
+    return this.url('CF_OPS') || 'http://ops.accofinder.test';
+  }
   get providerUrl() { return this.url('CF_PROVIDER'); }
   /** Server-side origin of services/provider's §8.2 internal API (CONTRACTS §8). */
   get providerInternalUrl() { return this.url('CF_PROVIDER_INTERNAL') || this.url('CF_PROVIDER'); }
@@ -327,7 +341,7 @@ class Config {
     if (!this.fixturesEnabled) return null;
     return {
       id: this.getInt('CF_DEMO_SEEKER_ID', 990001),
-      email: this.get('CF_DEMO_SEEKER_EMAIL', 'demo.seeker@accofinder.localhost'),
+      email: this.get('CF_DEMO_SEEKER_EMAIL', 'demo.seeker@accofinder.test'),
       fullName: this.get('CF_DEMO_SEEKER_NAME', 'Demo Seeker'),
       role: 'seeker',
       isVerified: true,
@@ -376,6 +390,22 @@ class Config {
   /** How long a tripped peer fails fast before a single probe is allowed through. */
   get breakerOpenMs() { return this.getInt('CF_BREAKER_MS', 15000); }
 
+  /**
+   * The ceiling on a role-application upload as it passes through this service.
+   *
+   * It is set one step above account's own `CF_APPLICATION_MAX_BYTES` on purpose. Cut the pipe at exactly
+   * 10 MB and a member who attached an 11 MB scan gets a bare 413 from Express with no sentence attached to
+   * it; let it through and account — which owns the rule and the field name — answers "the document is over
+   * 10 MB" and the form prints it against the file box. www is not the thing that decides how big a title
+   * deed may be, so it should not be the thing that answers first.
+   */
+  get applicationMaxBytes() {
+    const bytes = this.getInt('CF_APPLICATION_MAX_BYTES', 10485760);
+    return bytes + Math.max(bytes >> 2, 65536);
+  }
+  /** A 10 MB upload on a phone over LTE is not finished inside the 2 s a page may wait for an answer. */
+  get applicationTimeoutMs() { return this.getInt('CF_APPLICATION_TIMEOUT_MS', 60000); }
+
   /** Absolute path of the shared design-system folder served at /static. */
   get sharedUiDir() {
     const explicit = this.get('CF_SHARED_UI');
@@ -393,13 +423,35 @@ class Config {
 
   /** account-service login page with the `next` hop-back target. */
   loginUrl(next) {
-    const q = next ? `?next=${encodeURIComponent(next)}` : '';
+    const q = next ? `?next=${encodeURIComponent(this.hopBack(next))}` : '';
     return `${this.accountUrl}/login${q}`;
   }
 
   registerUrl(next) {
-    const q = next ? `?next=${encodeURIComponent(next)}` : '';
+    const q = next ? `?next=${encodeURIComponent(this.hopBack(next))}` : '';
     return `${this.accountUrl}/register${q}`;
+  }
+
+  /**
+   * The address this site is at, as a URL the account service can redirect to.
+   *
+   * `req.originalUrl` is a path, and account answers a path with a relative `Location:` — so the browser
+   * resolves it against `account.accofinder.com`, where no such route exists. Measured on the live host:
+   * an anonymous visit to `www.accofinder.com/applications` hands account `?next=%2Fapplications`, and
+   * signing in from there lands on `account.accofinder.com/applications`, which answers 404. Sending the
+   * whole address fixes every protected page at once, and it is what makes the desk application reachable
+   * from a bounced link (roles-applications-contracts-brief §2.5): `/become-host` asked cold, it signs in,
+   * and it is on the form rather than on a 404.
+   *
+   * Absolute values and protocol-relative ones travel unchanged — the first is already a full address and
+   * the second is account's `NextUrl` whitelist's business, not this method's. Without `CF_PUBLIC_URL` there
+   * is no origin to name, so the path is left as it was rather than shipping "undefined/applications".
+   */
+  hopBack(next) {
+    const value = String(next || '');
+    if (!value.startsWith('/') || value.startsWith('//')) return value;
+    const base = this.publicUrl;
+    return base ? `${base}${value}` : value;
   }
 
   /** Never dump secrets — used by the boot log. */

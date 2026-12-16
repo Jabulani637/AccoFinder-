@@ -102,7 +102,7 @@ console.log('\n  a computer on the Wi-Fi — one address, three ports, plain htt
 is('IP classifies as lan', JSON.stringify(classifyHost('192.168.0.18')),
   JSON.stringify({ mode: 'lan', host: '192.168.0.18', scheme: 'http' }));
 is('localhost classifies as lan', classifyHost('localhost').mode, 'lan');
-is('accofinder.localhost classifies as lan', classifyHost('accofinder.localhost').mode, 'lan',
+is('accofinder.test classifies as lan', classifyHost('accofinder.test').mode, 'lan',
   'the gateway hostname a browser uses still has no DNS on a phone, so it is addressed like a machine');
 
 // The Expo case, and the reason this whole file exists: `192.168.0.18:8081` is the dev server's own
@@ -121,22 +121,23 @@ is('https on a Wi-Fi address is not honoured', lanUrl('192.168.0.18', LAN_PORTS.
 
 console.log('\n  a deployed platform — one host per service, https, no ports');
 
-is('domain classifies as platform', JSON.stringify(classifyHost('accofinder.co.za')),
-  JSON.stringify({ mode: 'platform', host: 'accofinder.co.za', scheme: 'https' }));
-is('trailing slash goes', classifyHost('accofinder.co.za/').host, 'accofinder.co.za');
-is('scheme goes', classifyHost('https://accofinder.co.za').host, 'accofinder.co.za');
-is('explicit http is honoured', classifyHost('http://accofinder.co.za').scheme, 'http',
+is('domain classifies as platform', JSON.stringify(classifyHost('accofinder.com')),
+  JSON.stringify({ mode: 'platform', host: 'accofinder.com', scheme: 'https' }));
+is('trailing slash goes', classifyHost('accofinder.com/').host, 'accofinder.com');
+is('scheme goes', classifyHost('https://accofinder.com').host, 'accofinder.com');
+is('explicit http is honoured', classifyHost('http://accofinder.com').scheme, 'http',
   'a build that names a scheme has said what it means — a staging box with no certificate yet');
 
-is('web is the apex', platformUrl('accofinder.co.za', 'web'), 'https://accofinder.co.za');
-is('account is a subdomain', platformUrl('accofinder.co.za', 'account'), 'https://account.accofinder.co.za');
-is('portal is a subdomain', platformUrl('accofinder.co.za', 'portal'), 'https://portal.accofinder.co.za');
-is('www. is not a service', platformUrl('www.accofinder.co.za', 'account'), 'https://account.accofinder.co.za',
-  'keeping the prefix would dial account.www.accofinder.co.za, which nobody has ever pointed at anything');
-is('caller scheme wins', platformUrl('accofinder.co.za', 'account', 'http'), 'http://account.accofinder.co.za');
-for (const [service, url] of [['web', platformUrl('accofinder.co.za', 'web')],
-  ['account', platformUrl('accofinder.co.za', 'account')],
-  ['portal', platformUrl('accofinder.co.za', 'portal')]]) {
+is('web is www, not the apex', platformUrl('accofinder.com', 'web'), 'https://www.accofinder.com',
+  'the apex answers 301 → www, and a 301 turns a POST into a bodyless GET: a phone must dial what answers');
+is('account is a subdomain', platformUrl('accofinder.com', 'account'), 'https://account.accofinder.com');
+is('portal is a subdomain', platformUrl('accofinder.com', 'portal'), 'https://portal.accofinder.com');
+is('www. is not a service', platformUrl('www.accofinder.com', 'account'), 'https://account.accofinder.com',
+  'keeping the prefix would dial account.www.accofinder.com, which nobody has ever pointed at anything');
+is('caller scheme wins', platformUrl('accofinder.com', 'account', 'http'), 'http://account.accofinder.com');
+for (const [service, url] of [['web', platformUrl('accofinder.com', 'web')],
+  ['account', platformUrl('accofinder.com', 'account')],
+  ['portal', platformUrl('accofinder.com', 'portal')]]) {
   is(`no port in ${service}`, /:\d/.test(url), false);
 }
 
@@ -153,8 +154,8 @@ is('a bare word keeps its name', classifyHost('myserver').host, 'myserver');
 // `api.host` is the value the Diagnostics screen stores, and `classifyHost` is what reads it back;
 // running the answer through the same rule again must not shift it, or the screen would explain a
 // different topology than the one the app dials.
-for (const value of ['192.168.0.18', '192.168.0.18:8081', 'accofinder.co.za', 'www.accofinder.co.za',
-  'https://accofinder.co.za', 'localhost', '  accofinder.co.za  ']) {
+for (const value of ['192.168.0.18', '192.168.0.18:8081', 'accofinder.com', 'www.accofinder.com',
+  'https://accofinder.com', 'localhost', '  accofinder.com  ']) {
   const once = classifyHost(value);
   is(`stable: ${JSON.stringify(value)}`, classifyHost(once.host).host, once.host);
 }
@@ -178,7 +179,7 @@ lacks('no screen calls it', allAppSource, /localUrl/, 'every origin must come fr
 
 const diagnostics = read(DIAGNOSTICS);
 has('diagnostics knows both shapes', diagnostics, /api\.deployed/, 'the failure text differs by topology');
-has('the field takes a domain', diagnostics, /accofinder\.co\.za/, 'the placeholder must show both accepted forms');
+has('the field takes a domain', diagnostics, /accofinder\.com/, 'the placeholder must show both accepted forms');
 has('the field says why a domain works', diagnostics, /domain/, 'the hint has to name the subdomains it will dial');
 
 const settings = read(SETTINGS);

@@ -1,2 +1,4 @@
-<%/* Shared FB-style navbar. navbar.js fetches /api/me on this same origin. */%>
-<div id="cf-nav" data-app="portal" data-bell="1"></div>
+<%/* Shared FB-style navbar. navbar.js fetches /api/me on this same origin.
+    data-signin-url is what that script uses for its "Log in" button and for where a sign-out lands:
+    the identity host is this service's setting (CF_ACCOUNT_WEB_URL), never a name baked into the file. */%>
+<div id="cf-nav" data-app="portal" data-bell="1" data-signin-url="<%= typeof signinUrl !== 'undefined' ? signinUrl : '' %>"></div>

@@ -24,8 +24,8 @@
 
   <div class="row wrap">
     <a class="cf-btn cf-btn-primary" href="/">Go to billing</a>
-    <a class="cf-btn" href="<%= config.portalUrl %>">Landlord portal</a>
-    <a class="cf-btn" href="<%= config.providerUrl %>">Provider portal</a>
+    <a class="cf-btn" href="<%= config.portalUrl %>">Accommodation Provider portal</a>
+    <a class="cf-btn" href="<%= config.providerUrl %>">Service Professional portal</a>
     <% if (!user) { %>
       <a class="cf-btn" href="<%= accountUrl %>/login?next=<%= encodeURIComponent(config.publicUrl + '/') %>">Log in</a>
     <% } %>

@@ -1,0 +1,18 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>You are in</h1>
+      <p class="muted">Your <%= kind === 'owner' ? 'owner account for' : 'account at' %> <strong><%= agencyName %></strong> is ready, and your sign-in email is
+        <strong><%= email %></strong>.</p>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="<%= loginUrl %>">Sign in</a>
+      </div>
+      <p class="small muted">Use the password you just chose. You will be brought straight back to the ops portal.</p>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

@@ -18,15 +18,76 @@
         <div>
           <h1>Maintenance</h1>
           <div class="small muted"><%= total %> work order(s) raised against your properties.
-            Approve a tenant's request, then choose who gets sent.</div>
+            Approve a resident's request, then choose who gets sent.</div>
         </div>
-        <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/contracts">My providers</a>
+          <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
+        </div>
       </div>
       <div class="cf-card-body row wrap">
         <a class="cf-chip <%= status === 'all' ? 'selected' : '' %>" href="/maintenance">all</a>
         <% statuses.filter((s) => s !== 'all').forEach(function (key) { %>
           <a class="cf-chip <%= status === key ? 'selected' : '' %>" href="/maintenance?status=<%= key %>"><%= key %></a>
         <% }); %>
+      </div>
+    </div>
+
+    <%/* §7: the other direction. A unit between lettings has no resident to report the boiler, so the
+        host raises the job themselves. It opens as `pending` and they approve it below with their own
+        button — the same move the state machine already lets a landlord make, not a new one. */%>
+    <div class="cf-card">
+      <div class="cf-card-head">
+        <h2>Raise a job on one of your buildings</h2>
+        <div class="small muted">For work nobody is living in to report — a empty unit, a common area, planned
+          maintenance. It appears below as “you raised this”, ready for you to approve and send out.</div>
+      </div>
+      <div class="cf-card-body">
+        <% if (!properties.length) { %>
+          <p class="small muted">Add a building on your <a href="/properties">properties</a> page first —
+            a job is raised against a place, not a unit.</p>
+        <% } else { %>
+          <form method="post" action="/maintenance/new" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="new-property">Which building?</label>
+              <select class="cf-select" id="new-property" name="property_id" required>
+                <% properties.forEach(function (option) { %>
+                  <option value="<%= option.id %>"><%= option.name %><%= option.city ? ` — ${option.city}` : '' %></option>
+                <% }); %>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="new-title">What needs doing?</label>
+              <input class="cf-input" id="new-title" type="text" name="title" required minlength="3" maxlength="200"
+                     placeholder="Boiler not firing in block B">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="new-category">Trade (optional)</label>
+              <select class="cf-select" id="new-category" name="category_id">
+                <option value="">Not sure yet</option>
+                <% categories.forEach(function (option) { %>
+                  <option value="<%= option.id %>"><%= option.name %></option>
+                <% }); %>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="new-urgency">How soon?</label>
+              <select class="cf-select" id="new-urgency" name="urgency">
+                <option value="standard">Standard</option>
+                <option value="emergency">Emergency — unsafe to leave</option>
+                <option value="flexible">Flexible, whenever there is room</option>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="new-description">Details for whoever is sent</label>
+              <textarea class="cf-input" id="new-description" name="description" rows="3" maxlength="4000"
+                        placeholder="Which entrance, what you have already tried, access arrangements"></textarea>
+            </div>
+            <div class="row wrap">
+              <button type="submit" class="cf-btn cf-btn-primary">Raise the job</button>
+            </div>
+          </form>
+        <% } %>
       </div>
     </div>
 
@@ -38,7 +99,8 @@
     <% } else if (!requests.length) { %>
       <div class="cf-card"><div class="cf-empty">
         <h2>No requests <%= status === 'all' ? '' : `with status “${status}”` %></h2>
-        <p class="muted">Tenants report problems from the home page of accofinder.localhost once their application is accepted.</p>
+        <p class="muted">Residents report problems from the home page of accofinder.test once their application is
+          accepted, or raise one yourself above for a building nobody is living in.</p>
       </div></div>
     <% } %>
 
@@ -49,8 +111,8 @@
             <div class="grow">
               <h2><%= request.title %></h2>
               <div class="small muted">
-                <%= request.listing_label || `Listing #${request.listing_id}` %>
-                <% if (request.listing_city) { %> · <%= request.listing_city %><% } %>
+                <%= request.place_label || 'no place recorded' %>
+                <% const city = request.listing_city || request.property_city; if (city) { %> · <%= city %><% } %>
                 · <%= request.category_name || 'unspecified trade' %>
                 · raised <%= fmt.ago(request.created_at) %>
               </div>
@@ -61,9 +123,15 @@
           <div class="row wrap">
             <%- pill(request.status) %>
             <span class="cf-chip"><%= request.urgency %></span>
+            <%/* §7: which end the job came from is a fact a host acts on — a resident's report waits for
+                approval they may want to question, their own is simply next in the queue. */%>
+            <% if (request.is_host_raised) { %><span class="cf-chip">you raised this</span><% } %>
+            <% if (request.contract_id) { %>
+              <span class="cf-chip"><%= request.scope_note === 'single job' ? 'terms for this job only' : 'under an agreement' %></span>
+            <% } %>
             <% if (request.provider_id) {
               const chosen = providerFor(request.provider_id); %>
-              <span class="cf-chip">provider <%= chosen ? chosen.display_name : `#${request.provider_id}` %></span>
+              <span class="cf-chip">service professional <%= chosen ? chosen.display_name : `#${request.provider_id}` %></span>
             <% } %>
             <% if (request.quote_zar) { %><span class="cf-chip"><%= fmt.money(request.quote_zar) %> quoted</span><% } %>
             <% if (request.scheduled_for) { %><span class="cf-chip">visit <%= fmt.date(request.scheduled_for) %></span><% } %>
@@ -76,7 +144,7 @@
             <div class="small muted">Your note: <%= request.landlord_note %></div>
           <% } %>
           <% if (request.completion_notes) { %>
-            <div class="small muted">Provider's completion notes: <%= request.completion_notes %></div>
+            <div class="small muted">Service Professional's completion notes: <%= request.completion_notes %></div>
           <% } %>
 
           <%
@@ -97,7 +165,7 @@
                   <span class="cf-chip"><%= bill.status %></span>
                 <% } %>
                 <% if (bill.fee && bill.fee.platform_fee_zar) { %>
-                  <span class="cf-chip">AccoFinder fee <%= fmt.money(bill.fee.platform_fee_zar) %> · provider receives <%= fmt.money(bill.fee.net_zar) %></span>
+                  <span class="cf-chip">AccoFinder fee <%= fmt.money(bill.fee.platform_fee_zar) %> · service professional receives <%= fmt.money(bill.fee.net_zar) %></span>
                 <% } %>
                 <span class="small muted">Invoice #<%= bill.charge_id %></span>
               </div>
@@ -139,11 +207,11 @@
           <% if (request.status === 'approved') { %>
             <hr class="cf-divider">
             <% if (!providers.length) { %>
-              <p class="small muted">No providers to choose from right now.</p>
+              <p class="small muted">No service professionals to choose from right now.</p>
             <% } else { %>
               <form method="post" action="/maintenance/<%= request.id %>/assign" class="cf-grid">
                 <div class="cf-field">
-                  <label class="cf-label" for="provider-<%= request.id %>">Send which provider?</label>
+                  <label class="cf-label" for="provider-<%= request.id %>">Send which service professional?</label>
                   <select class="cf-select" id="provider-<%= request.id %>" name="provider_id" required>
                     <% providers.forEach(function (option) { %>
                       <%# R3: the assign guard answers 409 provider_unavailable, so say it here too
@@ -163,11 +231,11 @@
                   <input class="cf-input" id="quote-<%= request.id %>" type="number" min="0" step="1" name="quote_zar">
                 </div>
                 <div class="cf-field">
-                  <label class="cf-label" for="assign-note-<%= request.id %>">Note for the provider</label>
+                  <label class="cf-label" for="assign-note-<%= request.id %>">Note for the service professional</label>
                   <input class="cf-input" id="assign-note-<%= request.id %>" type="text" name="note" maxlength="500">
                 </div>
                 <div class="row wrap">
-                  <button type="submit" class="cf-btn cf-btn-primary">Assign provider</button>
+                  <button type="submit" class="cf-btn cf-btn-primary">Assign service professional</button>
                 </div>
               </form>
             <% } %>

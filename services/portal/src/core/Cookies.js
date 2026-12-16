@@ -3,7 +3,7 @@
 /**
  * Cookie option helper. The SSO cookie is owned by services/account; the portal only
  * reads it, clears it on logout, and sets its own short-lived flash cookie.
- * The shared `Domain=.accofinder.localhost` attribute is only emitted when the request
+ * The shared `Domain=.accofinder.test` attribute is only emitted when the request
  * really is on that domain (so hitting 127.0.0.1:3100 directly during tests still works).
  */
 class Cookies {

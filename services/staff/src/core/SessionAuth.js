@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('./HttpError');
+const { IdentityClient } = require('./IdentityClient');
 
 /**
  * SessionAuth — this portal's slice of the shared SSO story (docs/CONTRACTS.md §1, §2).
@@ -38,8 +39,20 @@ class SessionAuth {
     return this.identity.validate(token, req.headers.cookie || null);
   }
 
+  /**
+   * The two role words this platform has ever used for its own people (brief §3). Kept as the fallback arm, and
+   * named so the list above has one place to disagree with.
+   */
+  static STAFF_ROLES = ['staff', 'admin'];
+
   static isStaff(user) {
-    return !!(user && (user.role === 'staff' || user.role === 'admin'));
+    if (!user) return false;
+    // Asked of the grant first. Brief §8 moves these surfaces onto ops, which makes "are you platform staff" a
+    // permission a reviewer grants rather than a column a seed row set — and the identity service already answers
+    // `staff` for both role words, so this is the same rule with the load-bearing part named.
+    const caps = IdentityClient.capabilities(user);
+    if (caps.length) return caps.includes('staff');
+    return SessionAuth.STAFF_ROLES.includes(user.role);
   }
 
   /** Forward this request's own sign-out to account (§4) and drop the local cache. */

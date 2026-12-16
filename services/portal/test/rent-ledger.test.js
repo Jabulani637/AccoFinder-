@@ -295,7 +295,7 @@ function world(leases, opts = {}) {
         return opts.names || new Map([['4', { full_name: 'Naledi Dlamini' }]]);
       },
     },
-    config: { urls: { payWeb: 'http://pay.accofinder.localhost/' } },
+    config: { urls: { payWeb: 'http://pay.accofinder.test/' } },
   });
   return { ledger, payPeer, listingCalls, identityCalls };
 }
@@ -311,7 +311,7 @@ test('the host’s page is built from payments’ stays, with labels and names a
   assert.equal(out.stays[0].listing_title, 'Flat 3');
   assert.equal(out.totals.stays, 1);
   assert.equal(out.totals.outstanding_cents, 650000);
-  assert.equal(out.billing_url, 'http://pay.accofinder.localhost', 'the trailing slash is trimmed once');
+  assert.equal(out.billing_url, 'http://pay.accofinder.test', 'the trailing slash is trimmed once');
   assert.equal(out.today, RentLedger.today());
   assert.deepEqual(w.payPeer.calls[0], { host: '3', status: null, limit: 40 });
   assert.deepEqual(w.listingCalls[0].ids, [9], 'one label read for the whole page');

@@ -193,6 +193,7 @@
         connText: $('cf-conn-text'),
         back: $('cf-back'),
         refresh: $('cf-refresh'),
+        summary: $('cf-thread-summary'),
       };
     }
 
@@ -224,7 +225,7 @@
       this.nodes.messenger.hidden = true;
       this.nodes.gate.hidden = false;
       if (this.nodes.login) {
-        const base = this.nodes.login.dataset.login || 'http://account.accofinder.localhost';
+        const base = this.nodes.login.dataset.login || 'http://account.accofinder.test';
         this.nodes.login.href = `${base}/login?next=${encodeURIComponent(location.href)}`;
       }
       if (message) this.nodes.gate.querySelector('.cf-auth-tag').textContent = message;
@@ -255,7 +256,6 @@
       (data.conversations || []).forEach((row) => this.upsertThread(row, true));
       this.order = (data.conversations || []).map((row) => String(row.id));
       this.renderList();
-      this.totalUnread = data.unread_total || 0;
       return data;
     }
 
@@ -325,6 +325,30 @@
         list.appendChild(row);
       });
       this.nodes.empty.hidden = ids.length > 0;
+      this.renderSummary();
+    }
+
+    /** "3 conversations · 5 unread" beside the heading, plus the unread count in the tab title. */
+    renderSummary() {
+      let unread = 0;
+      let unreadThreads = 0;
+      this.order.forEach((id) => {
+        const thread = this.threads.get(id);
+        if (thread && thread.unread) { unread += thread.unread; unreadThreads += 1; }
+      });
+      const count = this.order.length;
+      if (this.nodes.summary) {
+        if (!count) {
+          this.nodes.summary.textContent = 'No conversations yet';
+        } else {
+          const noun = count === 1 ? 'conversation' : 'conversations';
+          const people = unreadThreads === 1 ? 'person' : 'people';
+          this.nodes.summary.textContent = unread > 0
+            ? `${count} ${noun} · ${unread} unread from ${unreadThreads} ${people}`
+            : `${count} ${noun} · all read`;
+        }
+      }
+      document.title = unread > 0 ? `(${unread}) Messages · AccoFinder` : 'Messages · AccoFinder';
     }
 
     /* ------------------------------------------------------------------ thread */
@@ -348,7 +372,7 @@
       if (thread.listing && thread.listing.title) {
         this.nodes.listing.hidden = false;
         this.nodes.listing.textContent = thread.listing.title;
-        this.nodes.listing.href = `http://accofinder.localhost/listing/${thread.listing.id}`;
+        this.nodes.listing.href = `http://accofinder.test/listing/${thread.listing.id}`;
         this.nodes.listing.classList.add('cf-listing-chip');
       } else {
         this.nodes.listing.hidden = true;

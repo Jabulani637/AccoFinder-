@@ -1,4 +1,4 @@
-﻿<%- include('partials/head') %>
+<%- include('partials/head') %>
 <%
   const rows = (typeof items !== 'undefined' && items) ? items : [];
   const unreadCount = Number((typeof unread !== 'undefined' ? unread : 0) || 0);
@@ -9,7 +9,7 @@
   <div>
     <h1>Notifications</h1>
     <p class="muted">Everything AccoFinder has told you, in one place — the same feed the bell on
-      <a href="<%= config.webUrl %>">accofinder.localhost</a> reads.
+      <a href="<%= config.webUrl %>">accofinder.test</a> reads.
       <% if (unreadCount > 0) { %><strong><%= fmt.count(unreadCount) %> unread</strong>.<% } else { %>You are all caught up.<% } %></p>
   </div>
   <div class="row">
@@ -37,7 +37,7 @@
   <% if (!rows.length) { %>
     <div class="cf-empty">
       <p><strong>Nothing here yet.</strong></p>
-      <p class="muted">When a landlord answers your application, a job gets assigned or a payment lands,
+      <p class="muted">When an accommodation provider answers your application, a job gets assigned or a payment lands,
         the notification shows up here within seconds.</p>
       <p class="cf-hint">Other services trigger this engine with
         <code>POST /api/notify</code> — try the curl example in

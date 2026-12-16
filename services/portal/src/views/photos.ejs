@@ -78,10 +78,10 @@
           <% } else { %>
             <p class="small muted">
               Posting puts this accommodation on <a href="<%= webUrl %>" target="_blank" rel="noopener">www.accofinder.com</a>
-              right away, where tenants can find it and apply. You can take it back down at any time.
+              right away, where residents can find it and apply. You can take it back down at any time.
             </p>
             <form method="post" action="/listings/<%= listing.id %>/submit" data-portal="confirm"
-                  data-confirm="Post this listing? Seekers will see it straight away.">
+                  data-confirm="Post this listing? Residents will see it straight away.">
               <button type="submit" class="cf-btn cf-btn-primary">Save &amp; Post</button>
             </form>
           <% } %>

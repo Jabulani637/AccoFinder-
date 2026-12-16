@@ -19,8 +19,8 @@
     <div>Address: <b><%= fmt.label(job.listing_address, 'not recorded') %></b></div>
     <div>Scheduled: <b><%= job.scheduled_for ? fmt.date(job.scheduled_for) : 'to be agreed' %></b></div>
     <div>Quote: <b><%= job.quote_zar ? fmt.money(job.quote_zar) : 'not set' %></b></div>
-    <div>Landlord: <b><%= job.landlord_name %></b></div>
-    <div>Tenant: <b><%= job.tenant_name %></b></div>
+    <div>Accommodation Provider: <b><%= job.landlord_name %></b></div>
+    <div>Resident: <b><%= job.tenant_name %></b></div>
     <div>Assigned: <b><%= fmt.dateTime(job.assigned_at || job.created_at) %></b></div>
   </div>
 
@@ -34,7 +34,7 @@
       <details class="pf-decline">
         <summary>Hand back</summary>
         <form data-api="/api/jobs/<%= job.id %>/decline-assignment" data-method="POST" data-redirect="/jobs?state=open" class="row wrap">
-          <label class="cf-label" for="decline_reason_<%= job.id %>">Why? The landlord reads this</label>
+          <label class="cf-label" for="decline_reason_<%= job.id %>">Why? The accommodation provider reads this</label>
           <input class="cf-input" id="decline_reason_<%= job.id %>" name="reason" maxlength="500"
                  placeholder="Fully booked that week / outside my area / no correct trade">
           <div class="cf-error-text" data-for="reason"></div>
@@ -50,7 +50,7 @@
       <a class="cf-btn cf-btn-sm cf-btn-success" href="/jobs/<%= job.id %>#complete">Mark complete</a>
     <% } %>
     <% if (job.awaiting_confirmation) { %>
-      <span class="small muted">Waiting for the landlord to confirm and rate.</span>
+      <span class="small muted">Waiting for the accommodation provider to confirm and rate.</span>
     <% } %>
   </footer>
 </article>

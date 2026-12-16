@@ -19,7 +19,7 @@ class MediaUrl {
   /**
    * @param {string} dbPath listings.listing_photo.path — 'photos/<uuid>.jpg'
    *                        (tolerates a bare '<uuid>.jpg' or an absolute URL)
-   * @returns {string} e.g. http://portal.accofinder.localhost/media/photos/<uuid>.jpg
+   * @returns {string} e.g. http://portal.accofinder.test/media/photos/<uuid>.jpg
    */
   photo(dbPath) {
     const raw = String(dbPath || '').trim();

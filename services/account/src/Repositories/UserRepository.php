@@ -13,10 +13,27 @@ use PDOException;
  */
 final class UserRepository
 {
-    private const COLUMNS = 'id, email, phone, password_hash, full_name, role, is_verified, is_suspended, avatar_seed, created_at, last_login_at';
+    /** The desks last_desk may name — kept in step with the CHECK constraint on the column. */
+    public const DESKS = ['web', 'portal', 'provider', 'ops', 'staff'];
+
+    /**
+     * can_host / can_provider / last_desk are named here because every read that builds a session has to
+     * see them: User::capabilities() derives the desk list from the two flags, and a projection that left a
+     * column out would silently mint a session with no host portal for somebody who has one.
+     */
+    private const COLUMNS = 'id, email, phone, password_hash, full_name, role, is_verified, is_suspended, '
+        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at';
 
     /** search() projection: everything a back-office read needs, credential column left out. */
-    private const STAFF_COLUMNS = 'id, email, phone, full_name, role, is_verified, is_suspended, avatar_seed, created_at, last_login_at';
+    private const STAFF_COLUMNS = 'id, email, phone, full_name, role, is_verified, is_suspended, '
+        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at';
+
+    /**
+     * How many ids an `ids` filter honours. It matches the §4 directory's own `per_page` ceiling on purpose:
+     * a batch larger than one page would answer with a subset of what it was asked for, and a caller that
+     * reads "granted" out of a list it believes is complete would then hide somebody over a paging detail.
+     */
+    public const SEARCH_BATCH = 100;
 
     public function __construct(private readonly Database $db)
     {
@@ -122,6 +139,46 @@ final class UserRepository
         $this->db->execute('UPDATE account.users SET role = :r WHERE id = :id', ['r' => $role, 'id' => $id]);
     }
 
+    /**
+     * The grant write. `role` is not touched here: the service that calls this decides whether the legacy
+     * mirror moves with it, because the mirror is a compatibility rule about eight columns in nine other
+     * services and not a fact about this row (brief §3). A grant is only ever added or removed by an
+     * approval decision — no role write anywhere can widen or narrow what this sets.
+     *
+     * @param array{host?: bool, provider?: bool} $grants
+     */
+    public function setCapabilities(int $id, array $grants): void
+    {
+        $sets = [];
+        $params = ['id' => $id];
+        foreach (['host' => 'can_host', 'provider' => 'can_provider'] as $key => $column) {
+            if (!array_key_exists($key, $grants)) {
+                continue;
+            }
+            $sets[] = $column . ' = :' . $key;
+            $params[$key] = (bool) $grants[$key];
+        }
+        if ($sets === []) {
+            return;
+        }
+
+        $this->db->execute('UPDATE account.users SET ' . implode(', ', $sets) . ' WHERE id = :id', $params);
+    }
+
+    /**
+     * Remembering which desk a member was last working in, so a person who hosts in the morning and
+     * rents in the evening does not land somewhere they did not ask for. Guarded by the column's own
+     * CHECK, so a typo in a caller is a 500 rather than a silently unwritten preference.
+     */
+    public function setLastDesk(int $id, string $desk): void
+    {
+        if (!in_array($desk, self::DESKS, true)) {
+            return;
+        }
+
+        $this->db->execute('UPDATE account.users SET last_desk = :d WHERE id = :id', ['d' => $desk, 'id' => $id]);
+    }
+
     public function setPhone(int $id, string $phone): void
     {
         $this->db->execute('UPDATE account.users SET phone = :phone WHERE id = :id', ['phone' => $phone, 'id' => $id]);
@@ -180,7 +237,7 @@ final class UserRepository
      * shared with countSearch() so the page and its total always agree; the hash
      * column is not even named here.
      *
-     * @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool} $filters
+     * @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters
      * @return list<User>
      */
     public function search(array $filters = [], int $limit = 25, int $offset = 0): array
@@ -195,7 +252,7 @@ final class UserRepository
         return array_map(static fn (array $row): User => User::fromRow($row), $rows);
     }
 
-    /** @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool} $filters */
+    /** @param array{q?: string, role?: string, verified?: ?bool, suspended?: ?bool, ids?: list<int>|string} $filters */
     public function countSearch(array $filters = []): int
     {
         [$where, $params] = $this->searchWhere($filters);
@@ -229,6 +286,38 @@ final class UserRepository
             }
             $clauses[] = $column . ' = :' . $key;
             $params[$key] = $value;
+        }
+
+        // A batch read by id: "of these people on my page, who holds what". A desk that has already selected a
+        // page of rows needs their grants to list them honestly — provider's host-facing picker (roles brief §6)
+        // has sixty user ids and no way to know which of them a reviewer has since revoked. Without this the
+        // only shape available is one call per row, on the busiest read that desk has.
+        $ids = $filters['ids'] ?? [];
+        if (is_string($ids)) {
+            $ids = preg_split('/[\s,]+/', trim($ids), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+        $wanted = [];
+        foreach ((array) $ids as $raw) {
+            $id = (int) $raw;
+            if ($id <= 0 || in_array($id, $wanted, true)) {
+                continue;
+            }
+            if (count($wanted) >= self::SEARCH_BATCH) {
+                break;
+            }
+            $wanted[] = $id;
+        }
+        if ($wanted !== []) {
+            // One placeholder per id. Database.php sets ATTR_EMULATE_PREPARES => false, so PDO sends the parameter
+            // to Postgres as a scalar and an array bound to a single placeholder fails outright rather than
+            // expanding — the indexed names are what the driver needs, not a style choice.
+            $placeholders = [];
+            foreach ($wanted as $index => $id) {
+                $key = 'batch_' . $index;
+                $placeholders[] = ':' . $key;
+                $params[$key] = $id;
+            }
+            $clauses[] = 'id IN (' . implode(', ', $placeholders) . ')';
         }
 
         return [$clauses === [] ? '' : ' WHERE ' . implode(' AND ', $clauses), $params];

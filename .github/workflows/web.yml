@@ -26,5 +26,5 @@ jobs:
     uses: ./.github/workflows/_service-node.yml
     with:
       service: web
-      app_name: acco-web
+      app_name: acco-web-588
       deploy_flag: WEB_DEPLOY

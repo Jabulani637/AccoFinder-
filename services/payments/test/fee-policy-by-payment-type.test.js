@@ -152,7 +152,7 @@ test('every fee-bearing kind is a kind the database will accept', () => {
   }
   assert.deepEqual(
     Charge.KINDS.filter((k) => Charge.feePolicy(k) === 'none').sort(),
-    ['application_fee', 'deposit', 'holding_fee', 'plan', 'usage'].sort(),
+    ['application_fee', 'deposit', 'holding_fee', 'plan', 'usage', 'hosting_fee'].sort(),
     'the kinds with no fee are exactly the ones whose face is already platform money or held money'
   );
 });

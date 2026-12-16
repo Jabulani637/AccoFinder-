@@ -117,6 +117,222 @@ class MaintenanceService {
   }
 
   /**
+   * GET /internal/request-categories — the trade list an invitation is narrowed to (§7).
+   *
+   * portal has no `service_category` table, so it has no authority to render a trade picker out of
+   * memory: the list comes from provider, and when provider is not answering the invite form loses the
+   * optional field rather than offering the host a list this service invented.
+   */
+  async categories() {
+    try {
+      const data = await this.#call('GET', '/internal/request-categories');
+      return data.categories || [];
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 502) return [];
+      throw err;
+    }
+  }
+
+  // ------------------------------------------------------- §7: the host's own providers
+
+  /**
+   * GET /internal/contracts?landlord_id= — this host's roster of service professionals.
+   *
+   * Read from provider and never from a portal table: `maintenance.contract` is that service's schema,
+   * and the identical endpoint answers the provider's invitations lane, so "who works for me" and "who
+   * invited me" cannot disagree about a count.
+   *
+   * Degrades the way the desk list does. A host whose roster cannot be read still gets their work
+   * orders on screen; what is withheld is the agreement state, and the page says so rather than showing
+   * every provider as un-invited.
+   * @returns {Promise<{contracts: Array<object>, total: number, counts: object|null, unavailable: boolean}>}
+   */
+  async roster(hostId, { status = null, propertyId = null } = {}) {
+    const params = new URLSearchParams({ landlord_id: String(hostId), limit: '100' });
+    if (status) params.set('status', status);
+    if (propertyId) params.set('property_id', String(propertyId));
+    try {
+      const data = await this.#call('GET', `/internal/contracts?${params}`, { actor: hostId });
+      return { contracts: data.contracts || [], total: Number(data.total || 0), counts: data.counts || null, unavailable: false };
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 502) {
+        Logger.warn(`contract roster unavailable for host ${hostId}`);
+        return { contracts: [], total: 0, counts: null, unavailable: true };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Puts the host's live agreement on each directory card in the pass that renders it.
+   *
+   * One roster read per page, not one per card: the alternative is a host being offered "Invite" beside
+   * a plumber they already have terms with, which is precisely the state provider's `contract_one_active`
+   * index refuses to write.
+   *
+   * Two rows can name the same provider — one covering the portfolio, one a single building — so the
+   * one shown is the most meaningful: live before awaiting-an-answer, and the building the host is
+   * looking at before the portfolio-wide agreement.
+   * @returns {Array<object>} the same provider rows, each with `agreement` set
+   */
+  attachAgreements(providers, contracts, { propertyId = null } = {}) {
+    const best = new Map();
+    for (const row of contracts || []) {
+      const key = String(row.provider_user_id);
+      const held = best.get(key);
+      if (!held || MaintenanceService.ranks(row, propertyId) < MaintenanceService.ranks(held, propertyId)) {
+        best.set(key, row);
+      }
+    }
+    for (const provider of providers || []) {
+      provider.agreement = best.get(String(provider.user_id)) || null;
+    }
+    return providers || [];
+  }
+
+  /** Lower sorts first: an agreement in place, then one waiting, then the named building's own, then the rest. */
+  static ranks(row, propertyId = null) {
+    const status = row.status === 'active' ? 0 : (row.status === 'proposed' ? 1 : 2);
+    const namesThisPlace = propertyId && String(row.property_id) === String(propertyId) ? 0 : 1;
+    return status * 10 + namesThisPlace;
+  }
+
+  /**
+   * POST /internal/contracts — the "Invite" button on a directory card (§7).
+   *
+   * Two things are decided here and nothing else. `landlord_id` and `by_user` are the session's host,
+   * never body fields, so a crafted form cannot invite a provider onto somebody else's building; and an
+   * empty property select becomes `null`, which is a portfolio-wide agreement rather than a missing one.
+   *
+   * Every rule with a decision in it — is that a real provider, is that building yours, do the dates run
+   * forwards, is an invitation already open — belongs to provider's ContractService, and the sentence it
+   * answers with is what the host reads back in the flash. Duplicating the check here would only let the
+   * two desks disagree about it.
+   *
+   * @returns {Promise<{contract: object, reused: boolean, verified: object}>}
+   */
+  async invite(hostId, values = {}) {
+    const providerId = MaintenanceService.positive(values.provider_user_id ?? values.provider_id);
+    if (!providerId) throw HttpError.badRequest('Pick the service professional you want to invite.');
+    if (String(providerId) === String(hostId)) {
+      throw HttpError.badRequest('You cannot invite yourself — a contract is between two people.');
+    }
+    const body = {
+      landlord_id: Number(hostId),
+      by_user: Number(hostId),
+      provider_user_id: providerId,
+      property_id: MaintenanceService.positive(values.property_id),
+      trades: MaintenanceService.idList(values.trades ?? values.trade_ids ?? values.trade),
+      rate_note: MaintenanceService.words(values.rate_note),
+      valid_from: MaintenanceService.words(values.valid_from) || null,
+      valid_to: MaintenanceService.words(values.valid_to) || null,
+    };
+    const data = await this.#call('POST', '/internal/contracts', { body, actor: hostId });
+    return {
+      contract: data.contract || {},
+      reused: data.reused === true,
+      verified: data.verified || {},
+    };
+  }
+
+  /**
+   * POST /internal/contracts/:id/decide — a host ends an agreement.
+   *
+   * `revoke` is the only move portal offers a host: accepting and declining answer an invitation, and the
+   * host sent this one, so the desk that answers it is the provider's. Provider still checks the row names
+   * this host, so an id typed into the URL is refused rather than honoured.
+   *
+   * The reason is required on both sides of the call because the provider is the one who reads it, and a
+   * blank "ended" leaves a tradesperson guessing whether they did something wrong.
+   */
+  async endContract(hostId, contractId, note = '') {
+    const id = MaintenanceService.positive(contractId);
+    if (!id) throw HttpError.badRequest('No agreement selected.');
+    const reason = MaintenanceService.words(note);
+    if (!reason) throw HttpError.badRequest('Say why the agreement is ending — the provider gets the reason.');
+    const data = await this.#call('POST', `/internal/contracts/${id}/decide`, {
+      body: { action: 'revoke', by_user: Number(hostId), note: reason },
+      actor: hostId,
+    });
+    return data.contract || {};
+  }
+
+  /**
+   * GET /internal/contracts/:id/jobs?landlord_id= — how much work hangs off an agreement.
+   *
+   * The sentence a host needs before ending one ("3 job(s), 1 still running"), and the read is scoped by
+   * the same host id the roster was filtered on, so this page cannot be used to count another host's jobs.
+   */
+  async contractJobs(hostId, contractId) {
+    const id = MaintenanceService.positive(contractId);
+    if (!id) throw HttpError.badRequest('No agreement selected.');
+    try {
+      const data = await this.#call('GET',
+        `/internal/contracts/${id}/jobs?landlord_id=${Number(hostId)}`, { actor: hostId });
+      return { total: Number(data.total || 0), live: Number(data.live || 0), unavailable: false };
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 502) {
+        return { total: 0, live: 0, unavailable: true };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * POST /internal/requests — a host raising work on their own building (§7).
+   *
+   * This is the path that does not need a tenant: an empty unit between lettings has no occupant to
+   * report the boiler, so `property_id` carries the whole claim and provider proves it by asking portal
+   * who owns the building (§8.1) rather than taking the form's word. `source` is fixed to
+   * `host_request` here rather than read from the body, because who raised a job is a fact about the
+   * session, not a field to choose.
+   *
+   * The row opens `pending`, and the host approves their own job on the desk below — the brief's point
+   * that no new edge is needed, since `pending → approved` already has `actor: 'landlord'`.
+   */
+  async raiseJob(hostId, values = {}) {
+    const propertyId = MaintenanceService.positive(values.property_id);
+    if (!propertyId) throw HttpError.badRequest('Choose the building the work is needed at.');
+    const title = MaintenanceService.words(values.title);
+    if (title.length < 3) throw HttpError.badRequest('Describe the fault in a few words — it is what the provider reads first.');
+    const body = {
+      property_id: propertyId,
+      landlord_id: Number(hostId),
+      by_user: Number(hostId),
+      source: 'host_request',
+      title,
+      description: MaintenanceService.words(values.description),
+      urgency: MaintenanceService.words(values.urgency) || 'standard',
+      category_id: MaintenanceService.positive(values.category_id),
+    };
+    const data = await this.#call('POST', '/internal/requests', { body, actor: hostId });
+    return data.request || {};
+  }
+
+  /** @returns {number|null} a positive integer id, or null for "not given" — empty selects included. */
+  static positive(raw) {
+    const n = Number(String(raw === undefined || raw === null ? '' : raw).trim());
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }
+
+  /** @returns {string} a posted field, trimmed; a list arrives as an array from a multi-select. */
+  static words(raw) {
+    if (Array.isArray(raw)) return raw.map((v) => String(v ?? '').trim()).filter(Boolean).join(', ');
+    return String(raw === undefined || raw === null ? '' : raw).trim();
+  }
+
+  /** A checkbox group posts `trades[]`; a comma field posts a string. Both mean the same list. */
+  static idList(raw) {
+    const list = Array.isArray(raw) ? raw : String(raw ?? '').split(',');
+    const ids = [];
+    for (const value of list) {
+      const id = MaintenanceService.positive(value);
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }
+
+  /**
    * One landlord move. `landlordId` becomes `by_user`, which is the id provider checks
    * against `service_request.landlord_id` — sending it is not an assertion of rights.
    * `actorName` is only used for the copy of the notice the move sends.

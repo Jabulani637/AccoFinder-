@@ -1,0 +1,116 @@
+<%
+/*
+ * /desk-applications — "where do I stand" (roles-applications-contracts-brief §7).
+ *
+ * Two cards, never two forms. A member asking this question usually has one desk moving and the other
+ * untouched, and the useful answer is the state plus one button, not thirty-one inputs. Everything here is
+ * read from account's own `describe()` through RoleApplicationService; nothing is inferred from the session,
+ * because the session says what was granted last time it was minted and a reviewer may have decided since.
+ */
+const WORDS = {
+  host: {
+    title: 'Accommodation provider',
+    line: 'List a place and answer the people who want to rent it.',
+    apply: 'Apply to host',
+  },
+  provider: {
+    title: 'Service provider',
+    line: 'Take maintenance work at listed properties, invited by the host.',
+    apply: 'Apply to be a provider',
+  },
+};
+%>
+<main class="cf-container cf-narrow cf-desk">
+  <section class="cf-card">
+    <div class="cf-card-body">
+      <h1>My AccoFinder desks</h1>
+      <p class="muted">
+        An AccoFinder account is one thing: you sign up once and then ask for a desk. Approval is per account,
+        so a host who is approved does not re-apply for a second property — the listing itself is reviewed when
+        it is published.
+      </p>
+      <% if (!available) { %>
+        <div class="cf-flash cf-flash-warn">
+          <strong>Not loaded.</strong>
+          <p>The account service is not answering, so your states are unknown rather than empty. This page
+            fixes itself on the next reload; browsing and searching listings are unaffected.</p>
+        </div>
+      <% } %>
+    </div>
+  </section>
+
+  <% desks.forEach(function (desk) { const w = WORDS[desk.kind]; const app = desk.application || null; %>
+    <section class="cf-card cf-desk-card">
+      <div class="cf-card-head cf-desk-head">
+        <h2><%= w.title %></h2>
+        <span class="cf-status cf-status-<%= desk.state === 'not_started' ? 'draft' : desk.state %>"><%= desk.label %></span>
+      </div>
+      <div class="cf-card-body">
+        <p class="small muted"><%= w.line %></p>
+        <p class="cf-desk-state-note">
+          <% if (desk.requestedItem) { %><strong>One thing to fix:</strong> <%= desk.requestedItem %><% } else { %><%= desk.note %><% } %>
+        </p>
+        <% if (desk.reason) { %>
+          <p class="cf-desk-state-note"><strong>What the reviewer said:</strong> <%= desk.reason %></p>
+        <% } %>
+
+        <% if (app) { %>
+          <dl class="cf-desk-summary">
+            <% if (app.answers && (app.answers.legal_name || app.answers.business_name || app.answers.contact_name)) { %>
+              <dt><%= desk.kind === 'host' ? 'Name' : 'Business' %></dt>
+              <dd><%= app.answers.legal_name || app.answers.business_name || app.answers.contact_name %></dd>
+            <% } %>
+            <% if (desk.kind === 'host' && app.answers && app.answers.city) { %>
+              <dt>Place</dt>
+              <dd><%= [app.answers.suburb, app.answers.city].filter(Boolean).join(', ') %></dd>
+            <% } %>
+            <% if (desk.kind === 'provider' && app.answers && (app.answers.trades || []).length) { %>
+              <dt>Trades</dt>
+              <dd><%= app.answers.trades.length %> listed</dd>
+            <% } %>
+            <% if (app.submitted_at) { %>
+              <dt>Sent</dt>
+              <dd><%= h.timeAgo(app.submitted_at) || String(app.submitted_at).slice(0, 10) %></dd>
+            <% } %>
+            <% if (app.decided_at) { %>
+              <dt>Decided</dt>
+              <dd><%= String(app.decided_at).slice(0, 10) %></dd>
+            <% } %>
+            <% if (app.document) { %>
+              <dt>Document</dt>
+              <dd>
+                <a href="/desk-applications/<%= desk.kind %>/document" rel="nofollow">
+                  <%= app.document.name %> (<%= h.bytes(app.document.bytes) %>)
+                </a>
+              </dd>
+            <% } %>
+          </dl>
+        <% } %>
+
+        <div class="cf-desk-actions">
+          <% if (desk.granted) { %>
+            <a class="cf-btn cf-btn-primary" href="<%= desk.kind === 'host' && config.portalUrl ? config.portalUrl : desk.href %>" rel="nofollow">
+              <%= desk.kind === 'host' ? 'Open my hosting portal' : 'My provider desk' %>
+            </a>
+          <% } %>
+          <% if (desk.maySubmit) { %>
+            <a class="cf-btn <%= desk.granted ? '' : 'cf-btn-primary' %>" href="<%= desk.href %>">
+              <%= app ? (desk.state === 'draft' ? 'Continue application' : 'Update and resubmit') : w.apply %>
+            </a>
+          <% } %>
+          <% if (desk.open && !desk.granted) { %>
+            <form class="cf-inline-form" method="post" action="/desk-applications/<%= desk.kind %>/withdraw">
+              <button class="cf-btn cf-btn-outline cf-btn-sm" type="submit">Withdraw</button>
+            </form>
+          <% } %>
+        </div>
+      </div>
+    </section>
+  <% }); %>
+
+  <p class="small muted cf-desk-aside">
+    Declined or suspended? The reason a reviewer gave is on the card, and the same sentence arrives by email —
+    answering that email is how you reach the person who decided. A new application is only read once the thing
+    they asked for is answered.
+  </p>
+</main>

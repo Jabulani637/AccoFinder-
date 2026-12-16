@@ -81,7 +81,7 @@ function ledgerWith(leases, opts = {}) {
         ? new Map([['4', { full_name: 'Naledi Dlamini' }]])
         : opts.names),
     },
-    config: { urls: { payWeb: 'http://pay.accofinder.localhost' } },
+    config: { urls: { payWeb: 'http://pay.accofinder.test' } },
   });
 }
 
@@ -90,10 +90,10 @@ function baseLocals(over = {}) {
   return {
     fmt: App.formatters(),
     me: { id: '3', full_name: 'Host Person', email: 'host@example.com', role: 'landlord' },
-    selfUrl: 'http://portal.accofinder.localhost',
-    accountUrl: 'http://account.accofinder.localhost',
-    chatWebUrl: 'http://chat.accofinder.localhost',
-    webUrl: 'http://accofinder.localhost',
+    selfUrl: 'http://portal.accofinder.test',
+    accountUrl: 'http://account.accofinder.test',
+    chatWebUrl: 'http://chat.accofinder.test',
+    webUrl: 'http://accofinder.test',
     active: 'rent',
     flashes: [],
     ...over,
@@ -162,7 +162,7 @@ test('a self-service stay says the guest pays it themselves, and a mandate says 
 
 test('the payout link is the billing site, and only when its origin is configured', async () => {
   assert.match(await renderLedger(ledgerWith([leaseRow()])),
-    /href="http:\/\/pay\.accofinder\.localhost"/);
+    /href="http:\/\/pay\.accofinder.test"/);
   const bare = await renderLedger(new RentLedger({
     pay: { hostRent: async () => ({ ok: true, leases: [], problem: null }) },
     listings: { labelsFor: async () => new Map() },
@@ -244,7 +244,7 @@ function world({ ledger, applicationService = null } = {}) {
     };
   };
   const controller = new RentController({
-    config: { urls: { payWeb: 'http://pay.accofinder.localhost' } },
+    config: { urls: { payWeb: 'http://pay.accofinder.test' } },
     rentLedger: ledger,
     applicationService,
   });

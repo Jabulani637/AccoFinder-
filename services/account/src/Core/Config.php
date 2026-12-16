@@ -115,14 +115,14 @@ final class Config
         return in_array(strtolower($value), ['1', 'true', 'yes', 'on'], true);
     }
 
-    /** ".accofinder.localhost" — cookie domain shared by every service. */
+    /** ".accofinder.test" — cookie domain shared by every service. */
     public function cookieDomain(): string
     {
-        return $this->string('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+        return $this->string('CF_COOKIE_DOMAIN', '.accofinder.test');
     }
 
     /**
-     * `Secure` on the session cookie. Dev runs over plain http on .localhost, so it
+     * `Secure` on the session cookie. Dev runs over plain http on .test, so it
      * is implied by the environment rather than set per deployment;
      * CF_COOKIE_SECURE=true/false overrides either way.
      */
@@ -133,7 +133,7 @@ final class Config
         return $explicit === null || $explicit === '' ? !$this->isDev() : $this->bool('CF_COOKIE_SECURE');
     }
 
-    /** "accofinder.localhost" — host suffix used for ?next= whitelisting. */
+    /** "accofinder.test" — host suffix used for ?next= whitelisting. */
     public function allowedHostSuffix(): string
     {
         return ltrim($this->cookieDomain(), '.');

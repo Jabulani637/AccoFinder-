@@ -56,6 +56,29 @@ final class Response
     }
 
     /**
+     * A file off disk, with its own content type.
+     *
+     * Its reason for existing is the applicant's proof document: `text()` would declare it plain and a PDF
+     * would download as a page of garbage, while `withHeader('Content-Type', …)` would append a second header
+     * to the one the factory already set. The body is read whole because the ceiling on these uploads is
+     * 10 MB and a streamed read would need a kernel-level flush this hand-rolled Response does not have.
+     */
+    public static function file(string $path, string $mime, string $filename = '', bool $inline = true): self
+    {
+        $body = is_readable($path) ? (string) file_get_contents($path) : '';
+        $safe = preg_replace('/[^A-Za-z0-9 ._-]/', '', $filename) ?? '';
+        $headers = [
+            'content-type' => [$mime === '' ? 'application/octet-stream' : $mime],
+            'content-length' => [(string) strlen($body)],
+        ];
+        if ($safe !== '') {
+            $headers['content-disposition'] = [($inline ? 'inline' : 'attachment') . '; filename="' . $safe . '"'];
+        }
+
+        return new self(200, $headers, $body);
+    }
+
+    /**
      * @param string $name    cookie name
      * @param string $value   raw value ('' + maxAge 0 expires it)
      * @param int    $maxAge  seconds; 0 with a blank value expires the cookie

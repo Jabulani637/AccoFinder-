@@ -77,7 +77,9 @@ class JobPhotoRepo {
   async insert({ providerId, jobId, path, addedBy, position = null }) {
     const pos = position === null ? await this.#nextPosition({ providerId, jobId }) : position;
     return this.db.one(
-      `INSERT INTO maintenance.request_photo (request_id, path, position, added_by)
+      // `AS p` is what makes the shared PHOTO_COLUMNS usable in RETURNING: an INSERT's RETURNING
+      // clause sees only the target table, and unaliased it is named `request_photo`, not `p`.
+      `INSERT INTO maintenance.request_photo AS p (request_id, path, position, added_by)
        SELECT $1::bigint, $2, $3, $4::bigint
         WHERE EXISTS (
           SELECT 1 FROM maintenance.service_request r

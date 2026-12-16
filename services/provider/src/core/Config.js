@@ -66,7 +66,7 @@ class Config {
     };
 
     // SSO cookie (set only by services/account; we read it, we never mint it)
-    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
      * The scheme a derived browser link gets, and the reason it is not always http: a production
      * deployment terminates TLS (App Service redirects plain http to https), so a link built as
@@ -80,7 +80,7 @@ class Config {
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
     // Identity over HTTP (CONTRACTS §1) — the only way this service learns who you are
-    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
     this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
     // A value published in this repository is not a secret. On a production host the
@@ -173,7 +173,14 @@ class Config {
 
     // Access rule for this portal (docs/CONTRACTS.md §2)
     this.role = 'provider';
-    this.registerUrl = `${this.accountUrl}/register?role=provider`;
+    /**
+     * Where a member bounced from this portal is sent: the mart's service-provider application page
+     * (roles-applications-contracts-brief §2.5). It was `${accountUrl}/register?role=provider` — a link to a form
+     * that no longer offers a role at all, so it dropped the visitor into a plain account and left the door shut.
+     * No `next` is carried: the desk page sends an anonymous visitor to sign-in with their own URL already in
+     * `next`, and §10's profile sync returns an approved provider here.
+     */
+    this.deskApplyUrl = `${String(this.webUrl).replace(/\/+$/, '')}/become-provider`;
   }
 
   /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
@@ -220,9 +227,9 @@ class Config {
     return candidates.find((c) => fs.existsSync(c)) || candidates[0];
   }
 
-  /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
+  /** http://<sub>.accofinder.test — derived from the shared cookie domain. */
   static publicOrigin(sub, domain, scheme = 'http') {
-    const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
+    const bare = String(domain || '.accofinder.test').replace(/^\.+/, '');
     return `${scheme}://${sub ? `${sub}.` : ''}${bare}`;
   }
 
@@ -231,7 +238,7 @@ class Config {
    *
    * The test is functional, not cosmetic: a link is only useful if the shared session cookie
    * travels on it, and that cookie belongs to `cookieDomain`. Under the LAN preview the domain is an
-   * IP address, so an env file's `http://chat.accofinder.localhost` would open a host carrying no
+   * IP address, so an env file's `http://chat.accofinder.test` would open a host carrying no
    * session at all — the desk prints no control rather than a dead one (design R12, R13).
    */
   publicLink(key, sub) {

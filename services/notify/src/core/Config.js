@@ -69,7 +69,7 @@ class Config {
     this.readinessTimeoutMs = this.int('CF_READY_TIMEOUT_MS', 1200);
 
     // SSO cookie (set only by services/account; we read it, we never mint it)
-    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
      * The scheme a derived browser link gets, and the reason it is not always http: a production
      * deployment terminates TLS (App Service redirects plain http to https), so a link built as
@@ -84,7 +84,7 @@ class Config {
 
     // Identity over HTTP (CONTRACTS §1). ARCHITECTURE §9.2: request-path calls
     // get a ≤2 s timeout plus a circuit breaker per downstream peer.
-    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
     this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
     // A value published in this repository is not a secret. On a production host the
@@ -139,7 +139,7 @@ class Config {
       secure: this.bool('CF_SMTP_SECURE', false),          // true = implicit TLS (465)
       user: this.str('CF_SMTP_USER', ''),
       password: this.str('CF_SMTP_PASSWORD', ''),
-      from: this.str('CF_SMTP_FROM', 'notifications@accofinder.localhost'),
+      from: this.str('CF_SMTP_FROM', 'notifications@accofinder.test'),
       timeoutMs: this.int('CF_SMTP_TIMEOUT_MS', 5000),
     };
     this.sms = {
@@ -167,7 +167,13 @@ class Config {
 
     // Access rule for the owner-facing entitlement toggle (CONTRACTS §4 services/notify)
     this.ownerRoles = ['landlord', 'admin'];
-    this.registerUrl = `${this.accountUrl}/register?role=landlord`;
+    /**
+     * Where a member refused the owner-only toggle is sent: the mart's host application page
+     * (roles-applications-contracts-brief §2.5). It used to be `${accountUrl}/register?role=landlord`, and
+     * registration cannot grant a desk any more — being an accommodation provider is an application a reviewer
+     * approves, which is what opens this toggle for an account.
+     */
+    this.deskApplyUrl = `${String(this.webUrl).replace(/\/+$/, '')}/become-host`;
   }
 
   /** Minimal KEY=VALUE parser: ignores blanks, # comments, optional quotes. */
@@ -221,9 +227,9 @@ class Config {
     return path.isAbsolute(raw) ? raw : path.resolve(baseDir, raw);
   }
 
-  /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
+  /** http://<sub>.accofinder.test — derived from the shared cookie domain. */
   static publicOrigin(sub, domain, scheme = 'http') {
-    const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
+    const bare = String(domain || '.accofinder.test').replace(/^\.+/, '');
     return `${scheme}://${sub ? `${sub}.` : ''}${bare}`;
   }
 

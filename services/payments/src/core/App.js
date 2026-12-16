@@ -5,7 +5,7 @@ const { HttpError } = require('./HttpError');
 const { ViewHelpers } = require('./ViewHelpers');
 
 /**
- * App — framework layer for pay.accofinder.localhost: the Express instance, shared
+ * App — framework layer for pay.accofinder.test: the Express instance, shared
  * middlewares (cookies, body parsers with RAW-BODY capture, /static design system from
  * shared/ui, view locals), the CSRF header rule and the platform error pipeline
  * (`{"error":{"code","message"}}` for /api + /internal, HTML pages elsewhere).
@@ -25,6 +25,40 @@ class App {
     this.fmt = new ViewHelpers(config);
 
     this.http = express();
+    /**
+     * Exactly one hop is trusted, and it is whoever put the request on the wire: the gateway on this
+     * PC (`services/gateway` sets `x-forwarded-proto`), or App Service's frontend in production, which
+     * terminates the TLS the browser actually spoke. Left unset, `req.protocol` is `http` behind every
+     * deployment, so the `?next=` this service hands the account service names a URL the browser only
+     * reaches through a 301, and `WebhookController` would log Paystack's callback as arriving over
+     * plain http from an address that is the frontend's, not the sender's.
+     * Same line, same reason as `services/web/src/WebApp.js`.
+     */
+    this.http.set('trust proxy', 1);
+    /**
+     * …and because `trust proxy` alone is not enough on Azure, the scheme is declared.
+     *
+     * Measured on `https://ops.accofinder.com` — the same frontend serves every app in the estate:
+     * App Service terminates the browser's TLS, forwards plain HTTP to 8080, and sends **no
+     * `x-forwarded-proto` at all**, so the line above has nothing to believe, `req.protocol` stays
+     * `http`. Here that would put an `http://pay.accofinder.com/…` into the `?next=` `BillingAuth`
+     * builds and into the `return_url` handed to Paystack, and `WebhookController` would log the
+     * gateway's callback as arriving over plain http from an address that is the frontend's, not the
+     * sender's. Writing the header by hand flipped the redirect, which is what pinned the cause to the
+     * missing header rather than to this code.
+     *
+     * The authority is what this deployment was configured to serve (`CF_PUBLIC_URL`/
+     * `CF_PUBLIC_SCHEME`: https on Azure, http on the desk), not a header a client can write. It is
+     * mounted ahead of the body parsers and writes one request header, so it cannot disturb
+     * `req.rawBody` — the bytes the webhook HMAC is taken over stay exactly as Paystack sent them. On
+     * the desk this middleware is never mounted.
+     */
+    if (/^https:\/\//i.test(String(config.selfUrl || config.publicUrl || ''))) {
+      this.http.use((req, res, next) => {
+        req.headers['x-forwarded-proto'] = 'https';
+        next();
+      });
+    }
     this.http.disable('x-powered-by');
     this.http.set('etag', false);
     this.http.set('view engine', 'ejs');

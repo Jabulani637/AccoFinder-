@@ -76,7 +76,7 @@
     const body = CF.formData(form);
     if (!body.message || String(body.message).trim().length < 20) {
       e.preventDefault();
-      fail('Tell the landlords a little more — at least 20 characters.');
+      fail('Tell the accommodation providers a little more — at least 20 characters.');
       return;
     }
 

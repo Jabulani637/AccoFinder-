@@ -82,7 +82,11 @@ class FixtureLoader {
     if (query.city) rows = rows.filter((r) => String(r.city || '').toLowerCase() === query.city.toLowerCase());
     if (query.term) {
       const needle = query.term.toLowerCase();
-      rows = rows.filter((r) => [r.title, r.description, r.address].some((v) => String(v || '').toLowerCase().includes(needle)));
+      // Same four text columns as ListingRepository, plus the embedded landlord name so the
+      // demo flag behaves like the live search box it stands in for.
+      rows = rows.filter((r) => [r.title, r.description, r.address, r.suburb,
+        r.landlord && r.landlord.full_name]
+        .some((v) => String(v || '').toLowerCase().includes(needle)));
     }
     if (query.min !== null) rows = rows.filter((r) => Number(r.rent_zar) >= query.min);
     if (query.max !== null) rows = rows.filter((r) => Number(r.rent_zar) <= query.max);

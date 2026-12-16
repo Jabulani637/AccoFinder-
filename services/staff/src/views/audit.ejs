@@ -6,7 +6,7 @@
     <h1>Audit log</h1>
     <p class="muted small">Everything this back office did, newest first, from the two tables staff owns in
       <code>acco_staff</code>: <code>staff.review_log</code> (listing decisions with the snapshot taken before the
-      change) and <code>staff.user_admin_log</code> (account and provider actions — including the ones a peer
+      change) and <code>staff.user_admin_log</code> (account and service professional actions — including the ones a peer
       service refused, which are kept with <code>ok = false</code>).</p>
   </div>
   <div class="row">
@@ -24,7 +24,7 @@
     <table class="cf-table">
       <thead>
         <tr>
-          <th>When</th><th>Decision</th><th>Listing</th><th>Landlord</th>
+          <th>When</th><th>Decision</th><th>Listing</th><th>Accommodation Provider</th>
           <th>Snapshot (city · rent)</th><th>Reviewer</th><th>Reason</th>
         </tr>
       </thead>
@@ -63,7 +63,7 @@
 
 <div class="cf-card">
   <div class="cf-card-head spread">
-    <h2><%= fmt.count(actions.total) %> account / provider action(s)</h2>
+    <h2><%= fmt.count(actions.total) %> account / service professional action(s)</h2>
     <span class="small muted">page <%= actions.page %> of <%= actions.pages %></span>
   </div>
   <div class="cf-table-wrap">
@@ -73,7 +73,7 @@
       </thead>
       <tbody>
         <% if (!actions.rows.length) { %>
-          <tr><td colspan="6" class="cf-empty">No user or provider actions recorded yet.</td></tr>
+          <tr><td colspan="6" class="cf-empty">No user or service professional actions recorded yet.</td></tr>
         <% } %>
         <% for (const row of actions.rows) { %>
           <tr class="is-clickable" data-href="/users/<%= row.target_id %>">

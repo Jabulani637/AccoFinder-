@@ -2,30 +2,30 @@
 <div class="cf-card">
   <h1>Owner accounts only</h1>
   <% if (reason === 'role') { %>
-    <p>You are signed in as <strong><%= fmt.label(user && user.full_name, 'someone') %></strong>
-      with the role <code><%= fmt.label(user && user.role, 'unknown') %></code>. Premium email and SMS
+    <p>You are signed in as <strong><%= fmt.label(user && user.full_name, 'someone') %></strong>, whose account
+      does not hold the accommodation provider desk yet. Premium email and SMS
       are switched on by the <strong>property owner</strong> whose account they are billed to —
-      a seeker or provider inbox cannot change them.</p>
+      a resident or service professional inbox cannot change them.</p>
     <p class="muted">Your own notifications are still here: <a href="/">open my inbox</a>.</p>
   <% } else if (reason === 'suspended') { %>
     <p>This account is suspended, so it cannot change notification channels.
       Contact the AccoFinder staff team to discuss it.</p>
   <% } else { %>
-    <p>This part of the notification engine is limited to landlord and admin accounts.</p>
+    <p>This part of the notification engine is limited to accommodation provider and admin accounts.</p>
   <% } %>
 
   <div class="cf-form-actions">
     <a class="cf-btn cf-btn-primary" href="/">My notifications</a>
-    <% if (typeof registerUrl !== 'undefined' && registerUrl) { %>
-      <a class="cf-btn" href="<%= registerUrl %>">Register as a landlord</a>
+    <% if (typeof applyUrl !== 'undefined' && applyUrl && reason !== 'suspended') { %>
+      <a class="cf-btn" href="<%= applyUrl %>">Apply to be an accommodation provider</a>
     <% } %>
     <% if (typeof loginUrl !== 'undefined' && loginUrl) { %>
       <a class="cf-btn" href="<%= loginUrl %>">Sign in with another account</a>
     <% } %>
     <a class="cf-btn" href="<%= accountUrl %>/">Account centre</a>
   </div>
-  <p class="cf-hint">Registration and roles live only on
-    <a href="<%= accountUrl %>">account.accofinder.localhost</a> — this service reads identity over HTTP
+  <p class="cf-hint">Sign-up, verification and desk applications live on
+    <a href="<%= accountUrl %>">the AccoFinder account centre and site</a> — this service reads identity over HTTP
     and never touches the <code>account</code> schema.</p>
 </div>
 <%- include('../partials/plain-foot') %>

@@ -1,4 +1,4 @@
-"""AccoFinder chat service (chat.accofinder.localhost) — Python + FastAPI.
+"""AccoFinder chat service (chat.accofinder.test) — Python + FastAPI.
 
 Owns the PostgreSQL schema ``chat``; reads identity from ``account`` read-only.
 """

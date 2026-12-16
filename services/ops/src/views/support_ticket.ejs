@@ -1,0 +1,234 @@
+<%- include('partials/header') %>
+
+<%
+  const PILL = { open: 'submitted', in_progress: 'pending', waiting: 'draft', resolved: 'accepted', closed: 'rejected' };
+  const STATUS_WORD = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting on customer', resolved: 'Resolved', closed: 'Closed' };
+  const activeStatuses = ['open', 'in_progress', 'waiting'];
+  const isActive = activeStatuses.includes(ticket.status);
+  const overdue = isActive && ticket.due_at && new Date(ticket.due_at) < new Date();
+  const cents = (v) => fmt.money(Number(v || 0) / 100);
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= ticket.subject %></h1>
+    <p class="muted">
+      <%= ticket.ref %> · <%= categories[ticket.category] || ticket.category %> · opened <%= fmt.dateTime(ticket.created_at) %>
+      <% if (ticket.property_name) { %> · <%= ticket.property_name %><% } %>
+    </p>
+  </div>
+  <div class="row wrap">
+    <span class="cf-status cf-status-<%= PILL[ticket.status] || 'draft' %>"><%= STATUS_WORD[ticket.status] || ticket.status %></span>
+    <a class="cf-btn" href="/support">&larr; Queue</a>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<div class="cf-columns-2">
+  <!-- Customer 360: reads of rows that already exist — identity, properties, applications, rent. -->
+  <aside class="cf-side">
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Customer</div>
+      <div class="cf-card-sub">
+        <strong><%= customer.full_name || `User #${ticket.created_by}` %></strong><br>
+        <%= customer.email || '—' %><br>
+        <% if (customer.phone) { %><%= customer.phone %><br><% } %>
+        role: <%= customer.role || ticket.requester_role %> · id #<%= ticket.created_by %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Rent at a glance</div>
+      <div class="cf-card-sub">
+        <% if (rent.available) { %>
+          <div class="row spread"><span>Stays</span><strong><%= rent.stays %></strong></div>
+          <div class="row spread"><span>Stays owing</span><strong><%= rent.owing_stays %></strong></div>
+          <div class="row spread"><span>Outstanding</span><strong><%= cents(rent.outstanding_cents) %></strong></div>
+          <div class="row spread"><span>Overdue</span><strong><%= cents(rent.overdue_cents) %></strong></div>
+        <% } else { %>
+          <span class="muted">Not available: <%= rent.problem %></span>
+        <% } %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Properties &amp; units</div>
+      <div class="cf-card-sub">
+        <% if (!properties.length) { %>
+          <span class="muted">No properties on this account.</span>
+        <% } %>
+        <% properties.forEach((p) => { %>
+          <div class="row spread">
+            <span><%= p.name %><% if (p.city) { %> · <%= p.city %><% } %></span>
+            <span class="cf-chip"><%= p.live_units %>/<%= p.units %> live</span>
+          </div>
+        <% }); %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Applications</div>
+      <div class="cf-card-sub">
+        <div class="row spread"><span>Total</span><strong><%= applicationCounts.total %></strong></div>
+        <div class="row spread"><span>Pending</span><strong><%= applicationCounts.pending %></strong></div>
+        <div class="row spread"><span>Accepted</span><strong><%= applicationCounts.accepted %></strong></div>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Earlier tickets</div>
+      <div class="cf-card-sub">
+        <% if (!priorTickets.length) { %><span class="muted">This is their first.</span><% } %>
+        <% priorTickets.forEach((t) => { %>
+          <div style="margin-bottom: .4rem">
+            <a href="/support/<%= t.id %>"><%= t.subject %></a>
+            <div class="small muted"><%= t.ref %> · <%= t.status %> · <%= fmt.ago(t.created_at) %></div>
+          </div>
+        <% }); %>
+      </div>
+    </section>
+  </aside>
+
+  <main>
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Ticket controls</div>
+      <div class="cf-card-sub row wrap" style="gap: .75rem">
+        <span class="cf-chip"><%= ticket.priority %> priority</span>
+        <% if (ticket.assigned_to) { %><span class="cf-chip">owner #<%= ticket.assigned_to %></span><% } else { %><span class="cf-chip">unassigned</span><% } %>
+        <% if (overdue) { %><span class="cf-status cf-status-rejected">overdue</span><% } else if (isActive && ticket.due_at) { %>
+          <span class="small muted">first answer due <%= fmt.dateTime(ticket.due_at) %></span>
+        <% } %>
+        <% if (ticket.last_reply_at) { %><span class="small muted">last reply <%= fmt.ago(ticket.last_reply_at) %></span><% } %>
+      </div>
+      <div class="cf-form cf-form-grid" style="margin-top: .75rem">
+        <form method="post" action="/support/<%= ticket.id %>/status" class="cf-form">
+          <label>Status
+            <select class="cf-input" name="status">
+              <% statuses.forEach((s) => { %>
+                <option value="<%= s %>" <%= ticket.status === s ? 'selected' : '' %>><%= STATUS_WORD[s] || s %></option>
+              <% }); %>
+            </select>
+          </label>
+          <button class="cf-btn" type="submit">Save status</button>
+        </form>
+        <form method="post" action="/support/<%= ticket.id %>/priority" class="cf-form">
+          <label>Priority
+            <select class="cf-input" name="priority">
+              <% priorities.forEach((p) => { %>
+                <option value="<%= p %>" <%= ticket.priority === p ? 'selected' : '' %>><%= p %></option>
+              <% }); %>
+            </select>
+          </label>
+          <button class="cf-btn" type="submit">Save priority</button>
+        </form>
+        <form method="post" action="/support/<%= ticket.id %>/assign" class="cf-form">
+          <label>Owner
+            <select class="cf-input" name="assigned_to">
+              <option value="">Nobody</option>
+              <option value="me">Assigned to me</option>
+              <% staff.filter((s) => String(s.id) !== String(user.id)).forEach((s) => { %>
+                <option value="<%= s.id %>" <%= String(ticket.assigned_to) === String(s.id) ? 'selected' : '' %>><%= s.label %></option>
+              <% }); %>
+            </select>
+          </label>
+          <button class="cf-btn" type="submit">Save owner</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Follow-ups</div>
+      <div class="cf-card-sub">
+        <% if (!followUps.length) { %><span class="muted">No follow-up is scheduled.</span><% } %>
+        <% followUps.forEach((f) => { %>
+          <div class="row spread" style="margin-bottom: .4rem">
+            <span>
+              <strong><%= f.due_on %></strong> · <%= f.note %>
+              <span class="small muted"><%= f.done_at ? `done ${fmt.ago(f.done_at)}` : (f.due_on <= new Date().toISOString().slice(0, 10) ? 'due now' : 'scheduled') %></span>
+            </span>
+            <form method="post" action="/support/<%= ticket.id %>/follow-up/<%= f.id %>/<%= f.done_at ? 'reopen' : 'done' %>">
+              <button class="cf-btn cf-btn-sm" type="submit"><%= f.done_at ? 'Reopen' : 'Done' %></button>
+            </form>
+          </div>
+        <% }); %>
+        <% if (ticket.status !== 'closed') { %>
+          <form method="post" action="/support/<%= ticket.id %>/follow-up" class="cf-form cf-form-grid" style="margin-top: .5rem">
+            <label>Due
+              <input class="cf-input" type="date" name="due_on" required>
+            </label>
+            <label>What to do
+              <input class="cf-input" type="text" name="note" required minlength="2" maxlength="500">
+            </label>
+            <div class="cf-form-actions">
+              <button class="cf-btn" type="submit">Schedule follow-up</button>
+            </div>
+          </form>
+        <% } %>
+      </div>
+    </section>
+
+    <% interactions.forEach((m) => { %>
+      <% const internal = m.visibility === 'internal'; const staffSaid = m.author_role === 'staff'; %>
+      <section class="cf-card cf-ops-section" data-interaction-id="<%= m.id %>"
+               style="<%= internal ? 'border-left: 3px solid #b45309' : '' %>">
+        <div class="cf-card-title">
+          <%= staffSaid ? 'Support' : 'Customer' %>
+          <% if (internal) { %><span class="cf-chip" style="margin-left: 6px">internal</span><% } %>
+          <% if (m.kind === 'call') { %><span class="cf-chip" style="margin-left: 6px">phone call<%= m.metadata && m.metadata.minutes ? ` · ${m.metadata.minutes} min` : '' %></span><% } %>
+          <% if (m.kind === 'status') { %><span class="cf-chip" style="margin-left: 6px">status</span><% } %>
+          <% if (m.kind === 'assignment') { %><span class="cf-chip" style="margin-left: 6px">assignment</span><% } %>
+          <% if (m.kind === 'follow_up') { %><span class="cf-chip" style="margin-left: 6px">follow-up</span><% } %>
+        </div>
+        <div class="cf-card-sub">
+          <%= m.author_email || (staffSaid ? `staff #${m.author_id}` : 'customer') %>
+          · <%= fmt.dateTime(m.created_at) %>
+        </div>
+        <p style="white-space: pre-wrap"><%= m.body %></p>
+      </section>
+    <% }); %>
+
+    <% if (ticket.status !== 'closed') { %>
+      <section class="cf-card cf-ops-section">
+        <div class="cf-card-title">Reply to the customer</div>
+        <form method="post" action="/support/<%= ticket.id %>/reply" class="cf-form" style="margin-top: .5rem">
+          <textarea class="cf-input" name="body" rows="4" required minlength="2" maxlength="4000"
+                    placeholder="What the customer will read in their portal thread."></textarea>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit">Send reply</button>
+          </div>
+        </form>
+
+        <details style="margin-top: .75rem">
+          <summary>Internal note (not shown to the customer)</summary>
+          <form method="post" action="/support/<%= ticket.id %>/note" class="cf-form" style="margin-top: .5rem">
+            <textarea class="cf-input" name="body" rows="3" required minlength="2" maxlength="4000"></textarea>
+            <div class="cf-form-actions"><button class="cf-btn" type="submit">Save note</button></div>
+          </form>
+        </details>
+
+        <details style="margin-top: .5rem">
+          <summary>Log a phone call</summary>
+          <form method="post" action="/support/<%= ticket.id %>/call" class="cf-form cf-form-grid" style="margin-top: .5rem">
+            <label>What was said
+              <input class="cf-input" type="text" name="body" required minlength="2" maxlength="1000">
+            </label>
+            <label>Minutes
+              <input class="cf-input" type="number" name="minutes" min="1" max="600" step="1">
+            </label>
+            <div class="cf-form-actions"><button class="cf-btn" type="submit">Log call</button></div>
+          </form>
+        </details>
+      </section>
+    <% } else { %>
+      <section class="cf-card cf-ops-section">
+        <div class="cf-card-sub">
+          This ticket is closed. Move it back to <strong>open</strong> above to add to the thread.
+        </div>
+      </section>
+    <% } %>
+  </main>
+</div>
+
+<%- include('partials/footer') %>

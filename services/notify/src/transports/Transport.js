@@ -41,7 +41,7 @@ class Transport {
 
   /** Envelope/signature sender for this channel (email only; SMS overrides it). */
   get from() {
-    return (this.config && this.config.mail && this.config.mail.from) || 'notifications@accofinder.localhost';
+    return (this.config && this.config.mail && this.config.mail.from) || 'notifications@accofinder.test';
   }
 
   /** @param {ChannelMessage} _message */

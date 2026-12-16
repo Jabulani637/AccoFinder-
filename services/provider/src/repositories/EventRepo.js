@@ -32,6 +32,13 @@ class EventRepo {
     'service_request.status.changed',
     'provider.job.assigned',
     'provider.verification.changed',
+    // roles brief §6: an approval is more than the flag — it is the moment a provider becomes findable. Written
+    // in the same transaction as the profile row, so a consumer that sees the state change also sees which
+    // columns were published, and a desk that misses the event can be brought up to date from it.
+    'provider.profile.published',
+    // brief §7: a host↔provider agreement is consent, and consent is exactly the kind of thing the
+    // outbox exists to keep a record of outside the table it changed.
+    'provider.contract.changed',
   ]);
 
   static owns(type) {

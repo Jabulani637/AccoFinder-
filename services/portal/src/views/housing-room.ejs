@@ -1,0 +1,187 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const BED_STATE = {
+    available: ['available', 'live'],
+    held: ['held', 'pending'],
+    reserved: ['reserved', 'pending'],
+    occupied: ['occupied', 'accepted'],
+    maintenance: ['maintenance', 'draft'],
+    retired: ['retired', 'deactivated'],
+  };
+  const freeBeds = beds.filter(function (b) { return b.state === 'available'; });
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= room.room_number ? `Room ${room.room_number}` : room.title %></h1>
+          <div class="small muted">
+            <%= room.property_name %>
+            · <%= room.building_name || 'No building' %><%= room.floor_level !== null ? ` · floor ${room.floor_level}` : '' %>
+            · <%= fmt.money(room.rent_zar) %>/month · listing <span class="cf-status cf-status-<%= room.listing_status %>"><%= room.listing_status %></span>
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/housing/properties/<%= room.property_id %>">Buildings</a>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= room.listing_id %>/edit">Edit listing</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= room.advertised_capacity || 0 %> advertised capacity</span>
+        <span class="cf-chip"><%= room.beds %> bed(s) built</span>
+        <span class="cf-chip"><%= room.available_beds %> free</span>
+        <span class="cf-chip"><%= room.occupied_beds %> occupied</span>
+        <% if (Number(room.reserved_beds) > 0) { %><span class="cf-chip"><%= room.reserved_beds %> reserved</span><% } %>
+        <% if (Number(room.held_beds) > 0) { %><span class="cf-chip"><%= room.held_beds %> held</span><% } %>
+        <span class="cf-chip"><%= room.title %></span>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Where this room sits</h2></div>
+      <div class="cf-card-body">
+        <form method="post" action="/housing/rooms/<%= room.listing_id %>/placement" class="cf-grid">
+          <div class="cf-field">
+            <label class="cf-label" for="place-building">Building</label>
+            <select class="cf-select" id="place-building" name="building_id">
+              <option value="">No building</option>
+              <% buildings.forEach(function (b) { %>
+                <option value="<%= b.id %>" <%= String(b.id) === String(room.building_id) ? 'selected' : '' %>><%= b.name %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="place-floor">Floor</label>
+            <select class="cf-select" id="place-floor" name="floor_id">
+              <option value="">No floor</option>
+              <% floors.forEach(function (f) { %>
+                <option value="<%= f.id %>" <%= String(f.id) === String(room.floor_id) ? 'selected' : '' %>><%= f.building_name %> · floor <%= f.level %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="cf-field">
+            <label class="cf-label" for="place-number">Room number</label>
+            <input class="cf-input" id="place-number" type="text" name="room_number" maxlength="20" value="<%= room.room_number || '' %>" placeholder="1A">
+          </div>
+          <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Save placement</button></div>
+        </form>
+        <% if (!buildings.length) { %>
+          <p class="small muted">
+            This property has no buildings yet — <a href="/housing/properties/<%= room.property_id %>">add one</a>,
+            then the room can name its building and floor.
+          </p>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Beds (<%= beds.length %>)</h2>
+        <form method="post" action="/housing/rooms/<%= room.listing_id %>/beds" class="row wrap">
+          <input class="cf-input" type="number" name="number" min="1" max="99" placeholder="Auto" aria-label="Bed number" style="max-width: 6rem">
+          <input class="cf-input" type="text" name="label" maxlength="40" placeholder="Label (optional)" aria-label="Bed label">
+          <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Add bed</button>
+        </form>
+      </div>
+      <div class="cf-card-body">
+        <% if (!beds.length) { %>
+          <div class="cf-empty">
+            <h3>No beds yet</h3>
+            <p class="muted">Add the beds in this room — a double room has two, a single has one. A resident takes a bed, not a room.</p>
+          </div>
+        <% } %>
+        <% beds.forEach(function (bed) { %>
+          <% const pill = BED_STATE[bed.state] || [bed.state, 'draft']; %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div>
+                <strong>Bed <%= bed.number %></strong><%= bed.label ? ` · ${bed.label}` : '' %>
+                <span class="cf-status cf-status-<%= pill[1] %>"><%= pill[0] %></span>
+              </div>
+              <div class="small muted">
+                <% if (bed.tenant_name) { %>
+                  <%= bed.tenant_name %> · <a href="/housing/allocations/<%= bed.allocation_id %>"><%= bed.allocation_ref %></a>
+                  <% if (bed.move_in_on) { %> · from <%= fmt.date(bed.move_in_on) %><% } %>
+                <% } else { %>
+                  No resident.
+                <% } %>
+                <% if (bed.physical_state && bed.physical_state !== 'active') { %> · marked <%= bed.physical_state %><% } %>
+              </div>
+            </div>
+            <div class="row wrap">
+              <form method="post" action="/housing/beds/<%= bed.bed_id %>/state" class="row wrap">
+                <input type="hidden" name="listing_id" value="<%= room.listing_id %>">
+                <select class="cf-select" name="state" aria-label="Bed <%= bed.number %> state">
+                  <% ['active', 'maintenance', 'retired'].forEach(function (s) { %>
+                    <option value="<%= s %>" <%= bed.physical_state === s ? 'selected' : '' %>><%= s %></option>
+                  <% }); %>
+                </select>
+                <button type="submit" class="cf-btn cf-btn-sm">Set state</button>
+              </form>
+              <% if (!bed.allocation_id) { %>
+                <form method="post" action="/housing/beds/<%= bed.bed_id %>/delete" class="row wrap"
+                      data-portal="confirm" data-confirm="Delete bed <%= bed.number %>?">
+                  <input type="hidden" name="listing_id" value="<%= room.listing_id %>">
+                  <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Delete</button>
+                </form>
+              <% } %>
+            </div>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Place an accepted applicant</h2></div>
+      <div class="cf-card-body">
+        <% if (!placeable.length) { %>
+          <p class="small muted">
+            No accepted applicant is waiting for a bed in this room. Accept an application first — the
+            bed is placed under an accepted applicant.
+          </p>
+        <% } else if (!freeBeds.length) { %>
+          <p class="small muted">Every bed here is taken. Add a bed above, or free one by checking a resident out.</p>
+        <% } else { %>
+          <form method="post" action="/housing/allocations" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="alloc-app">Applicant</label>
+              <select class="cf-select" id="alloc-app" name="application_id" required>
+                <% placeable.forEach(function (a) { %>
+                  <option value="<%= a.id %>"><%= a.applicant_name %> · wants <%= a.move_in_date ? fmt.date(a.move_in_date) : 'any time' %></option>
+                <% }); %>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="alloc-bed">Bed</label>
+              <select class="cf-select" id="alloc-bed" name="bed_id" required>
+                <% freeBeds.forEach(function (b) { %>
+                  <option value="<%= b.bed_id %>">Bed <%= b.number %><%= b.label ? ` · ${b.label}` : '' %></option>
+                <% }); %>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="alloc-move">Move-in date</label>
+              <input class="cf-input" id="alloc-move" type="date" name="move_in_on">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="alloc-rent">Monthly rent (ZAR)</label>
+              <input class="cf-input" id="alloc-rent" type="number" name="rent_zar" min="0" step="0.01" placeholder="Blank uses the agreed rent">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="alloc-deposit">Deposit (ZAR)</label>
+              <input class="cf-input" id="alloc-deposit" type="number" name="deposit_zar" min="0" step="0.01" value="0">
+            </div>
+            <label class="row wrap"><input type="checkbox" name="confirm" value="1"> Confirm the stay now (otherwise it is a hold)</label>
+            <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Place resident</button></div>
+          </form>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

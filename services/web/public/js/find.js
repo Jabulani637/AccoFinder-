@@ -50,10 +50,30 @@
   /* ---------- auto-submit ---------- */
   const form = document.querySelector('[data-cf-filter-form]');
   if (form) {
+    let typed = null;
+    function send() {
+      clearTimeout(typed);
+      typed = null;
+      form.submit();
+    }
+    /* Picking anything — a tick, a chip, a slider handle, a dropdown, a date — applies it at once.
+       Read `el.type`, not an [type=…] selector: an input with no type attribute is a text box to
+       the DOM but matches none of those selectors. */
+    const PICKED = ['radio', 'checkbox', 'range', 'number', 'date'];
     form.addEventListener('change', function (e) {
       const el = e.target;
-      if (!el.matches || !el.matches('input[type=radio], input[type=checkbox]')) return;
-      form.submit();
+      if (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && PICKED.includes(el.type))) send();
+    });
+    /* Typed filters (price, sleeps, keyword, suburb) are sent once the typing pauses, so 1100 is
+       never posted as 1, 11, 110 … The "Near a place" box is left out: its own picker owns the
+       submit, and a half-typed place name is not a filter. */
+    const TYPED = ['number', 'search', 'text'];
+    form.addEventListener('input', function (e) {
+      const el = e.target;
+      if (el.tagName !== 'INPUT' || !TYPED.includes(el.type)) return;
+      if (el.matches('[data-cf-place]')) return;
+      clearTimeout(typed);
+      typed = setTimeout(send, 600);
     });
   }
 

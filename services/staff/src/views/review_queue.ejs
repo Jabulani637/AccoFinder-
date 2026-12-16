@@ -5,7 +5,7 @@
   <div>
     <h1>Review queue</h1>
     <p class="muted small"><%= fmt.count(rows.length) %> listing<%= rows.length === 1 ? '' : 's' %> waiting, oldest change first.
-      Approving publishes a listing to the marketplace; rejecting sends the reason back to the landlord.
+      Approving publishes a listing to the marketplace; rejecting sends the reason back to the accommodation provider.
       <span class="cf-chip">rows from <%= result.source %></span></p>
   </div>
   <div class="row">
@@ -22,7 +22,7 @@
           <th>#</th>
           <th>Listing</th>
           <th>Type</th>
-          <th>Landlord</th>
+          <th>Accommodation Provider</th>
           <th>City</th>
           <th class="cf-num">Rent</th>
           <th>Submitted</th>
@@ -31,7 +31,7 @@
       </thead>
       <tbody>
         <% if (!rows.length) { %>
-          <tr><td colspan="8" class="cf-empty">Nothing in the submitted queue. Landlords submit from their portal.</td></tr>
+          <tr><td colspan="8" class="cf-empty">Nothing in the submitted queue. Accommodation Providers submit from their portal.</td></tr>
         <% } %>
         <% for (const row of rows) { %>
           <tr class="is-clickable" data-href="/review/<%= row.id %>">

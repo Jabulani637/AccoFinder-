@@ -315,7 +315,7 @@ function rail({ lease = leaseRow(), bills = [], lines = [], statement = null, no
 
   const rent = new RentService({
     db,
-    config: { publicUrl: 'http://payments.accofinder.localhost' },
+    config: { publicUrl: 'http://payments.accofinder.test' },
     logger: {
       info() {},
       warn(message) { warnings.push(message); },
@@ -369,7 +369,7 @@ test('a bill that rolled back announces nothing', async () => {
   const asked = [];
   const rent = new RentService({
     db: { withTransaction: async () => { throw new Error('the connection died mid-transaction'); } },
-    config: { publicUrl: 'http://payments.accofinder.localhost' },
+    config: { publicUrl: 'http://payments.accofinder.test' },
     logger: { info() {}, warn() {}, error() {}, child() { return this; } },
     leases: { async find() { return leaseRow(); }, async billable() { return [leaseRow()]; }, async lines() { return []; } },
     bills: { async findByPeriod() { return null; } }, allocations: {}, allocator: {}, chargeSvc: {}, mandates: {}, collections: {}, ledger: {},

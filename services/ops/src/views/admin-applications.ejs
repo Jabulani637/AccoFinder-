@@ -1,0 +1,173 @@
+<%- include('partials/header') %>
+
+<%
+  // The queue opens on the work list: `status=''` is what the identity service reads as
+  // "pending + action_required", so the default view is the applications that need a person.
+  const waiting = counts.pending || 0;
+  const onMember = counts.action_required || 0;
+  // Suspensions are not counted here even though a suspended row is closed: that desk was opened and then shut,
+  // and it has its own card above. Folding it in would make the big number disagree with the two parts named
+  // under it, and double-count the same account on one screen.
+  const closed = (counts.declined || 0) + (counts.withdrawn || 0);
+  const linkFor = (nextKind, nextStatus) => `/admin/applications${fmt.qs({
+    kind: nextKind, status: nextStatus,
+  })}`;
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Desk applications</h1>
+    <p class="muted">
+      Every AccoFinder account is one plain account. A host desk or a service provider desk is applied for and
+      approved here. Approval is once per account — each listing is still reviewed on its own when it is published.
+      The identity number stays sealed on the account service: this page shows its kind and last four digits only.
+    </p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-value"><%= totalWaiting %></div>
+    <div class="cf-stat-label">Need a decision</div>
+    <div class="cf-stat-note"><%= waiting %> with a reviewer · <%= onMember %> waiting on the member</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= counts.approved || 0 %></div>
+    <div class="cf-stat-label">Approved desks</div>
+    <div class="cf-stat-note">the account holds the portal</div>
+  </div>
+  <div class="cf-stat-card <%= (counts.suspended || 0) ? 'cf-stat-warn' : '' %>">
+    <div class="cf-stat-value"><%= counts.suspended || 0 %></div>
+    <div class="cf-stat-label">Suspended</div>
+    <div class="cf-stat-note">the desk is closed, the data is not</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= closed %></div>
+    <div class="cf-stat-label">Closed without a desk</div>
+    <div class="cf-stat-note"><%= counts.declined || 0 %> declined · <%= counts.withdrawn || 0 %> withdrawn</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= counts.draft || 0 %></div>
+    <div class="cf-stat-label">Drafts</div>
+    <div class="cf-stat-note">started, never submitted</div>
+  </div>
+  <% if (syncStats) { %>
+    <% const owed = syncStats.owed_total || 0; const stuck = syncStats.failed_total || 0; %>
+    <% if (owed || stuck) { %>
+      <div class="cf-stat-card <%= stuck ? 'cf-stat-warn' : 'cf-stat-accent' %>">
+        <div class="cf-stat-value"><%= owed + stuck %></div>
+        <div class="cf-stat-label">Decisions not published</div>
+        <div class="cf-stat-note"><%= owed %> waiting on the provider desk · <%= stuck %> refused</div>
+      </div>
+    <% } %>
+  <% } %>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Filter</div>
+  <div class="cf-card-sub">
+    <a class="cf-btn cf-btn-sm <%= !kind && !status ? 'cf-btn-primary' : '' %>" href="/admin/applications">Work list</a>
+    <% kinds.forEach((k) => { %>
+      <% /* An empty status is the work list on the identity service too, so this button says what it opens. */ %>
+      <a class="cf-btn cf-btn-sm <%= kind === k && !status ? 'cf-btn-primary' : '' %>" href="<%= linkFor(k, '') %>"><%= kindWords[k] %> · needs a decision</a>
+    <% }); %>
+    <a class="cf-btn cf-btn-sm" href="<%= linkFor('', 'approved') %>">Approved</a>
+    <a class="cf-btn cf-btn-sm" href="<%= linkFor('', 'suspended') %>">Suspended</a>
+    <a class="cf-btn cf-btn-sm" href="<%= linkFor('', 'withdrawn') %>">Withdrawn</a>
+  </div>
+  <form method="get" action="/admin/applications" class="cf-form cf-form-grid" style="margin-top: .75rem">
+    <label>Desk applied for
+      <select class="cf-input" name="kind">
+        <option value="">Any</option>
+        <% kinds.forEach((k) => { %>
+          <option value="<%= k %>" <%= kind === k ? 'selected' : '' %>><%= kindWords[k] %></option>
+        <% }); %>
+      </select>
+    </label>
+    <label>Status
+      <select class="cf-input" name="status">
+        <option value="">Work list (with a reviewer, waiting on the member)</option>
+        <% statuses.forEach((s) => { %>
+          <option value="<%= s %>" <%= status === s ? 'selected' : '' %>><%= statusWords[s] %></option>
+        <% }); %>
+      </select>
+    </label>
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Filter</button>
+      <a class="cf-btn" href="/admin/applications">Clear</a>
+    </div>
+  </form>
+</section>
+
+<% if (!applications.length) { %>
+  <div class="cf-card"><div class="cf-empty">
+    <h2><%= status || kind ? 'Nothing in this view' : 'Nobody is waiting on a decision' %></h2>
+    <p class="muted">
+      A member applies from the marketplace: <em>Become a host</em> or <em>Become a service provider</em>.
+      Their application lands here the moment they submit it.
+    </p>
+  </div></div>
+<% } %>
+
+<% if (applications.length) { %>
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">
+      <%= status ? statusWords[status] : 'Needs a decision' %>
+      <% if (kind) { %> — <%= kindWords[kind] %><% } %>
+    </div>
+    <div class="cf-card-sub">Page <%= page %> · <%= applications.length %> shown, oldest first.</div>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead>
+          <tr>
+            <th>Member</th><th>Desk</th><th>Identification</th><th>Proof</th><th>Status</th><th>Since</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% applications.forEach((row) => { %>
+            <tr>
+              <td class="cf-row-title">
+                <%= row.applicant.name %>
+                <div class="small muted"><%= row.applicant.email %><% if (row.applicant.phone) { %> · <%= row.applicant.phone %><% } %></div>
+                <% if (row.holdsDesk) { %><span class="cf-chip">holds this desk already</span><% } %>
+              </td>
+              <td><%= row.kindWord %></td>
+              <td>
+                <%= row.idSummary.typeWord || '—' %>
+                <div class="small muted"><%= row.idSummary.masked || 'no number on file' %></div>
+              </td>
+              <td>
+                <% if (row.document) { %>
+                  <%= row.document.kindWord || 'document' %>
+                  <div class="small muted"><%= row.document.human %></div>
+                <% } else { %>
+                  <span class="muted">none</span>
+                <% } %>
+              </td>
+              <td><span class="cf-status cf-status-<%= row.pill %>"><%= row.statusWord %></span></td>
+              <td class="small">
+                <%= row.submittedAt ? fmt.ago(row.submittedAt) : fmt.ago(row.createdAt) %>
+                <% if (row.decidedAt) { %><div class="small muted">decided <%= fmt.ago(row.decidedAt) %></div><% } %>
+              </td>
+              <td class="cf-num"><a class="cf-btn cf-btn-sm" href="/admin/applications/<%= row.id %>">Review</a></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="row wrap" style="margin-top: .75rem">
+      <% if (page > 1) { %>
+        <a class="cf-btn cf-btn-sm" href="/admin/applications<%= fmt.qs({...fmt.queryWithout(['page'], query), page: page - 1}) %>">&larr; Newer</a>
+      <% } %>
+      <% if (hasOlder) { %>
+        <a class="cf-btn cf-btn-sm" href="/admin/applications<%= fmt.qs({...fmt.queryWithout(['page'], query), page: page + 1}) %>">Older &rarr;</a>
+      <% } %>
+    </div>
+  </section>
+<% } %>
+
+<%- include('partials/footer') %>

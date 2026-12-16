@@ -44,7 +44,7 @@ class OfferController extends Controller {
    * mode is a thing a landlord can change between the two.
    */
   async page(req, res) {
-    const user = RoleGate.requireVerifiedSeeker(req.user);
+    const user = RoleGate.requireVerifiedMember(req.user);
     const id = OfferController.id(req);
     const { listing } = await this.listings.findViewable(id);
     if (this.promotions) await this.promotions.attachOne(listing);
@@ -67,7 +67,7 @@ class OfferController extends Controller {
       values: OfferController.#values(req, listing, face),
       errors: {},
       title: `Make an offer — ${listing.title}`,
-      description: `Offer a rent for ${listing.title}. The landlord sees your number, your move-in date and your area — never your address.`,
+      description: `Offer a rent for ${listing.title}. The accommodation provider sees your number, your move-in date and your area — never your address.`,
       canonical: '',
       activeNav: 'find',
       scripts: ['forms.js'],
@@ -102,7 +102,7 @@ class OfferController extends Controller {
 
   /** The write both faces share: an offer is filed, and its thread is the answer. */
   async #place(req) {
-    const user = RoleGate.requireVerifiedSeeker(req.user);
+    const user = RoleGate.requireVerifiedMember(req.user);
     const id = OfferController.id(req);
     const { listing } = await this.listings.findViewable(id);
     return this.offers.place({ listing, user, body: req.body || {}, cookie: this.cookieHeader(req) });
@@ -153,7 +153,7 @@ class OfferController extends Controller {
       values: OfferController.#counterValues(thread),
       errors: {},
       title: `Offer — ${thread.listing.title}`,
-      description: 'What the landlord was asked, what they said, and what is left to decide.',
+      description: 'What the accommodation provider was asked, what they said, and what is left to decide.',
       activeNav: 'applications',
       scripts: ['forms.js'],
     });
@@ -165,7 +165,7 @@ class OfferController extends Controller {
     try {
       const result = await this.#reply(req);
       if (!result.ok) {
-        req.flash('error', result.message || 'The landlord service is not answering. Try again in a moment.');
+        req.flash('error', result.message || 'The accommodation provider service is not answering. Try again in a moment.');
         return res.redirect(302, back);
       }
       req.flash('success', result.message || 'Done.');

@@ -226,16 +226,22 @@ test('a protocol-relative path is never turned into an off-site redirect', async
 });
 
 test('the configured shared domain is attached only where a browser may legally store it', async () => {
-  const shared = makeConfig({ CF_COOKIE_DOMAIN: '.accofinder.localhost' });
+  const shared = makeConfig({ CF_COOKIE_DOMAIN: '.accofinder.test' });
   const { identity } = stubIdentity('ok');
 
   const local = fakeRes();
-  await run(fakeReq({ url: `/?signin=${TICKET}`, host: 'acco-web.accofinder.localhost' }), local, identity, shared);
-  assert.equal(local.cookies[0].options.domain, '.accofinder.localhost');
+  await run(fakeReq({ url: `/?signin=${TICKET}`, host: 'acco-web.accofinder.test' }), local, identity, shared);
+  assert.equal(local.cookies[0].options.domain, '.accofinder.test');
 
   const azure = fakeRes();
   await run(fakeReq({ url: `/?signin=${TICKET}` }), azure, identity, shared);
   assert.equal(azure.cookies[0].options.domain, undefined, 'a domain the browser would discard is not sent');
+
+  // A single-label suffix is a public suffix: even a host inside it only gets a host-only cookie.
+  const localhost = makeConfig({ CF_COOKIE_DOMAIN: '.accofinder.localhost' });
+  const narrowed = fakeRes();
+  await run(fakeReq({ url: `/?signin=${TICKET}`, host: 'account.accofinder.localhost' }), narrowed, identity, localhost);
+  assert.equal(narrowed.cookies[0].options.domain, undefined, 'browsers keep *.localhost cookies host-only');
 });
 
 test('an account service that cannot answer degrades to guest rather than failing the page', async () => {

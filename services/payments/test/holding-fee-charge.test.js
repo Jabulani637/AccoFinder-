@@ -29,7 +29,7 @@ const { ChargeService } = require('../src/services/ChargeService');
 const { InternalController } = require('../src/controllers/InternalController');
 const { StubGateway } = require('../src/gateways/StubGateway');
 
-const config = { platformFeePct: 10, currency: 'ZAR', publicUrl: 'http://pay.accofinder.localhost' };
+const config = { platformFeePct: 10, currency: 'ZAR', publicUrl: 'http://pay.accofinder.test' };
 
 function silentLogger() {
   const noop = () => {};

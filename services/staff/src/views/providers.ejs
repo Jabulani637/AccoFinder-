@@ -3,7 +3,7 @@
 
 <div class="cf-page-head">
   <div>
-    <h1>Provider approvals</h1>
+    <h1>Service Professional approvals</h1>
     <p class="muted small">The trade profiles live in the maintenance service; this page only asks it to change a
       verification state. Nothing here is copied or cached in staff's own database.
       <span class="cf-chip">rows from <%= result.source %></span></p>
@@ -43,11 +43,11 @@
   <div class="cf-table-wrap">
     <table class="cf-table">
       <thead>
-        <tr><th>Provider</th><th>Trades</th><th>Areas</th><th>Work</th><th>Account</th><th>Since</th><th>Verification</th><th></th></tr>
+        <tr><th>Service Professional</th><th>Trades</th><th>Areas</th><th>Work</th><th>Account</th><th>Since</th><th>Verification</th><th></th></tr>
       </thead>
       <tbody>
         <% if (!result.rows.length) { %>
-          <tr><td colspan="8" class="cf-empty">No provider profiles match this filter.</td></tr>
+          <tr><td colspan="8" class="cf-empty">No service professional profiles match this filter.</td></tr>
         <% } %>
         <% for (const row of result.rows) { %>
           <tr>

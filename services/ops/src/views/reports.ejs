@@ -1,0 +1,93 @@
+<%- include('partials/header') %>
+
+<% const p = scope.property; const t = summary; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Monthly report</h1>
+    <p class="muted"><%= p.name %> · <%= month %> · occupancy, rate, revenue and expenses.</p>
+  </div>
+  <div class="row wrap">
+    <form method="get" action="/reports" class="cf-inline-form">
+      <label class="small muted" for="month">Month</label>
+      <input class="cf-input" id="month" type="month" name="month" value="<%= month %>" onchange="this.form.submit()">
+    </form>
+    <a class="cf-btn" href="/cashup">Cash-up</a>
+    <button class="cf-btn" type="button" onclick="window.print()">Print</button>
+  </div>
+</div>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-value"><%= fmt.decimal(t.occupancy * 100, 1) %>%</div>
+    <div class="cf-stat-label">Occupancy</div>
+    <div class="cf-stat-note"><%= t.roomNights %> of <%= t.available %> room-nights</div>
+  </div>
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-value"><%= fmt.money(t.adr) %></div>
+    <div class="cf-stat-label">Average room rate</div>
+    <div class="cf-stat-note"><%= t.bookings %> booking<%= t.bookings === 1 ? '' : 's' %> in the month</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= fmt.money(t.revenue) %></div>
+    <div class="cf-stat-label">Revenue earned</div>
+    <div class="cf-stat-note">rooms <%= fmt.money(t.roomRevenue) %> · extras <%= fmt.money(t.extras) %></div>
+  </div>
+  <div class="cf-stat-card <%= t.revenue - t.expenses >= 0 ? 'cf-stat-ok' : 'cf-stat-bad' %>">
+    <div class="cf-stat-value"><%= fmt.money(t.revenue - t.expenses) %></div>
+    <div class="cf-stat-label">Revenue less expenses</div>
+    <div class="cf-stat-note">expenses <%= fmt.money(t.expenses) %></div>
+  </div>
+</section>
+
+<div class="cf-detail-grid">
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Revenue</div>
+    <div class="cf-money-list">
+      <div><span>Room revenue (<%= t.roomNights %> nights × <%= fmt.money(t.adr) %> ADR)</span><strong><%= fmt.money(t.roomRevenue) %></strong></div>
+      <div><span>Extras, meals and damages</span><strong><%= fmt.money(t.extras) %></strong></div>
+      <div class="cf-money-total"><span>Total revenue earned</span><strong><%= fmt.money(t.revenue) %></strong></div>
+      <div><span>Payments received in the month</span><strong><%= fmt.money(t.payments) %></strong></div>
+      <div><span>Refunds paid out</span><strong><%= fmt.money(t.refunds) %></strong></div>
+    </div>
+  </section>
+
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Expenses and banking</div>
+    <div class="cf-money-list">
+      <div><span>Expenses on the cash-up sheets</span><strong><%= fmt.money(t.cashupExpenses) %></strong></div>
+      <div><span>Repairs completed (maintenance log)</span><strong><%= fmt.money(t.repairs) %></strong></div>
+      <div class="cf-money-total"><span>Total expenses</span><strong><%= fmt.money(t.expenses) %></strong></div>
+      <div><span>Cash banked</span><strong><%= fmt.money(t.banked) %></strong></div>
+      <div><span>Received — cash / card / EFT</span><strong><%= fmt.money(t.cash) %> / <%= fmt.money(t.card) %> / <%= fmt.money(t.eft) %></strong></div>
+    </div>
+  </section>
+</div>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Daily cash-up sheets in <%= month %></div>
+  <% if (cashups.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Day</th><th class="cf-num">Takings</th><th class="cf-num">Banked</th><th class="cf-num">Expenses</th><th>Notes</th></tr></thead>
+        <tbody>
+          <% cashups.forEach((c) => { %>
+            <tr>
+              <td><a href="/cashup?date=<%= fmt.date(c.on_date) %>"><%= fmt.date(c.on_date) %></a></td>
+              <td class="cf-num"><%= fmt.money(c.takings) %></td>
+              <td class="cf-num"><%= fmt.money(c.cash_banked) %></td>
+              <td class="cf-num"><%= fmt.money(c.expenses) %></td>
+              <td class="small muted"><%= c.notes || '—' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <div class="cf-empty">
+      <p><strong>No cash-up sheets in this month.</strong></p>
+      <p class="muted small">Do the daily cash-up from the <a href="/cashup">cash-up page</a> and it appears here.</p>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

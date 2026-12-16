@@ -138,7 +138,7 @@ class NotifyClient {
   /**
    * A notice's link is a page on payments' own site — the receipt, the plan page — so it
    * leaves with the origin that serves it. Left relative, both the engine's email and the
-   * website's bell read it against accofinder.localhost, where `/invoices/17` is no page.
+   * website's bell read it against accofinder.test, where `/invoices/17` is no page.
    */
   absoluteLink(link) {
     const raw = String(link || '/').trim();

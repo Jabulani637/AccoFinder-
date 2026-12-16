@@ -24,7 +24,7 @@ jobs:
     uses: ./.github/workflows/_service-node.yml
     with:
       service: portal
-      # DEPLOYMENT §1b leaves portal's target open (AWS is suggested); acco-portal is the
+      # DEPLOYMENT §1b leaves portal's target open (AWS is suggested); acco-portal-588 is the
       # Azure name from §1 and the deploy job stays off until PORTAL_DEPLOY=true.
-      app_name: acco-portal
+      app_name: acco-portal-588
       deploy_flag: PORTAL_DEPLOY

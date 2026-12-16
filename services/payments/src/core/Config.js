@@ -56,7 +56,7 @@ class Config {
     this.outboxTable = 'payments.events';
 
     // SSO cookie (set only by services/account; we read it, we never mint it)
-    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.localhost');
+    this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
      * The scheme a derived browser link gets, and the reason it is not always http: a production
      * deployment terminates TLS (App Service redirects plain http to https), so a link built as
@@ -70,7 +70,7 @@ class Config {
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
     // Identity over HTTP (CONTRACTS §1) — this service holds no identity SQL.
-    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.localhost');
+    this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
     this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
     // A value published in this repository is not a secret. On a production host the
@@ -94,7 +94,7 @@ class Config {
     this.paystackPublicKey = this.str('CF_PAYSTACK_PUBLIC_KEY', '');
     // Paystack signs webhooks with the *webhook* secret; fall back to the API key.
     this.paystackWebhookSecret = this.str('CF_PAYSTACK_WEBHOOK_SECRET', '') || this.paystackSecretKey;
-    this.paystackBase = this.str('CF_PAYSTACK_BASE', 'http://pay.accofinder.localhost').replace(/\/+$/, '');
+    this.paystackBase = this.str('CF_PAYSTACK_BASE', 'http://pay.accofinder.test').replace(/\/+$/, '');
     this.currency = this.str('CF_CURRENCY', 'ZAR');
     this.gatewayTimeoutMs = this.int('CF_GATEWAY_TIMEOUT_MS', 6000);
     this.gatewayBreakerThreshold = this.int('CF_GATEWAY_BREAKER_THRESHOLD', 3);
@@ -184,9 +184,9 @@ class Config {
     return candidates.find((c) => fs.existsSync(c)) || candidates[0];
   }
 
-  /** http://<sub>.accofinder.localhost — derived from the shared cookie domain. */
+  /** http://<sub>.accofinder.test — derived from the shared cookie domain. */
   static publicOrigin(sub, domain, scheme = 'http') {
-    const bare = String(domain || '.accofinder.localhost').replace(/^\.+/, '');
+    const bare = String(domain || '.accofinder.test').replace(/^\.+/, '');
     return `${scheme}://${sub ? `${sub}.` : ''}${bare}`;
   }
 

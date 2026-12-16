@@ -1,6 +1,6 @@
 /* /location — browser geolocation only, by design.
    The next milestone pipes these coordinates over the chat service WebSocket
-   (ws://chat.accofinder.localhost/ws) as a versioned `location.update` envelope
+   (ws://chat.accofinder.test/ws) as a versioned `location.update` envelope
    (CONTRACTS §3.3). Nothing is transmitted from this page today.
 
    The listing's own map is not here: see public/js/listing-map.js. */

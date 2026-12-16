@@ -36,7 +36,20 @@ Route / Controller  →  Service (business rules)  →  Repository (SQL only)  �
 - Other services' domain APIs are `/internal/*`, guarded by `X-Internal-Token` compared in
   constant time. An unset secret locks the surface instead of opening it.
 - Internal calls are loopback (`127.0.0.1:<port>`); browser links use the public
-  `<service>.accofinder.localhost` host.
+  `<service>.accofinder.test` host.
+
+## Development domain
+
+- Local browsers use `*.accofinder.test`, written to the hosts file once by
+  `tools/dev-hosts.ps1 -Install` (`-Status` checks it, `-Remove` takes it away). Windows hosts
+  entries have no wildcard, so the script writes one line per service.
+- `.localhost` cannot carry a shared session: every engine narrows `Domain=.accofinder.localhost`
+  to the issuing host, so signing in on the account host left every other service signed out.
+  `accofinder.test` is an ordinary registrable name, so the cookie is shared exactly as
+  `accofinder.com` is on the deployed site — the dev stack exercises the production path.
+- A deployment whose hosts cannot share a cookie (the `*.azurewebsites.net` defaults) falls back
+  to the one-time `?signin=` handoff: `services/account` issues a ticket whenever the target host
+  is not inside a shareable cookie domain, and `services/web` redeems it.
 
 ## Auth, sessions and CSRF
 
@@ -75,3 +88,19 @@ Route / Controller  →  Service (business rules)  →  Repository (SQL only)  �
 `shared/ui` is the design system served by every web service (`accofinder.css`, `navbar.js`,
 icons). Pages use its classes (`.cf-card`, `.cf-btn`, …) and never inline styles; each service
 keeps its own views and static assets under `views/` and `public/`.
+
+A file in `shared/ui` carries no hostname. The bar is one script served by nine origins, so anything
+off-origin — the sign-in address above all — is handed to it by the page that mounts it:
+`<div id="cf-nav" data-signin-url="…">`, built from that service's own `CF_ACCOUNT`. Two things were
+learned by writing the literal `http://account.accofinder.test/login` into `navbar.js`: on a deployed
+host both the "Log in" button and the sign-out land on a name no public DNS answers, and a sign-out that
+posts `/api/logout` without `X-Requested-With: fetch` is refused by the CSRF guard, so the click cleared
+the screen but not the session. The button now sends the header, navigates even when the request fails,
+and reads its destination from the attribute.
+
+Where a page does not supply the attribute, `navbar.js` derives it from the host it is being read from
+instead of falling back to a path. This platform's hosts are siblings — `<desk>.<apex>`, identity at
+`account.<apex>` — in the `.test` estate and on `accofinder.com` alike, so stripping the desk label answers
+correctly on any deployment. A relative `/login` would be a dead link: no Node desk serves that route, all
+seven answer 404. The derivation gives up and returns the relative path only where there is no apex to hang
+`account.` off — an IP (a phone preview), `localhost`, or a `*.azurewebsites.net` platform host.

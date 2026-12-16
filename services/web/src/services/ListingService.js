@@ -34,6 +34,17 @@ class ListingService {
    */
   async paginate(search) {
     const query = search instanceof SearchQuery ? search : new SearchQuery(search);
+
+    // "People" in the search box: the listing row carries only `landlord_id`, so the names
+    // are resolved over HTTP first (CONTRACTS §1) and the SQL is filtered on the ids. A
+    // directory outage costs the people half, never the page.
+    if (query.term && !query.landlordIds.length && typeof this.userRepo.searchLandlordIds === 'function') {
+      try {
+        query.landlordIds = await this.userRepo.searchLandlordIds(query.term);
+      } catch (err) {
+        if (this.logger) this.logger.warn('landlord name search failed', { message: err.message });
+      }
+    }
     let liveDb = true;
 
     try {
@@ -135,6 +146,20 @@ class ListingService {
       }
     }
     throw HttpError.notFound('This listing is no longer published.');
+  }
+
+  /**
+   * Every live room at one property — the public page behind "See every room at …" on a
+   * listing. A property with nothing on the market is a 404: a page that exists only to
+   * say it is empty would be a link that goes nowhere.
+   * @returns {Promise<Listing[]>}
+   */
+  async propertyRooms(propertyId) {
+    const num = Number(propertyId);
+    if (!Number.isFinite(num) || num <= 0) throw HttpError.notFound('That property does not exist.');
+    const rows = await this.listingRepo.findLiveByProperty(num);
+    if (!rows.length) throw HttpError.notFound('No rooms at that property are on the market right now.');
+    return this.hydrate(rows);
   }
 
   /** Ids of live listings, used to resolve `latest` for the feed. */

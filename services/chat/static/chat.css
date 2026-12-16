@@ -29,7 +29,9 @@
   display: flex; flex-direction: column; min-height: 0; background: var(--cf-surface);
 }
 .cf-threads-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; }
-.cf-threads-head h1 { font-size: 22px; margin: 0; flex: 1; }
+.cf-threads-title { flex: 1; min-width: 0; }
+.cf-threads-head h1 { font-size: 22px; margin: 0; }
+#cf-thread-summary { line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cf-search { padding: 6px 12px 10px; }
 .cf-search .cf-input { height: 36px; border: 0; border-radius: 18px; background: var(--cf-canvas); }
 .cf-threadlist { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; flex: 1; }
@@ -45,10 +47,6 @@
 .cf-thread-preview.unread { color: var(--cf-text); font-weight: 700; }
 .cf-thread-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
 .cf-thread-time { font-size: 11px; color: var(--cf-text-2); }
-.cf-unread {
-  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--cf-primary);
-  color: var(--cf-on-primary); font-size: 11px; font-weight: 700; display: grid; place-items: center;
-}
 
 /* online dot on an avatar */
 .cf-dot {

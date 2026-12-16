@@ -45,7 +45,7 @@ const tf = tenant ? tenant.formValues() : {};
         <% /* Nothing on this platform holds a document. applications has no document column, no
                service takes an upload, and a landlord is not given a payslip they did not ask for. */ %>
         <button class="cf-acct-nav-item is-off" type="button" aria-disabled="true"
-                title="No document store exists yet: a landlord reads what you typed in your details, and asks for anything else when they reply.">
+                title="No document store exists yet: an accommodation provider reads what you typed in your details, and asks for anything else when they reply.">
           <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>
           <span>Documents</span>
         </button>
@@ -118,7 +118,7 @@ const tf = tenant ? tenant.formValues() : {};
                 Nothing you have applied for matches “<%= searchQuery %>”.
                 <a href="/profile">Show all applications</a>.
               <% } else { %>
-                You have not applied for anything yet. When you do, the listing and the landlord's
+                You have not applied for anything yet. When you do, the listing and the accommodation provider's
                 answer appear here.
                 <a href="<%= urls.search() %>">Browse rooms and flats</a>.
               <% } %>
@@ -154,27 +154,27 @@ const tf = tenant ? tenant.formValues() : {};
         <div class="cf-card-foot">
           <span class="small muted">
             <a href="<%= urls.myApplications %>">The full history</a> also carries your move-in date,
-            the message the landlord read, and their answer in full.
+            the message the accommodation provider read, and their answer in full.
           </span>
         </div>
       </section>
 
       <% if (!identityEditable) { %>
         <section class="cf-card">
-          <div class="cf-card-head"><h2>Details for landlords</h2></div>
+          <div class="cf-card-head"><h2>Details for accommodation providers</h2></div>
           <div class="cf-card-body">
             <p class="cf-flash cf-flash-info">
               <strong>Not loaded.</strong>
               The identity service is not answering, so your rental details cannot be shown or saved right now.
               Nothing has been lost — they are still stored. Listings and search work as normal; sending an
-              application waits for it, because that is what passes your details to the landlord.
+              application waits for it, because that is what passes your details to the accommodation provider.
             </p>
           </div>
         </section>
       <% } else { %>
         <section class="cf-card">
           <div class="cf-card-head">
-            <h2>Details for landlords</h2>
+            <h2>Details for accommodation providers</h2>
             <span class="cf-status cf-status-<%= tenant.percent >= 100 ? 'live' : 'pending' %>"><%= tenant.percent %>% ready</span>
           </div>
           <div class="cf-card-body">
@@ -185,14 +185,14 @@ const tf = tenant ? tenant.formValues() : {};
             <% if (tenant.missing.length) { %>
               <p class="small muted">Still needed: <%= tenant.missingLabels.join(', ') %>.</p>
             <% } else { %>
-              <p class="small muted">A landlord can assess you on everything below. It is only ever disclosed when you apply.</p>
+              <p class="small muted">An accommodation provider can assess you on everything below. It is only ever disclosed when you apply.</p>
             <% } %>
             <% if (tenant.idNumberLabel) { %>
               <p class="small muted">ID number on file: <code><%= tenant.idNumberLabel %></code>. It is stored encrypted and never shown in full again —
                 save the form with that field blank to keep it.</p>
             <% } %>
             <% if (tenant.sharingAllowedAt) { %>
-              <p class="small muted">Last shared with a landlord: <%= h.timeAgo(tenant.sharingAllowedAt) %>.</p>
+              <p class="small muted">Last shared with an accommodation provider: <%= h.timeAgo(tenant.sharingAllowedAt) %>.</p>
             <% } %>
 
             <form id="cf-tenant-form" method="post" action="/tenant-profile"
@@ -213,7 +213,7 @@ const tf = tenant ? tenant.formValues() : {};
 
               <div class="cf-pf-group">
                 <h3>Referees</h3>
-                <p class="small muted">People who have rented to you or can speak for you. One is enough; a landlord rings one of them.</p>
+                <p class="small muted">People who have rented to you or can speak for you. One is enough; an accommodation provider rings one of them.</p>
                 <% tenant.refereeRowsForForm().forEach(function (row) { %>
                   <div class="cf-pf-referee">
                     <div class="cf-pf-referee-head">Referee <%= row.index + 1 %></div>
@@ -237,7 +237,7 @@ const tf = tenant ? tenant.formValues() : {};
           </div>
           <div class="cf-card-foot">
             <span class="small muted">
-              Your ID number is encrypted at rest and is disclosed to a landlord only when you apply to one of their listings —
+              Your ID number is encrypted at rest and is disclosed to an accommodation provider only when you apply to one of their listings —
               never to a search result, a message or another member.
             </span>
           </div>
@@ -259,7 +259,7 @@ const tf = tenant ? tenant.formValues() : {};
           <div class="cf-card-head"><h2>Your public card</h2></div>
           <div class="cf-card-body">
             <form id="cf-profile-form" method="post" action="/profile" data-endpoint="/api/profile" data-cf-profile>
-              <p class="small muted">This is the short version a landlord sees before you apply. Keep it short and true.</p>
+              <p class="small muted">This is the short version an accommodation provider sees before you apply. Keep it short and true.</p>
 
               <label class="cf-label" for="bio-full_name">Full name</label>
               <div class="cf-field">
@@ -290,7 +290,7 @@ const tf = tenant ? tenant.formValues() : {};
             </form>
           </div>
           <div class="cf-card-foot">
-            <span class="small muted">The city here follows the city in your address above, so a landlord sees one town, not two.</span>
+            <span class="small muted">The city here follows the city in your address above, so an accommodation provider sees one town, not two.</span>
           </div>
         </section>
       <% } %>

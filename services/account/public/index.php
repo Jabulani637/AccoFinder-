@@ -7,7 +7,7 @@ declare(strict_types=1);
  * design: it loads the autoloader, wires the kernel and runs one request).
  *
  * Served by:  php -S 127.0.0.1:8000 -t public src/Core/dev-router.php
- * Behind the local gateway it is account.accofinder.localhost (:80).
+ * Behind the local gateway it is account.accofinder.test (:80).
  */
 
 use AccoFinder\Core\App;

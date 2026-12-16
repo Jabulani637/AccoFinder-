@@ -28,5 +28,5 @@ jobs:
     with:
       service: notify
       test_command: npm run check
-      app_name: acco-notify
+      app_name: acco-notify-588
       deploy_flag: NOTIFY_DEPLOY

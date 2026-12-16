@@ -25,7 +25,8 @@
         <div class="row wrap">
           <% if (row.state === 'scheduled' || row.state === 'live') { %>
             <a class="cf-btn cf-btn-sm" href="/listings/<%= row.listing_id %>/promotions?edit=<%= row.id %>">Edit</a>
-            <form method="post" action="/promotions/<%= row.id %>/cancel" data-portal="promotion-cancel">
+            <form method="post" action="/promotions/<%= row.id %>/cancel"
+                  data-portal="confirm" data-confirm="Take back this promotion? Residents stop seeing the discount immediately.">
               <button class="cf-btn cf-btn-sm" type="submit">Take it back</button>
             </form>
           <% } %>
@@ -39,9 +40,9 @@
       <div class="small">
         <% if (row.shows) { %>
           <% if (row.state === 'live') { %>
-            A seeker reads <strong><%= fmt.money(row.shows.price) %></strong> while this runs.
+            A resident reads <strong><%= fmt.money(row.shows.price) %></strong> while this runs.
           <% } else { %>
-            When it opens, a seeker reads <strong><%= fmt.money(row.shows.price) %></strong>.
+            When it opens, a resident reads <strong><%= fmt.money(row.shows.price) %></strong>.
           <% } %>
           <% if (row.strike.show) { %>
             The <s><%= fmt.money(row.strike.was) %></s> is drawn, because that rent has stood long
@@ -52,9 +53,9 @@
         <% } else if (row.shows_reason) { %>
           <span class="cf-form-error"><%= row.shows_reason %></span>
         <% } else if (row.state === 'ended') { %>
-          <span class="muted">It ran its window and is over. Nothing on the seeker page refers to it now.</span>
+          <span class="muted">It ran its window and is over. Nothing on the resident page refers to it now.</span>
         <% } else { %>
-          <span class="muted">Cancelled. The asking price is what a seeker reads.</span>
+          <span class="muted">Cancelled. The asking price is what a resident reads.</span>
         <% } %>
       </div>
 
@@ -90,7 +91,7 @@
         <% if (!hybrid) { %>
           <div class="cf-form-error">
             Scheduled discounts are part of the hybrid-pricing build, and this account is not in it yet,
-            so nothing scheduled here would be shown to a seeker.
+            so nothing scheduled here would be shown to a resident.
           </div>
           <hr class="cf-divider">
         <% } %>
@@ -105,7 +106,7 @@
         <% } %>
         <p class="small muted">
           A discount is a <strong>window over your asking price</strong>, not a change to it: the rent you
-          ask stays <%= fmt.money(listing.rent_zar) %> the whole time, and the seeker page says
+          ask stays <%= fmt.money(listing.rent_zar) %> the whole time, and the resident page says
           "R X less for these dates". That is why the struck-through figure can only ever be a price this
           unit actually had — and AccoFinder checks it stood for at least <%= genuineDays %> days before
           the window opened before it draws one. A discount that would land below your private floor
@@ -124,7 +125,7 @@
           <% scheduled.forEach(windowRow) %>
           <% if (ended.length || cancelled.length) { %><hr class="cf-divider"><% } %>
           <% if (ended.length) { %>
-            <div class="small muted">Closed — history, and nothing a seeker sees:</div>
+            <div class="small muted">Closed — history, and nothing a resident sees:</div>
             <% ended.forEach(windowRow) %>
           <% } %>
           <% if (cancelled.length) { %>
@@ -180,7 +181,7 @@
           </div>
 
           <div class="cf-field">
-            <label class="cf-label" for="label">Words a seeker reads (optional)</label>
+            <label class="cf-label" for="label">Words a resident reads (optional)</label>
             <input class="cf-input" id="label" name="label" type="text" maxlength="80"
                    value="<%= val('label') %>" placeholder="e.g. Move in before December">
             <div class="small muted">Blank uses the reason's own name. It is a description, not a claim about how much is saved.</div>
@@ -202,7 +203,7 @@
             </div>
           </div>
           <div class="small muted">
-            <strong>One of the two, not both.</strong> A seeker must read one price, and a table CHECK
+            <strong>One of the two, not both.</strong> A resident must read one price, and a table CHECK
             refuses a row that answers twice. The cap is <%= maxOffPct %>% — beyond that the number is an
             advertising mistake somebody's rent depends on.
           </div>

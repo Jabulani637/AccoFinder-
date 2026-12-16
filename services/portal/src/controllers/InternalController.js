@@ -53,6 +53,32 @@ class InternalController extends Controller {
   }
 
   /**
+   * GET /internal/properties/:id → {property} — id, owner, name, place (§8.1).
+   *
+   * Deliberately a thin row: the two callers are `services/provider`'s contract and host-raised-job
+   * writes, and both need exactly one decision out of this service — "is <this landlord> the one who
+   * owns <this building>". Photos, units and roll-ups are not what a maintenance agreement is scoped by,
+   * and answering with them would make every later field a contract other services depend on.
+   */
+  async property(req, res) {
+    const row = await this.properties.platform(Controller.requireId(req.params.id));
+    if (!row) throw HttpError.notFound('No property with that id');
+    return Http.ok(res, {
+      property: {
+        id: String(row.id),
+        landlord_id: row.landlord_id === null || row.landlord_id === undefined ? null : String(row.landlord_id),
+        name: row.name,
+        address: row.address ?? '',
+        suburb: row.suburb ?? '',
+        city: row.city ?? '',
+        kind: row.kind ?? '',
+        units: Number(row.units) || 0,
+        live: Number(row.live) || 0,
+      },
+    });
+  }
+
+  /**
    * POST /internal/listings {landlord_user_id, ...fields, submit?, by?} → 201 {listing, submission}
    * §8.3 write: portal validates and owns the row, so this is the same save path a
    * landlord's own form goes through — no second set of rules for staff.

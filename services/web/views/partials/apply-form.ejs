@@ -24,7 +24,7 @@
 %>
 <form class="cf-apply-form" method="post" action="/listing/<%= l.id %>/apply"
       data-endpoint="/api/listings/<%= l.id %>/apply" data-login="<%= typeof loginUrl !== 'undefined' ? loginUrl : '/' %>" data-cf-apply>
-  <label class="cf-label" for="ap-message">Anything the landlord should know?</label>
+  <label class="cf-label" for="ap-message">Anything the accommodation provider should know?</label>
   <textarea id="ap-message" class="cf-textarea" name="message" maxlength="2000" required autocomplete="off"
             placeholder="e.g. I am a contract developer moving for work in November. Two adults, no car. Available to view any afternoon."><%= letter %></textarea>
   <% if (d) { %>
@@ -56,7 +56,7 @@
   <input type="hidden" name="next" value="/applications">
   <p class="cf-form-error" id="cf-apply-error" aria-live="polite"></p>
   <div class="cf-sheet-foot">
-    <span class="small muted">Nothing is shared with the landlord until you send this.</span>
+    <span class="small muted">Nothing is shared with the accommodation provider until you send this.</span>
     <div class="cf-sheet-actions">
       <% if (typeof applyBack !== 'undefined' && applyBack) { %>
         <a class="cf-btn cf-btn-outline" href="<%= applyBack %>">Back</a>

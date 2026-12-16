@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const Controller = require('./Controller');
 const Budget = require('../models/Budget');
@@ -32,6 +32,9 @@ class ListingController extends Controller {
     // §3's discount, asked once for the page *and* its four similar cards together, so the figure in the
     // price block and the figure on the card below it are read from the same answer, on the same day.
     this.promotions = deps.promotionService || null;
+    // Public questions under the listing. Optional like every peer here: a Kernel without one draws
+    // the block empty rather than failing the page its price lives on.
+    this.qa = deps.qaService || null;
   }
 
   static id(req) {
@@ -67,6 +70,14 @@ class ListingController extends Controller {
     // answer covers both, and §6's "one price at a time" is a promise about a page, not about a card.
     if (this.promotions) await this.promotions.attach([listing, ...similar]);
 
+    /* The public questions and comments, read with the page rather than filled in after it: what other
+       seekers already asked is part of what this visitor is weighing, and an empty box that arrives
+       late reads as a part of the page that is not working. A failure is the block's own sentence —
+       the price, photos and apply button must not depend on the margin notes. */
+    const qa = this.qa
+      ? await this.qa.view(listing, req.user)
+      : { available: false, threads: [], count: 0, canAsk: false, canReply: false, problem: 'questions are not configured' };
+
     // The card asks the question apply() enforces, so a seeker with an empty profile
     // is sent to it instead of invited to fill a form that can only be refused.
     // Nobody else pays for the round trip to the identity service.
@@ -74,8 +85,10 @@ class ListingController extends Controller {
       ? await this.applications.gateFor(req.user, this.cookieHeader(req))
       : null;
 
-    // The sheet only earns an `open` state when it genuinely holds a submittable form.
-    const canApplyNow = Boolean(req.user && req.user.canApply && !myApplication
+    // The sheet only earns an `open` state when it genuinely holds a submittable form — and a room
+    // with no free bed has nothing to apply into, so occupancy is part of the same question. The
+    // bed is placed at acceptance, so an application to a full room could only be refused later.
+    const canApplyNow = Boolean(req.user && req.user.canApply && !myApplication && listing.isOpen
       && (!applyGate || applyGate.ready));
 
     /* Amenities come from the day's stored sweep, never from a vendor call inside a page
@@ -101,7 +114,9 @@ class ListingController extends Controller {
        private number.
        An outage leaves `face` null, and the page then draws the offer button without a band,
        because the button's truth is the row plus the rollout, not this call (§9). */
-    const canOffer = Boolean(this.offers && this.offers.allowedFor(listing));
+    // An offer on a room with no free bed is a number the landlord cannot take, so the button is
+    // drawn only while there is a bed to talk about. `listing.isOpen` is the row plus inventory.
+    const canOffer = Boolean(this.offers && this.offers.allowedFor(listing) && listing.isOpen);
     const face = canOffer
       ? await this.offers.offerFace(listing, req.user && req.user.canApply ? req.user : null)
       : null;
@@ -124,6 +139,7 @@ class ListingController extends Controller {
       myApplication,
       applyGate,
       canApplyNow,
+      qa,
       /* Deliberately not passed up: `canOffer` here is a boolean, and `middleware/RequestLocals.js`
          already supplies a view helper of that name that takes a listing — `res.locals.canOffer(listing)`.
          A local of the same name would replace the helper for the whole page, which is what happened: the
@@ -166,7 +182,7 @@ class ListingController extends Controller {
     return this.render(req, res, 'apply', {
       ...data,
       title: `Apply to ${listing.title} — AccoFinder`,
-      description: `Send your details to the landlord of ${listing.title}.`,
+      description: `Send your details to the accommodation provider of ${listing.title}.`,
       canonical: '',
       activeNav: 'find',
       scripts: ['forms.js'],
@@ -175,7 +191,7 @@ class ListingController extends Controller {
 
   /** POST /api/listings/:id/apply — called by public/js/forms.js. */
   async applyApi(req, res) {
-    const user = RoleGate.requireVerifiedSeeker(req.user);
+    const user = RoleGate.requireVerifiedMember(req.user);
     const id = ListingController.id(req);
     const { application } = await this.applications.apply({
       listingId: id, user, body: req.body || {}, cookie: this.cookieHeader(req),
@@ -194,11 +210,11 @@ class ListingController extends Controller {
   async applyForm(req, res) {
     const id = ListingController.id(req);
     try {
-      const user = RoleGate.requireVerifiedSeeker(req.user);
+      const user = RoleGate.requireVerifiedMember(req.user);
       await this.applications.apply({
         listingId: id, user, body: req.body || {}, cookie: this.cookieHeader(req),
       });
-      req.flash('success', 'Application sent — the landlord will see it in their portal.');
+      req.flash('success', 'Application sent — the accommodation provider will see it in their portal.');
       return res.redirect(Controller.safeNext(req.body && req.body.next, '/applications'));
     } catch (err) {
       if (err instanceof HttpError && err.code === 'profile_incomplete') {
@@ -228,7 +244,7 @@ class ListingController extends Controller {
 
   /** POST /api/listings/bulk-apply — one set of answers, several chosen listings. */
   async bulkApplyApi(req, res) {
-    const user = RoleGate.requireVerifiedSeeker(req.user);
+    const user = RoleGate.requireVerifiedMember(req.user);
     const body = req.body || {};
     const reply = await this.applications.applyMany({
       listingIds: ListingController.ids(body), user, body, cookie: this.cookieHeader(req),
@@ -247,13 +263,13 @@ class ListingController extends Controller {
     const ids = ListingController.ids(body);
     const back = Controller.safeNext(body.next, '/search');
     try {
-      const user = RoleGate.requireVerifiedSeeker(req.user);
+      const user = RoleGate.requireVerifiedMember(req.user);
       const reply = await this.applications.applyMany({
         listingIds: ids, user, body, cookie: this.cookieHeader(req),
       });
       const skipped = reply.results.length - reply.applied;
       req.flash('success', `${reply.applied} ${reply.applied === 1 ? 'application' : 'applications'} sent${
-        skipped ? ` — ${skipped} already applied to or gone.` : '.'} The landlords will see them in their portal.`);
+        skipped ? ` — ${skipped} already applied to or gone.` : '.'} The accommodation providers will see them in their portal.`);
       return res.redirect('/applications');
     } catch (err) {
       if (err instanceof HttpError && err.code === 'profile_incomplete') {
@@ -368,6 +384,57 @@ class ListingController extends Controller {
       throw new HttpError(502, 'chat_bad_response', 'Chat service replied without a conversation id.');
     }
     return res.redirect(302, this.conversations.conversationUrl(conversation));
+  }
+
+  /** POST /listing/:id/questions — a public question, from a verified seeker. */
+  async askQuestionForm(req, res) {
+    const id = ListingController.id(req);
+    const back = `/listing/${id}#questions`;
+    try {
+      // The same gate as applying: a public question carries a person's interest, and the
+      // marketplace only publishes words from accounts it has verified.
+      const user = RoleGate.requireVerifiedMember(req.user);
+      const { listing } = await this.listings.findViewable(id);
+      if (!this.qa) throw new HttpError(503, 'qa_unavailable', 'Questions are not switched on yet.');
+      await this.qa.ask({ listing, user, body: req.body && req.body.body });
+      req.flash('success', 'Your question is on the listing — the accommodation provider and other residents can answer it.');
+      return res.redirect(302, back);
+    } catch (err) {
+      return ListingController.qaRefusal(req, res, err, back);
+    }
+  }
+
+  /** POST /listing/:id/questions/:postId/reply — an answer on a public question. */
+  async replyQuestionForm(req, res) {
+    const id = ListingController.id(req);
+    const back = `/listing/${id}#questions`;
+    try {
+      const user = RoleGate.requireUser(req.user);
+      const { listing } = await this.listings.findViewable(id);
+      if (!this.qa) throw new HttpError(503, 'qa_unavailable', 'Questions are not switched on yet.');
+      const parentId = Controller.idParam(req.params.postId);
+      if (!parentId) throw HttpError.notFound('That question is no longer on this listing.');
+      await this.qa.reply({ listing, user, parentId, body: req.body && req.body.body });
+      req.flash('success', 'Your answer is on the listing.');
+      return res.redirect(302, back);
+    } catch (err) {
+      return ListingController.qaRefusal(req, res, err, back);
+    }
+  }
+
+  /**
+   * The form half of both writes. A refused question is a sentence next to the box the member
+   * typed in, not an error page that loses their words — so every outcome the writer can act on
+   * (blank, too long, not verified, thread gone) lands back on the listing with a flash. Anything
+   * else (a dead database) keeps going to the error handler, which is the honest page.
+   */
+  static qaRefusal(req, res, err, back) {
+    if (err instanceof HttpError && [400, 403, 404, 429, 503].includes(err.status)) {
+      const flat = err.details ? Object.values(err.details).join(' ') : err.message;
+      req.flash(err.status === 503 ? 'info' : 'error', flat || 'That could not be posted.');
+      return res.redirect(302, back);
+    }
+    throw err;
   }
 }
 

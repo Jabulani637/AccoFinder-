@@ -65,6 +65,17 @@ class ApplicationService {
   }
 
   /**
+   * The stored row alone, without the applicant's identity card. Acceptance needs only the room and
+   * the move-in date before anything is decided, and paying for an identity round trip there would
+   * buy a name the decision does not use.
+   */
+  async row(landlordId, applicationId) {
+    const row = await this.applications.findOwned(landlordId, applicationId);
+    if (!row) throw HttpError.notFound('That application is not on one of your listings');
+    return row;
+  }
+
+  /**
    * Open the stay behind an application that was already accepted — the retry for the moment when
    * `services/payments` was unreachable, or for a listing accepted before this rail existed. The
    * decision is never re-run: this reads the same stored row, so the lease bills exactly the rent
@@ -316,13 +327,17 @@ class ApplicationService {
   }
 
   /**
-   * Opens (or re-uses) the chat conversation for an accepted application and returns the
-   * browser URL to redirect to. Chat being down surfaces as an upstream error the caller flashes.
+   * Opens (or re-uses) the chat conversation for an application and returns the browser URL to
+   * redirect to. A host may message an applicant *before* deciding as well as after accepting — a
+   * question about the move-in date or the room is exactly what a decision often waits on — so both
+   * `pending` and `accepted` are allowed. A declined or withdrawn applicant is not: the decision is
+   * final and there is no thread left to have. Chat being down surfaces as an upstream error the
+   * caller flashes.
    */
   async openChat(landlordId, applicationId, { cookie, firstMessage } = {}) {
     const application = await this.get(landlordId, applicationId);
-    if (application.status !== 'accepted') {
-      throw HttpError.conflict('You can only message an applicant you have accepted');
+    if (!['pending', 'accepted'].includes(application.status)) {
+      throw HttpError.conflict('You can message an applicant while their application is pending or after you have accepted them');
     }
     const { conversation, url } = await this.chat.createConversation({
       listingId: application.listing_id,

@@ -23,10 +23,10 @@ cp .env.sample .env                        # then set CF_INTERNAL_SECRET to the 
 python -m uvicorn app.main:app --host 127.0.0.1 --port 4000
 ```
 
-Open `http://chat.accofinder.localhost/` (through the gateway on :80, so the shared
+Open `http://chat.accofinder.test/` (through the gateway on :80, so the shared
 `cf_session` cookie applies). Hitting `127.0.0.1:4000` directly works for the API and for
 `/ws` when you send the cookie by hand, but the browser will not send a
-`.accofinder.localhost` cookie to a bare IP.
+`.accofinder.test` cookie to a bare IP.
 
 `GET /api/health` answers without auth or session and reports DB, hub and identity-cache
 counters.
@@ -37,7 +37,7 @@ counters.
 |---|---|---|
 | `CF_DB_HOST/PORT/NAME/USER/PASSWORD` | 127.0.0.1 · 5433 · accofinder · acco_service | `search_path=chat,public` |
 | `CF_ACCOUNT_INTERNAL` | `http://127.0.0.1:8000` | server-to-server origin for identity calls |
-| `CF_ACCOUNT_URL` | `http://account.accofinder.localhost` | browser login origin (redirects only) |
+| `CF_ACCOUNT_URL` | `http://account.accofinder.test` | browser login origin (redirects only) |
 | `CF_INTERNAL_SECRET` | `acco-dev-secret-2026` | sent as `X-Internal-Token` |
 | `CF_SESSION_COOKIE` | `cf_session` | |
 | `CF_IDENTITY_CACHE_TTL` | `60` | seconds, CONTRACTS §1 |

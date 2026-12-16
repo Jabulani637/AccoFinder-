@@ -121,7 +121,7 @@ class Config:
 
     @property
     def cookie_domain(self) -> str:
-        return self.get("CF_COOKIE_DOMAIN", ".accofinder.localhost")
+        return self.get("CF_COOKIE_DOMAIN", ".accofinder.test")
 
     @property
     def identity_cache_ttl(self) -> int:
@@ -131,9 +131,9 @@ class Config:
     def account_api_url(self) -> str:
         """Server-to-server origin of the account service (CONTRACTS §1 identity calls).
 
-        Distinct from ``account_url``, which is the *browser* login origin: the
-        ``account.accofinder.localhost`` vhost is not resolvable from a service process
-        running outside the gateway, so machine traffic goes straight to the host:port.
+        Distinct from ``account_url``, which is the *browser* login origin: internal
+        calls are loopback by convention (CONVENTIONS §"Service boundaries"), so machine
+        traffic dials the process directly instead of round-tripping through the gateway.
         """
         return self.get("CF_ACCOUNT_INTERNAL", "http://127.0.0.1:8000").rstrip("/")
 
@@ -175,7 +175,7 @@ class Config:
 
     @property
     def account_url(self) -> str:
-        return self.get("CF_ACCOUNT_URL", "http://account.accofinder.localhost")
+        return self.get("CF_ACCOUNT_URL", "http://account.accofinder.test")
 
     # ------------------------------------------------------------------ database
     SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
@@ -253,10 +253,10 @@ class Config:
     @property
     def allowed_origin_regex(self) -> str:
         # Subdomains (chat./account./portal./provider./staff.) AND the apex
-        # http://accofinder.localhost origin from docs/ARCHITECTURE.md.
+        # http://accofinder.test origin from docs/ARCHITECTURE.md.
         return self.get(
             "CF_ALLOWED_ORIGIN_REGEX",
-            r"https?://([a-z0-9.-]+\.accofinder\.localhost|accofinder\.localhost)(:[0-9]+)?",
+            r"https?://([a-z0-9.-]+\.accofinder.test|accofinder.test)(:[0-9]+)?",
         )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper, never logs secrets

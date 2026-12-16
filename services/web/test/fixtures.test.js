@@ -46,7 +46,7 @@ function makeService({ listing, calls }) {
     },
     notify: { send: async (trigger) => { calls.notices.push(trigger); return { delivered: true }; } },
     logger: null,
-    config: { portalUrl: 'http://portal.accofinder.localhost' },
+    config: { portalUrl: 'http://portal.accofinder.test' },
   });
 }
 

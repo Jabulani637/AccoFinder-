@@ -1,0 +1,244 @@
+<%- include('partials/header') %>
+
+<%
+  const a = application;
+  // Back to the same slice of the queue the reviewer came from, if the URL still says which one it was.
+  const back = `/admin/applications${fmt.qs({ kind: query.kind, status: query.status })}`;
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= a.deskWord %> application &num;<%= a.id %></h1>
+    <div class="row wrap" style="margin-top:.4rem">
+      <span class="cf-status cf-status-<%= a.pill %>"><%= a.statusWord %></span>
+      <span class="cf-chip">account &num;<%= a.userId %></span>
+      <% if (a.submittedAt) { %><span class="cf-chip">submitted <%= fmt.dateTime(a.submittedAt) %></span><% } %>
+      <% if (a.holdsDesk) { %><span class="cf-status cf-status-live">desk open</span><% } %>
+      <a class="cf-btn cf-btn-sm" href="<%= back %>">&larr; Queue</a>
+    </div>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<% warnings.forEach((w) => { %>
+  <div class="cf-card cf-flash <%= w.tone === 'warn' ? 'cf-flash-error' : '' %>" role="<%= w.tone === 'warn' ? 'alert' : 'status' %>">
+    <%= w.text %>
+  </div>
+<% }); %>
+
+<div class="cf-columns-2">
+  <aside class="cf-side">
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">The member</div>
+      <dl class="cf-kv">
+        <div><dt>Name</dt><dd><%= a.applicant.name %></dd></div>
+        <div><dt>Email</dt><dd><%= a.applicant.email || '—' %></dd></div>
+        <div><dt>Phone on the account</dt><dd><%= a.applicant.phone || 'not given' %></dd></div>
+        <% if (card) { %>
+          <div><dt>Email confirmed</dt><dd><%= card.is_verified ? 'yes' : 'no' %></dd></div>
+          <div><dt>Joined</dt><dd><%= card.created_at ? fmt.date(card.created_at) : '—' %></dd></div>
+          <div><dt>Last seen</dt><dd><%= card.last_login_at ? fmt.ago(card.last_login_at) : 'never' %></dd></div>
+        <% } %>
+      </dl>
+      <div class="cf-card-sub">
+        Their own desk pages show this application as <strong><%= a.statusWord.toLowerCase() %></strong>.
+        <% if (desk && desk[a.kind] && desk[a.kind].may_submit === false) { %>
+          They cannot resend it yet — a decision here is the only way forward.
+        <% } %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">The other desk</div>
+      <div class="cf-card-sub">
+        <% if (!desk) { %>
+          Not readable right now — the account service did not answer.
+        <% } else { %>
+          <% ['host', 'provider'].forEach((kind) => { %>
+            <% const row = desk[kind]; %>
+            <div class="row wrap" style="justify-content:space-between;gap:.5rem;margin-top:.35rem">
+              <span><%= kind === 'host' ? 'Accommodation provider' : 'Service provider' %></span>
+              <span class="cf-status cf-status-<%= pills[row && row.state] || 'draft' %>">
+                <%= row && row.state && row.state !== 'not_started' ? statusWords[row.state] : 'never applied' %>
+              </span>
+            </div>
+          <% }); %>
+        <% } %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Decision record</div>
+      <div class="cf-card-sub">
+        <% if (a.decidedAt) { %>
+          Decided <%= fmt.dateTime(a.decidedAt) %><% if (a.decidedBy) { %> by account &num;<%= a.decidedBy %><% } %>.
+        <% } else { %>
+          No decision recorded yet. The account service writes <code>decided_by</code> and <code>decided_at</code>
+          on the row — that is this platform's audit trail for a desk, and it is the reason a decision needs a
+          signed-in reviewer rather than a shared link.
+        <% } %>
+        <% if (a.reason) { %><p class="small" style="margin-top:.5rem"><strong>Reason given:</strong> <%= a.reason %></p><% } %>
+        <% if (a.requestedItem) { %><p class="small" style="margin-top:.5rem"><strong>Asked for:</strong> <%= a.requestedItem %></p><% } %>
+      </div>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">The proof</div>
+      <div class="cf-card-sub">
+        <% if (a.document) { %>
+          <p><strong><%= a.document.kindWord || a.document.name %></strong><br>
+            <%= a.document.name %> · <%= a.document.human %> · <%= a.document.mime || 'type not recorded' %></p>
+          <a class="cf-btn cf-btn-primary" href="/admin/applications/<%= a.id %>/document">Open document</a>
+          <p class="small muted" style="margin-top:.5rem">
+            Served through ops, because the account service answers only its internal token. Not cached, not sniffed.
+          </p>
+        <% } else if (a.kind === 'host') { %>
+          <p class="muted">Nothing attached. A host approval without a document grants the desk on the typed answers
+            alone — §5 expects a deed, an offer to purchase, a rates account or a signed mandate.</p>
+        <% } else { %>
+          <p class="muted">Nothing attached, and none was asked for: §6 vets a service provider on a sealed ID number,
+            a phone number, and the trades and areas further down this page — not on a document.</p>
+        <% } %>
+      </div>
+    </section>
+  </aside>
+
+  <div>
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">What they wrote</div>
+      <div class="cf-card-sub">
+        In the order the form asked it. A blank question is a question the member was not required to answer.
+      </div>
+
+      <% a.sections.forEach((section) => { %>
+        <h2 style="margin:1rem 0 .25rem"><%= section.title %></h2>
+        <dl class="cf-kv">
+          <% section.rows.forEach((row) => { %>
+            <% if (row.text) { %>
+              <div style="grid-column:1/-1">
+                <dt><%= row.label %></dt>
+                <dd style="font-weight:400;white-space:pre-wrap"><%= row.text %></dd>
+              </div>
+            <% } else if (row.list) { %>
+              <div style="grid-column:1/-1">
+                <dt><%= row.label %></dt>
+                <dd style="font-weight:400">
+                  <% row.list.forEach((item) => { %><span class="cf-chip"><%= item %></span> <% }); %>
+                  <% if (row.missing && row.missing.length) { %>
+                    <div class="small muted">Not ticked: <%= row.missing.join(', ').replace(/_/g, ' ') %></div>
+                  <% } %>
+                </dd>
+              </div>
+            <% } else { %>
+              <div>
+                <dt><%= row.label %></dt>
+                <dd class="<%= row.muted ? 'muted' : '' %><%= row.danger ? ' cf-amber' : '' %>"><%= row.value %></dd>
+                <% if (row.note) { %><div class="small muted"><%= row.note %></div><% } %>
+              </div>
+            <% } %>
+          <% }); %>
+        </dl>
+      <% }); %>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Decide</div>
+      <% if (!a.canDecide) { %>
+        <div class="cf-card-sub">
+          This application is <strong><%= a.statusWord.toLowerCase() %></strong> and cannot be decided again.
+          <% if (a.status === 'withdrawn') { %>The member took it back; the document was deleted with it.<% } %>
+          <% if (a.status === 'declined') { %>The cooldown is what stops an instant re-application; the member can
+            start a fresh one when they have what was asked for.<% } %>
+        </div>
+      <% } else { %>
+        <div class="cf-card-sub">
+          Approving opens the desk and mails the member. Declining or suspending closes it — and if the account
+          already holds this desk, that is the portal they lose.
+        </div>
+
+        <form method="post" action="/admin/applications/<%= a.id %>/decide" class="cf-inline-form" style="margin-top:.75rem">
+          <input type="hidden" name="action" value="approve">
+          <button class="cf-btn cf-btn-primary" type="submit"><%= actions.approve %></button>
+        </form>
+
+        <form method="post" action="/admin/applications/<%= a.id %>/decide" class="cf-form cf-form-grid" style="margin-top:.75rem">
+          <input type="hidden" name="action" value="request">
+          <label>What is missing?
+            <input class="cf-input" type="text" name="requested_item" required minlength="3" maxlength="500"
+                   placeholder="The rates account, or a mandate signed by the owner">
+          </label>
+          <label>A note for them (optional)
+            <input class="cf-input" type="text" name="reason" maxlength="1000">
+          </label>
+          <div class="cf-form-actions">
+            <button class="cf-btn" type="submit"><%= actions.request %></button>
+          </div>
+        </form>
+
+        <form method="post" action="/admin/applications/<%= a.id %>/decide" class="cf-form cf-form-grid" style="margin-top:.75rem">
+          <input type="hidden" name="action" value="decline">
+          <label>Why — the member reads this, so it has to be actionable
+            <textarea class="cf-input" name="reason" required minlength="3" maxlength="1000" rows="3"
+                      placeholder="The name on the deed is not the name on the ID."></textarea>
+          </label>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-danger" type="submit"><%= actions.decline %></button>
+          </div>
+        </form>
+
+        <form method="post" action="/admin/applications/<%= a.id %>/decide" class="cf-form cf-form-grid" style="margin-top:.75rem">
+          <input type="hidden" name="action" value="suspend">
+          <label>Why the desk is being closed (optional here, required in their mail)
+            <input class="cf-input" type="text" name="reason" maxlength="1000">
+          </label>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-danger" type="submit"><%= actions.suspend %></button>
+          </div>
+        </form>
+      <% } %>
+    </section>
+
+    <section class="cf-card cf-ops-section">
+      <div class="cf-card-title">Peer sync</div>
+      <% if (!sync) { %>
+        <div class="cf-card-sub">
+          Nothing on this decision is waiting on another service. A host approval opens the desk on its own; a
+          service provider approval also has to reach the provider desk, and when it does, that lands here.
+        </div>
+      <% } else { %>
+        <div class="cf-card-sub">
+          What the <strong><%= sync.desk %></strong> desk was told to hold: <strong><%= sync.targetWord %></strong>.
+        </div>
+        <dl class="cf-kv" style="margin-top:.5rem">
+          <dt>Recorded</dt>
+          <dd class="<%= sync.status === 'synced' ? '' : 'cf-amber' %>"><%= sync.statusWord %></dd>
+          <dt>Attempts</dt>
+          <dd><%= sync.attempts %> of <%= sync.maxAttempts %></dd>
+          <dt>Last touched</dt>
+          <dd class="muted"><%= sync.updatedAt ? String(sync.updatedAt).slice(0, 16).replace('T', ' ') : '—' %></dd>
+          <% if (sync.syncedAt) { %>
+            <dt>Published</dt>
+            <dd><%= String(sync.syncedAt).slice(0, 16).replace('T', ' ') %></dd>
+          <% } %>
+          <% if (sync.error) { %>
+            <dt>Why</dt>
+            <dd class="cf-amber"><%= sync.error %></dd>
+          <% } %>
+          <% if (sync.voidReason) { %>
+            <dt>Meaning</dt>
+            <dd class="muted"><%= sync.voidReason %></dd>
+          <% } %>
+        </dl>
+        <% if (sync.canRetry) { %>
+          <form method="post" action="/admin/applications/<%= sync.applicationId %>/sync" class="cf-inline-form" style="margin-top:.75rem">
+            <button class="cf-btn" type="submit">Try the provider desk again</button>
+          </form>
+        <% } %>
+      <% } %>
+    </section>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

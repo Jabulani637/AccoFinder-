@@ -7,10 +7,15 @@
  * `GET /api/users/:id` — CONTRACTS §1), never from a SQL read of `account.*`.
  * Role gating (`canApply`, `isStaff`) and the §2 suspension rule live in this
  * model so no view ever re-implements them.
+ *
+ * Since docs/roles-applications-contracts-brief.md §3 the answer to "what may this member open?" is a list of
+ * capabilities rather than one `role` word, because one account is allowed to host a flat and fix a boiler.
+ * `role` is still read — it is the legacy mirror every other desk was built against — but no gate in this file
+ * decides anything from it alone any more.
  */
 class User {
   /** The words a member sees for their own role slug; the DB stores the slug. */
-  static ROLE_WORD = { landlord: 'Landlord', seeker: 'Seeker', provider: 'Provider', staff: 'Staff', admin: 'Staff' };
+  static ROLE_WORD = { landlord: 'Accommodation Provider', seeker: 'Resident', provider: 'Service Professional', staff: 'Staff', admin: 'Staff' };
 
   /** @param {{id, email?, fullName?, role?, isVerified?, isSuspended?, avatarSeed?, city?}} props */
   constructor(props = {}) {
@@ -23,6 +28,13 @@ class User {
     this.avatarSeed = props.avatarSeed || props.avatar_seed || '';
     /** GET /api/users/:id returns the profile city; the feed byline uses it. */
     this.city = props.city || '';
+    /**
+     * What this account has been granted, as account computed it. The two booleans are read alongside the
+     * list because `/api/users/:id` (a landlord's public card) carries the flags without the list, and a
+     * missing entry has to mean "not granted" rather than "unknown, show the tab".
+     * @type {string[]}
+     */
+    this.capabilities = User.normaliseCapabilities(props);
   }
 
   /** @param {object|null} row @returns {User|null} */
@@ -37,20 +49,59 @@ class User {
       isSuspended: row.is_suspended,
       avatarSeed: row.avatar_seed,
       city: row.city,
+      capabilities: row.capabilities,
+      can_host: row.can_host,
+      can_provider: row.can_provider,
     });
   }
 
-  get isSeeker() { return this.role === 'seeker'; }
-  get isLandlord() { return this.role === 'landlord'; }
-  get isStaff() { return this.role === 'staff' || this.role === 'admin'; }
+  /** @returns {string[]} */
+  static normaliseCapabilities(props) {
+    const list = Array.isArray(props.capabilities)
+      ? props.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (props.can_host || props.canHost) list.push('host');
+    if (props.can_provider || props.canProvider) list.push('provider');
+    if (props.role === 'staff' || props.role === 'admin') list.push('staff');
+    // The same widening account applies in User::capabilities(): a landlord row predates the grant columns,
+    // and an older identity service answering without `capabilities` must not read as a member who lost their
+    // desk. Once every deployment sends the list this arm simply never fires.
+    if (props.role === 'landlord') list.push('host');
+    if (props.role === 'provider') list.push('provider');
+
+    return [...new Set(list)];
+  }
+
+  holds(capability) {
+    return this.capabilities.includes(String(capability || '').toLowerCase());
+  }
+
+  /**
+   * "Seeker" is no longer a column: it is what an account with no grant yet is. The word still labels the
+   * marketplace's own visitor, and a legacy `role='seeker'` row is exactly that.
+   */
+  get isSeeker() { return !this.canHost && !this.canProvide && !this.isStaff; }
+  get isLandlord() { return this.holds('host'); }
+  get isProvider() { return this.holds('provider'); }
+  get isStaff() { return this.role === 'staff' || this.role === 'admin' || this.holds('staff'); }
+  /** Brief §4: what a "Become a host" card and a desk link both test — the grant, not the role word. */
+  get canHost() { return this.holds('host'); }
+  get canProvide() { return this.holds('provider'); }
 
   get roleWord() { return User.ROLE_WORD[this.role] || 'Member'; }
 
   /** CONTRACTS §2: a suspended account is blocked in every service. */
   get suspended() { return this.isSuspended; }
 
-  /** CONTRACTS §2: applying and chatting need a verified, non-suspended seeker. */
-  get canApply() { return this.isSeeker && this.isVerified && !this.isSuspended; }
+  /**
+   * CONTRACTS §2: applying and chatting need a verified, non-suspended account.
+   *
+   * This used to require a *seeker* account too, which read sensibly while registration picked one role per
+   * person and stopped reading sensibly the moment it did not: a landlord booking a student flat for a
+   * relative is a member with a host grant, and "your account is a landlord account, applying needs a seeker
+   * account" is a sentence about a column rather than about the person (brief §2.6).
+   */
+  get canApply() { return this.isVerified && !this.isSuspended; }
 
   /** Roles allowed to browse the marketplace (everyone but nobody). */
   get canBrowse() { return Boolean(this.role); }
@@ -69,6 +120,11 @@ class User {
       full_name: this.fullName,
       role: this.role,
       is_verified: this.isVerified,
+      // The navbar and every other desk read this list rather than re-deriving a permission from `role`,
+      // which is the one-column version of a question that now has several answers (brief §3).
+      capabilities: this.capabilities,
+      can_host: this.canHost,
+      can_provider: this.canProvide,
     };
   }
 }

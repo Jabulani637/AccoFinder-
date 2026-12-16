@@ -29,7 +29,23 @@
       </div></div>
     <% } %>
 
-    <% listings.forEach(function (listing) { %>
+    <% listings.forEach(function (listing) {
+         /* The row's own bed inventory (listings.room_inventory), drawn beside the listing's status.
+            A landlord deciding what to do next needs both facts together: the advert is live, and
+            whether there is a bed left to let. The word "occupancy" never appears — the pill says
+            what a landlord would say. */
+         const beds = Number(listing.room_beds) || 0;
+         const freeBeds = Number(listing.available_beds) || 0;
+         const heldBeds = (Number(listing.held_beds) || 0) + (Number(listing.reserved_beds) || 0);
+         const livedIn = Number(listing.occupied_beds) || 0;
+         let occupancy = null;
+         if (!beds) occupancy = { word: 'No beds set up', tone: 'muted' };
+         else if (freeBeds > 0) occupancy = { word: `Open · ${freeBeds}/${beds} bed${beds === 1 ? '' : 's'} free`, tone: '' };
+         else if (listing.room_state === 'maintenance' || listing.room_state === 'under_maintenance') occupancy = { word: 'No bed in service', tone: 'muted' };
+         else if (livedIn >= beds) occupancy = { word: 'Taken · every bed let', tone: 'danger' };
+         else if (heldBeds > 0) occupancy = { word: 'Reserved · a hold is running', tone: 'warn' };
+         else occupancy = { word: 'No bed free', tone: 'muted' };
+    %>
       <div class="cf-card" data-listing-id="<%= listing.id %>">
         <div class="cf-card-head row spread">
           <div class="row grow">
@@ -51,6 +67,9 @@
             <span class="cf-chip">min lease <%= listing.min_lease_months %> mo</span>
             <span class="cf-chip"><%= listing.photo_count %> photo(s)</span>
             <span class="cf-chip"><%= listing.pending_application_count %> pending applicant(s)</span>
+            <a class="cf-chip<%= occupancy.tone ? ` cf-chip-${occupancy.tone}` : '' %>"
+               href="/housing/rooms/<%= listing.id %>"
+               title="Open the room's beds, residents and holds"><%= occupancy.word %></a>
           </div>
           <% if (listing.status === 'rejected' && listing.reject_reason) { %>
             <div class="cf-form-error">Staff rejected this listing: <%= listing.reject_reason %></div>
@@ -70,7 +89,7 @@
             <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/edit">Edit</a>
             <% if (Number(listing.photo_count) > 0) { %>
               <form method="post" action="/listings/<%= listing.id %>/submit" data-portal="confirm"
-                    data-confirm="Post this listing? Seekers on www.accofinder.com will see it straight away.">
+                    data-confirm="Post this listing? Residents on www.accofinder.com will see it straight away.">
                 <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Save &amp; Post</button>
               </form>
             <% } else { %>
@@ -79,7 +98,7 @@
           <% } %>
           <% if (listing.status === 'live') { %>
             <a class="cf-btn cf-btn-sm" href="<%= webUrl %>/listing/<%= listing.id %>" target="_blank" rel="noopener">View on www ↗</a>
-            <form method="post" action="/listings/<%= listing.id %>/deactivate" data-portal="confirm" data-confirm="Deactivate? Seekers will stop seeing it.">
+            <form method="post" action="/listings/<%= listing.id %>/deactivate" data-portal="confirm" data-confirm="Deactivate? Residents will stop seeing it.">
               <button type="submit" class="cf-btn cf-btn-sm">Deactivate</button>
             </form>
           <% } %>
@@ -93,6 +112,13 @@
           <% } %>
           <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/photos">Photos (<%= listing.photo_count %>)</a>
           <a class="cf-btn cf-btn-sm" href="/applications?listing=<%= listing.id %>">Applications (<%= listing.application_count %>)</a>
+          <% // Public questions: the number is every visible question, and "waiting" appears
+             // only while one has no landlord reply — the same rule the dashboard band counts.
+          %>
+          <a class="cf-btn cf-btn-sm" href="/listings/<%= listing.id %>/questions">
+            Questions (<%= listing.question_count || 0 %>)<% if (Number(listing.unanswered_question_count) > 0) { %>
+              · <%= listing.unanswered_question_count %> waiting<% } %>
+          </a>
           <% // Hybrid pricing lives on its own screen rather than inside L4, because a landlord who is
              // changing what seekers may bid is doing a different job from changing the unit's details.
           %>

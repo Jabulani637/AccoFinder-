@@ -11,6 +11,11 @@
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const dayLabel = (iso) => (iso ? `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : '—');
   const initial = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+  /* Five glyphs for a 1–5 verdict, so a rating reads the same in the reviews list and the average. */
+  const stars = (n) => {
+    const full = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
+    return '★'.repeat(full) + '☆'.repeat(5 - full);
+  };
   const asked = application.move_in_date ? dayLabel(fmt.date(application.move_in_date)) : '';
   const calendarUrl = application.property_id
     ? `/availability?property_id=${application.property_id}`
@@ -143,6 +148,73 @@
           <div class="small muted">This applicant did not share their rental details with you when they applied.</div>
         <% } %>
 
+        <%#
+          What other hosts already know about this person, shown before the decision. The stays are
+          their allocations at any property (so "they behaved well elsewhere" is visible); the
+          reviews are what previous hosts wrote once those stays ended. A low average is called out,
+          because the point of reading this is to catch a bad resident before accepting one.
+        %>
+        <% if (reputation && (reputation.count || reputation.stays.length)) { %>
+          <div class="cf-letter">
+            <div class="cf-letter-head">
+              Tenant history &amp; reviews
+              <% if (reputation.count) { %>
+                <span class="cf-stars"><%= stars(reputation.average) %></span>
+                <span class="muted"><%= reputation.average %> / 5 · <%= reputation.count %> host review<%= reputation.count === 1 ? '' : 's' %></span>
+              <% } else { %>
+                <span class="muted">No host has reviewed this person yet</span>
+              <% } %>
+            </div>
+            <div class="cf-letter-body">
+              <% if (reputation.count && reputation.average <= 2.5) { %>
+                <div class="cf-banner cf-banner--warning">
+                  <div>
+                    <b>Previous hosts reported problems</b>
+                    <span>Other hosts rated this person <%= reputation.average %> out of 5. Read what they wrote before you accept.</span>
+                  </div>
+                </div>
+              <% } %>
+              <% reputation.reviews.forEach(function (review) { %>
+                <div class="cf-tile">
+                  <div class="row spread wrap">
+                    <div class="grow">
+                      <span class="cf-stars"><%= stars(review.rating) %></span>
+                      <strong><%= review.rating %>/5</strong>
+                      <span class="small muted">by <%= review.reviewer_name || 'a host' %></span>
+                    </div>
+                    <span class="small muted"><%= fmt.datetime(review.created_at) %></span>
+                  </div>
+                  <div class="small muted">
+                    Stay at <%= review.property_name %><%= review.property_city ? ` · ${review.property_city}` : '' %>
+                    — <%= review.room_number ? `Room ${review.room_number} ` : '' %><%= review.room_title %>
+                    (<%= fmt.date(review.move_in_on) %> → <%= fmt.date(review.move_out_on) %>)
+                  </div>
+                  <% if (review.comment) { %><div><%= review.comment %></div><% } %>
+                </div>
+              <% }); %>
+              <% if (reputation.stays.length) { %>
+                <h3 class="small muted">Stays on record</h3>
+                <% reputation.stays.forEach(function (stay) { %>
+                  <div class="cf-tile row spread wrap">
+                    <div class="grow small">
+                      <strong><%= stay.property_name %></strong><%= stay.property_city ? ` · ${stay.property_city}` : '' %>
+                      — <%= stay.room_number ? `Room ${stay.room_number} ` : '' %><%= stay.room_title %>
+                    </div>
+                    <div class="small muted">
+                      <%= fmt.date(stay.move_in_on) %><%= stay.move_out_on ? ` → ${fmt.date(stay.move_out_on)}` : '' %>
+                      · <%= stay.status %><% if (stay.check_out_rating) { %> · left it <%= stay.check_out_rating %><% } %>
+                      <%= stay.reviewed ? ' · reviewed' : '' %>
+                    </div>
+                  </div>
+                <% }); %>
+              <% } %>
+              <% if (!reputation.count && !reputation.stays.length) { %>
+                <div class="small muted">No previous stays on record — this looks like their first application.</div>
+              <% } %>
+            </div>
+          </div>
+        <% } %>
+
         <% if (application.decision_letter) { %>
           <div class="cf-letter">
             <div class="cf-letter-head">Letter sent to <%= application.applicant_name %></div>
@@ -158,19 +230,73 @@
 
         <% if (application.status === 'pending') { %>
           <hr class="cf-divider">
+          <%#
+            Accepting now places the person. The bed is chosen here because the decision is final:
+            a room with nowhere to put them is refused while this form still has a Decline button
+            beside Accept. "Free" is housing.bed_state, the same view the placement write checks.
+          %>
+          <% if (freeBeds.length) { %>
+            <div class="cf-banner cf-flash-success">
+              <div>
+                <b>Accepting places this applicant</b>
+                <span>
+                  They go into the free bed below as a <b>72-hour hold</b>, and the room shows
+                  <b>reserved</b> to other residents until you confirm the allocation under
+                  <a href="/housing">Housing</a>.
+                </span>
+              </div>
+            </div>
+          <% } else if (beds.length) { %>
+            <div class="cf-banner cf-banner--warning">
+              <div>
+                <b>No free bed in this room</b>
+                <span>
+                  All <%= beds.length %> bed<%= beds.length === 1 ? '' : 's' %> are taken, held or out of
+                  service, so there is nowhere to place this applicant. Free a bed under
+                  <a href="/housing">Housing</a> to accept — nothing will be decided until then.
+                </span>
+              </div>
+            </div>
+          <% } else { %>
+            <div class="small muted">
+              This unit has no beds set up, so accepting marks the whole unit as taken.
+            </div>
+          <% } %>
           <form method="post" action="/applications/<%= application.id %>/decision" data-portal="decision" class="row wrap">
             <label class="cf-label" for="note">Note to the applicant (optional, kept on the record)</label>
             <div class="grow">
               <textarea class="cf-textarea" id="note" name="note" maxlength="1000"
                         placeholder="e.g. Lease starts 1 December, viewing Saturday 10:00."></textarea>
             </div>
+            <% if (freeBeds.length) { %>
+              <label class="cf-label" for="bed_id">Free bed to place them in</label>
+              <div class="grow">
+                <select class="cf-select" id="bed_id" name="bed_id">
+                  <% freeBeds.forEach((bed, index) => { %>
+                    <option value="<%= bed.bed_id %>" <%= index === 0 ? 'selected' : '' %>>Bed <%= bed.number %><% if (bed.label) { %> — <%= bed.label %><% } %></option>
+                  <% }) %>
+                </select>
+              </div>
+            <% } %>
             <div class="row wrap">
-              <button class="cf-btn cf-btn-success" type="submit" name="decision" value="accept">Accept</button>
+              <button class="cf-btn cf-btn-success" type="submit" name="decision" value="accept"
+                      <%= beds.length && !freeBeds.length ? 'disabled' : '' %>>Accept</button>
               <button class="cf-btn cf-btn-danger" type="submit" name="decision" value="decline">Decline</button>
             </div>
           </form>
           <div class="small muted">
             Accepting sends <% if (application.approval_letter) { %><strong>your own acceptance letter</strong><% } else { %>AccoFinder&rsquo;s standard letter<% } %>, and the copy that goes out is stored on this record.
+          </div>
+          <%#
+            A question before deciding is the whole reason a chat can open while the application is
+            still pending: ask about the move-in date, the occupants, or a reference before you
+            accept. The thread is the same one the applicant keeps after a decision.
+          %>
+          <form method="post" action="/applications/<%= application.id %>/chat">
+            <button class="cf-btn" type="submit">Message applicant before deciding</button>
+          </form>
+          <div class="small muted">
+            Opens a chat with <%= application.applicant_name %> — ask anything you need before you accept or decline.
           </div>
         <% } else if (application.status === 'accepted') { %>
           <hr class="cf-divider">

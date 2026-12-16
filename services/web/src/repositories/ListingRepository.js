@@ -4,6 +4,31 @@ const SearchQuery = require('../models/SearchQuery');
 const Proximity = require('../core/Proximity');
 
 /**
+ * "Can a seeker still get into this place?" — answered from the row plus `listings.room_inventory`,
+ * so a search page of twenty-four cards costs no call to portal.
+ *
+ * The bed is the unit of availability: a room is open while at least one bed is free, reserved when
+ * every free bed has been claimed by a 72-hour hold, and taken once the beds are lived in. A unit
+ * with no beds at all (a whole flat) is open until its one accepted application, then taken — that
+ * is the `ri.beds = 0` branch, and it also covers fixtures and listings whose inventory row has not
+ * been written.
+ *
+ * `closed` is the honest answer for a room that has beds and free ones are none, but none of the
+ * taken ones is a person or a hold either: every bed is out of service.
+ */
+const OCCUPANCY_SQL = `CASE
+             WHEN ri.listing_id IS NULL OR ri.beds = 0 THEN
+               CASE WHEN EXISTS (SELECT 1 FROM applications.application ap
+                                  WHERE ap.listing_id = l.id AND ap.status = 'accepted')
+                    THEN 'taken' ELSE 'open' END
+             WHEN ri.room_state = 'under_maintenance' THEN 'closed'
+             WHEN ri.available_beds > 0 THEN 'open'
+             WHEN ri.occupied_beds >= ri.beds THEN 'taken'
+             WHEN (ri.reserved_beds + ri.held_beds) > 0 THEN 'reserved'
+             ELSE 'closed'
+           END`;
+
+/**
  * ListingRepository — SQL only, for the read-only `listings` schema.
  *
  * services/web never writes here: landlords own listing rows (services/portal)
@@ -49,7 +74,10 @@ class ListingRepository {
              SELECT jsonb_agg(jsonb_build_object('path', p.path, 'position', p.position) ORDER BY p.position)
              FROM listings.listing_photo p
              WHERE p.listing_id = l.id
-           ), '[]'::jsonb) AS photos`;
+           ), '[]'::jsonb) AS photos,
+           ri.beds AS room_beds, ri.available_beds, ri.occupied_beds, ri.reserved_beds,
+           ri.held_beds, ri.room_state, ri.room_number,
+           ${OCCUPANCY_SQL} AS occupancy_status`;
 
   /**
    * `ul` is `listings.unit_location` — a unit's own pin, or the pin of the property it
@@ -59,6 +87,7 @@ class ListingRepository {
   static FROM_SQL = `
     FROM listings.listing l
     LEFT JOIN listings.unit_location ul ON ul.listing_id = l.id
+    LEFT JOIN listings.room_inventory ri ON ri.listing_id = l.id
     LEFT JOIN listings.taxonomy_type t ON t.id = l.type_id
     LEFT JOIN listings.taxonomy_category cat ON cat.id = t.category_id`;
 
@@ -106,10 +135,22 @@ class ListingRepository {
     if (query.term) {
       const pattern = `%${ListingRepository.likeEscape(query.term)}%`;
       const startIndex = held + params.length + 1;
-      params.push(pattern, pattern, pattern);
-      where.push(`(l.title ILIKE $${startIndex} ESCAPE '\\'
-        OR l.description ILIKE $${startIndex + 1} ESCAPE '\\'
-        OR ul.address ILIKE $${startIndex + 2} ESCAPE '\\')`);
+      params.push(pattern, pattern, pattern, pattern);
+      const clauses = [
+        `l.title ILIKE $${startIndex} ESCAPE '\\'`,
+        `l.description ILIKE $${startIndex + 1} ESCAPE '\\'`,
+        `ul.address ILIKE $${startIndex + 2} ESCAPE '\\'`,
+        // The box promises suburbs; an address string usually repeats the suburb, but "the
+        // place" is its own column and a suburb must match even when the street does not.
+        `ul.suburb ILIKE $${startIndex + 3} ESCAPE '\\'`,
+      ];
+      // "People": ids resolved from the identity directory by ListingService. No ids (or
+      // identity down) means the text half stands on its own.
+      if (query.landlordIds && query.landlordIds.length) {
+        params.push(query.landlordIds);
+        clauses.push(`l.landlord_id = ANY($${startIndex + 4}::bigint[])`);
+      }
+      where.push(`(${clauses.join('\n        OR ')})`);
     }
     if (query.min !== null) add('l.rent_zar >= ?', query.min);
     if (query.max !== null) add('l.rent_zar <= ?', query.max);
@@ -144,6 +185,10 @@ class ListingRepository {
                            AND b.starts_on <= $${on}::date
                            AND b.ends_on >= $${on}::date))`);
     }
+    // A free bed is what a seeker can act on, so a search shows open rooms by default. The deliberate
+    // "include taken" toggle widens it: full rooms stay visible with their badge and no Apply, so a
+    // seeker who remembered a place can see that it is full rather than believe it vanished.
+    if (!query.taken) where.push(`(${OCCUPANCY_SQL}) = 'open'`);
 
     return { sql: where.join(' AND '), params };
   }
@@ -192,6 +237,22 @@ class ListingRepository {
     const num = Number(id);
     if (!Number.isFinite(num) || num <= 0) return null;
     return this.db.one(`${ListingRepository.SELECT} WHERE l.id = $1`, [Math.trunc(num)]);
+  }
+
+  /**
+   * Every live room at one property, in room-number order. `unit_location` answers which
+   * property a unit belongs to (its own row, or its building's), so this is the same
+   * membership rule the map and the search already use. Rooms without a number sort last
+   * rather than first, so a numbered grid reads 001, 002, … and the unnamed tail follows.
+   */
+  async findLiveByProperty(propertyId) {
+    const num = Number(propertyId);
+    if (!Number.isFinite(num) || num <= 0) return [];
+    return this.db.all(
+      `${ListingRepository.SELECT} WHERE ul.property_id = $1 AND l.status = 'live'
+       ORDER BY NULLIF(btrim(ri.room_number), ''), l.id`,
+      [Math.trunc(num)],
+    );
   }
 
   /** Ids used by the "similar listings" strip; live only. */

@@ -2,7 +2,7 @@
 
 /**
  * UrlBuilder — every URL the views emit is made here, so no page hardcodes a
- * subdomain and the "browser only ever sees accofinder.localhost" rule holds:
+ * subdomain and the "browser only ever sees accofinder.test" rule holds:
  * internal links are relative, cross-service links are absolute from Config.
  */
 class UrlBuilder {
@@ -13,6 +13,14 @@ class UrlBuilder {
 
   listing(id) {
     return `/listing/${encodeURIComponent(String(id))}`;
+  }
+
+  /**
+   * Every room a property has on the market, with each one's own photo and availability.
+   * The listing page links here; the page itself is the building's front door.
+   */
+  property(id) {
+    return `/property/${encodeURIComponent(String(id))}`;
   }
 
   get myApplications() { return '/applications'; }
@@ -56,6 +64,14 @@ class UrlBuilder {
   get notifyUrl() { return this.config.notifyPublicUrl; }
   get chatUrl() { return this.config.chatPublicUrl; }
   get staffUrl() { return this.config.staffUrl; }
+  /**
+   * Where administration lives (brief §1, §8): `ops.accofinder.com`. Spelled `opsUrl` so the nav mount's
+   * `data-ops-url`, the origin key `navbar.js` derives from it and the `{ops}` link token stay one word.
+   * Until an operator sets `CF_OPS` this is empty, and the bar's staff pill falls back to the staff desk.
+   * The `|| ''` is what keeps it empty rather than the word `undefined`: a mount attribute printed from
+   * `undefined` becomes a link to `undefined/`, and an origin the bar was never handed must be absent.
+   */
+  get opsUrl() { return this.config.opsUrl || ''; }
   /**
    * The billing site as a browser sees it, spelled `payUrl` here so the nav mount's
    * `data-pay-url`, the origin key `navbar.js` derives from it, and the `{pay}` link token in its

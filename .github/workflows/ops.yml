@@ -1,0 +1,31 @@
+# ops.accofinder.com — the operations portal (front desk, housekeeping, agency mandates,
+# statements, recruitment). It shares the `ops` schema with nobody else's service, and reads
+# identity through the cf_session cookie that services/account mints.
+name: ops
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/ops/**', 'shared/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['services/ops/**', 'shared/**', '.github/workflows/**']
+
+# The Azure credential for the deploy job is a federation, not a secret: azure/login in
+# _service-node.yml exchanges this run's OIDC token for an Azure token, and the only values it reads
+# are the three AZURE_* repository variables. id-token: write has to be declared here as well as in
+# the reusable workflow, because a called workflow cannot be given more than its caller asks for.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/_service-node.yml
+    with:
+      service: ops
+      # This service has no test suite; the gate is a syntax check over every source file, so a
+      # broken require surfaces here rather than as an app that boots and then 500s.
+      test_command: npm run check
+      app_name: acco-ops-588
+      deploy_flag: OPS_DEPLOY

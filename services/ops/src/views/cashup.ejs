@@ -1,0 +1,92 @@
+<%- include('partials/header') %>
+
+<% const p = scope.property; const s = saved; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Cash-up</h1>
+    <p class="muted"><%= p.name %> · what came in today and what went to the bank.</p>
+  </div>
+  <div class="row wrap">
+    <form method="get" action="/cashup" class="cf-inline-form">
+      <label class="small muted" for="date">Day</label>
+      <input class="cf-input" id="date" type="date" name="date" value="<%= date %>" onchange="this.form.submit()">
+    </form>
+    <a class="cf-btn" href="/reports">Monthly report</a>
+    <span class="cf-chip"><%= scope.kind === 'owner' ? 'Owner' : (scope.member ? scope.member.role : scope.role) %></span>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-value"><%= fmt.money(totals.takings) %></div>
+    <div class="cf-stat-label">Taken today</div>
+    <div class="cf-stat-note"><%= payments.filter((x) => x.kind !== 'refund').length %> payment<%= payments.filter((x) => x.kind !== 'refund').length === 1 ? '' : 's' %> · <%= payments.filter((x) => x.kind === 'refund').length %> refund<%= payments.filter((x) => x.kind === 'refund').length === 1 ? '' : 's' %></div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= fmt.money(totals.cash) %></div>
+    <div class="cf-stat-label">Of it, cash</div>
+    <div class="cf-stat-note">card <%= fmt.money(totals.card) %> · EFT <%= fmt.money(totals.eft) %></div>
+  </div>
+  <div class="cf-stat-card <%= s ? 'cf-stat-ok' : 'cf-stat-warn' %>">
+    <div class="cf-stat-value"><%= s ? fmt.money(s.cash_banked) : '—' %></div>
+    <div class="cf-stat-label">Banked</div>
+    <div class="cf-stat-note"><%= s ? 'sheet saved' : 'cash-up not done yet' %></div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= s ? fmt.money(s.expenses) : '—' %></div>
+    <div class="cf-stat-label">Expenses today</div>
+    <div class="cf-stat-note"><%= s ? 'recorded on the sheet' : 'nothing recorded' %></div>
+  </div>
+</section>
+
+<div class="cf-detail-grid">
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Payments received on <%= fmt.date(date) %></div>
+    <% if (payments.length) { %>
+      <div class="cf-table-wrap">
+        <table class="cf-table">
+          <thead><tr><th>Time</th><th>Booking</th><th>Kind</th><th>Method</th><th>Reference</th><th class="cf-num">Amount</th></tr></thead>
+          <tbody>
+            <% payments.forEach((x) => { %>
+              <tr>
+                <td class="small muted"><%= fmt.dateTime(x.received_at).slice(11) %></td>
+                <td><a href="/bookings/<%= x.booking_id %>"><%= x.booking_ref %></a></td>
+                <td><%= x.kind %></td>
+                <td><%= x.method %></td>
+                <td><%= x.reference || '—' %></td>
+                <td class="cf-num"><%= fmt.money(x.kind === 'refund' ? -Number(x.amount) : x.amount) %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } else { %>
+      <p class="cf-empty small muted">No payments were taken on this day.</p>
+    <% } %>
+  </section>
+
+  <section class="cf-card cf-ops-section" id="sheet">
+    <div class="cf-card-title"><%= s ? 'Edit the sheet' : 'Do the cash-up' %></div>
+    <div class="cf-card-sub">Count the drawer, minus what you spent from it, and record what went to the bank.</div>
+    <form method="post" action="/cashup" class="cf-form">
+      <input type="hidden" name="date" value="<%= date %>">
+      <label>Takings (R)
+        <input class="cf-input" type="number" name="takings" min="0" step="0.01" required value="<%= form.takings !== undefined ? form.takings : (s ? s.takings : totals.takings.toFixed(2)) %>">
+      </label>
+      <label>Cash banked (R)
+        <input class="cf-input" type="number" name="cash_banked" min="0" step="0.01" value="<%= form.cash_banked !== undefined ? form.cash_banked : (s ? s.cash_banked : totals.cash.toFixed(2)) %>">
+      </label>
+      <label>Expenses paid from the drawer (R)
+        <input class="cf-input" type="number" name="expenses" min="0" step="0.01" value="<%= form.expenses !== undefined ? form.expenses : (s ? s.expenses : '0') %>">
+      </label>
+      <label>Notes
+        <textarea class="cf-input" name="notes" rows="3" maxlength="500" placeholder="e.g. R200 float kept, rest banked at 17:10"><%= form.notes !== undefined ? form.notes : (s ? s.notes : '') %></textarea>
+      </label>
+      <div class="cf-form-actions"><button class="cf-btn cf-btn-primary" type="submit"><%= s ? 'Update sheet' : 'Save cash-up' %></button></div>
+    </form>
+  </section>
+</div>
+
+<%- include('partials/footer') %>

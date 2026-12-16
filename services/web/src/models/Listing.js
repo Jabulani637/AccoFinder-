@@ -75,6 +75,24 @@ class Listing {
      * not on promotion, a landlord outside the build, or a peer that did not answer.
      */
     this.advertised = Listing.advertised(props.advertised);
+
+    /**
+     * Occupancy, derived by the repository from `listings.room_inventory` (see its OCCUPANCY_SQL).
+     * `open` is the fallback for a row the query could not decorate — a fixture, or a listing whose
+     * beds were never described — because "apply" is the action the page was built around and a
+     * badge invented from a missing column would close a door nobody closed.
+     * @type {'open'|'reserved'|'taken'|'closed'}
+     */
+    const occupancy = String(props.occupancy_status ?? props.occupancyStatus ?? '').toLowerCase();
+    this.occupancyStatus = ['open', 'reserved', 'taken', 'closed'].includes(occupancy) ? occupancy : 'open';
+    this.roomBeds = Listing.num(props.room_beds ?? props.roomBeds);
+    this.availableBeds = Listing.num(props.available_beds ?? props.availableBeds);
+    this.occupiedBeds = Listing.num(props.occupied_beds ?? props.occupiedBeds);
+    this.reservedBeds = Listing.num(props.reserved_beds ?? props.reservedBeds);
+    this.heldBeds = Listing.num(props.held_beds ?? props.heldBeds);
+    this.roomState = String(props.room_state ?? props.roomState ?? '');
+    /** §5's human name for the room ("001"); empty when the landlord never numbered it. */
+    this.roomNumber = String(props.room_number ?? props.roomNumber ?? '').trim();
   }
 
   static num(value, allowFloat = false) {
@@ -320,6 +338,43 @@ class Listing {
     return this.availableTo ? `Available now, until ${this.availableTo}` : 'Available now';
   }
 
+  /** The word the strip and the card badge print. */
+  get occupancyLabel() {
+    return { open: 'Open', reserved: 'Reserved', taken: 'Taken', closed: 'Unavailable' }[this.occupancyStatus]
+      || 'Open';
+  }
+
+  /** "Open" is also the class suffix the styles hang off; nothing in a view builds it by hand. */
+  get occupancyClass() { return `cf-occupancy cf-occupancy--${this.occupancyStatus}`; }
+
+  get hasBeds() { return Number(this.roomBeds) > 0; }
+  get freeBeds() { return Math.max(0, Number(this.availableBeds) || 0); }
+
+  /**
+   * The sentence under the badge. A shared room counts beds rather than saying "open", because
+   * "2 of 3 beds free" is the fact a seeker deciding whether to apply actually needs; a whole unit
+   * has one door and so gets one word.
+   */
+  get occupancyDetail() {
+    if (!this.hasBeds) {
+      return this.occupancyStatus === 'taken' ? 'This unit has been let' : 'The whole unit is available';
+    }
+    if (this.occupancyStatus === 'open') {
+      return this.freeBeds >= this.roomBeds
+        ? `All ${this.roomBeds} ${this.roomBeds === 1 ? 'bed' : 'beds'} free`
+        : `${this.freeBeds} of ${this.roomBeds} beds free`;
+    }
+    if (this.occupancyStatus === 'reserved') return 'Every free bed is claimed — a hold can lapse';
+    if (this.occupancyStatus === 'taken') return this.roomBeds === 1 ? 'The bed is taken' : 'Every bed is taken';
+    return 'No bed is in service right now';
+  }
+
+  /** The one predicate the Apply button, the card and the controller all ask. */
+  get isOpen() { return this.occupancyStatus === 'open'; }
+
+  /** "Room 001" when the landlord numbered it; blank otherwise, so no card prints a bare "Room". */
+  get roomLabel() { return this.roomNumber ? `Room ${this.roomNumber}` : ''; }
+
   get leaseLabel() {
     if (!this.minLeaseMonths) return 'No minimum lease';
     if (this.minLeaseMonths % 12 === 0) {
@@ -394,7 +449,7 @@ class Listing {
 
   /** Who posted it, the way the byline reads: "Landlord · Observatory". */
   byline() {
-    const roleWord = this.landlord ? this.landlord.roleWord : 'Landlord';
+    const roleWord = this.landlord ? this.landlord.roleWord : 'Accommodation Provider';
     const place = (this.landlord && this.landlord.city) || this.city || '';
     return place ? `${roleWord} · ${place}` : roleWord;
   }
@@ -408,7 +463,7 @@ class Listing {
     return icons;
   }
 
-  landlordName(fallback = 'Landlord') {
+  landlordName(fallback = 'Accommodation Provider') {
     return this.landlord && this.landlord.fullName ? this.landlord.fullName : fallback;
   }
 
@@ -467,6 +522,17 @@ class Listing {
       application_status: this.applicationStatus || undefined,
       /** Set by DemandService.decorate(): the seeker's own save, so a phone draws one heart and not two. */
       saved: this.saved === true,
+      /**
+       * Whether a seeker can still get in, and into what. A phone that offers Apply on a taken room
+       * is a phone that will collect a refused application, so the fact travels with the row.
+       */
+      occupancy: {
+        status: this.occupancyStatus,
+        label: this.occupancyLabel,
+        detail: this.occupancyDetail,
+        beds: this.hasBeds ? this.roomBeds : 0,
+        available_beds: this.hasBeds ? this.freeBeds : 0,
+      },
       category: this.categorySlug ? { slug: this.categorySlug, name: this.categoryName } : null,
       type: this.typeSlug ? { slug: this.typeSlug, name: this.typeName } : null,
       amenities: this.amenities,

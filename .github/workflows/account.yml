@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE_REPO: acco-account
+  IMAGE_REPO: acco-account-588
   # The tag is the commit, so a running app names its source exactly, and a rollback is a redeploy
   # of an older tag rather than a rebuilt image. `latest` is also pushed for anyone reading the
   # portal's image list, but nothing is deployed by that moving name.
@@ -241,7 +241,7 @@ jobs:
     # Per-app lock; see _service-node.yml for why it is not one group shared by every service. This job
     # rewrites the app's image reference while the worker is booting whatever it replaced.
     concurrency:
-      group: deploy-acco-account
+      group: deploy-acco-account-588
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -257,14 +257,14 @@ jobs:
       # does not have to fill, and a value that cannot go stale if the registry is ever renamed.
       - name: Registry host
         id: acr
-        run: echo "host=$(az acr show --name accoacr --query loginServer -o tsv)" >> "$GITHUB_OUTPUT"
+        run: echo "host=$(az acr show --name accoacr588 --query loginServer -o tsv)" >> "$GITHUB_OUTPUT"
 
       # `az acr login` exchanges the same OIDC token for a short-lived docker credential, so there is
       # no registry password in GitHub any more. This is the step that needs the *AcrPush* role:
       # Contributor on the resource group lets you manage the registry object but not push a
       # repository to it, and that distinction is the whole reason setup-oidc.sh grants two roles.
       - name: Log in to the registry
-        run: az acr login --name accoacr
+        run: az acr login --name accoacr588
 
       - name: Build and push
         id: build
@@ -289,15 +289,15 @@ jobs:
       # distinction that made stop/start necessary when an app's settings were changed. The step then
       # waits for /healthz to answer from outside rather than declaring success from the CLI's exit
       # code, because "configured" and "serving" are two facts and only the second one is a deploy.
-      - name: Point acco-account at this commit's image
+      - name: Point acco-account-588 at this commit's image
         run: |
           IMAGE="${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}"
-          az webapp config set --name acco-account --resource-group AccoFinder \
+          az webapp config set --name acco-account-588 --resource-group AccoFinder \
             --linux-fx-version "DOCKER|$IMAGE" >/dev/null
-          az webapp stop --name acco-account --resource-group AccoFinder
-          az webapp start --name acco-account --resource-group AccoFinder
+          az webapp stop --name acco-account-588 --resource-group AccoFinder
+          az webapp start --name acco-account-588 --resource-group AccoFinder
 
-          url="https://acco-account.azurewebsites.net/healthz"
+          url="https://acco-account-588.azurewebsites.net/healthz"
           code="000"
           for attempt in $(seq 1 40); do
             code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url")" || code="000"
@@ -319,9 +319,9 @@ jobs:
       # so no `az acr build` was ever run to check the Dockerfile — this workflow is that check).
       - name: Confirm the runtime and the app state
         run: |
-          az webapp config show --name acco-account --resource-group AccoFinder \
+          az webapp config show --name acco-account-588 --resource-group AccoFinder \
             --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
-          az webapp show --name acco-account --resource-group AccoFinder \
+          az webapp show --name acco-account-588 --resource-group AccoFinder \
             --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json
-          az acr repository show-tags --name accoacr --repository acco-account \
+          az acr repository show-tags --name accoacr588 --repository acco-account-588 \
             --output tsv

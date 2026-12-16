@@ -100,6 +100,22 @@ class PropertyRepository {
   }
 
   /**
+   * One building, by id alone, for another service (CONTRACTS §8.1 `GET /internal/properties/:id`).
+   *
+   * The only read in this file that is NOT scoped by landlord_id, and that is the point of it:
+   * `services/provider` needs to ask "who owns this place, what is it called" about a building a HOST
+   * named, and it cannot answer that with its own SQL because `listings` is this service's schema.
+   * The answer is the row's own landlord_id, so the asking service gets an authority rather than an
+   * assertion — which is what stops a guessed property_id pointing a job at somebody else's block.
+   */
+  async platform(propertyId, client = null) {
+    return this.db.one(
+      `SELECT ${PropertyRepository.SELECT_COLUMNS} ${PropertyRepository.FROM_SQL}
+        WHERE p.id = $1`,
+      [propertyId], client);
+  }
+
+  /**
    * L3's Save. `landlord_id` comes from the session, never the body, so a crafted form cannot
    * hand a building to somebody else. Returns the new row's id.
    */

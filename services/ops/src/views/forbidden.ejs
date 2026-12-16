@@ -1,0 +1,30 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1><%= reason === 'suspended' ? 'Account suspended' : (reason === 'support' || reason === 'admin' ? 'Platform staff only' : 'Operations access only') %></h1>
+      <% if (reason === 'suspended') { %>
+        <p class="muted">This account is suspended, so no AccoFinder service can serve it.</p>
+      <% } else if (reason === 'support') { %>
+        <p class="muted">The support queue is for platform staff. You are signed in as
+          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (role <strong><%= user ? user.role : '—' %></strong>).</p>
+      <% } else if (reason === 'admin') { %>
+        <p class="muted">The desk approval queue is for platform staff: it is where a member is granted the host
+          or service-provider desk. You are signed in as
+          <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (role <strong><%= user ? user.role : '—' %></strong>).</p>
+      <% } else { %>
+        <p class="muted">You are signed in as <strong><%= user ? (user.full_name || user.email) : '—' %></strong>
+          with the role <strong><%= user ? user.role : '—' %></strong>. The ops portal is for property owners,
+          managers and housekeepers.</p>
+      <% } %>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn" href="<%= config.martUrl %>/">Marketplace</a>
+        <a class="cf-btn cf-btn-primary" href="<%= config.accountUrl %>/login">Switch account</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

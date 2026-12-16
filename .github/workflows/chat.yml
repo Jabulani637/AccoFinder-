@@ -3,13 +3,17 @@
 # infra setting, so this file only proves the code and builds the package).
 name: chat
 
+# `shared/**` belongs in both filters even though chat owns no file under it: the build step below
+# copies shared/ui into the artefact, so this desk's copy of accofinder.css and navbar.js is only as
+# fresh as the last run the filter let through. Leaving it out ships a design-system fix to the seven
+# Node desks and silently not here.
 on:
   push:
     branches: [main]
-    paths: ['services/chat/**', '.github/workflows/**']
+    paths: ['services/chat/**', 'shared/**', '.github/workflows/**']
   pull_request:
     branches: [main]
-    paths: ['services/chat/**', '.github/workflows/**']
+    paths: ['services/chat/**', 'shared/**', '.github/workflows/**']
 
 permissions:
   contents: read
@@ -78,13 +82,13 @@ jobs:
     # This is the one service that still lets Oryx install its dependencies on the worker, because its
     # psycopg and uvicorn wheels belong to the app's own Python image and not to the CI runner.
     concurrency:
-      group: deploy-acco-chat
+      group: deploy-acco-chat-588
       cancel-in-progress: false
     steps:
       # `uses: ./.github/actions/azure-oidc-login` is a *local* action, read off the runner's disk, so
       # the repository has to be checked out in this job too -- the download-artifact-only shape that
       # looks sufficient fails with "Can't find 'action.yml'" before Azure is ever contacted
-      # (docs §7.7; measured on acco-maps, which had the same missing step, 2026-10-14).
+      # (docs §7.7; measured on acco-maps-588, which had the same missing step, 2026-10-14).
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
@@ -99,15 +103,15 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy acco-chat
+      - name: Deploy acco-chat-588
         uses: azure/webapps-deploy@v3
         with:
-          app-name: acco-chat
+          app-name: acco-chat-588
           package: dist/chat.zip
 
       - name: Confirm the runtime and the app state
         run: |
-          az webapp config show --name acco-chat --resource-group AccoFinder \
+          az webapp config show --name acco-chat-588 --resource-group AccoFinder \
             --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
-          az webapp show --name acco-chat --resource-group AccoFinder \
+          az webapp show --name acco-chat-588 --resource-group AccoFinder \
             --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json

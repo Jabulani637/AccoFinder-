@@ -87,6 +87,7 @@ class App {
       selfUrl: config.urls.self,
       accountUrl: config.urls.account,
       chatWebUrl: config.urls.chatWeb,
+      opsUrl: config.urls.opsWeb,
       webUrl: config.urls.web,
       LISTING_STATUSES: ['draft', 'submitted', 'live', 'rejected', 'deactivated'],
     });
@@ -143,7 +144,9 @@ class App {
         message,
         details: err.details,
         loginUrl: `${this.config.urls.account}/login?next=${encodeURIComponent(this.config.urls.self)}`,
-        registerUrl: `${this.config.urls.account}/register?role=landlord&next=${encodeURIComponent(this.config.urls.self)}`,
+        // Not `registerUrl`: this is an application for the host desk, which is a different act from signing up
+        // (brief §2.5) and the page has to say so.
+        applyUrl: this.config.urls.hostApply,
       });
     });
     return this;

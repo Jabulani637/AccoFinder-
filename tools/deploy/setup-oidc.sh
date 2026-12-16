@@ -22,7 +22,15 @@
 set -uo pipefail
 
 RG=AccoFinder
-SUB=3d513ca9-eeab-4954-b1fc-dfe9bdbf8a9d
+# Read, never written down. This line used to carry a literal subscription id from an earlier project,
+# and every scope, role definition and `AZURE_SUBSCRIPTION_ID` line below is built from it: run as it was,
+# the script creates a real app registration and a real federation in the tenant (both tenant-level, so
+# nothing complains) and then grants roles against a subscription the estate does not live in. Measured
+# 2026-12-15: no `acco*` app registration exists in this tenant and the only role assignment at the
+# subscription, the resource group, `acco-web-588`, `acco-account-588` and `accoacr588` is one human Owner
+# — which is the whole reason a pipeline run would authenticate and then be able to do nothing.
+SUB="$(az account show --query id -o tsv)"
+[ -n "$SUB" ] || { echo "az has no active subscription — run 'az account set' first"; exit 1; }
 REPO="Jabulani637/AccoFinder-"          # the remote in `git remote -v`, exactly
 # The two numbers GitHub puts into every OIDC subject for this repository. They are not secrets and
 # they are not configurable: `GET /repos/Jabulani637/AccoFinder-` answers `.id` for the second one and

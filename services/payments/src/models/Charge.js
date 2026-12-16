@@ -54,7 +54,7 @@ class Charge {
     // order: Validators.kind() builds its rejection message from this array, so a kind the
     // database accepts and this list does not is a charge no caller can ever raise.
     // `holding-fee-kind-consistency.test.js` asserts the two lists agree, item for item.
-    return ['application_fee', 'deposit', 'holding_fee', 'plan', 'invoice', 'usage', 'rent', 'booking_fee'];
+    return ['application_fee', 'deposit', 'holding_fee', 'plan', 'invoice', 'usage', 'rent', 'booking_fee', 'hosting_fee'];
   }
 
   /**
@@ -122,6 +122,9 @@ class Charge {
       // electricity lines as well, and `payment_allocation` is what says which lines it covered.
       rent: 'Rent payment',
       booking_fee: 'Booking payment',
+      // The built-in AccoFinder Hosting agency's share of a property's desk receipts. The whole
+      // amount is platform revenue (`feePolicy` is `none`), so it is neither `invoice` nor `usage`.
+      hosting_fee: 'AccoFinder hosting fee',
     }[String(kind)] || String(kind || 'Charge');
   }
 

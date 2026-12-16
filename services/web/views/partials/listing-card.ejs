@@ -1,14 +1,19 @@
 <%
   const status = (typeof applicationStatus !== 'undefined' && applicationStatus) ? applicationStatus : (listing.applicationStatus || null);
   const href = urls.listing(listing.id);
-  const canApply = typeof user !== 'undefined' && user && user.canApply;
+  /* A room with no free bed cannot be applied to — the acceptance places the person in a bed, so a
+     full room would collect a form that could only be refused. The badge says which state it is in,
+     and the Apply/Offer actions simply are not drawn; View stays, because seeing that a place is
+     full is a real answer. */
+  const open = listing.isOpen !== false;
+  const canApply = typeof user !== 'undefined' && user && user.canApply && open;
   const bulkMode = (typeof bulk !== 'undefined' && bulk) && !status && canApply;
   const statusLabels = { pending: 'Applied', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
   /* Hybrid pricing (§2): a card for a unit whose landlord takes offers says so on the card, because
      a seeker who has to open three listings to find one you can bid on stops trying. `canOffer` is a
      local that reads the row's own `pricing_mode` and §10's rollout keys, so a search page of twenty
      cards asks the landlord service nothing at all. */
-  const offerable = typeof canOffer === 'function' && canOffer(listing);
+  const offerable = typeof canOffer === 'function' && canOffer(listing) && open && !status;
   /* The heart (hi-fi 05-find). It used to sit on the photo as a disabled button, because saving had no
      table behind it and a control that silently forgets what you pressed is the one thing this design
      refuses to ship. `listings.listing_demand_event` now exists, so it is a real form that posts: the
@@ -20,6 +25,11 @@
   const saveBack = (typeof savedReturn !== 'undefined' && savedReturn) || urls.listing(listing.id);
 %>
 <article class="cf-card cf-listing-card" data-listing-id="<%= listing.id %>">
+  <!-- Whether a seeker can get in, on the photo where it is read before the title. "Open · 2 of 3
+       beds free" is the fact that decides whether the rest of the card matters. -->
+  <span class="cf-occupancy-badge cf-occupancy-badge--<%= listing.occupancyStatus %>">
+    <%= listing.occupancyLabel %><% if (listing.hasBeds && listing.isOpen) { %> · <%= listing.occupancyDetail %><% } %>
+  </span>
   <a class="cf-card-media" href="<%= href %>" aria-label="<%= listing.title %>">
     <% if (listing.hasPhoto) { %>
       <img class="cf-photo" src="<%= urls.photo(listing.coverSrc) %>" alt="Photo of <%= listing.title %>" loading="lazy">
@@ -57,7 +67,7 @@
            figure, and this window is what sits over it for these dates. -->
       <div class="cf-promo"><span class="cf-promo-label"><%= listing.promoLabel || 'Discount' %></span><% if (listing.promoWindow) { %><span class="cf-promo-when"><%= listing.promoWindow %></span><% } %></div>
     <% } %>
-    <% if (status || bulkMode || canApply || saveable) { %>
+    <% if (status || bulkMode || canApply || saveable || !open) { %>
       <div class="cf-listing-extra">
         <% if (saveable) { %>
           <!-- The heart is a form, not a `type=button`, for exactly the reason the rest of this card is
@@ -81,6 +91,12 @@
              title="Your application for this listing is <%= status %>">
             <span class="cf-act-ic" aria-hidden="true">✓</span><span class="cf-act-label"><%= statusLabels[status] || 'Applied' %></span>
           </a>
+        <% } else if (!open) { %>
+          <!-- Not a button: there is nothing to press. The card still earns its place in the list —
+               a seeker who was told about this place can see it is full instead of wondering where it went. -->
+          <span class="cf-act cf-act-not_available" aria-disabled="true" title="<%= listing.occupancyDetail %>">
+            <span class="cf-act-ic" aria-hidden="true">⊘</span><span class="cf-act-label"><%= listing.occupancyLabel %></span>
+          </span>
         <% } else if (bulkMode) { %>
           <label class="cf-act cf-act-tick" title="Tick to apply to this place">
             <input type="checkbox" name="listing_ids" value="<%= listing.id %>" data-cf-bulk-tick>

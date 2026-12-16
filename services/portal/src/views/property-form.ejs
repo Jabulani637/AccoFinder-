@@ -16,7 +16,7 @@
         <h1><%= heading %></h1>
         <div class="small muted">
           A property is the building itself — the gate, the yard, the address. The units you post inside
-          it inherit this. Address and city are what a seeker reads, so they are the two fields that
+          it inherit this. Address and city are what a resident reads, so they are the two fields that
           carry weight.
         </div>
       </div>
@@ -31,7 +31,7 @@
             <label class="cf-label" for="address">Street address</label>
             <input class="cf-input" id="address" name="address" maxlength="300" required
                    value="<%= val('address') %>" placeholder="12 Kotze Street">
-            <div class="small muted">The exact street address you would give a seeker at the gate.</div>
+            <div class="small muted">The exact street address you would give a resident at the gate.</div>
             <div class="cf-form-error"><%= errors.address || '' %></div>
           </div>
           <div class="row wrap">
@@ -39,7 +39,7 @@
               <label class="cf-label" for="suburb">Suburb</label>
               <input class="cf-input" id="suburb" name="suburb" maxlength="80" value="<%= val('suburb') %>"
                      placeholder="Observatory">
-              <div class="small muted">Optional. When set, it joins the address line a seeker sees.</div>
+              <div class="small muted">Optional. When set, it joins the address line a resident sees.</div>
               <div class="cf-form-error"><%= errors.suburb || '' %></div>
             </div>
             <div class="cf-field grow">
@@ -51,7 +51,7 @@
               </datalist>
               <div class="small muted">
                 Type any city. The list below the box is the cities your own listings already use, so a
-                seeker's filter keeps matching.
+                resident's filter keeps matching.
               </div>
               <div class="cf-form-error"><%= errors.city || '' %></div>
             </div>
@@ -135,7 +135,7 @@
                   <option value="<%= kind %>" <%= val('kind') === kind ? 'selected' : '' %>><%= kind.replace(/_/g, ' ') %></option>
                 <% }); %>
               </select>
-              <div class="small muted">Only you see this. It groups your own portfolio, not a seeker's search.</div>
+              <div class="small muted">Only you see this. It groups your own portfolio, not a resident's search.</div>
               <div class="cf-form-error"><%= errors.kind || '' %></div>
             </div>
           </div>
@@ -147,7 +147,7 @@
             <textarea class="cf-textarea" id="notes" name="notes" maxlength="500" rows="5"
                       placeholder="Gate code, body corporate contact, which doorbell is yours…"><%= val('notes') %></textarea>
             <div class="small muted">
-              Never shown to a seeker. If a seeker needs to know it, put it in the unit's own description.
+              Never shown to a resident. If a resident needs to know it, put it in the unit's own description.
             </div>
             <div class="cf-form-error"><%= errors.notes || '' %></div>
           </div>
@@ -155,8 +155,8 @@
           <% if (liveUnits > 0) { %>
             <div class="cf-form-error">
               Changing the address or the city sends <%= liveUnits %> live unit<%= liveUnits === 1 ? '' : 's' %>
-              in this building back to AccoFinder for review, because that is the address seekers are
-              reading. Renaming it, or fixing the notes, changes nothing a seeker sees.
+              in this building back to AccoFinder for review, because that is the address residents are
+              reading. Renaming it, or fixing the notes, changes nothing a resident sees.
             </div>
           <% } %>
 

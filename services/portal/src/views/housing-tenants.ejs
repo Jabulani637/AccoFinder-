@@ -1,0 +1,98 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const PILL = { pending: 'pending', confirmed: 'submitted', active: 'accepted', completed: 'live', cancelled: 'rejected', transferred: 'draft' };
+  let totalOutstanding = 0;
+  tenants.forEach(function (t) {
+    if (t.stay && Number(t.stay.outstanding_zar) > 0) totalOutstanding += Number(t.stay.outstanding_zar);
+  });
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Residents</h1>
+          <div class="small muted">
+            Everyone who holds a bed right now. The money column is the payments service's ledger for
+            that stay — portal never adds up its own total.
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/housing/allocations">Allocations</a>
+          <a class="cf-btn cf-btn-sm" href="/housing">Housing</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= tenants.length %> resident(s)</span>
+        <span class="cf-chip"><%= tenants.filter(function (t) { return t.status === 'active'; }).length %> checked in</span>
+        <span class="cf-chip"><%= tenants.filter(function (t) { return t.status !== 'active'; }).length %> not yet in</span>
+        <% if (totalOutstanding > 0) { %>
+          <span class="cf-status cf-status-rejected"><%= fmt.money(totalOutstanding) %> outstanding</span>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (rentProblem) { %>
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <div class="cf-form-error">Rent could not be read from payments: <%= rentProblem %></div>
+          <div class="small muted">The register still shows who is where; only the money columns are blank.</div>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (!tenants.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No resident holds a bed yet</h2>
+        <p class="muted">
+          Place an accepted applicant from
+          <a href="/housing/allocations">allocations</a>, then check them in. They appear here.
+        </p>
+      </div></div>
+    <% } %>
+
+    <% tenants.forEach(function (t) { %>
+      <div class="cf-card" data-allocation-id="<%= t.id %>">
+        <div class="cf-card-head row spread">
+          <div class="grow">
+            <h2><%= t.tenant_name %></h2>
+            <div class="small muted"><%= t.tenant_email %></div>
+          </div>
+          <span class="cf-status cf-status-<%= PILL[t.status] || 'draft' %>"><%= statusWords[t.status] || t.status %></span>
+        </div>
+        <div class="cf-card-body">
+          <div class="row wrap">
+            <span class="cf-chip"><%= t.property_name %></span>
+            <% if (t.building_name) { %><span class="cf-chip"><%= t.building_name %></span><% } %>
+            <span class="cf-chip"><%= t.room_number ? `Room ${t.room_number} ` : '' %><%= t.room_title %></span>
+            <span class="cf-chip">bed <%= t.bed_number %></span>
+            <span class="cf-chip">from <%= fmt.date(t.move_in_on) %></span>
+            <% if (t.checked_in) { %><span class="cf-chip">checked in</span><% } %>
+            <span class="cf-chip"><%= fmt.money(t.rent_zar) %>/month</span>
+          </div>
+          <div class="row wrap">
+            <% if (t.stay) { %>
+              <span class="cf-chip">billed <%= fmt.money(t.stay.billed_zar) %></span>
+              <span class="cf-chip">received <%= fmt.money(t.stay.received_zar) %></span>
+              <span class="cf-status cf-status-<%= Number(t.stay.outstanding_zar) > 0 ? 'rejected' : 'accepted' %>">
+                <%= Number(t.stay.outstanding_zar) > 0 ? `${fmt.money(t.stay.outstanding_zar)} owing` : 'paid up' %>
+              </span>
+              <% if (t.stay.lease) { %><span class="cf-chip">lease #<%= t.stay.lease.id %></span><% } %>
+            <% } else if (!rentProblem) { %>
+              <span class="small muted">No billing stay linked to this allocation yet.<% if (Number(t.rent_zar) === 0) { %> No rent was set on it.<% } %></span>
+            <% } %>
+          </div>
+        </div>
+        <div class="cf-card-foot row wrap">
+          <a class="cf-btn cf-btn-sm" href="/housing/allocations/<%= t.id %>">Open allocation</a>
+          <a class="cf-btn cf-btn-sm" href="/housing/rooms/<%= t.listing_id %>">Open room</a>
+        </div>
+      </div>
+    <% }); %>
+  </main>
+</div>
+<%- include('partials/foot') %>

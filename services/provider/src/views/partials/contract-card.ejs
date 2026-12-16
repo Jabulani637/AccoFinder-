@@ -1,0 +1,91 @@
+<%#
+  One host↔provider agreement on the provider's own desk (§7). Locals: agreement (ContractService.shape,
+  read as the provider).
+
+  The card answers three questions in the order a tradesperson asks them: who is offering, what does it
+  cover, and what do I have to say back. `can_accept` / `can_decline` / `can_revoke` come from the row's
+  own columns and the session's id — never from the form — so a declined or ended agreement renders no
+  button at all rather than one that will be refused.
+%>
+<%
+  const period = [agreement.valid_from, agreement.valid_to]
+    .filter(Boolean).map((d) => fmt.date(d)).join(' → ') || 'no end date agreed';
+%>
+<article class="pf-job<%= agreement.can_accept ? ' pf-job-is-emergency' : '' %>">
+  <header class="pf-job-head">
+    <div class="grow">
+      <div class="row wrap">
+        <span class="pf-job-title"><%= fmt.label(agreement.landlord_name, 'A host') %></span>
+        <span class="<%= fmt.statusClass(agreement.status) %>"><%= agreement.status %></span>
+        <% if (agreement.expired) { %><span class="pf-urgency pf-urgency-standard">past its end date</span><% } %>
+      </div>
+      <div class="small muted">
+        <svg class="cf-ic cf-ic-sm pf-inline-ic" aria-hidden="true"><use href="/static/icons.svg#<%= fmt.tradeGlyph('general') %>"></use></svg><%= agreement.scope_words %><% if (agreement.property_context === 'unavailable') { %> &middot; [building details unavailable — listings service not answering]<% } else if (agreement.property_context === 'unknown_property') { %> &middot; [no such building at the listings service]<% } %>
+      </div>
+    </div>
+    <div class="cf-num small muted">Agreement #<%= agreement.id %></div>
+  </header>
+
+  <div class="pf-job-meta">
+    <div>Trades: <b><%= fmt.joinList(agreement.trade_names, 'Any trade') %></b></div>
+    <div>Rate agreed: <b><%= fmt.label(agreement.rate_note, 'to be agreed per job') %></b></div>
+    <div>What it covers: <b><%= fmt.truncate(agreement.scope_note || 'Not stated', 160) %></b></div>
+    <div>Valid: <b><%= period %></b></div>
+    <div>Asked: <b><%= fmt.dateTime(agreement.proposed_at || agreement.created_at) %></b></div>
+    <% if (agreement.decision_note) { %>
+      <div><%= agreement.status === 'revoked' ? 'Ending note' : 'Reason given' %>:
+        <b><%= fmt.truncate(agreement.decision_note, 200) %></b></div>
+    <% } %>
+    <% if (agreement.scope_note === 'single job') { %>
+      <div class="small muted">This covers one job only — the agreement opened when work was assigned to you.</div>
+    <% } %>
+  </div>
+
+  <footer class="pf-job-foot">
+    <% if (agreement.can_accept) { %>
+      <form data-api="/api/contracts/<%= agreement.id %>/decide" data-method="POST"
+            data-redirect="/jobs?state=invitations" class="row">
+        <input type="hidden" name="action" value="accept">
+        <button class="cf-btn cf-btn-sm cf-btn-success" type="submit">Accept agreement</button>
+        <span class="cf-hint" data-form-status></span>
+      </form>
+      <details class="pf-decline">
+        <summary>Decline</summary>
+        <form data-api="/api/contracts/<%= agreement.id %>/decide" data-method="POST"
+              data-redirect="/jobs?state=invitations" class="row wrap">
+          <input type="hidden" name="action" value="decline">
+          <label class="cf-label" for="decline_note_<%= agreement.id %>">Why? The host reads this, and cannot send it back blank</label>
+          <input class="cf-input" id="decline_note_<%= agreement.id %>" name="note" maxlength="1000" required
+                 placeholder="Fully booked / outside my area / rate does not work for me">
+          <div class="cf-error-text" data-for="note"></div>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit"
+                    data-confirm="Decline this agreement? The host is told, with your reason.">Confirm decline</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </details>
+    <% } else if (agreement.can_revoke) { %>
+      <details class="pf-decline">
+        <summary>End this agreement</summary>
+        <form data-api="/api/contracts/<%= agreement.id %>/decide" data-method="POST"
+              data-redirect="/jobs?state=invitations" class="row wrap">
+          <input type="hidden" name="action" value="revoke">
+          <label class="cf-label" for="revoke_note_<%= agreement.id %>">Why? The host reads this too</label>
+          <input class="cf-input" id="revoke_note_<%= agreement.id %>" name="note" maxlength="1000" required
+                 placeholder="No longer taking this kind of work / terms no longer work">
+          <div class="cf-error-text" data-for="note"></div>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit"
+                    data-confirm="End this agreement? Jobs already assigned to you are not affected.">Confirm</button>
+            <span class="cf-hint" data-form-status></span>
+          </div>
+        </form>
+      </details>
+    <% } else if (agreement.status === 'proposed') { %>
+      <span class="small muted">Waiting on the service professional to answer.</span>
+    <% } else if (agreement.is_live) { %>
+      <span class="small muted">In place — jobs under it carry these terms.</span>
+    <% } %>
+  </footer>
+</article>

@@ -8,7 +8,7 @@
 <div class="cf-page-head">
   <div>
     <h1>Ratings &amp; completions</h1>
-    <p class="muted small">Only jobs the landlord confirmed count here — that is what moves your
+    <p class="muted small">Only jobs the accommodation provider confirmed count here — that is what moves your
       position in the directory.</p>
   </div>
   <a class="cf-btn cf-btn-sm" href="/directory">Where I rank</a>
@@ -26,7 +26,7 @@
     <div class="cf-stat-note"><%= avg ? fmt.stars(avg) : 'no ratings yet' %></div>
   </div>
   <div class="cf-stat-card">
-    <div class="cf-stat-label">Landlords who rated</div>
+    <div class="cf-stat-label">Accommodation Providers who rated</div>
     <div class="cf-stat-value"><%= fmt.count(s.rated_jobs) %></div>
     <div class="cf-stat-note">of <%= fmt.count(s.confirmed_jobs) %> confirmed jobs</div>
   </div>
@@ -42,11 +42,11 @@
   <div class="cf-table-wrap">
     <table class="cf-table">
       <thead>
-        <tr><th>#</th><th>Job</th><th>Property</th><th>Landlord</th><th>Rating</th><th>Completed</th><th>Confirmed</th></tr>
+        <tr><th>#</th><th>Job</th><th>Property</th><th>Accommodation Provider</th><th>Rating</th><th>Completed</th><th>Confirmed</th></tr>
       </thead>
       <tbody>
         <% if (!jobs.length) { %>
-          <tr><td colspan="7" class="cf-empty">No confirmed jobs yet — finish a job and ask the landlord to confirm it.</td></tr>
+          <tr><td colspan="7" class="cf-empty">No confirmed jobs yet — finish a job and ask the accommodation provider to confirm it.</td></tr>
         <% } %>
         <% for (const job of jobs) { %>
           <tr class="is-clickable" data-click-row="/jobs/<%= job.id %>">

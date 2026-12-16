@@ -1,4 +1,4 @@
-﻿<%
+<%
   const s = search;
   /* The rail's type list is the market's own: only types with live stock, by volume.
      A type the visitor already filtered on stays listed even if it now shows zero,
@@ -106,6 +106,18 @@
               </label>
             <% }); %>
           </div>
+        </fieldset>
+
+        <fieldset class="cf-filter-group">
+          <legend>Availability</legend>
+          <!-- The default is what a seeker can act on: rooms with at least one free bed. The tick
+               widens it to full rooms too, which stay visible with a Taken badge and no Apply, so a
+               place someone remembers is seen to be let rather than believed to have vanished. -->
+          <label class="cf-choice">
+            <input type="checkbox" name="taken" value="1" <%= s.taken ? 'checked' : '' %>>
+            <span>Include rooms that are already taken</span>
+          </label>
+          <p class="cf-filter-note">By default only rooms with a free bed are shown.</p>
         </fieldset>
 
         <fieldset class="cf-filter-group">
@@ -261,11 +273,11 @@
           <div class="cf-bulk-panel">
             <div class="cf-bulk-head">
               <strong>Apply to the places you ticked</strong>
-              <span class="muted small">one letter, sent to each landlord</span>
+              <span class="muted small">one letter, sent to each accommodation provider</span>
             </div>
             <div class="cf-grid cf-grid-tight">
               <div class="cf-field cf-field-wide">
-                <label class="cf-label" for="bk-message">Message to each landlord</label>
+                <label class="cf-label" for="bk-message">Message to each accommodation provider</label>
                 <textarea id="bk-message" class="cf-textarea" name="message" maxlength="2000" rows="4"
                           required><%= bulkLetter %></textarea>
               </div>
@@ -289,7 +301,7 @@
               </div>
             </div>
             <p class="cf-form-error" data-cf-bulk-error aria-live="polite"></p>
-            <p class="small muted">Applying sends the details on your profile to each of these landlords, as they stand right now.</p>
+            <p class="small muted">Applying sends the details on your profile to each of these accommodation providers, as they stand right now.</p>
             <button class="cf-btn cf-btn-primary" type="submit">
               Send <span data-cf-bulk-count>0</span> application<span data-cf-bulk-plural>s</span>
             </button>
@@ -345,7 +357,7 @@
           <% } %>
         <% } else if (listings.length) { %>
           <p class="cf-map-empty">These places have no coordinates on their listing yet, so there is nothing to plot.
-            The landlord adds them from the portal when they publish.</p>
+            The accommodation provider adds them from the portal when they publish.</p>
         <% } else { %>
           <p class="cf-map-empty">No places to plot with these filters.</p>
         <% } %>

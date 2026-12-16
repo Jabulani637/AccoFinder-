@@ -1,0 +1,83 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const STATUS_PILL = { open: 'submitted', in_progress: 'pending', waiting: 'draft', resolved: 'accepted', closed: 'rejected' };
+  const active = ['open', 'in_progress', 'waiting'].includes(ticket.status);
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= ticket.subject %></h1>
+          <div class="small muted">
+            <%= ticket.ref %> · <%= categories[ticket.category] || ticket.category %>
+            <% if (ticket.property_name) { %> · <%= ticket.property_name %><% if (ticket.property_city) { %> , <%= ticket.property_city %><% } %><% } %>
+            · opened <%= fmt.ago(ticket.created_at) %>
+          </div>
+        </div>
+        <span class="cf-status cf-status-<%= STATUS_PILL[ticket.status] || 'draft' %>">
+          <%= statusWords[ticket.status] || ticket.status %>
+        </span>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= ticket.priority %> priority</span>
+        <% if (active && ticket.due_at) { %><span class="cf-chip">answer due <%= fmt.datetime(ticket.due_at) %></span><% } %>
+        <% if (ticket.last_reply_at) { %><span class="small muted">last reply <%= fmt.ago(ticket.last_reply_at) %></span><% } %>
+        <a class="cf-btn cf-btn-sm" href="/support">&larr; All requests</a>
+      </div>
+    </div>
+
+    <% messages.forEach(function (message) { %>
+      <% const staff = message.author_role === 'staff'; %>
+      <div class="cf-card" data-interaction-id="<%= message.id %>">
+        <div class="cf-card-head row spread">
+          <div class="row">
+            <span class="cf-chip"><%= staff ? 'AccoFinder support' : 'You' %></span>
+            <% if (message.kind === 'call') { %><span class="cf-chip">phone call</span><% } %>
+          </div>
+          <span class="small muted"><%= fmt.datetime(message.created_at) %></span>
+        </div>
+        <div class="cf-card-body">
+          <p><%= message.body %></p>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (ticket.status !== 'closed') { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>Reply</h2></div>
+        <div class="cf-card-body">
+          <form method="post" action="/support/<%= ticket.id %>/reply" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="support-reply">Your message</label>
+              <textarea class="cf-input" id="support-reply" name="body" rows="4" required minlength="2"
+                        maxlength="4000" placeholder="Add anything that helps us answer."></textarea>
+            </div>
+            <div class="row wrap">
+              <button type="submit" class="cf-btn cf-btn-primary">Send reply</button>
+            </div>
+          </form>
+          <hr class="cf-divider">
+          <form method="post" action="/support/<%= ticket.id %>/close" class="row wrap">
+            <span class="small muted grow">Sorted out? Closing it does not delete anything.</span>
+            <button type="submit" class="cf-btn cf-btn-sm">Mark as closed</button>
+          </form>
+        </div>
+      </div>
+    <% } else { %>
+      <div class="cf-card">
+        <div class="cf-card-body row spread">
+          <span class="muted">This request is closed. Open a new one if the problem returns.</span>
+          <form method="post" action="/support/<%= ticket.id %>/reopen">
+            <button type="submit" class="cf-btn cf-btn-sm">Reopen this request</button>
+          </form>
+        </div>
+      </div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

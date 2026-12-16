@@ -31,7 +31,7 @@
           <div class="cf-info-tile">
             <strong>This place is on <%= l.promoLabel || 'a discount' %><% if (l.promoWindow) { %>, <%= l.promoWindow %><% } %>.</strong>
             The rent shown on the listing is the discounted one, and your asking rent is in the summary
-            beside this form. An offer is read on its own: if the landlord accepts your number, that
+            beside this form. An offer is read on its own: if the accommodation provider accepts your number, that
             number is the rent — it is not reduced again by the discount.
           </div>
         <% } %>
@@ -77,12 +77,12 @@
           <% /* §4's collection style changes what "sending this" actually means: the number is not
                  going to be read for hours, and a seeker who was told otherwise starts looking for the
                  app every evening. */ %>
-          <li><% if (face.collect_hours > 0) { %>This landlord collects offers for
+          <li><% if (face.collect_hours > 0) { %>This accommodation provider collects offers for
             <strong><%= face.collect_hours %> hours</strong> before answering any of them, so yours waits
             with the rest. After that each turn lasts <strong><%= face.turn_hours %> hours</strong>.<%
             } else { %>Each turn lasts <strong><%= face.turn_hours %> hours</strong>. Let one run out and
             the thread lapses on its own.<% } %></li>
-          <li>The landlord sees the area you live in — your suburb or city, never your street. Your
+          <li>The accommodation provider sees the area you live in — your suburb or city, never your street. Your
             full details reach them only through the application you are sending with this.</li>
           <li>If a number is agreed, a holding fee is raised to take the place off the market. The
             amount is on the offer's page before you accept anything.</li>
@@ -95,7 +95,7 @@
         <% } %>
         <p class="cf-info-tile">
           <strong>Sending this costs nothing.</strong>
-          AccoFinder takes no application fee — the rent above is agreed with the landlord directly.
+          AccoFinder takes no application fee — the rent above is agreed with the accommodation provider directly.
         </p>
       </aside>
     </div>

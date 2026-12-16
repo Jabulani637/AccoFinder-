@@ -4,7 +4,7 @@
  * NotificationService — the web bell (CONTRACTS §9).
  *
  * It used to tail `platform.events` and keep its own half-remembered read set, which
- * meant the same event could be unread here and read on notify.accofinder.localhost.
+ * meant the same event could be unread here and read on notify.accofinder.test.
  * The engine owns both the rows and the read state now, so this class only asks it for
  * one member's feed and re-shapes the answer into what /static/navbar.js renders. It
  * holds no SQL: a dead engine empties the bell, it never errors a page.
@@ -24,6 +24,7 @@ class NotificationService {
     { slug: 'applications', label: 'Application updates', prefixes: ['application.'] },
     { slug: 'offers', label: 'Offers', prefixes: ['offer.'] },
     { slug: 'listings', label: 'Listing updates', prefixes: ['listing.'] },
+    { slug: 'questions', label: 'Questions', prefixes: ['question.'] },
     { slug: 'maintenance', label: 'Maintenance', prefixes: ['job.', 'request.'] },
     { slug: 'messages', label: 'Messages', prefixes: ['message.'] },
     { slug: 'money', label: 'Payments', prefixes: ['payment.', 'payout.', 'bill.', 'mandate.', 'collection.', 'subscription.'] },

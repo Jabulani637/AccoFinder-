@@ -1,0 +1,22 @@
+{
+  "name": "accofinder-ops",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AccoFinder accommodation operations portal (ops.accofinder.test)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "check": "node --check src/server.js && node -e \"const fs=require('fs'),p=require('path');const walk=(d)=>fs.readdirSync(d).forEach(f=>{const fp=p.join(d,f);if(fs.statSync(fp).isDirectory())return walk(fp);if(fp.endsWith('.js')||fp.endsWith('.mjs')){const r=require('child_process').spawnSync(process.execPath,['--check',fp],{stdio:'inherit'});if(r.status)process.exit(1)}});walk('src')\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "multer": "^2.5.0",
+    "pg": "^8.13.1"
+  }
+}

@@ -625,3 +625,26 @@ test('the desk never re-invents the timestamp or the megabyte figure', () => {
   const photoSrc = src('core/Photos.js');
   assert.match(photoSrc, /this\.fmt\.megabytes\(uploads\.maxBytes\)/, 'and the 413 quotes the same figure');
 });
+
+/**
+ * The INSERT's RETURNING clause is the one statement here that names `p.` — and an INSERT's
+ * RETURNING can only see the target table, which Postgres calls `request_photo` unless the
+ * INSERT aliases it. Without `AS p` the statement dies with 42P01 ("missing FROM-clause entry
+ * for table \"p\"") on every upload, before any rule above even runs. The fake db records the
+ * SQL so the alias is asserted without a live server.
+ */
+test('the photo INSERT aliases its target so RETURNING p.* is in scope', async () => {
+  const { JobPhotoRepo } = require('../src/repositories/JobPhotoRepo');
+  const calls = [];
+  const fake = {
+    async value() { return 0; },
+    async one(sql, params) { calls.push({ sql, params }); return null; },
+    async all() { return []; },
+  };
+  await new JobPhotoRepo(fake).insert({ providerId: ME, jobId: 8, path: 'job-photos/x.png', addedBy: ME });
+  const insert = calls.find((c) => /INSERT INTO maintenance\.request_photo/.test(c.sql));
+  assert.ok(insert, 'the repo issues the INSERT');
+  assert.match(insert.sql, /INSERT INTO maintenance\.request_photo AS p\b/,
+    'the target carries the alias the RETURNING list uses');
+  assert.match(insert.sql, /RETURNING\s+p\.id/, 'RETURNING still reads the shared PHOTO_COLUMNS');
+});

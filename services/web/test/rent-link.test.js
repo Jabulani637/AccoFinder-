@@ -53,7 +53,7 @@ test('the billing origin is read from the one name the platform uses', () => {
  * The rename is the deploy risk, not the link: this service read `CF_PAYMENTS` first, and an App
  * Setting somebody already saved under that name has to keep working until an operator changes it.
  * A silently-ignored old key is the failure mode — the page still renders, and now points at
- * pay.accofinder.localhost, which is a dev origin that exists on nobody's network.
+ * pay.accofinder.test, which is a dev origin that exists on nobody's network.
  */
 test('the older spelling still answers, and the new one wins when both are set', () => {
   const legacy = new Config({ CF_PAYMENTS: 'http://old-name.test' });
@@ -63,7 +63,7 @@ test('the older spelling still answers, and the new one wins when both are set',
   assert.equal(both.paymentsUrl, PAY_ORIGIN, 'CF_PAY_URL is what docs/deploy-azure.md tells an operator to set');
 
   const neither = new Config({});
-  assert.equal(neither.paymentsUrl, 'http://pay.accofinder.localhost', 'unset falls back to the dev origin, as every other peer does');
+  assert.equal(neither.paymentsUrl, 'http://pay.accofinder.test', 'unset falls back to the dev origin, as every other peer does');
 });
 
 /* ---- the row a guest clicks on: an approved application -------------------------------------- */
@@ -145,6 +145,7 @@ function paintBar(dataset) {
   const mount = {
     dataset, className: '', innerHTML: '',
     querySelector: () => null, querySelectorAll: () => [], appendChild: () => {},
+    addEventListener: () => {},
   };
   const document = {
     getElementById: (id) => (id === 'cf-nav' ? mount : null),

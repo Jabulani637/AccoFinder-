@@ -2,7 +2,7 @@
   "name": "accofinder-notify",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder notification engine (notify.accofinder.localhost) — one in-app/email/SMS pipeline for the whole platform",
+  "description": "AccoFinder notification engine (notify.accofinder.test) — one in-app/email/SMS pipeline for the whole platform",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

@@ -48,8 +48,8 @@ test('offer.accepted names both parties and carries the pay_url as the link', ()
 test('a caller-supplied link still beats vars.pay_url', () => {
   const copy = Templates.render('offer.accepted',
     { agreed_rent: 'R6 300', pay_url: '/pay/holding/42' },
-    { link: 'https://pay.accofinder.localhost/invoices/17' });
-  assert.equal(copy.link, 'https://pay.accofinder.localhost/invoices/17');
+    { link: 'https://pay.accofinder.test/invoices/17' });
+  assert.equal(copy.link, 'https://pay.accofinder.test/invoices/17');
 });
 
 test('offer.accepted without a pay_url or fee renders clean copy and no link', () => {

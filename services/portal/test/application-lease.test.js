@@ -67,7 +67,7 @@ function world(opts = {}) {
   };
   const events = { record: async () => ({ id: '900' }) };
   const identity = { users: async () => new Map([[LANDLORD, { full_name: 'Host Person' }]]) };
-  const config = { urls: { web: 'http://accofinder.localhost' } };
+  const config = { urls: { web: 'http://accofinder.test' } };
   const notify = { send: async (message) => { calls.notify.push(message); return { ok: true }; } };
   const pay = opts.noPay ? null : {
     openLease: async (args) => {

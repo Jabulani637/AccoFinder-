@@ -1,6 +1,9 @@
 <%
   const l = listing;
-  const shots = l.photoRefs;
+  // Every photo goes through urls.photo — the card below already does, and an older row that stored
+  // only the DB-relative `photos/<uuid>.jpg` must resolve against the media host here too, or the
+  // gallery's hero is a broken image while the same unit's card on /search shows it.
+  const shots = l.photoRefs.map((ref) => urls.photo(ref));
   const mine = myApplication;
   const hero = shots.length ? shots[0] : null;
   /* The hi-fi gallery is one large tile plus two stacked beside it; anything past
@@ -14,14 +17,18 @@
      have, which is what the old `canSave = false` line did to everybody. */
   const thisSaved = Boolean(l.saved);
   const maySave = typeof canSave !== 'undefined' && canSave === true && !l.isFixture;
-  const canApplyNow = user && user.canApply && !mine && (!applyGate || applyGate.ready);
+  /* "Open" is the repository's answer from the room's own beds, so it is the same fact the search
+     card prints and the acceptance will change. A closed room draws no Apply and no offer — there
+     is no bed to place anyone in — but still links to the property so a seeker can watch it. */
+  const isOpen = l.isOpen !== false;
+  const canApplyNow = Boolean(user && user.canApply && !mine && isOpen && (!applyGate || applyGate.ready));
   /* Hybrid pricing (brief §2): the button a unit gets is decided in ListingController, where the
      row's own `pricing_mode`, §10's rollout keys and the profile gate are read together.
      `offerBand` is portal's suggested range — built from the asking price, never from the landlord's
      private floor, which is why it is the only pricing fact this page can print. */
   const face = typeof offerFace !== 'undefined' && offerFace ? offerFace : null;
   const offerBand = face && face.suggested ? face.suggested : null;
-  const offerAllowed = typeof canOfferNow !== 'undefined' && Boolean(canOfferNow);
+  const offerAllowed = typeof canOfferNow !== 'undefined' && Boolean(canOfferNow) && isOpen;
   const tileAt = (i) => h.tileClass(`${l.tileSeed}:${i}`);
   const house = '<svg class="cf-house" aria-hidden="true"><use href="/static/icons.svg#i-house"></use></svg>';
 %>
@@ -90,10 +97,21 @@
       <div class="cf-detail-head">
         <h1><%= l.title %></h1>
         <% if (l.landlord && l.landlord.isVerified) { %>
-          <span class="cf-pill cf-pill-verified" title="This landlord's identity is verified with AccoFinder.">
-            <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>Verified landlord</span>
+          <span class="cf-pill cf-pill-verified" title="This accommodation provider's identity is verified with AccoFinder.">
+            <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-shield-check"></use></svg>Verified accommodation provider</span>
         <% } %>
       </div>
+
+      <!-- Whether this room can be applied to, and in a shared room how many beds are left. The
+           badge and this strip read the same derived status, so they cannot tell two stories. -->
+      <div class="<%= l.occupancyClass %>" role="status">
+        <span class="cf-occupancy-dot" aria-hidden="true"></span>
+        <strong><%= l.occupancyLabel %></strong>
+        <span class="small"><%= l.occupancyDetail %></span>
+      </div>
+      <% if (l.propertyId) { %>
+        <p class="small"><a href="<%= urls.property(l.propertyId) %>">See every room at <%= l.propertyName || 'this property' %></a></p>
+      <% } %>
 
       <p class="cf-detail-addr">
         <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#i-pin"></use></svg>
@@ -192,23 +210,84 @@
           <% }); %>
         </ul>
       <% } else { %>
-        <p class="muted small">The landlord has not ticked any amenities yet.</p>
+        <p class="muted small">The accommodation provider has not ticked any amenities yet.</p>
       <% } %>
 
       <h2>Questions and comments</h2>
-      <section class="cf-qa">
-        <p class="cf-qa-empty">No public questions on this listing yet.</p>
-        <div class="cf-qa-ask">
-          <input class="cf-input" type="text" id="cf-qa-text" placeholder="Ask about parking, views, the lease…"
-                 disabled aria-describedby="cf-qa-note">
-          <button type="button" class="cf-btn cf-btn-primary" disabled>Send</button>
-        </div>
-        <p class="small muted" id="cf-qa-note">AccoFinder does not store public questions on a listing yet, so
-          nothing typed here would reach anyone. Ask in chat instead — the landlord answers there.</p>
-        <% if (user && user.canApply) { %>
-          <a class="cf-btn cf-btn-sm cf-btn-outline" href="/listing/<%= l.id %>/message">Ask in chat</a>
+      <section class="cf-qa" id="questions">
+        <% if (!qa.available) { %>
+          <p class="cf-qa-empty">The public questions could not be loaded just now. Everything else on this
+            page is unaffected — try again in a moment.</p>
+        <% } else if (!qa.threads.length) { %>
+          <p class="cf-qa-empty">No public questions on this listing yet. Ask first — the accommodation provider and
+            other residents can answer here.</p>
+        <% } else { %>
+          <ol class="cf-qa-list">
+            <% qa.threads.forEach(function (thread) { %>
+              <li class="cf-qa-thread" id="q-<%= thread.id %>">
+                <!-- One root question, its answers, and the box that adds another answer. The role
+                     chip is the snapshot taken when the words were written, so an answer the landlord
+                     gave still reads as the landlord's after any account change. -->
+                <div class="cf-qa-post">
+                  <div class="cf-qa-meta">
+                    <span class="cf-qa-who"><%= thread.authorName %></span>
+                    <% if (thread.authorRole === 'landlord') { %><span class="cf-qa-role">Accommodation Provider</span><% } %>
+                    <span class="cf-qa-when"><%= h.timeAgo(thread.createdAt) %></span>
+                  </div>
+                  <p class="cf-qa-body"><%- h.nl2br(thread.body) %></p>
+                </div>
+                <% if (thread.replies.length) { %>
+                  <ol class="cf-qa-replies">
+                    <% thread.replies.forEach(function (reply) { %>
+                      <li class="cf-qa-post cf-qa-reply">
+                        <div class="cf-qa-meta">
+                          <span class="cf-qa-who"><%= reply.authorName %></span>
+                          <% if (reply.authorRole === 'landlord') { %><span class="cf-qa-role">Accommodation Provider</span><% } %>
+                          <span class="cf-qa-when"><%= h.timeAgo(reply.createdAt) %></span>
+                        </div>
+                        <p class="cf-qa-body"><%- h.nl2br(reply.body) %></p>
+                      </li>
+                    <% }); %>
+                  </ol>
+                <% } %>
+                <% if (qa.canReply) { %>
+                  <form method="post" action="/listing/<%= l.id %>/questions/<%= thread.id %>/reply"
+                        class="cf-qa-reply-form" autocomplete="off">
+                    <label class="cf-visually-hidden" for="cf-qa-reply-<%= thread.id %>">Answer this question</label>
+                    <input id="cf-qa-reply-<%= thread.id %>" class="cf-input" type="text" name="body"
+                           maxlength="1200" required placeholder="Answer <%= thread.authorName %>…">
+                    <button type="submit" class="cf-btn cf-btn-sm">Reply</button>
+                  </form>
+                <% } %>
+              </li>
+            <% }); %>
+          </ol>
+        <% } %>
+
+        <% if (qa.canAsk) { %>
+          <form method="post" action="/listing/<%= l.id %>/questions" class="cf-qa-ask" autocomplete="off">
+            <label class="cf-visually-hidden" for="cf-qa-text">Ask a public question</label>
+            <input id="cf-qa-text" class="cf-input" type="text" name="body" maxlength="1200" required
+                   placeholder="Ask about parking, views, the lease…" aria-describedby="cf-qa-note">
+            <button type="submit" class="cf-btn cf-btn-primary">Ask</button>
+          </form>
+          <p class="small muted" id="cf-qa-note">Public — the accommodation provider and other residents can answer.
+            For your own details, <a href="/listing/<%= l.id %>/message">message the accommodation provider privately</a>.</p>
         <% } else if (!user) { %>
-          <a class="cf-btn cf-btn-sm cf-btn-outline" href="<%= loginUrl %>">Log in to ask in chat</a>
+          <p class="small muted" id="cf-qa-note">Log in with a verified resident account to ask a question.</p>
+          <a class="cf-btn cf-btn-sm cf-btn-outline" href="<%= loginUrl %>">Log in to ask</a>
+        <% } else if (qa.canReply) { %>
+          <p class="small muted" id="cf-qa-note">You can answer any question above from here, or manage the
+            whole conversation under <a href="<%= config.portalUrl %>/listings/<%= l.id %>/questions">Questions in your portal</a>.</p>
+        <% } else { %>
+          <p class="small muted" id="cf-qa-note">Only verified residents can ask on a listing. Verify your account
+            to take part, or message the accommodation provider privately.</p>
+          <%/* The link used to be offered only to an account whose role word was `seeker`, which is the column
+              brief §2.6 stopped asking about: a member holding a grant is still an unverified member here.
+              Suspension is the one state where verifying changes nothing. */%>
+          <% if (!user.isSuspended) { %>
+            <a class="cf-btn cf-btn-sm cf-btn-outline" href="/profile">Check my account</a>
+          <% } %>
         <% } %>
       </section>
 
@@ -235,7 +314,12 @@
         <% } %>
         <p class="cf-price-meta">Deposit <%= l.deposit %> · <%= l.leaseShort %></p>
 
-        <% if (offerAllowed) { %>
+        <% if (!isOpen && !mine) { %>
+          <!-- No Apply and no offer: the acceptance flow places a person into a bed, and every bed is
+               held or lived in. Saying why is more useful than hiding the price card's buttons. -->
+          <p class="cf-applied"><span><%= l.occupancyLabel %></span><span class="muted small"><%= l.occupancyDetail %></span></p>
+          <p class="small muted">This room is not taking applications right now. Message the accommodation provider or save it and check back.</p>
+        <% } else if (offerAllowed) { %>
           <!-- §2's two buttons, in the order the brief puts them: the number is the new thing on this
                page, so it is the primary; the listed price stays one click away for a seeker who would
                rather not negotiate. A `negotiable` unit draws the offer alone. -->
@@ -249,14 +333,14 @@
                      own setting is the only thing that says which wait this seeker is walking into. The
                      24-hour sentence was written before the window existed. */ %>
               <% if (face.collect_hours > 0) { %>
-                This landlord collects offers for <%= face.collect_hours %> hour(s) before answering any of
+                This accommodation provider collects offers for <%= face.collect_hours %> hour(s) before answering any of
                 them, so your number waits with the rest; the thread runs for <%= face.max_rounds %> offer(s).
               <% } else { %>
-                The landlord answers within <%= face.turn_hours %> hour(s), and the thread runs for
+                The accommodation provider answers within <%= face.turn_hours %> hour(s), and the thread runs for
                 <%= face.max_rounds %> offer(s).
               <% } %>
             <% } else { %>
-              The landlord will read a number of your own, not only the asking price.
+              The accommodation provider will read a number of your own, not only the asking price.
             <% } %>
           </p>
           <% if (canApplyNow) { %>
@@ -276,8 +360,11 @@
           </p>
           <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/applications/<%= mine.id %>">Track my application</a>
         <% } else if (!user.canApply) { %>
-          <p class="cf-applied"><span><%= user.isSeeker ? 'Verification still needed' : 'A seeker account is needed to apply' %></span></p>
-          <% if (user.isSeeker) { %>
+          <%/* brief §2.6 deleted the role clause from canApply, so this branch now means one of two real things
+              about the person, and says which. It used to read "a resident account is needed", which was a
+              sentence about a column — and it hid the fix from the very member it was aimed at. */%>
+          <p class="cf-applied"><span><%= user.isSuspended ? 'This account is suspended' : 'Verification still needed' %></span></p>
+          <% if (!user.isSuspended) { %>
             <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block" href="/profile">Check my account</a>
           <% } %>
         <% } else { %>
@@ -286,9 +373,9 @@
         <% } %>
 
         <% if (user && user.canApply) { %>
-          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>/message">Message landlord</a>
+          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="/listing/<%= l.id %>/message">Message accommodation provider</a>
         <% } else { %>
-          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Message landlord</a>
+          <a class="cf-btn cf-btn-outline cf-btn-xl cf-btn-block" href="<%= loginUrl %>">Message accommodation provider</a>
         <% } %>
 
         <div class="cf-btn-pair<%= maySave ? '' : ' cf-btn-pair-one' %>">

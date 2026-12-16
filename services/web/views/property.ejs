@@ -1,0 +1,56 @@
+<%
+  /* One building, every door on the market. The two groups are the two questions a seeker
+     has: which rooms can I still apply for, and which are already lived in or held. Each
+     room is drawn by the search page's own card, so its badge, its photo and the presence or
+     absence of Apply are the same answers the results page gives — not a second opinion. */
+  const total = rooms.length;
+  const openCount = openRooms.length;
+  const closedCount = closedRooms.length;
+%>
+<main class="cf-container cf-container-wide">
+  <nav class="cf-crumbs" aria-label="Breadcrumb">
+    <a href="/search">Find</a> ›
+    <% if (property.city) { %><a href="<%= urls.search({ city: property.city }) %>"><%= property.city %></a> › <% } %>
+    <span><%= property.name %></span>
+  </nav>
+
+  <div class="cf-results-head">
+    <div>
+      <h1><%= property.name %></h1>
+      <p class="muted">
+        <%= property.area || 'Location on request' %>
+        · <%= total %> <%= total === 1 ? 'room' : 'rooms' %>
+        · <%= openCount %> open to apply
+        <% if (closedCount) { %> · <%= closedCount %> not open right now<% } %>
+      </p>
+    </div>
+  </div>
+
+  <% if (openRooms.length) { %>
+    <h2 class="cf-property-heading">Open to apply</h2>
+    <div class="cf-find-grid">
+      <% openRooms.forEach(function (item) { %>
+        <%- include('partials/listing-card', { listing: item }) %>
+      <% }); %>
+    </div>
+  <% } else { %>
+    <div class="cf-card cf-empty">
+      <h2>No room here is open just now</h2>
+      <p>Every room at <%= property.name %> is taken, held or out of service. A hold can lapse, so it is worth looking again.</p>
+      <a class="cf-btn cf-btn-primary" href="<%= urls.search({ city: property.city }) %>">See other rooms in <%= property.city || 'the area' %></a>
+    </div>
+  <% } %>
+
+  <% if (closedRooms.length) { %>
+    <h2 class="cf-property-heading">Not open right now</h2>
+    <p class="small muted">
+      These rooms are taken, held or out of service. They stay on the page so you can see the
+      building as it is rather than wonder where a room went.
+    </p>
+    <div class="cf-find-grid">
+      <% closedRooms.forEach(function (item) { %>
+        <%- include('partials/listing-card', { listing: item }) %>
+      <% }); %>
+    </div>
+  <% } %>
+</main>

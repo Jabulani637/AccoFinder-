@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= title %> · AccoFinder ops</title>
+  <link rel="stylesheet" href="/static/accofinder.css">
+  <link rel="stylesheet" href="/assets/ops.css">
+</head>
+<body class="cf-receipt-body">
+  <main class="cf-receipt">
+    <header class="cf-receipt-head">
+      <div>
+        <h1><%= property.name %></h1>
+        <p><%= property.address %><%= property.suburb ? ', ' + property.suburb : '' %><br><%= property.city %></p>
+      </div>
+      <div class="cf-receipt-ref">
+        <div class="cf-receipt-word">RECEIPT</div>
+        <div><strong><%= booking.ref %></strong></div>
+        <div class="small"><%= fmt.date(printedAt) %></div>
+      </div>
+    </header>
+
+    <section class="cf-receipt-meta">
+      <div><span>Guest</span><strong><%= booking.guest_name %></strong></div>
+      <div><span>Room</span><strong><%= booking.room_title || '—' %></strong></div>
+      <div><span>Stay</span><strong><%= fmt.date(booking.check_in) %> → <%= fmt.date(booking.check_out) %> (<%= money.nights %> nights)</strong></div>
+    </section>
+
+    <table class="cf-receipt-table">
+      <thead><tr><th>Description</th><th class="cf-num">Amount</th></tr></thead>
+      <tbody>
+        <tr><td>Accommodation — <%= money.nights %> night<%= money.nights === 1 ? '' : 's' %> × <%= fmt.money(money.rate) %></td><td class="cf-num"><%= fmt.money(money.room) %></td></tr>
+        <% lines.forEach((l) => { %>
+          <tr><td><%= l.kind %> — <%= l.description %></td><td class="cf-num"><%= fmt.money(l.amount) %></td></tr>
+        <% }) %>
+      </tbody>
+      <tfoot>
+        <tr><td>Total</td><td class="cf-num"><%= fmt.money(money.total) %></td></tr>
+        <tr><td>Paid</td><td class="cf-num"><%= fmt.money(money.paid) %></td></tr>
+        <tr class="cf-receipt-balance"><td>Balance due</td><td class="cf-num"><%= fmt.money(money.balance) %></td></tr>
+      </tfoot>
+    </table>
+
+    <section class="cf-receipt-payments">
+      <h2>Payments</h2>
+      <% if (!payments.length) { %><p class="muted small">No payment recorded against this booking.</p><% } else { %>
+        <table class="cf-receipt-table">
+          <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="cf-num">Amount</th></tr></thead>
+          <tbody>
+            <% payments.forEach((p) => { %>
+              <tr><td><%= fmt.dateTime(p.received_at) %></td><td><%= p.method %></td><td><%= p.reference || '—' %></td><td class="cf-num"><%= fmt.money(p.amount) %></td></tr>
+            <% }) %>
+          </tbody>
+        </table>
+      <% } %>
+    </section>
+
+    <footer class="cf-receipt-foot">
+      <p>Thank you for staying with us.</p>
+      <div class="cf-receipt-actions no-print">
+        <button class="cf-btn cf-btn-primary" type="button" onclick="window.print()">Print</button>
+        <a class="cf-btn" href="/bookings/<%= booking.id %>">Back to booking</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

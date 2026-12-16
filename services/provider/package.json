@@ -2,7 +2,7 @@
   "name": "accofinder-provider",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder service provider portal (provider.accofinder.localhost) — tradie job desk on top of the maintenance loop",
+  "description": "AccoFinder service provider portal (provider.accofinder.test) — tradie job desk on top of the maintenance loop",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

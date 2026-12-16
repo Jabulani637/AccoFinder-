@@ -26,5 +26,5 @@ jobs:
       service: staff
       # DEPLOYMENT §1b puts staff behind a private subnet / Entra access. That is an infra
       # choice, not this file's business — the deploy job stays off until STAFF_DEPLOY=true.
-      app_name: acco-staff
+      app_name: acco-staff-588
       deploy_flag: STAFF_DEPLOY

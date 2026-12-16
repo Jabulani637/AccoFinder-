@@ -6,30 +6,35 @@
     <%- include('../partials/flash') %>
     <div class="cf-card">
       <div class="cf-card-head">
-        <h1>Landlord access only</h1>
-        <div class="small muted">403 · portal.accofinder.localhost</div>
+        <h1>Accommodation Provider access only</h1>
+        <div class="small muted">403 · <%= String(selfUrl).replace(/^https?:\/\//, '').replace(/\/+$/, '') %></div>
       </div>
       <div class="cf-card-body">
         <% if (typeof me !== 'undefined' && me) { %>
-          <p>You are signed in as <strong><%= me.full_name %></strong> (<%= me.email %>), whose role is
-            <code><%= me.role %></code>. The landlord portal is only for accounts registered as
-            <code>landlord</code>.</p>
+          <p>You are signed in as <strong><%= me.full_name %></strong> (<%= me.email %>).</p>
         <% } else { %>
           <p>We could not find a valid <code>cf_session</code> cookie for this browser.</p>
         <% } %>
-        <% if (typeof reason !== 'undefined' && reason && reason !== 'not_landlord' && reason !== 'forbidden') { %>
-          <p class="small muted">Reason code: <%= reason %></p>
+        <% if (typeof reason !== 'undefined' && reason === 'suspended') { %>
+          <p>This account is suspended, so no desk on it is open — including this portal. Speak to the AccoFinder
+            staff team and they will tell you what happens next.</p>
+        <% } else { %>
+          <p>Every AccoFinder account is one plain account, and this portal only opens for an account that has been
+            approved to host. Applying takes a few minutes: your South African ID, a document that shows you may let
+            the place, and a phone number. A reviewer reads it and you get an email either way.</p>
+          <p class="small muted">Approval is once per account. When it comes through, every property you list uses
+            this portal, and you do not apply again for the next one.</p>
         <% } %>
-        <p>Sign in with a landlord account, or register a new one — registration happens once, on the
-          shared account service, and works across every AccoFinder subdomain.</p>
         <div class="row wrap">
-          <a class="cf-btn cf-btn-primary" href="<%= loginUrl %>">Log in as landlord</a>
-          <a class="cf-btn" href="<%= registerUrl %>">Register as landlord</a>
+          <% if (typeof applyUrl !== 'undefined' && applyUrl && reason !== 'suspended') { %>
+            <a class="cf-btn cf-btn-primary" href="<%= applyUrl %>">Apply to be an accommodation provider</a>
+          <% } %>
+          <a class="cf-btn" href="<%= loginUrl %>">Sign in with another account</a>
         </div>
         <hr class="cf-divider">
         <p class="small muted">
-          Looking for a place to rent instead? The seeker site is at
-          <a href="http://accofinder.localhost">accofinder.localhost</a>.
+          Looking for a place to rent instead? The AccoFinder site is at
+          <a href="<%= webUrl %>"><%= String(webUrl).replace(/^https?:\/\//, '') %></a>.
         </p>
       </div>
     </div>

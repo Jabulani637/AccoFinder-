@@ -1,0 +1,104 @@
+<%- include('partials/header') %>
+
+<% const p = summary.scope.property; const house = summary.house; const front = summary.front; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= p.name %></h1>
+    <p class="muted"><%= p.address %><%= p.suburb ? ', ' + p.suburb : '' %> · <%= p.city %></p>
+  </div>
+  <div class="row wrap">
+    <% if (summary.scope.properties.length > 1) { %>
+      <form method="get" action="/" class="cf-inline-form">
+        <label class="small muted" for="property">Property</label>
+        <select id="property" name="property" class="cf-input" onchange="this.form.submit()">
+          <% summary.scope.properties.forEach((prop) => { %>
+            <option value="<%= prop.id %>" <%= prop.id === p.id ? 'selected' : '' %>><%= prop.name %></option>
+          <% }) %>
+        </select>
+      </form>
+    <% } %>
+    <span class="cf-chip"><%= summary.scope.kind === 'owner' ? 'Owner' : (summary.scope.member ? summary.scope.member.role : summary.scope.role) %></span>
+    <% if (summary.scope.isHousekeeper) { %><a class="cf-btn" href="/housekeeping">Housekeeping board</a><% } %>
+    <% if (summary.scope.viaAgency && !summary.scope.isHousekeeper) { %><a class="cf-btn" href="/agencies/leads">Recruitment</a><% } %>
+    <% if (summary.scope.canManageStaff) { %><a class="cf-btn" href="/bookings">Front desk</a><a class="cf-btn" href="/staff">Staff</a><% } %>
+  </div>
+</div>
+
+<p class="muted">Signed in as <strong><%= user.full_name || user.email %></strong>.</p>
+
+<% if (summary.scope.isHousekeeper) { %>
+  <section class="cf-stat-grid">
+    <div class="cf-stat-card cf-stat-ok">
+      <div class="cf-stat-value"><%= house.ready %></div>
+      <div class="cf-stat-label">Rooms ready</div>
+      <div class="cf-stat-note">of <%= house.rooms %> rooms</div>
+    </div>
+    <div class="cf-stat-card cf-stat-warn">
+      <div class="cf-stat-value"><%= house.toClean %></div>
+      <div class="cf-stat-label">Still to clean</div>
+      <div class="cf-stat-note"><%= house.inProgress %> in progress</div>
+    </div>
+    <div class="cf-stat-card cf-stat-bad">
+      <div class="cf-stat-value"><%= house.suppliesLow %></div>
+      <div class="cf-stat-label">Supplies at the floor</div>
+      <div class="cf-stat-note">linen, toiletries, cleaning</div>
+    </div>
+    <div class="cf-stat-card">
+      <div class="cf-stat-value"><%= house.faultsOpen %></div>
+      <div class="cf-stat-label">Open faults</div>
+      <div class="cf-stat-note">reported, not fixed</div>
+    </div>
+  </section>
+<% } else { %>
+  <section class="cf-stat-grid">
+    <div class="cf-stat-card cf-stat-accent">
+      <div class="cf-stat-value"><%= front.arrivals %></div>
+      <div class="cf-stat-label">Arrivals today</div>
+      <div class="cf-stat-note"><%= front.inHouse %> in house · <%= front.departures %> leaving today</div>
+    </div>
+    <div class="cf-stat-card cf-stat-warn">
+      <div class="cf-stat-value"><%= house.toClean + house.inProgress %></div>
+      <div class="cf-stat-label">Rooms to turn</div>
+      <div class="cf-stat-note"><%= house.ready %> of <%= house.rooms %> ready</div>
+    </div>
+    <div class="cf-stat-card <%= summary.docs && summary.docs.expired ? 'cf-stat-bad' : 'cf-stat-ok' %>">
+      <div class="cf-stat-value"><%= summary.docs ? summary.docs.expiring + summary.docs.expired : 0 %></div>
+      <div class="cf-stat-label">Documents needing attention</div>
+      <div class="cf-stat-note"><%= summary.docs ? summary.docs.expired : 0 %> expired · <%= summary.docs ? summary.docs.expiring : 0 %> in 30 days</div>
+    </div>
+    <div class="cf-stat-card">
+      <div class="cf-stat-value"><%= summary.cash ? fmt.money(summary.cash.takings) : '—' %></div>
+      <div class="cf-stat-label">Cash-up today</div>
+      <div class="cf-stat-note"><%= summary.cash ? 'banked ' + fmt.money(summary.cash.banked) : 'not done yet' %></div>
+    </div>
+  </section>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Rooms at <%= p.name %></div>
+  <div class="cf-card-sub">Every room is a listing the owner already created in the accommodation provider portal.</div>
+  <% if (!summary.rooms.length) { %>
+    <div class="cf-empty">
+      <p><strong>No rooms yet.</strong></p>
+      <p class="muted small">Create the units for this property in the accommodation provider portal (portal.accofinder.test → Listings) and they appear here.</p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Room</th><th class="cf-num">Sleeps</th><th class="cf-num">Nightly rate</th><th>Listing status</th></tr></thead>
+        <tbody>
+          <% summary.rooms.forEach((room) => { %>
+            <tr>
+              <td class="cf-row-title"><%= room.title %></td>
+              <td class="cf-num"><%= room.capacity %></td>
+              <td class="cf-num"><%= room.rent_zar ? fmt.money(room.rent_zar) : '—' %></td>
+              <td><span class="<%= fmt.statusClass(room.status) %>"><%= room.status %></span></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

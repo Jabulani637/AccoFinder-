@@ -43,6 +43,18 @@ final class Database
             return $this->pdo;
         }
 
+        // "could not find driver" is what PDO says when PHP itself has no pdo_pgsql, and a health
+        // payload that reports it as `database: unreachable` sends you to Postgres for a problem that
+        // lives in the php -S command line. Name the one cause that is actually fixable here: the
+        // extension flags the dev server was started with. docs/auth-account-recovery.md has the line.
+        if (!in_array('pgsql', PDO::getAvailableDrivers(), true)) {
+            throw new RuntimeException(
+                'PHP has no pdo_pgsql driver, so no Postgres host is reachable from this process. '
+                . 'Start the dev server with -d extension_dir=<php ext dir> -d extension=php_pdo_pgsql.dll '
+                . '(loaded drivers: ' . (implode(', ', PDO::getAvailableDrivers()) ?: 'none') . ').'
+            );
+        }
+
         $pdo = new PDO($this->dsn, $this->user, $this->password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

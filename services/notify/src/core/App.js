@@ -22,6 +22,37 @@ class App {
     this.fmt = new ViewHelpers(config);
 
     this.http = express();
+    /**
+     * Exactly one hop is trusted, and it is whoever put the request on the wire: the gateway on this
+     * PC (`services/gateway` sets `x-forwarded-proto`), or App Service's frontend in production, which
+     * terminates the TLS the browser actually spoke. Left unset, `req.protocol` is `http` behind every
+     * deployment, so the `?next=` this service hands the account service names a URL the browser only
+     * reaches through a 301 — and `InternalAuth` logs the peer that failed a token check, which would
+     * otherwise record the frontend's address as if it were the caller's.
+     * Same line, same reason as `services/web/src/WebApp.js`.
+     */
+    this.http.set('trust proxy', 1);
+    /**
+     * …and because `trust proxy` alone is not enough on Azure, the scheme is declared.
+     *
+     * Measured on `https://ops.accofinder.com` — the same frontend serves every app in the estate:
+     * App Service terminates the browser's TLS, forwards plain HTTP to 8080, and sends **no
+     * `x-forwarded-proto` at all**, so the line above has nothing to believe, `req.protocol` stays
+     * `http`. That reaches two things here: `NotifyAuth` would aim a login `?next=` at the http copy of
+     * a page that is only ever served over https, and the peer address logged by the internal token
+     * check would read as the frontend's. Writing the header by hand flipped the redirect, which is what
+     * pinned the cause to the missing header rather than to this code.
+     *
+     * The authority is what this deployment was configured to serve (`CF_SELF_URL`/`CF_PUBLIC_SCHEME`:
+     * https on Azure, http on the desk), not a header a client can write. On the desk this middleware is
+     * never mounted.
+     */
+    if (/^https:\/\//i.test(String(config.selfUrl || config.publicUrl || ''))) {
+      this.http.use((req, res, next) => {
+        req.headers['x-forwarded-proto'] = 'https';
+        next();
+      });
+    }
     this.http.disable('x-powered-by');
     this.http.set('etag', false);
     this.http.set('view engine', 'ejs');

@@ -1,0 +1,46 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Guest register</h1>
+    <p class="muted">Every person who has stayed at <%= scope.property.name %>, as the law expects the desk to be able to show.</p>
+  </div>
+  <div class="row wrap">
+    <a class="cf-btn" href="/bookings">Bookings</a>
+    <a class="cf-btn cf-btn-primary" href="/bookings/new">New booking</a>
+  </div>
+</div>
+
+<form method="get" action="/guests" class="cf-search-bar">
+  <input class="cf-input" type="search" name="q" value="<%= q %>" placeholder="Name, email, ID number or vehicle">
+  <button class="cf-btn" type="submit">Search</button>
+</form>
+
+<section class="cf-card">
+  <% if (!rows.length) { %>
+    <div class="cf-empty">
+      <p><strong>No guests recorded yet.</strong></p>
+      <p class="muted small">Taking a booking creates the guest record here.</p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Guest</th><th>ID / passport</th><th>Contact</th><th>Vehicle</th><th class="cf-num">Stays</th><th>Last stay</th></tr></thead>
+        <tbody>
+          <% rows.forEach((g) => { %>
+            <tr>
+              <td class="cf-row-title"><%= g.full_name %></td>
+              <td><%= g.id_type.replace('_',' ') %> · <%= g.id_number || '—' %></td>
+              <td><%= g.phone || '—' %><br><span class="small muted"><%= g.email || '' %></span></td>
+              <td><%= g.vehicle_reg || '—' %></td>
+              <td class="cf-num"><%= g.stays %></td>
+              <td><%= g.last_stay ? fmt.date(g.last_stay) : '—' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

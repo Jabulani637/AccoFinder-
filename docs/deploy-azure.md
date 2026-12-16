@@ -1,5 +1,24 @@
 # Deploying AccoFinder on Microsoft Azure
 
+**Status as of 2026-12-14 — read this first, the paragraphs below are the October and November record.**
+`accofinder.com` is live on an Azure DNS zone: apex `A` records, nine subdomains (`www`, `account`, `portal`,
+`staff`, `provider`, `ops`, `chat`, `notify`, `pay`), a free managed certificate on every one of them, SPF and
+DMARC published, and a 301 from the apex to `www`. All ten apps answer over that domain, `cf_session` is a
+`.accofinder.com` cookie that one login hands to every service, and `acco-account` is running the code from
+this working tree rather than the last CI image (§11H). The three settings passes that got there, the restart
+storm they caused, and the two production defects they uncovered (`CF_CODE_SECRET` never existed; 101 config
+keys were unset and silently falling back to `*.accofinder.test` or `127.0.0.1`) are §11I and §11J. Two more
+went live the same day and both were domain-shaped (§11K): every login handoff named `http://` because App
+Service terminates TLS without ever telling the container, and every non-seeker role was being sent at
+`portal.www.accofinder.com`, a host the zone has no record for. Both were then shipped as code, so the
+settings that were holding the page up are now a second layer rather than the only one (§11K C). The seven
+go-live rows — hostname bindings, certificates, SNI, HTTPS-only, TLS 1.2, cookie domain, integration URLs — were
+then re-measured from outside the subscription, and all six infrastructure ones hold on the wire, not just in
+settings (§11L). What is
+still owed is outside Azure: Brevo's three signing values, Paystack's keys and webhook registration, Twilio if
+SMS is ever wanted — plus one decision about the plan size, because ten always-on containers run on a B1 and
+cannot start on one.
+
 **Status as of 2026-10-14: the first real deploy has happened.** Stages 1–4, 6.1–6.2, 6.5 and 6.7 were executed against the subscription with Azure CLI 2.91 from this PC, with you authorising each step; the four GitHub Variables went in at 10:41Z, and `acco-account` now runs the image CI built from it. `GET /api/health` answers
 
 ```json
@@ -10,7 +29,15 @@ which is the whole design in one line: GitHub's OIDC federation, an image pushed
 
 The other seven apps are configured and idle: their settings are in place, their code is not, because each `*_DEPLOY` switch stays off until it is that service's turn (§6.6). A push that touches a service's own paths still runs its workflow, and its deploy job sits skipped, which is the switch design doing what it was built to do (§7.5). A push that only touches `docs/**` runs nothing at all — each workflow's `on.push.paths` names service directories, `shared/**`, the Dockerfiles and `.github/workflows/**`, so runbook edits cost no runner minutes and no restarts. Two of the eight are now on: `ACCOUNT_DEPLOY` and `MAPS_DEPLOY` (§7.6 and §7.7).
 
-**Still not done:** the custom domain and TLS certificate (Stage 5, blocked on buying a domain — the real name has still never been chosen), and the seven remaining `*_DEPLOY` switches (next: `NOTIFY_DEPLOY`, then payments, staff, provider, chat, portal, web last). Still blank in `Desktop/accofinder-azure/secrets.txt`: the nine provider keys — Brevo ×2, `CF_SMTP` ×3, Paystack ×3, Mapbox ×1 — so verification mail is on the console transport, payments run against the stub gateway, and `acco-maps` geocodes through Nominatim. Both credential actions §7.6 asked for are **done**: `acco_owner`'s password was rotated at 11:45Z with the new value never leaving this PC, and the two dead federated credentials were deleted at 11:31Z.
+**Still not done, as written in October:** ~~the custom domain and TLS certificate~~ — done 2026-12-14, see the
+status block above and §11I; ~~the seven remaining `*_DEPLOY` switches~~ — every one of the ten apps is now
+deployed and answering. What was listed there as blank in `Desktop/accofinder-azure/secrets.txt` is now
+partly filled: Brevo's API key and SMTP credentials are in and working on both `acco-account` and
+`acco-notify`, and the Mapbox token is on `acco-maps` (§11J's audit). Still absent, still blocking, and the
+reason is outside Azure each time: Paystack's three keys (so `acco-pay` runs its offline gateway shape, not
+real charges) and Twilio's (so SMS stays on the console transport while MFA runs over email). Both credential
+actions §7.6 asked for are **done**: `acco_owner`'s password was rotated at 11:45Z with the new value never
+leaving this PC, and the two dead federated credentials were deleted at 11:31Z.
 
 The resource group is `AccoFinder`, in `southafricanorth`, on subscription "Azure subscription 1" — a FreeTrial account with its spending limit **On**, which is the fact that decides how long this environment stays up; see §2.4.
 
@@ -26,7 +53,7 @@ Recorded 2026-10-14, replacing the three options this document was drafted again
 
 | Decision | What it means in Azure | Where it bites |
 |---|---|---|
-| **No domain yet** — you have not bought one | Azure cannot give you host names your nine services share. Everything in Stages 5 and 6 that says `accofinder.co.za` is still a placeholder; it becomes real the day you buy one. | **This is the plan's hard blocker for the last third of the work.** Stages 1–4 and 6–7 can be done now; Stage 5 and anything that depends on cross-service sign-in cannot. Read §5.0 before you create the first app, because it decides the name you buy. |
+| **No domain yet** — you have not bought one | Azure cannot give you host names your nine services share. Everything in Stages 5 and 6 that says `accofinder.com` is still a placeholder; it becomes real the day you buy one. | **This is the plan's hard blocker for the last third of the work.** Stages 1–4 and 6–7 can be done now; Stage 5 and anything that depends on cross-service sign-in cannot. Read §5.0 before you create the first app, because it decides the name you buy. |
 | **B1**, one shared Basic plan, 1 vCore / 1.75 GiB | Nine apps on one small Linux instance. Accepted, with the watch-list and the two-minute way out in §2.3. | What you give up on Basic specifically: no staging slots, no per-app autoscale rules worth the name, and no IP restrictions. Not "no HTTPS" — Basic has that. |
 | **Smaller pools first, grow later** | `CF_DB_POOL_MAX` is set per app in the portal: 4 on web, staff, provider, notify, chat; 3 on portal, payments. Ceiling becomes 26 + the PHP service instead of 52 against a server that reports about 50. | Stage 3.3. Growing it later is an App Setting change per app, not a code change — and it is exactly the kind of setting that must be re-checked when the database tier changes. |
 | **`services/account` becomes a container** | The identity service ships as a Docker image built by CI (`services/account/Dockerfile`, PHP 8.4 + Apache + `pdo_pgsql`). Azure's built-in PHP runtime is out, and so is its nginx-vs-`.htaccess` problem, its extension uncertainty, and the `PHP_INI_SCAN_DIR` setting that solved it. | Stage 6.3. Costs one extra Azure resource — a container registry at about R90/month — and one extra role on the deploy identity, because pushing an image is a different permission from redeploying an app (Stage 7.1). It also means this PC can never build the account artefact, because there is no Docker here, and Azure cannot build it either on this subscription (Stage 6.7), so the first pipeline run is the first build that has ever existed. |
@@ -38,7 +65,7 @@ Region, restated: **South Africa North** for everything. Latency to your users i
 
 ## 1. What you are building
 
-Today the platform runs on this PC as ten processes plus a small LAN gateway that turns `portal.accofinder.localhost` into "port 3100". On Azure the gateway disappears — the platform's own front end (App Service) routes by host name, which is what the gateway was imitating.
+Today the platform runs on this PC as ten processes plus a small LAN gateway that turns `portal.accofinder.test` into "port 3100". On Azure the gateway disappears — the platform's own front end (App Service) routes by host name, which is what the gateway was imitating.
 
 | Service | Directory | Local port | Deployed host | Runtime | Azure resource |
 |---|---|---|---|---|---|
@@ -59,7 +86,7 @@ App Service names are not cosmetic: the CI pipelines in `.github/workflows/` alr
 
 Two rules that make the whole thing behave as one platform:
 
-1. **One cookie domain.** `services/account` mints `cf_session`; every other service validates it over HTTP against `account.<domain>`. For the browser to carry that cookie from `portal.` to `account.` and back, `CF_COOKIE_DOMAIN` must be `.accofinder.co.za` (leading dot, no scheme) on every service that reads it, and `CF_COOKIE_SECURE=true`.
+1. **One cookie domain.** `services/account` mints `cf_session`; every other service validates it over HTTP against `account.<domain>`. For the browser to carry that cookie from `portal.` to `account.` and back, `CF_COOKIE_DOMAIN` must be `.accofinder.com` (leading dot, no scheme) on every service that reads it, and `CF_COOKIE_SECURE=true`.
 2. **No ports in a deployed URL.** A deployed service is reached at `https://<host>` — the platform's front end answers 443 and hands the container one internal port through the `PORT` environment variable. That is why `services/*/src/core/Config.js` now reads `PORT` after `CF_PORT`; without it every service binds a port the platform cannot route to, which shows up as a silent 502.
    One asymmetry to know about, because it looks like a bug in the plan: `acco-account` is a Docker container, and App Service's contract for a container is a fixed internal port **8080**, not a `PORT` value. The image listens on 8080 and reads no port setting at all (`services/account/deploy/apache-acco.conf` says so). Both shapes are correct; only the eight zip-deployed services use the `PORT` one.
 3. **`services/account` is the only image.** The other eight are directories that App Service unpacks and runs. That is one more Azure resource (a container registry, Stage 6.7), one more role on the deploy identity (Stage 7.1), and the reason this PC cannot build the identity service's artefact — there is no Docker here, and the pipeline builds it instead.
@@ -454,6 +481,13 @@ Paths are absolute because the config resolves relative ones against the service
 
 ### 5.0 You do not have a domain yet, so read this first
 
+> **Status 2026-12-14: the domain was bought, and this stage has run.** It is `accofinder.com` at
+> GoDaddy, DNS in an Azure DNS zone, nine host names bound with free managed certificates, and the
+> estate repointed onto it. Read §11I for what is actually on the zone and for the two places where
+> §5.2 and §5.3 below were wrong (the record Azure checks is `asuid.<hostname>`, not
+> `dnsVerification.txt`, and `ops` needs a host name too). The rest of this stage is kept as written
+> because it is the reasoning that produced those steps.
+
 As of 2026-10-14 there is no domain. That is not a small omission on this platform: **the one-cookie-domain rule in §1 cannot be satisfied on Azure's free host names**, because `azurewebsites.net` is on the Public Suffix List — I checked it today at the list's own URL, and it is there at line 14737, next to the other host names the big platforms share. Browsers will not accept a cookie scoped to `.azurewebsites.net`, and neither will the nine services' validation calls. So:
 
 | Can be done before you buy a domain | Cannot |
@@ -462,20 +496,20 @@ As of 2026-10-14 there is no domain. That is not a small omission on this platfo
 | Stage 6 — create and configure all nine apps; they answer on `acco-<name>.azurewebsites.net` | Sign-in that carries between two apps. Each app works alone: you can register on `acco-account.azurewebsites.net` and see its own pages, and the portal on its own host will not know who you are |
 | Stage 7 — the pipelines, which do not care about host names | Stage 6.2's `CF_COOKIE_DOMAIN`, which has no correct value until a domain exists — leave it **unset**, do not set it to `.azurewebsites.net` |
 | Smoke tests 1–3 and 6–8 of Stage 8 on the `azurewebsites.net` hosts | Smoke tests 4, 5 and 9 (the cookie, the photo across a redeploy of a session-holding page, the staff desk as a non-staff member) — they all need one cookie domain |
-| The phone app on your Wi-Fi, exactly as before | Stage 9's platform mode. `apps/mobile/src/api/origins.js` turns `accofinder.co.za` into `account.accofinder.co.za`; there is no host value that produces `acco-account.azurewebsites.net`. A domain is the only way the deployed phone path works at all |
+| The phone app on your Wi-Fi, exactly as before | Stage 9's platform mode. `apps/mobile/src/api/origins.js` turns `accofinder.com` into `account.accofinder.com`; there is no host value that produces `acco-account.azurewebsites.net`. A domain is the only way the deployed phone path works at all |
 
 **My recommendation: buy it now, and buy it at a registrar rather than through Azure.** A `.co.za` runs about R80–R130 a year depending on the registrar ([one 2026 price roundup](https://www.growthpulsemedia.co.za/domain-registration-costs-south-africa/), [Afrihost's own list](https://www.afrihost.com/domains?src=nav)), which is less than this platform costs in an afternoon, and the price is the same whether you buy it today or in month three — except that buying it today lets you finish Stages 5 and 9 instead of stopping at Stage 4. Azure's domain service is a reseller of `.com`-class names and is not the cheapest or simplest route to a `.co.za`, so this is a registrar purchase and then a nameserver change (§5.1).
 
 Two things to decide while you are at the registrar's search box, because they are hard to undo later:
 
-1. **The domain itself becomes the cookie scope**, so pick the name you want on every member's cookie jar. `accofinder.co.za` is what the whole document assumes; whatever you choose, do not choose one you already use for something else, because `CF_COOKIE_DOMAIN=.thatdomain` reaches every subdomain of it — including ones that have nothing to do with AccoFinder.
+1. **The domain itself becomes the cookie scope**, so pick the name you want on every member's cookie jar. `accofinder.com` is what the whole document assumes; whatever you choose, do not choose one you already use for something else, because `CF_COOKIE_DOMAIN=.thatdomain` reaches every subdomain of it — including ones that have nothing to do with AccoFinder.
 2. **Nine host names on it are not negotiable** (`www`, `account`, `portal`, `staff`, `provider`, `notify`, `pay`, `chat`, plus the apex in §5.2), and the phone app assumes those exact words. Names you do *not* need to reserve: `maps` (deliberately public-host-name-free) and `mobile` (there is no mobile server).
 
 Everything below this line is the stage you will run once the domain exists, and it changes not one step if you buy it next week.
 
 ---
 
-Everything in the rest of this stage uses `accofinder.co.za` as the **placeholder**. Substitute your domain throughout, including in Stage 6's tables.
+Everything in the rest of this stage uses `accofinder.com` as the **placeholder**. Substitute your domain throughout, including in Stage 6's tables.
 
 ### 5.1 Decide who serves DNS
 
@@ -484,7 +518,7 @@ Two ways, both fine — pick one and do not mix them:
 - **Your registrar's DNS** (Namecheap, Afrihost, Domainz, Cloudflare…). Cheaper (no zone fee), fewer clicks, and you will manage records in a panel you already know.
 - **Azure DNS zone.** Costs $0.50/month, and every record is a command I can help you run and you can see in the portal. Recommended if you would rather the whole platform be in one place.
 
-For Azure DNS: **Create a resource → DNS zone** (resource group from Stage 1), then in the zone's **Overview** you will see four `ns-*.azure-dns.net` names. At the registrar, replace the existing nameservers with those four (the record type is NS at the apex, sometimes labelled "custom nameservers" in the panel). Propagation is minutes to a few hours; while it is settling, `nslookup -type=ns accofinder.co.za` will still show the old ones.
+For Azure DNS: **Create a resource → DNS zone** (resource group from Stage 1), then in the zone's **Overview** you will see four `ns-*.azure-dns.net` names. At the registrar, replace the existing nameservers with those four (the record type is NS at the apex, sometimes labelled "custom nameservers" in the panel). Propagation is minutes to a few hours; while it is settling, `nslookup -type=ns accofinder.com` will still show the old ones.
 
 ### 5.2 The records
 
@@ -505,6 +539,12 @@ With Azure DNS (a `A` at the apex is required — an apex cannot be a CNAME, whi
 `maps` is not in the list on purpose: it has no public host name. It is reached by its `acco-maps.azurewebsites.net` address and guarded by `X-Internal-Token`. If you later want `maps.<domain>`, remember that making it browsable does not make it safe — the token is the only thing between it and a stranger paying for Mapbox calls on your account.
 
 Do **not** create a `mobile` record. There is no mobile server; the phone app dials the web and account hosts.
+
+Two rows this table was missing, both learned on 2026-12-14: `ops` → `acco-ops-588.azurewebsites.net`
+(the staff desk and the platform screens link to it, so it needs a host name like the others), and a
+`TXT` record named `asuid.<hostname>` for **every** host including the apex and `www` — see §5.3's
+correction. The apps' real names on this subscription carry the `-588` suffix, so `acco-web` above means
+`acco-web-588`.
 
 ### 5.3 Get the inbound IP, and prove you own the domain
 
@@ -531,13 +571,22 @@ Note `20.87.81.4` is not in the outbound list, and `102.133.250.161` is in both:
 
 The same two numbers are in the portal without the CLI, and that is usually the faster route: the app blade's **Settings → Properties** shows **Outbound IP addresses** (what Stage 4's firewall rule needs) and the App Service plan's **Overview** shows **Inbound IP** (what the apex `A` record needs). Two different numbers, both needed; do not substitute one for the other.
 
-Then, per app: **Custom domains → + Add custom domain**. Azure asks for two things — a `TXT` record named `dnsVerification.txt` (add it, then Refresh) and for `www` a verified **CNAME** ownership record, which the blade will show you the exact value of. On the apex it will offer an `A` record mapping instead. Once the domain is listed, use **Create certificate** (App Service managed certificate, free) rather than uploading anything; it validates the record and renews itself. Bind it afterwards via **+ Bindings → TLS/SSL bindings → SN I SSL** with **HTTPS Only** on.
+Then, per app: **Custom domains → + Add custom domain**. **Correction, measured 2026-12-14:** this is
+where the draft was wrong. Azure does not ask for a `dnsVerification.txt` record, and it does not accept
+a CNAME as proof for a subdomain. What it requires is a `TXT` record at **`asuid.<hostname>`** carrying
+the domain's ownership id, for the apex and for every subdomain you add — `asuid.www`, `asuid.account`,
+and so on. Add those first. The id is shown in the blade and is also printed by the failure you get if
+you skip it (`Hostname … does not have required verification record asuid.…`), and the CLI equivalent is
+§11I's four commands. Once the domain is listed, use **Create certificate** (App Service managed
+certificate, free) rather than uploading anything; it validates the record and renews itself. Bind it
+afterwards via **+ Bindings → TLS/SSL bindings → SNI SSL** with **HTTPS Only** on — by CLI, `az webapp
+config ssl bind` needs `--hostname` or it dies on a null `host_names` (§11I).
 
 Two App Service defaults to change while you are in each app's **Custom domains** screen:
 - **TLS/SSL settings → Minimum TLS version: 1.2.**
 - **General settings → HTTPS Only: On.** Our services build canonical URLs from `CF_PUBLIC_URL`, so an http visit that never upgrades is what produces a session cookie that a Secure browser refuses to send back.
 
-**Done when:** from a browser, `https://accofinder.co.za` shows a real certificate and `https://account.accofinder.co.za` answers something (a JSON health payload or a 503 while the app is empty — both are "DNS and TLS work"). `http://` redirects rather than serving.
+**Done when:** from a browser, `https://accofinder.com` shows a real certificate and `https://account.accofinder.com` answers something (a JSON health payload or a 503 while the app is empty — both are "DNS and TLS work"). `http://` redirects rather than serving.
 
 ---
 
@@ -625,9 +674,9 @@ Then, per app, two more things in **Settings → General settings**:
 
 Only the keys that *differ from the dev file* are listed. Everything else a service needs is in its `services/<name>/.env.sample`, which is the inventory of what the code reads — but do not copy `.env` files to Azure. `.env` is excluded from every artefact on purpose (Stage 12), and a stray `.env` in a deployed docroot means a credential inside a downloadable zip — or, for the container, inside a published image layer, which is the same mistake with a longer shelf life.
 
-Values are for `accofinder.co.za`; substitute your domain. The database host is the FQDN from Stage 3.2 and the port is **5432**.
+Values are for `accofinder.com`; substitute your domain. The database host is the FQDN from Stage 3.2 and the port is **5432**.
 
-**All nine, unchanged keys:** `CF_DB_HOST`, `CF_DB_PORT=5432`, `CF_DB_NAME=accofinder`, `CF_INTERNAL_SECRET`, `CF_COOKIE_DOMAIN=.accofinder.co.za`. `CF_DB_USER`/`CF_DB_PASSWORD` differ per service: `acco_owner` for `acco-account`, `acco_service` for the rest. **Do not set `CF_DB_SSL`** — unset means "decide from the host", and a non-loopback host is reached over TLS with the certificate verified, which is what Azure requires. Setting it to `disable` because "it worked locally" is the single most likely way to break every service at once.
+**All nine, unchanged keys:** `CF_DB_HOST`, `CF_DB_PORT=5432`, `CF_DB_NAME=accofinder`, `CF_INTERNAL_SECRET`, `CF_COOKIE_DOMAIN=.accofinder.com`. `CF_DB_USER`/`CF_DB_PASSWORD` differ per service: `acco_owner` for `acco-account`, `acco_service` for the rest. **Do not set `CF_DB_SSL`** — unset means "decide from the host", and a non-loopback host is reached over TLS with the certificate verified, which is what Azure requires. Setting it to `disable` because "it worked locally" is the single most likely way to break every service at once.
 
 **And until a domain exists (§5.0): leave `CF_COOKIE_DOMAIN` unset on all nine, and set `CF_COOKIE_SECURE=true` only once HTTPS Only is on.** Without a shared registrable domain there is no correct value for the first of those — `.azurewebsites.net` is a public suffix, so browsers refuse it — and the apps will each hold their own cookie on their own host, which is exactly the "sign-in does not carry" state §5.0's table describes.
 
@@ -635,14 +684,14 @@ Values are for `accofinder.co.za`; substitute your domain. The database host is 
 
 | Key | Value |
 |---|---|
-| `CF_PUBLIC_URL` | `https://accofinder.co.za` |
-| `CF_ACCOUNT` | `https://account.accofinder.co.za` |
-| `CF_ACCOUNT_INTERNAL` | `https://account.accofinder.co.za` |
-| `CF_PORTAL` | `https://portal.accofinder.co.za` |
-| `CF_STAFF` | `https://staff.accofinder.co.za` |
-| `CF_PROVIDER` / `CF_PROVIDER_INTERNAL` | `https://provider.accofinder.co.za` (both) |
-| `CF_NOTIFY` / `CF_NOTIFY_PUBLIC` | `https://notify.accofinder.co.za` (both) |
-| `CF_CHAT` / `CF_CHAT_PUBLIC` | `https://chat.accofinder.co.za` (both) |
+| `CF_PUBLIC_URL` | `https://accofinder.com` |
+| `CF_ACCOUNT` | `https://account.accofinder.com` |
+| `CF_ACCOUNT_INTERNAL` | `https://account.accofinder.com` |
+| `CF_PORTAL` | `https://portal.accofinder.com` |
+| `CF_STAFF` | `https://staff.accofinder.com` |
+| `CF_PROVIDER` / `CF_PROVIDER_INTERNAL` | `https://provider.accofinder.com` (both) |
+| `CF_NOTIFY` / `CF_NOTIFY_PUBLIC` | `https://notify.accofinder.com` (both) |
+| `CF_CHAT` / `CF_CHAT_PUBLIC` | `https://chat.accofinder.com` (both) |
 | `CF_MAPS_INTERNAL` | `https://acco-maps.azurewebsites.net` |
 | `CF_PORTAL_INTERNAL` / `CF_PORTAL_TIMEOUT_MS` | the portal host / `1500` — or leave both unset: this key falls back to `CF_PORTAL`, and 1500 ms is the code default. Hybrid pricing is the first thing this service calls portal for (`docs/hybrid-pricing-phase-1.md`) |
 | `CF_HYBRID_PRICING` / `CF_HYBRID_LANDLORD_IDS` | unset = the feature is off. They decide which cards show "Make an offer", and they must match `acco-portal`'s values exactly — a button on a unit the machine refuses is a seeker told their own number is broken |
@@ -652,6 +701,12 @@ Values are for `accofinder.co.za`; substitute your domain. The database host is 
 
 The `_INTERNAL` keys are server-side origins used for `GET /api/session/validate`; on this PC they are loopback (`http://127.0.0.1:8000`), on Azure they are the service's own https host, because nothing else can reach it. Leaving them at `127.0.0.1` is not a fallback, it is a service that cannot sign anybody in.
 
+**What this estate runs since 2026-12-14 (§11I):** the `*_INTERNAL` and `*_API` keys point at
+`https://acco-<name>-588.azurewebsites.net` rather than at the domain. Both hosts reach the same app, so
+either value works; the free host name was kept so an inter-service call never depends on DNS delegation,
+a certificate renewal, or the apex redirect being healthy. The browser-facing keys in the tables above
+(`CF_ACCOUNT`, `CF_PORTAL`, `CF_CHAT`, …) are the domain, because those are URLs a member is sent to.
+
 #### `acco-account` (PHP identity — the most different one)
 
 | Key | Value |
@@ -659,13 +714,13 @@ The `_INTERNAL` keys are server-side origins used for `GET /api/session/validate
 | `CF_APP_ENV` | `production` |
 | `CF_DB_USER` / `CF_DB_PASS` | `acco_owner` / its password — note `CF_DB_PASS`, not `CF_DB_PASSWORD`; this service is PHP and has its own config reader |
 | `CF_DB_SSLMODE` | `verify-full` (libpq vocabulary; `require` if the certificate chain ever gives you trouble) |
-| `CF_COOKIE_DOMAIN` | `.accofinder.co.za` |
+| `CF_COOKIE_DOMAIN` | `.accofinder.com` |
 | `CF_COOKIE_SAMESITE` | `Lax` |
 | `CF_COOKIE_SECURE` | `true` — it would default to true anyway outside dev; set it so nobody later "fixes" it |
 | `CF_SESSION_COOKIE` | `cf_session` |
 | `CF_SESSION_TTL_DAYS` | `14` |
-| `CF_PUBLIC_URL` | `https://account.accofinder.co.za` |
-| `CF_PLATFORM_URL` | `https://accofinder.co.za` |
+| `CF_PUBLIC_URL` | `https://account.accofinder.com` |
+| `CF_PLATFORM_URL` | `https://accofinder.com` |
 | `CF_MAIL_TRANSPORT` | `brevo` + `CF_BREVO_API_KEY`, `CF_BREVO_FROM_EMAIL` (a verified sender address), `CF_BREVO_FROM_NAME=AccoFinder` |
 | `CF_SMS_TRANSPORT` | `console` for launch, `twilio` + `CF_TWILIO_*` when a number is bought |
 | `CF_MFA_DEFAULT_CHANNEL` | `email` |
@@ -683,7 +738,7 @@ The `_INTERNAL` keys are server-side origins used for `GET /api/session/validate
 
 #### `acco-portal` (landlord portal — the one that owns the photos)
 
-Everything from its `.env.sample` plus: `CF_SELF_URL=https://portal.accofinder.co.za`, `CF_ACCOUNT_API=https://account.accofinder.co.za`, `CF_ACCOUNT_WEB_URL=https://account.accofinder.co.za`, `CF_CHAT_URL`/`CF_CHAT_WEB_URL`/`CF_CHAT_PUBLIC=https://chat.accofinder.co.za`, `CF_MAPS_INTERNAL_URL=https://acco-maps.azurewebsites.net` (this service's own name for the map key — `services/web` calls it `CF_MAPS_INTERNAL`; same target, two spellings, and setting the wrong one leaves the property form's address search dead), plus the Stage 4.3 blob block and the Stage 4.4 `CF_STORAGE_DIR`/`CF_STAGING_DIR`.
+Everything from its `.env.sample` plus: `CF_SELF_URL=https://portal.accofinder.com`, `CF_ACCOUNT_API=https://account.accofinder.com`, `CF_ACCOUNT_WEB_URL=https://account.accofinder.com`, `CF_CHAT_URL`/`CF_CHAT_WEB_URL`/`CF_CHAT_PUBLIC=https://chat.accofinder.com`, `CF_MAPS_INTERNAL_URL=https://acco-maps.azurewebsites.net` (this service's own name for the map key — `services/web` calls it `CF_MAPS_INTERNAL`; same target, two spellings, and setting the wrong one leaves the property form's address search dead), plus the Stage 4.3 blob block and the Stage 4.4 `CF_STORAGE_DIR`/`CF_STAGING_DIR`.
 
 Two more since hybrid pricing Phase 1 (`docs/hybrid-pricing-phase-1.md`):
 
@@ -692,39 +747,39 @@ Two more since hybrid pricing Phase 1 (`docs/hybrid-pricing-phase-1.md`):
 
 #### `acco-staff`
 
-`CF_ACCOUNT=https://account.accofinder.co.za`, `CF_PORTAL=https://portal.accofinder.co.za`, `CF_WEB=https://accofinder.co.za`, `CF_MEDIA_BASE=` the blob URL, `CF_DB_POOL_MAX=4`. The staff desk is HTML links to neighbours, no server-to-server calls, so it is the simplest one.
+`CF_ACCOUNT=https://account.accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_WEB=https://accofinder.com`, `CF_MEDIA_BASE=` the blob URL, `CF_DB_POOL_MAX=4`. The staff desk is HTML links to neighbours, no server-to-server calls, so it is the simplest one.
 
 Consider a further guard here: `staff.<domain>` is a review desk for your own staff. App Service cannot restrict by IP per app on Basic without a Premium feature, so the practical controls are the account service's role check and the fact that no staff accounts exist until you make them. Tell me if you want a "only these email addresses may sign in as staff" rule in the account service; that is a code change, not a portal setting.
 
 #### `acco-provider`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = `https://account.accofinder.co.za`, `CF_MARKET=https://portal.accofinder.co.za`, `CF_WEB_INTERNAL=https://accofinder.co.za`, `CF_CHAT`/`CF_CHAT_PUBLIC` = chat, `CF_WEB=https://accofinder.co.za`, `CF_PORTAL=https://portal.accofinder.co.za`, `CF_DB_POOL_MAX=4`, plus Stage 4.4's two storage paths.
+`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = `https://account.accofinder.com`, `CF_MARKET=https://portal.accofinder.com`, `CF_WEB_INTERNAL=https://accofinder.com`, `CF_CHAT`/`CF_CHAT_PUBLIC` = chat, `CF_WEB=https://accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_DB_POOL_MAX=4`, plus Stage 4.4's two storage paths.
 
 Leave `CF_MEDIA_BACKEND` unset here. Setting it to `blob` on this service is a boot error by design (its evidence photos are on disk and the retention rules depend on that).
 
 #### `acco-notify`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_PAY_INTERNAL=https://pay.accofinder.co.za`, `CF_PAY_SUBSCRIPTION_PATH=/internal/subscriptions/active`, `CF_REQUIRE_SUBSCRIPTION=0` for launch, `CF_SELF_URL=https://notify.accofinder.co.za`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF`/`CF_CHAT_PUBLIC` as the https hosts, `CF_DB_POOL_MAX=4`.
+`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_PAY_INTERNAL=https://pay.accofinder.com`, `CF_PAY_SUBSCRIPTION_PATH=/internal/subscriptions/active`, `CF_REQUIRE_SUBSCRIPTION=0` for launch, `CF_SELF_URL=https://notify.accofinder.com`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF`/`CF_CHAT_PUBLIC` as the https hosts, `CF_DB_POOL_MAX=4`.
 
 Two keys unique to this service:
 - `CF_LOG_FILE` — set it to **`none`**. The console transports append to a log file; on App Service the app directory is not a place you want a growing file, and the platform collects stdout anyway.
-- `CF_MAIL_TRANSPORT` / `CF_SMS_TRANSPORT` — these are the **notification** credentials, deliberately separate from the account service's auth-flow keys, so a stray `CF_TWILIO_ACCOUNT_SID` here is not a typo but a second product's keys. For launch: `smtp` with `CF_SMTP_HOST=smtp-relay.brevo.com`, `CF_SMTP_PORT=587`, `CF_SMTP_SECURE=0`, `CF_SMTP_USER`/`CF_SMTP_PASSWORD` = the Brevo SMTP login, `CF_SMTP_FROM=notifications@accofinder.co.za`.
+- `CF_MAIL_TRANSPORT` / `CF_SMS_TRANSPORT` — these are the **notification** credentials, deliberately separate from the account service's auth-flow keys, so a stray `CF_TWILIO_ACCOUNT_SID` here is not a typo but a second product's keys. For launch: `smtp` with `CF_SMTP_HOST=smtp-relay.brevo.com`, `CF_SMTP_PORT=587`, `CF_SMTP_SECURE=0`, `CF_SMTP_USER`/`CF_SMTP_PASSWORD` = the Brevo SMTP login, `CF_SMTP_FROM=notifications@accofinder.com`.
 
 #### `acco-pay`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_NOTIFY=https://notify.accofinder.co.za`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF` = the https hosts, `CF_PUBLIC_URL=https://pay.accofinder.co.za`, `CF_PAYSTACK_BASE=https://pay.accofinder.co.za`, `CF_CURRENCY=ZAR`, `CF_GATEWAY=paystack` once the keys are in (`auto` silently picks the stub when the secret key is missing, and a stub gateway on a production payment host is the kind of success that looks fine and does nothing), `CF_PAYSTACK_SECRET_KEY`/`CF_PAYSTACK_PUBLIC_KEY`/`CF_PAYSTACK_WEBHOOK_SECRET` from the Paystack dashboard, `CF_DB_POOL_MAX=3`.
+`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_NOTIFY=https://notify.accofinder.com`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF` = the https hosts, `CF_PUBLIC_URL=https://pay.accofinder.com`, `CF_PAYSTACK_BASE=https://pay.accofinder.com`, `CF_CURRENCY=ZAR`, `CF_GATEWAY=paystack` once the keys are in (`auto` silently picks the stub when the secret key is missing, and a stub gateway on a production payment host is the kind of success that looks fine and does nothing), `CF_PAYSTACK_SECRET_KEY`/`CF_PAYSTACK_PUBLIC_KEY`/`CF_PAYSTACK_WEBHOOK_SECRET` from the Paystack dashboard, `CF_DB_POOL_MAX=3`.
 
-Paystack itself needs configuring: a live webhook URL `https://pay.accofinder.co.za/api/webhooks/paystack` — that route is in `services/payments/src/core/Router.js:83` and it is deliberately outside the internal-token guard, because its authenticity comes from the HMAC signature instead. Put the dashboard's "Webhook secret" value in `CF_PAYSTACK_WEBHOOK_SECRET`.
+Paystack itself needs configuring: a live webhook URL `https://pay.accofinder.com/api/webhooks/paystack` — that route is in `services/payments/src/core/Router.js:83` and it is deliberately outside the internal-token guard, because its authenticity comes from the HMAC signature instead. Put the dashboard's "Webhook secret" value in `CF_PAYSTACK_WEBHOOK_SECRET`.
 
 #### `acco-chat`
 
-`CF_ACCOUNT_URL=https://account.accofinder.co.za`, `CF_ACCOUNT_INTERNAL=https://account.accofinder.co.za`, `CF_COOKIE_DOMAIN=.accofinder.co.za`, `CF_SESSION_COOKIE=cf_session`, `CF_REQUIRE_VERIFIED=1`, `CF_REQUIRE_CSRF_HEADER=1` (the dev sample ships `0`; a deployed chat that accepts a state-changing POST without `X-Requested-With` is a CSRF hole), `CF_DB_POOL_MAX=4`, and
+`CF_ACCOUNT_URL=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://account.accofinder.com`, `CF_COOKIE_DOMAIN=.accofinder.com`, `CF_SESSION_COOKIE=cf_session`, `CF_REQUIRE_VERIFIED=1`, `CF_REQUIRE_CSRF_HEADER=1` (the dev sample ships `0`; a deployed chat that accepts a state-changing POST without `X-Requested-With` is a CSRF hole), `CF_DB_POOL_MAX=4`, and
 
 ```
 CF_ALLOWED_ORIGIN_REGEX=https://([a-z0-9-]+\.)*accofinder\.co\.za
 ```
 
-That regex is what lets a browser on `portal.accofinder.co.za` open a socket to `chat.accofinder.co.za`. Left at its dev value (`.localhost`), every WebSocket from the deployed site is refused by CORS and the symptom is "chat never connects" with no error in the page.
+That regex is what lets a browser on `portal.accofinder.com` open a socket to `chat.accofinder.com`. Left at its dev value (`.test`), every WebSocket from the deployed site is refused by CORS and the symptom is "chat never connects" with no error in the page.
 
 #### `acco-maps`
 
@@ -736,7 +791,7 @@ CF_MAPBOX_ACCESS_TOKEN=<the pk. token>
 CF_GOOGLE_MAPS_API_KEY=<optional>
 CF_MAPS_PROVIDER=auto
 CF_MAPS_COUNTRY=za
-CF_GEOCODE_USER_AGENT=accofinder-maps/1.0 (https://accofinder.co.za)
+CF_GEOCODE_USER_AGENT=accofinder-maps/1.0 (https://accofinder.com)
 ```
 
 `CF_HOST=0.0.0.0` is not optional here: `services/maps` defaults to binding `127.0.0.1`, which on a container means the platform cannot route to it and every map in the product goes grey. Nominatim's usage policy asks for a reachable contact in the User-Agent, hence the URL.
@@ -1123,25 +1178,25 @@ Two things to take from that table. A 200 at `/` today is not success and should
 The checks themselves: these exist already and they are the reason a deploy can be *proved* rather than eyeballed. From `C:\Users\hp\Desktop\ACCOFINDER`, pointed at the deployed names instead of the LAN:
 
 ```powershell
-node tools/app-api-check.js --host accofinder.co.za --email <your test account>
+node tools/app-api-check.js --host accofinder.com --email <your test account>
 ```
 
 Caveat worth knowing before you spend twenty minutes: that script builds `http://<host>:<port>` origins, tries the platform's dev ports first, and its `--host` is documented as the address a phone uses. It has not been adapted to the deployed https/subdomain shape — the app has (Stage 9), the checker has not. Until it is, use the browser and these:
 
 | # | Check | Needs the domain? | Expected |
 |---|---|---|---|
-| 1 | `https://accofinder.co.za` | no | styled homepage (if it loads unstyled, `/static/accofinder.css` 404s: the design system did not travel — for the eight zip apps that is the CI `cp`, for `acco-account` it is the image's `COPY shared/ui`) |
-| 2 | `https://account.accofinder.co.za/api/health` | no | JSON naming the account service |
+| 1 | `https://accofinder.com` | no | styled homepage (if it loads unstyled, `/static/accofinder.css` 404s: the design system did not travel — for the eight zip apps that is the CI `cp`, for `acco-account` it is the image's `COPY shared/ui`) |
+| 2 | `https://account.accofinder.com/api/health` | no | JSON naming the account service |
 | 3 | register a throwaway account | no | a Brevo email arrives within a minute; the code verifies. On `acco-account.azurewebsites.net` this still works, because it is one host end to end |
 | 4 | sign in, then browse the portal | **yes** | the `cf_session` cookie shows on **both** `account.` and `portal.` in DevTools → Application → Cookies, with `Secure` and `Domain=<your domain>`. A cookie that appears on one host only means `CF_COOKIE_DOMAIN` is missing the leading dot on one app |
 | 5 | upload a listing photo | **yes** (a landlord session is the whole test) | it appears immediately, and its `img src` is the blob host. Then **redeploy the portal** and look again: still there = Blob is working; gone = the photo went to disk inside the docroot |
 | 6 | search listings near a real Cape Town address | no | markers and results; a grey map means `CF_MAPS_INTERNAL` or the Mapbox token or `CF_HOST` |
 | 7 | a chat between seeker and landlord | **yes** | the socket connects (if it hangs at "connecting", it is `CF_ALLOWED_ORIGIN_REGEX`) |
 | 8 | sign out, then try `/api/me` in DevTools | no, on that one host | 401 `unauthenticated`, not 500 |
-| 9 | `https://staff.accofinder.co.za` as a non-staff account | **yes** | refused. A staff desk that admits a landlord is not a deploy problem, it is a platform problem |
+| 9 | `https://staff.accofinder.com` as a non-staff account | **yes** | refused. A staff desk that admits a landlord is not a deploy problem, it is a platform problem |
 | 10 | kill the database firewall rule for a moment | no | health goes 503 and pages fail *loudly*; restore it. Do this once so you know what the failure looks like before it is a surprise |
 
-**Before the domain exists, that is 7 of 10 checks available** — and the three you cannot run are the ones that would have told you whether the cookie design works at all, so budget them for the day the domain goes in rather than skipping them permanently. Rows 1–3, 6, 8 and 10 all run once you swap the written host for Azure's free one, one for one: `https://accofinder.co.za` becomes `https://acco-web.azurewebsites.net`, and `https://account.accofinder.co.za/api/health` becomes `https://acco-account.azurewebsites.net/api/health`. Everything else in the table is a behaviour check, not a name check, so it reads the same either way.
+**Before the domain exists, that is 7 of 10 checks available** — and the three you cannot run are the ones that would have told you whether the cookie design works at all, so budget them for the day the domain goes in rather than skipping them permanently. Rows 1–3, 6, 8 and 10 all run once you swap the written host for Azure's free one, one for one: `https://accofinder.com` becomes `https://acco-web.azurewebsites.net`, and `https://account.accofinder.com/api/health` becomes `https://acco-account.azurewebsites.net/api/health`. Everything else in the table is a behaviour check, not a name check, so it reads the same either way.
 
 Then re-run the local offline gates, which must still pass after any last-minute setting:
 
@@ -1490,11 +1545,11 @@ peer rather than assert from an idle breaker.
 **Two things no restart can fix, and both were already on this document's open list:**
 
 1. **Sign-in cannot persist anywhere.** The session cookie is built with `CF_COOKIE_DOMAIN`, whose
-   default in `services/account/src/Core/Config.php:121` is `.accofinder.localhost`; `Domain=` is only
+   default in `services/account/src/Core/Config.php:121` is `.accofinder.test`; `Domain=` is only
    omitted when the spec's domain is empty (`src/Core/Response.php:~145`), and `Config::get()` treats an
    empty *environment* value as unset, so setting `CF_COOKIE_DOMAIN=""` in Azure does **not** produce a
-   host-only cookie — it falls back to the `.localhost` default, which a browser refuses to store for a
-   `*.azurewebsites.net` response. So a login can stick on one host only after a code change, and it
+   host-only cookie — it falls back to the `.test` default, which the browser discards for a
+   `*.azurewebsites.net` response because that host is not inside it. So a login can stick on one host only after a code change, and it
    still cannot be shared across the nine hosts: §5.0 and §16.1 record why `.azurewebsites.net` is on
    the Public Suffix List. This is the domain decision, not a settings gap.
 2. **`acco-maps` has no map provider.** Its own `/api/health` answers `mapbox:false, google:false,
@@ -1521,11 +1576,11 @@ a password, because the *clearing* cookie is built by the same function as the r
 
 ```
 POST https://acco-account.azurewebsites.net/api/logout   →  200
-Set-Cookie: cf_session=; Max-Age=0; Path=/; Domain=.accofinder.localhost; HttpOnly; SameSite=Lax; Secure
+Set-Cookie: cf_session=; Max-Age=0; Path=/; Domain=.accofinder.test; HttpOnly; SameSite=Lax; Secure
 ```
 
 RFC 6265 §5.2.3 discards a cookie whose `Domain` is not the request host or a parent of it, and
-`accofinder.localhost` is neither for `acco-account.azurewebsites.net`. So the successful-login response
+`accofinder.test` is neither for `acco-account.azurewebsites.net`. So the successful-login response
 is discarded exactly like this one, no app ever sees a session, and every signed-in page bounces back to
 the login screen. `Config.php:121` supplies that default, `Response.php:~145` omits `Domain=` only when
 the domain is empty, and `Config::get()` treats an **empty environment value as unset** — which is why
@@ -1541,7 +1596,7 @@ were set, so the deployed login page was rendering:
 "landlord":"https://portal.acco-web.azurewebsites.net"   ← invented host, 404 at Azure
 ```
 
-The dev pattern (`portal.accofinder.localhost:3020`) had been carried into production as a prefix trick
+The dev pattern (`portal.accofinder.test:3020`) had been carried into production as a prefix trick
 that only pays off once a real domain exists. Setting the five keys to the actual app hosts fixed all
 three pages of that flow at once — `/login`, `/verify` and `/register` all render
 `"landlord":"https://acco-portal.azurewebsites.net"` now, which is the fix for "after email verification
@@ -1636,7 +1691,7 @@ window and are not member data. `acco-web` came back up on its own commit (200, 
 with a 15:26Z boot) and `acco-portal` / `acco-staff` still answer 200.
 
 **7. What this deploy did *not* fix.** §11F defect 1 is untouched: `CF_COOKIE_DOMAIN` is still unset, so
-the session cookie is still `.accofinder.localhost` and still discarded by the browser, so **signing in
+the session cookie is still `.accofinder.test` and still discarded by the browser, so **signing in
 on the deployed site still goes nowhere**. That is #265 and it needs the domain, not a deploy. Also
 still absent from Azure's settings, which means the code's own defaults are what runs:
 `CF_OTP_TTL_MINUTES`, `CF_OTP_MAX_ATTEMPTS`, `CF_RESET_TTL_MINUTES`, `CF_LOGIN_MAX_ATTEMPTS`. If the
@@ -1708,9 +1763,9 @@ for a future pipeline edit is `workflow_dispatch`, which runs the same file with
 
 **What the live screen actually says, measured rather than imagined.** `az webapp config appsettings list`
 shows `CF_COOKIE_DOMAIN` is **absent** from the account app (§11G point 7 said the same and this re-read
-confirms it), so the code's default `.accofinder.localhost` is what the cookie asks for, and the
+confirms it), so the code's default `.accofinder.test` is what the cookie asks for, and the
 domain-mismatch branch is the one a deployed visitor gets. Its text prints both measured values — you are
-on `acco-account.azurewebsites.net`, the cookie asks to be stored for `.accofinder.localhost` — and closes
+on `acco-account.azurewebsites.net`, the cookie asks to be stored for `.accofinder.test` — and closes
 with "This is the deployment, not your password." Three links and nothing else can move the visitor — check
 again, open the target anyway, log in again: there is
 no `meta http-equiv="refresh"` (0 hits in the served HTML) and no redirecting script of its own — the page
@@ -1734,24 +1789,661 @@ now waits for `/healthz` is what stops the next reader from having to find that 
 
 ---
 
+## 11I. 2026-12-14 — the domain cutover, measured
+
+**There is a domain now.** `accofinder.com`, registered at GoDaddy, DNS served by an **Azure DNS
+zone** in the `accofinder` resource group. Delegation is complete and visible from this machine:
+`nslookup -type=ns accofinder.com` returns `ns1-03.azure-dns.com` … `ns4-03.azure-dns.info`. The nine
+host names in §5.2 exist, every one of them has a free managed certificate, and the estate answers on
+the domain. This section records what was built, and the places where §5.0–§5.3 were wrong.
+
+### What is on the zone
+
+Twenty-two record sets. The ones that are not obvious:
+
+| Type | Name | Value | Why it is there |
+|---|---|---|---|
+| `A` | `@` | `20.87.81.8` | the plan's inbound VIP |
+| `A` | `@` | `102.133.218.40` | the second address in `possibleInboundIpAddresses` — two `A` records so the apex survives whichever VIP the front end happens to answer on |
+| `CNAME` | `www` | `acco-web-588.azurewebsites.net` | web is on `www`, not the apex |
+| `CNAME` | `account`, `portal`, `staff`, `provider`, `ops`, `chat`, `notify`, `pay` | `acco-<name>-588.azurewebsites.net` | one per app; `ops` is here now, which §5.2's table did not list |
+| `TXT` | `asuid`, `asuid.www`, `asuid.<each sub>` | the domain ownership id | **the record Azure actually checks** — see the correction below |
+| `TXT` | `@` | `v=spf1 include:spf.brevo.com ~all` | sender policy for the mail service; `spf.brevo.com` was read live, it publishes Brevo's sending ranges and ends `-all` |
+| `TXT` | `_dmarc` | `v=DMARC1; p=none; pct=100;` | monitoring-only policy, the safe first value; no `rua` because `accofinder.com` has no mailbox to receive reports |
+
+`maps` is still deliberately host-name-free, so it is reached only on `acco-maps-588.azurewebsites.net`.
+
+### §5.3 was wrong about how you prove the domain
+
+The draft says Azure asks for a `TXT` record named `dnsVerification.txt` and proves subdomains by
+CNAME. On App Service Linux, in December 2026, it asks for neither. **Every hostname needs a `TXT`
+record at `asuid.<that hostname>` whose value is the domain's ownership id** — including `asuid.www`
+and the apex's own `asuid`. Without it the hostname add fails with
+`Hostname (www.accofinder.com) does not have required verification record asuid.www.accofinder.com`,
+and that error text is where the expected value is printed (it also appears in the portal blade's
+"validate" step). The id for this domain is a 64-hex string; it is public by nature — it lives in DNS —
+so read it from the error rather than from this document.
+
+Consequence: the zone has eleven `asuid` records, not one, and they must exist **before** the hostname
+add, not after. Sequence that works:
+
+```bash
+# 1. one TXT per hostname, plus the apex
+az network dns record-set txt add-record -g accofinder -z accofinder.com -n asuid.www \
+  -v "<the ownership id>"
+# 2. bind the hostname (the app must already be Running)
+az webapp config hostname add -g accofinder -w acco-web-588 --hostname www.accofinder.com
+# 3. import the free managed cert — this takes minutes, not seconds
+az webapp config ssl create -g accofinder --name acco-basic --hostname www.accofinder.com
+# 4. bind it. --hostname is not optional here.
+az webapp config ssl bind -g accofinder --name acco-web-588 \
+  --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname www.accofinder.com
+```
+
+### Four things that cost time, so they are written down
+
+1. **`az webapp config ssl bind` crashes without `--hostname`.** For a managed certificate the CLI
+   reads `found_cert.host_names`, which ARM returns as `None` for these certs, and the command dies with
+   `'NoneType' object has no attribute 'len'` after it has already done nothing. Passing `--hostname`
+   takes the other branch and the binding lands.
+2. **A site `PUT` must carry `location: "southafricanorth"`, not `"South Africa North"`.** An
+   Azure Policy on this subscription ("approved regions") rejects the display form with
+   `RequestDisallowedByAzure`, which reads like a permission problem and is not one.
+3. **A hostname's SSL state only changes when `toUpdate` is true.** Editing `hostNameSslStates` in a
+   site `PUT` with `toRemove: false` and no `toUpdate: true` is accepted with HTTP 202 and silently
+   does nothing; the binding appears minutes later only via `ssl bind`.
+4. **App settings are a POST-only ARM action.** `GET .../config/appsettings/list` returns 405, so the
+   first attempt to back them up wrote ten empty files. `az webapp config appsettings list` is the
+   correct read, and a backup of the whole estate costs one loop.
+
+### The restart storm, and the setting that ends it
+
+Writing app settings restarts the app. Ten apps on one B1 core restarted at once, and six of them
+came back as `503`/`000` because the platform kills a container that has not bound port 8080 inside
+600 s — which is less than ten Node/PHP containers take to boot on a shared vCore. The fix is not
+patience, it is:
+
+```bash
+az webapp config appsettings set -g accofinder -n <app> \
+  --settings WEBSITES_CONTAINER_START_TIME_LIMIT=900
+```
+
+That is now on all ten apps. After it, every host returned 200 without further intervention
+(`/api/health` on the nine domain hosts, 0.27 s–1.08 s each). Two readings worth keeping: a `503` from
+the *frontend* with a `401` from the same app's `scm` host means the container is alive and Kudu is
+merely unauthenticated — it is not a dead app; and an empty response from a Kudu command is usually my
+own quoting, not a missing log.
+
+### What the repoint wrote
+
+Three passes, because one pass could only see one class of problem:
+
+| Pass | Script | Written | What it could see |
+|---|---|---|---|
+| 1 repoint | `.scratch/repoint-domain-2026-12-14.js` | 59 settings | URLs already in an app's settings that named `acco-*-588.azurewebsites.net`. Browser-facing keys moved to the domain; `*_INTERNAL`, `CF_ACCOUNT_API`, maps, blob, registry and `CF_DB_*` stayed on `azurewebsites.net` on purpose |
+| 2 fill | `.scratch/fill-url-keys-2026-12-14.cjs` | 29 keys | keys the code reads that **no app ever had**. A missing key falls back to the value written in the service's own `Config`, which was `http://portal.accofinder.test` or `http://127.0.0.1:3100` — a name that does not exist. Each value is derived from that fallback: a `.test` default becomes the public origin, a `127.0.0.1:<port>` default becomes the internal origin of whichever service owns that port in its `.env` |
+| 3 env | `.scratch/config-gap-2026-12-14.cjs --apply` | 72 keys | integration keys that exist in `services/<name>/.env` and were never pushed. Any value containing `accofinder.test`, `localhost` or `127.0.0.1` is refused by the script, so a dev URL cannot be pushed into production by accident, and `CF_DB_*`/`CF_HOST`/`CF_PORT` are never read from `.env` |
+
+`CF_COOKIE_DOMAIN=.accofinder.com` is on all ten. `services/account`'s `cookieDomainFor()` returns the
+shared domain only for a host inside it, so the old `*.azurewebsites.net` URLs degrade to host-only
+cookies instead of breaking — which is why they were left reachable.
+
+### A secret that was missing, and one that leaked
+
+`POST /api/register` answered `500 code_secret_not_configured`: **`acco-account-588` had no
+`CF_CODE_SECRET`**, so every code endpoint (register, verify, resend, forgot-password) was dead on
+arrival. §11D recorded one being written on 2026-10-26 — that was the *previous* estate; this
+subscription contains only the ten `-588` apps, and the secret did not travel with them. A fresh
+`randomBytes(32)` was written (fingerprint `56ea0adb`, 64 chars) after measuring `account.users` 0 rows,
+`account.sessions` 0 and `account.otp_codes` 0 open, so nothing was retired by it. §11D's claim holds:
+rotating this key touches no password and no session.
+
+The other direction is worse and is mine: the first settings-dump loop masked keys by *name*
+(`SECRET|KEY|TOKEN`) and so printed the live `CF_DB_PASSWORD` and part of a blob SAS into the terminal.
+Treat that password as burned — `tools/deploy/rotate-db-password.mjs --rotate acco_owner` is the way out
+and it is queued behind the cutover. From here on, settings are read as `name`, `length` and a SHA-256
+fingerprint (first 8 hex). Fingerprints are enough to prove the important thing, which is that
+`CF_INTERNAL_SECRET` is the same value on all ten apps (`43e323fd`) and `CF_IDENTITY_KEY` exists only
+where it is used (`acco-account-588`), which is correct: every other service validates a session by
+calling account, it never verifies a token itself.
+
+### The apex redirect
+
+`services/web/src/middleware/CanonicalHost.js` is new and sits first in the stack, before the security
+headers and before any session work: a request whose `Host`/`X-Forwarded-Host` is the bare domain gets
+`301 → https://www.accofinder.com` with the path and query preserved. It is inert unless
+`CF_PUBLIC_URL` names a `www.` host, so a dev box and the `azurewebsites.net` fallback are untouched.
+Proven offline (`apex/listing/42?ref=mail → 301 https://www.accofinder.com/listing/42?ref=mail`, and
+`www` / `azurewebsites` / no-host / `scm` all fall through) and in production with curl.
+
+### The phone app
+
+`PLATFORM_SUBDOMAINS.web` in `apps/mobile/src/api/origins.js` is now `'www'`, not `''`. The apex answers
+301, and a 301 in response to a `POST` is followed by a bodyless `GET` — so a phone dialling the apex
+would turn every write into a read. `tools/app-origins-check.js` was updated with the rule and passes
+51/51. Point a build at production by creating `apps/mobile/.env.local` with
+`EXPO_PUBLIC_CF_HOST=accofinder.com`, or type the same value into **Settings → Diagnostics** in Expo Go
+and watch the three origins change.
+
+### Still open because they belong to accounts outside Azure
+
+- **Brevo domain authentication**: the three values are generated per account in Brevo's own UI and
+  cannot be derived — a `TXT` at `@` (`brevo-code:<token>`), and two `CNAME`s
+  `brevo1._domainkey → b1.<token>.dkim.brevo.com` and `brevo2._domainkey → b2.<token>.dkim.brevo.com`.
+  SPF and DMARC are already published, so signing the domain is the last piece. Until it is done,
+  `CF_SMTP_FROM` and `CF_BREVO_FROM_EMAIL` stay on the address that Brevo already accepts
+  (`debokoanej@gmail.com`); moving them to `no-reply@accofinder.com` first would make Brevo refuse
+  the send outright.
+- **Paystack**: `acco-pay-588` has `CF_GATEWAY=auto` and **no secret/public/webhook keys** — they are
+  empty in `services/payments/.env` too, so checkout is running in its offline shape. Real keys, and
+  the Paystack dashboard's success-redirect and webhook URLs pointed at `https://pay.accofinder.com`,
+  are one action.
+- **Twilio / Google Maps** are likewise unset; notify sends SMS to the console transport and maps uses
+  Mapbox, which is now configured.
+
+**Done when**, from a clean shell: `https://accofinder.com/<anything>` is a 301 to `www`; all nine
+`https://<sub>.accofinder.com/api/health` answer 200; `openssl s_client` on any of them reports a
+`CN=` for that host; `curl -v http://account.accofinder.com` redirects rather than serving; a login on
+`account.accofinder.com` sets `cf_session` with `Domain=.accofinder.com; HttpOnly; Secure; SameSite=Lax`;
+and the same cookie reaches `/api/me` on web, portal, staff, provider and ops without being re-typed.
+
+Every one of those is now measured, in `.scratch/stage4-smoke-2026-12-14.cjs` — the register → verify →
+login → replay run described at the end of §11J.
+
+---
+
+## 11J. 2026-12-14 — the estate would not come back up, and what that costs
+
+**The symptom.** After passes 2 and 3 wrote their settings, eight of ten apps stopped answering:
+
+```
+web 000   account 200   portal 000   staff 000   provider 000
+ops 000   chat  000     notify 000   pay   200   maps   000
+```
+
+Not `503`, `000` — no response at all, because the platform had **stopped** the sites: each container was
+killed for never binding port 8080 inside `WEBSITES_CONTAINER_START_TIME_LIMIT`, and then restarted into
+the same fate. `acco-web-588` had been looping for over an hour before anyone read a log.
+
+**The two timings that explain it**, from `/home/LogFiles/StartupLogs/` on that same app, same code, same
+image, six hours apart:
+
+| | `npm start` issued | npm prints its version | verdict |
+|---|---|---|---|
+| 08:23:58 | startup.sh runs | 08:24:36 — **38 s** later | probe succeeded after **658 s** |
+| 14:31:51 | startup.sh runs | 14:33:42 — **111 s** later | probe failed after **900 s**, `No listening ports were detected` |
+
+Both rows are absurd — `npm` printing a version string should take half a second — and the second is five
+times worse than the first. The only difference between them is how many other containers were booting at
+the same time. `Kernel.start()` calls `web.listen()` **before** it pings the database, so a container that
+was ever scheduled has a socket; the absence of the `listening on` line therefore means the process was
+never given a CPU, not that it hung on a peer. Ten always-on containers (`alwaysOn=true` on all ten,
+checked) on one B1 (1 shared vCore, 1.75 GB) cannot start together, and a settings write to all ten is the
+fastest way to prove it.
+
+**What fixed it.** Two things, both free:
+
+1. `az webapp stop` on the eight thrashing apps, so the core has one boot to make instead of eight.
+2. `az webapp config set --startup-file "node src/server.js"` on the eight built-in Node apps. Their
+   `npm start` is literally that command, so npm's own bootstrap was 40–170 s of the boot window spent
+   doing nothing useful on a starved core. `acco-account` (custom Docker image, `/home/site/startup.sh`)
+   and `acco-chat` (PYTHON\|3.12) were left alone.
+
+Then start them one at a time, waiting for `/api/health` between each
+(`.scratch/serial-boot-2026-12-14.cjs`, which logs to `.scratch/serial-boot.log`):
+
+```
+web 250s (first: image re-pull)   portal 44s   notify 43s   staff  72s   provider 70s
+ops  71s                          chat  106s   maps   71s   pay    up     account up
+```
+
+44–106 seconds each. The same containers that could not start in 900 together start in about a minute
+alone. **The rule this writes down: never let two settings passes touch the whole estate in one go** — write
+one app, wait for `/api/health`, move on — because every write is a restart and a restart is 900 seconds of
+that app's life it may not get.
+
+**The number that follows from it.** B1 is not enough for ten always-on containers. It is enough for them to
+*run* (the estate has been serving on it all day) and not enough for them to *start*. Either the plan grows,
+or the estate stops being ten always-on apps. This is a money decision and it belongs to the owner, so it is
+recorded here rather than acted on.
+
+**Two audits that came back clean**, because a recovery is not proof of correctness:
+
+- `.scratch/origin-audit-2026-12-14.cjs` — every origin-shaped setting on all ten apps, reported as
+  booleans (which host it names) and never as a value: **0 keys still name `accofinder.test`,
+  `localhost`/`127.0.0.1`, or a dev port.** 57 browser-facing keys name `accofinder.com`; the
+  `*_INTERNAL`/`*_API` peers name the `azurewebsites.net` hosts, which is §6.2's intended split.
+- `.scratch/internal-gap-2026-12-14.cjs` — the peer keys that pass 3 refused to copy because their `.env`
+  value was a dev URL: **0 left unset**, so nothing falls back to a loopback that does not exist.
+
+**`maps.accofinder.com` does not resolve, and that is correct.** §5.2 keeps `acco-maps` host-name-free on
+purpose; no browser dials it, web proxies `/api/maps/*` from its own origin, and the sweep line that prints
+`domain maps 000 0.046s` is an instant DNS non-existence, not an outage. Adding it would cost a certificate
+and buy nothing.
+
+**Stage 4, measured after the recovery** — one throwaway seeker, created and deleted by the script:
+
+| step | result |
+|---|---|
+| `POST https://account.accofinder.com/api/register` | **201**, `user_id=2` — this is the proof that the `CF_CODE_SECRET` repair works: it was `500 code_secret_not_configured` before |
+| verify in Postgres (`account.users.is_verified`) | 1 row, because the OTP travels only by email and the sender domain is not signed yet |
+| `POST /api/login` through a curl cookie jar | **200**, `Set-Cookie cf_session=<64 chars>; Max-Age=1209600; Path=/; Domain=.accofinder.com; HttpOnly; SameSite=Lax; Secure` (attributes printed, never the value) |
+| same jar replayed, curl enforces domain matching | `account` 200 · `www` 200 · `staff` 200 · `portal` 200 · `provider` 200 · `ops` 200, each returning the same `user.id` |
+| role gate, seeker at the staff desk | `GET https://staff.accofinder.com/api/users` → **403** `This portal is limited to staff and admin accounts` — refused, not unauthenticated |
+| cleanup | deleted 1 session + 1 user, `confirmed gone: true` |
+
+The six 200s from one jar are the thing `.test` could never demonstrate: a cookie whose `Domain` is a real
+registered domain is accepted by services on different subdomains, which is what makes one login mean one
+session across the platform.
+
+---
+
+## 11K. 2026-12-14 — the login handoff said `http`, and every portal link named a host that does not exist
+
+Two defects survived the repoint, and both were invisible until the platform had a real domain in front of
+it. They have the same shape: **code that derives an address from the request, in a deployment where the
+request no longer carries the truth.**
+
+### A. The `?next=` handed to the account service named `http://`
+
+`curl -i https://ops.accofinder.com/` answered:
+
+```
+Location: https://account.accofinder.com/login?next=http%3A%2F%2Fops.accofinder.com%2F
+```
+
+The visitor is on TLS, and the address the desk tells the sign-in page to bring them back to is not. Three
+probes pinned it:
+
+1. The `trust proxy` line was in the container — `grep -n "trust proxy" src/core/App.js` through Kudu
+   printed `32: this.http.set('trust proxy', 1);` — and the redirect still said `http`.
+2. Sending the header by hand, `curl -H 'x-forwarded-proto: https' https://ops.accofinder.com/`, flipped it
+   to `next=https%3A%2F%2F…`. So Express was right and its input was empty.
+3. `az webapp show` on all ten: `httpsOnly=True`, `minTls=1.2`. The frontend *knows* the scheme — it is the
+   one holding the certificate — and it forwards plain HTTP to 8080 without ever naming what it terminated.
+
+That third row is the difference from the dev box. On this PC, `services/gateway` is the hop that sets
+`x-forwarded-proto`, so `trust proxy` was always enough and always would be; the estate's real front door
+is a Microsoft load balancer that does not speak that header.
+
+**The fix is to stop inferring it.** In each of the five services that build a browser-facing URL from
+`req.protocol` — `services/{ops,staff}/src/core/SessionAuth.js`, `services/provider/src/core/ProviderAuth.js`,
+`services/notify/src/core/NotifyAuth.js`, `services/payments/src/core/BillingAuth.js` (plus the two
+`AuthController`s and the two log lines that print a peer address) — the scheme is now **declared** from what
+the deployment was configured to serve:
+
+```js
+if (/^https:\/\//i.test(String(config.selfUrl || config.publicUrl || ''))) {
+  this.http.use((req, res, next) => {
+    req.headers['x-forwarded-proto'] = 'https';
+    next();
+  });
+}
+```
+
+`CF_SELF_URL` / `CF_PUBLIC_URL` / `CF_PROVIDER_PUBLIC` are https on Azure (`acco-*` app settings, read back
+before writing this) and http on the desk, so the middleware is not even mounted locally. It writes the
+header rather than trusting one: a client that sends `x-forwarded-proto: http` gets overridden, because the
+config is the authority and an address in an email is not. The host still comes from the request, so a LAN
+preview keeps naming its IP.
+
+`.scratch/scheme-shim-verify-2026-12-14.cjs` proves all three cases per service against the real `App` and
+`Config` classes — no copied logic, no database, no Azure:
+
+```
+ops       selfUrl     | no-header -> https PASS | client-http -> https PASS | http-config -> http  PASS
+staff     selfUrl     | no-header -> https PASS | client-http -> https PASS | http-config -> http  PASS
+provider  selfUrl     | no-header -> https PASS | client-http -> https PASS | http-config -> http  PASS
+notify    publicUrl   | no-header -> https PASS | client-http -> https PASS | http-config -> http  PASS
+payments  publicUrl   | no-header -> https PASS | client-http -> https PASS | http-config -> http  PASS
+```
+
+`services/web` already set `trust proxy` (`src/WebApp.js:101`) and never reads `req.protocol`;
+`services/portal` builds its `?next=` from `CF_SELF_URL`, which is why it was already https in §11J's sweep;
+`acco-maps` has no browser-facing URL. The five that needed it were shipped one at a time with
+`.scratch/deploy-trust-proxy-2026-12-14.cjs`, and measured on the public host with a plain curl that sends
+no forwarded header of its own:
+
+| desk | `?next=` before | after | deploy |
+|---|---|---|---|
+| `ops` | `http://ops.accofinder.com/` | **`https://ops.accofinder.com/`** | zip pushed 15:50:01Z, healthy, restarted |
+| `staff` | `http://staff.accofinder.com/` | **`https://staff.accofinder.com/`** | pushed 15:54:50Z, healthy 15:59:37Z, restarted 16:03:51Z |
+| `provider` | `http://provider.accofinder.com/` | **`https://provider.accofinder.com/`** | pushed 16:06:34Z, healthy 16:10:09Z, restarted 16:11:52Z |
+| `notify` | `http://notify.accofinder.com/` | **`https://notify.accofinder.com/`** | pushed 16:13:39Z, healthy 16:18:06Z, restarted 16:23:29Z |
+| `pay` | `http://pay.accofinder.com/` | **`https://pay.accofinder.com/`** | pushed 16:25:24Z, healthy 16:31:07Z — the zipdeploy alone swapped the code |
+
+Every row was re-read at the end with a plain `curl -w '%{redirect_url}' https://<desk>.accofinder.com/` —
+no header added by the tester — and the same sweep confirms the http string is gone from the HTML too:
+
+```
+ops none · staff none · provider none · notify none · pay none     (http://…accofinder… in the page body)
+```
+
+The script's own probe line printed `no next in (no redirect)` for three of these; that is a broken
+`spawnSync('curl', …)` inside it, not a broken service, and the numbers above come from curl run directly.
+Two of the five runs also overlapped (the `ops` canary was still restarting when the `staff` push began),
+which is the §11J rule being broken by impatience rather than by design — both apps survived, and it is
+recorded here so the next person does not read the timings as a single serial pass.
+
+The same curl against `https://account.accofinder.com/login` used to echo the http address back into the
+page, so this was never only a redirect — the http string was in the HTML the visitor read.
+
+### B. `ROLE_LANDING` pointed every non-seeker at a host the zone has no record for
+
+Reading the live login page, not the code:
+
+```json
+{"seeker":"https://www.accofinder.com",
+ "landlord":"https://portal.www.accofinder.com","provider":"https://provider.www.accofinder.com",
+ "staff":"https://staff.www.accofinder.com","admin":"https://staff.www.accofinder.com",
+ "manager":"https://ops.www.accofinder.com","housekeeper":"https://ops.www.accofinder.com",
+ "agency":"https://ops.www.accofinder.com"}
+```
+
+`az network dns record-set list -z accofinder.com` returns nine CNAME labels plus the apex A record and **no
+wildcard**, so none of those hosts answer. `services/account/src/Controllers/PageController.php:200` builds
+siblings by prefixing a label onto the platform host, and the platform host is
+`CF_PLATFORM_URL=https://www.accofinder.com` — correct as a front door, wrong as a base to prefix. Only that
+one key was ever set on `acco-account-588`; the six override keys the function also reads
+(`CF_PORTAL`, `CF_STAFF`, `CF_PROVIDER`, `CF_OPS`, `CF_CHAT`, `CF_WWW`) were absent, so every sibling fell
+through the prefix trick. A seeker signs in and lands. Everyone else signs in and gets a browser error.
+
+`NextUrl` could not save this either: it accepts a `next` whose host ends in the cookie domain, and
+`portal.www.accofinder.com` ends in `accofinder.com`. A whitelist that checks suffixes cannot tell a real
+label from a invented one.
+
+Two fixes, deliberately redundant:
+
+- **The settings**, which is what the platform reads today: `CF_WWW`, `CF_PORTAL`, `CF_STAFF`,
+  `CF_PROVIDER`, `CF_OPS`, `CF_CHAT` written to `acco-account-588` as the six real `https://…accofinder.com`
+  origins. This is the mechanism `.env.sample:43-49` documents, so it is the intended shape, not a workaround.
+- **The code**, so a deployment that forgets them is still correct: `serviceUrls()` now strips a leading
+  `www.`/`account.` from the platform host before prefixing siblings, and `'web'` keeps the configured front
+  door instead of the bare domain (no pointless 301 for the largest group of users).
+
+Proven locally against two running copies of the account service rather than by reading the diff —
+127.0.0.1:8100 on the patched code with `CF_PLATFORM_URL=https://www.accofinder.com`, and the untouched dev
+instance on 8000:
+
+```
+8100 (patched, www front door)  https://www.accofinder.com  https://portal.accofinder.com
+                                https://staff.accofinder.com  https://provider.accofinder.com  https://ops.accofinder.com
+8000 (dev, unchanged .env)      http://accofinder.test  http://portal.accofinder.test  http://staff.accofinder.test …
+```
+
+The second line is the point: the fix changes nothing on the desk.
+
+**The settings landed at 16:38Z, and the propagation is not instant.** `GET /healthz` was already 200 when
+first probed — that is the *old* process answering, because a settings write recycles the container
+asynchronously — and the login page read back the same dead hosts 90 seconds later. Wait for the app, then
+read the page, rather than reading the settings API and assuming the running process has them:
+
+```json
+{"seeker":"https://www.accofinder.com","landlord":"https://portal.accofinder.com",
+ "provider":"https://provider.accofinder.com","staff":"https://staff.accofinder.com",
+ "admin":"https://staff.accofinder.com","manager":"https://ops.accofinder.com",
+ "housekeeper":"https://ops.accofinder.com","agency":"https://ops.accofinder.com"}
+```
+
+`/login`, `/register` and `/verify` now contain five distinct hosts each, all of them real, none matching
+`.www.`. And a target is only worth trusting if it answers, so each one was requested with redirects
+followed:
+
+```
+https://www.accofinder.com      200   (stays on www)
+https://portal.accofinder.com   200   via /login?next=https%3A%2F%2Fportal.accofinder.com%2F
+https://staff.accofinder.com    200   via the same shape
+https://provider.accofinder.com 200   via the same shape
+https://ops.accofinder.com      200   via the same shape
+https://chat.accofinder.com     200   (its own page, no redirect)
+```
+
+The four `via` lines are part A and part B meeting: a visitor who is not signed in, sent at a portal, gets
+back to the account service over https with an https `next`. One key is inert on purpose — `CF_WEB` is set
+for symmetry with the other services' `.env`, and the account app reads `CF_PLATFORM_URL` for the mart
+instead; nothing is broken by it, and §15 item 15 is where the code's own rule lives.
+
+### Why §11J's audit passed over B, and what now catches it
+
+`.scratch/origin-audit-2026-12-14.cjs` asked whether any setting still named `accofinder.test`,
+`localhost` or a dev port, and the honest answer was none. `https://portal.www.accofinder.com` passes that
+test — it names the production domain — while being a dead address. The dead hosts were never in a setting;
+they were assembled at request time by PHP. So the audit was not wrong, it was asking a question one level
+too shallow, and that is worth writing down because the same trap catches anyone who trusts a substring
+check on their own config.
+
+`.scratch/host-shape-audit-2026-12-14.cjs` asks the sharper question instead: for every setting whose name is
+URL-shaped **or whose value is an absolute URL**, print the host it names and resolve it. First run said
+"CLEAN" over zero hosts, because `spawnSync('az', …)` throws ENOENT and `spawnSync('az.cmd', …)` throws
+EINVAL on Node 24 and the loop only logged a warning; it now refuses to report anything but
+`INCONCLUSIVE` when it could not read the apps. Its real result:
+
+```
+16 hosts named by 43 URL-shaped settings — all resolve, 0 dead
+non-estate hosts, all expected: blob.core.windows.net ×3, azurecr.io, api.twilio.com,
+                                api.paystack.co, nominatim.openstreetmap.org, and chat's CORS regex
+```
+
+**Also measured on the estate today, because it is a public domain now:** `http://` on every custom host
+returns a 301 to the https form; `https://accofinder.com/` is one hop to `https://www.accofinder.com/`
+(200, TLS verify clean); and the internal API is closed from the outside on both host shapes —
+`/internal/usage`, `/internal/engine`, `/internal/inbox` on `notify` and `/internal/charges` on `pay` each
+answer **401** from the public internet, on `*.accofinder.com` and on
+`https://acco-*-588.azurewebsites.net` alike.
+
+### C. The PHP is on the server now too — and the startup command that cost nine minutes
+
+Part B left the fix half-deployed: the live page was correct because of `CF_PORTAL` & friends, while the
+`PageController.php` Apache was actually serving was still the one that invents `portal.www.accofinder.com`.
+Settings are per-app and disposable; the file is what the next image build ships. So the artefact was
+rebuilt and pushed.
+
+`node scripts/package-account-deploy.mjs` → `build/accofinder-account.zip`, **351,634 bytes, 224 files,
+18:00Z**, guard output `no .env, no logs, design system present at public/static`. The zip it replaced was
+351,230 bytes at 06:04Z and its `PageController.php` contained zero occurrences of `preg_replace` — that is
+the copy the container had been running all day. The artefact was checked rather than trusted: bsdtar
+extracted `src/Controllers/PageController.php` out of the zip itself (not the staging folder) and found the
+strip at line 210 and `'web' => $front` at line 228.
+
+`zipdeploy` returned 202 at 18:03:58Z and Kudu finished deployment `01b45fcc` at **18:05:22Z**. On the
+server: `grep -c preg_replace /home/site/wwwroot/src/Controllers/PageController.php` → **1**, printing
+`210: $host = preg_replace('/^(?:www|account)\./', '', $apex, 1);`.
+
+**Then every request became a 503 for nine minutes.** The overlay script rewrote `appCommandLine` to the
+inline form `sh -c "cp -a /home/site/wwwroot/. /var/www/html/ && exec apache2-foreground"`, and App Service
+does not deliver that string to a shell intact: the platform log repeated `Container exited with exit code 2
+during startup after 3.2s` with `LastError: ContainerStartupFailure` on every attempt. Setting
+`appCommandLine` back to **`/home/site/startup.sh`** — a file that already sits on the mounted home and does
+the same two things, `cp -a /home/site/wwwroot/. /var/www/html/` then `exec apache2-foreground` — booted
+clean: 200 on `/healthz` 83 seconds after `az webapp restart` at 18:15:48Z. **A path is parsed; a quoted
+compound command is not.** `.scratch/deploy-account-overlay-2026-12-14.sh` now writes the file and points the
+setting at it, and says so in a comment, because the script is the thing a future me re-runs.
+
+Two honest limits in that proof chain:
+
+*The race.* The 18:00Z attempt that I read as "the background task died after its restart" had not died — its
+stdout was simply buffered, so the log looked truncated while the script went on to upload at 18:04, write the
+bad startup value, and finish at 18:07:02Z reporting `HEALTH … /healthz -> 200` (true at that moment, before
+the crash loop). Both runs uploaded the same 18:00 artefact, so the code that landed is the code I built; what
+the overlap bought was the outage. A background task whose log has stopped growing is not evidence that it
+stopped — check `tasklist` for its child processes, which is how this one was misread.
+
+*The docroot was never read.* Kudu's `/api/command` runs in the **Kudu** container, which shares only `/home`,
+so `grep /var/www/html/…` answers `No such file or directory` — that is the wrong container, not a missing
+file. What stands in for the byte-level check: `/home/LogFiles/overlay.log` was rewritten to 0 bytes at
+**18:16Z** — which only `startup.sh` does, and only during a boot, so the copy ran after the new tree landed —
+and `/login` renders 200 with the full eight-role table. The final link (the file Apache is serving) is
+inferred from those two, not observed.
+
+And it cannot be observed *behaviourally* even now: with all seven `CF_*` sibling keys set, the old file and
+the new one produce byte-identical HTML, because `serviceUrls()` lets the override win before the derivation
+line ever runs (`PageController.php:220-224`). A live page therefore proves the settings; only the staged
+file plus `overlay.log` plus a healthy boot prove the code. The local instance without overrides stays as the
+evidence for the derivation itself.
+
+**Found while sweeping afterwards: `maps.accofinder.com` does not exist, and must not be "fixed".** The
+Azure zone has no `maps` record — NXDOMAIN straight from `ns1-03.azure-dns.com` — and nothing browser-side
+names it: `acco-web-588` carries `CF_MAPS_INTERNAL=https://acco-maps-588.azurewebsites.net` and
+`acco-portal-588` carries `CF_MAPS_INTERNAL_URL` to the same origin, because maps is a server-side geocoding
+proxy. Its guard holds from the internet: `/api/geocode` and `/api/places/search` each answer **403** without
+`x-internal-token` (`services/maps/src/MapsApp.js:19`, `:35`). A `curl` that returns `000` for that host is a
+missing record, not an outage; publishing a host for a service that has no business being public would be the
+bug. Post-fix estate: `www` 200, `account` 200, `chat` 200, `portal`/`staff`/`provider`/`ops`/`notify`/`pay`
+302 to login, `maps` 200 on its default host, every `/api/health` ok. One caveat from that sweep: `staff` answered
+`"ok":false` with `db.reachable:false` on its first probe and `"ok":true` 39 seconds later without any
+intervention, so a cold pool probe is not an incident — re-ask before acting on it.
+
+---
+
+## 11L. 2026-12-14 — the seven-row go-live checklist, re-measured from the internet
+
+A list came back asking whether the hostname/cert/TLS/cookie/integration rows were actually done, so each row
+was answered twice where possible: once from the control plane (`az webapp show`, `az webapp config show`,
+`appsettings list`) and once from outside, because §11K C proved that a platform can report `state: Running`
+while every request is a 503. The harness is `.scratch/checklist-audit-2026-12-14.cjs`; it refuses to print a
+clean verdict when an app read fails, which is the lesson from the host audit that once said "CLEAN" over zero
+hosts.
+
+| Row | Verdict | Evidence, measured 18:30–18:40Z |
+| --- | --- | --- |
+| Hostname bindings | **Done** — 10 custom names on 9 apps | Every app's `hostNameSslStates` shows its `*.accofinder.com` name with `hostType: Standard`; `acco-web-588` carries both `www.` and the apex. `acco-maps-588` has **no** custom name, on purpose: nothing browser-side names it (`CF_MAPS_INTERNAL` on web and portal both point at `https://acco-maps-588.azurewebsites.net`). |
+| SSL certificates | **Done** | Live TLS handshake on all ten names, each with `rejectUnauthorized: true` passing — so every certificate matches its own hostname rather than being a default. Custom names: issuer `DigiCert Inc`, valid to **14 Jun 2027**. The `*.azurewebsites.net` / `*.scm.` names: issuer `Microsoft Corporation`, valid to 7 Jun 2027. Verification for the managed certs is still published: one `asuid.<name>` TXT on the apex and on all nine subdomains. |
+| SNI | **Done** | Every custom binding is `SniEnabled`, never `IpEnabled`. Nine of the ten names terminate on one front-end VIP, **20.87.81.8**, reached through `waws-prod-jnb21-035-45c7.southafricanorth.cloudapp.azure.com` — ten hostnames, one address, one padlock each. |
+| HTTPS Only | **Done** | `httpsOnly: true` on all ten apps, and the live proof is a **301** from `http://` on every name measured — the apex, the nine subdomains, and the `*.azurewebsites.net` / `*.scm.` platform hosts — each with `Location:` on the `https` form. |
+| TLS 1.2 | **Done, and stronger than the setting** | `minTlsVersion: 1.2` on all ten. Proved on the wire, not read from config: a forced `TLSv1.1` handshake is rejected on every host (`ERR_SSL_NO_PROTOCOLS_AVAILABLE`) while `TLSv1.2` and `TLSv1.3` both negotiate. |
+| Cookie domain | **Done** | `CF_COOKIE_DOMAIN=.accofinder.com` on all ten apps, `CF_COOKIE_SAMESITE=Lax`. Issuance is hand-built in `services/account/src/Core/Response.php:129-150`, and the live header proves it: `POST /api/logout` with `X-Requested-With: fetch` returns 200 and `Set-Cookie: cf_session=; Max-Age=0; Path=/; Domain=.accofinder.com; HttpOnly; SameSite=Lax; Secure`. The clearing cookie carries the same attributes as the session cookie, so no login was needed to see it. |
+| Paystack / SSO URLs | **URLs correct, gateway still a stub; SSO has nothing to register** | See below. |
+
+**The two halves of the last row.** `services/payments/src/gateways/PaystackAdapter.js:48` builds its
+redirect as `${CF_PAYSTACK_BASE}/pay/return`, and `CF_PAYSTACK_BASE` is live `https://pay.accofinder.com`, so
+the two strings to type into the Paystack dashboard are `https://pay.accofinder.com/pay/return` and
+`https://pay.accofinder.com/api/webhooks/paystack` (`core/Router.js:85`). Both endpoints exist and behave
+before any key is present: `GET /pay/return` answers **302** to
+`https://account.accofinder.com/login?next=https%3A%2F%2Fpay.accofinder.com%2Fpay%2Freturn` — which is §11K A
+showing itself in production, since the same route was handing out `http://` until the scheme was declared —
+and an unsigned `POST /api/webhooks/paystack` answers **400**, not 404. What is missing is the credential set:
+`acco-pay-588` has `CF_PAYSTACK_BASE` and `CF_PAYSTACK_API` but no `CF_PAYSTACK_SECRET_KEY`, no
+`CF_PAYSTACK_PUBLIC_KEY` (`payments/src/core/Config.js:94`) and no `CF_PAYSTACK_WEBHOOK_SECRET`
+(`PaystackAdapter.js:173`), and `CF_GATEWAY=auto` therefore resolves to the stub. `/api/health` on `pay` says
+`"gateway":"stub","live":false` out loud, which is the honest version of the claim.
+
+On the SSO side there is nothing to register, because **social sign-in is deliberately closed**:
+`services/account/src/Services/AuthService.php:707` refuses every provider until a provider ID token can be
+verified server-side, and `CF_SOCIAL_LOGIN_PROVIDERS` is absent on `acco-account-588`, so the allow-list is
+empty by design (`:549`) and a login attempt gets `422 provider_not_allowed`. The route stays mounted so an
+unfinished deployment says so instead of pretending. The only `google` in the estate is
+`services/maps/src/providers/GoogleProvider.js`, a server-side Places API key with no redirect URI. Registering
+an OAuth client would be work for a feature that does not exist yet, not a gap in this deployment.
+
+**One finding that is not a defect but is worth knowing.** The apex resolves to a *different* address than the
+subdomains: `accofinder.com` returns **102.133.218.40** while `www.` and the eight desks land on
+**20.87.81.8**. `az network dns record-set a list` explains it — the apex holds an **A record set with both
+VIPs** (`.scratch/zone-dump-2026-12-14.cjs`, 24 record sets total), because App Service has more than one
+front-end address and an A record can only name the ones known at publish time. The consequence for whoever
+scales this plan: the nine `CNAME`s follow the service automatically if its VIP moves, and the apex does not. If
+the apex ever stops answering after a plan change or an app re-create, refresh `A` at `@` against
+`az appservice plan list --query "[].{name:name,hosts:...}"` / the new inbound VIP — that is the row to look at,
+not the certificate.
+
+---
+
+## 11M. 2026-12-15 — a development hostname was living in production, and one file took it out
+
+**The bug, in one sentence.** Every desk served `shared/ui/navbar.js` with the literal
+`http://account.accofinder.test/login` inside it, and `*.accofinder.test` resolves only from the hosts file on
+the machine that built the estate — so a member on the live site who clicked *Log out* was sent to a name the
+public internet has never heard of, and Chrome answered `ERR_CONNECTION_REFUSED`. The screenshot that started
+this was exactly that page.
+
+**What the file does instead.** `siblingSigninUrl()` takes the apex out of the host the page is already on
+(`www.accofinder.com` → `account.accofinder.com`, `.test` on the dev gateway, and correct on any future apex),
+and a page that knows better still wins through `data-signin-url`. It gives up and returns the relative
+`/login` for an IP host, `localhost`, or a `*.azurewebsites.net` name — those have no sibling to derive.
+Repo copy at the time of writing: 21 356 bytes, md5 `7856a4f14a32a8dc8295903c195d36d4`. The two surviving
+`accofinder.test` strings are inside the comment that explains this paragraph; the two that were code are gone.
+
+**Why a file push and not a deploy.** Each desk serves precisely the bytes at
+`/home/site/wwwroot/shared/ui/navbar.js` — proven before touching anything, by comparing the md5 Kudu reads at
+that path with the md5 `https://www.accofinder.com/static/navbar.js` returns. `express.static` is mounted with
+`maxAge: 0`, so the next request after a write is served the new file: no restart, no App Setting, no image
+rebuild, and none of the 10-20 minute OneDeploy cost that took the estate down in §11J. The harness is
+`.scratch/navbar-live-deploy-2026-12-15.cjs` (`--check`, `--backup`, `--write`, `--verify`, `--restore`); the
+payload travels as base64 inside one Kudu command, and `--write` refuses to run unless the md5 of the backup
+equals the md5 of the live file, so a blind overwrite is not expressible. The backup is kept in place at
+`navbar.js.pre-2026-12-15.bak` (md5 `bfb06284772ae13a7b13fc4366211242`, 18 159 bytes).
+
+| desk | on disk | served over TLS | backup kept | state |
+| --- | --- | --- | --- | --- |
+| `acco-web-588` | `7856a4f1…` | `7856a4f1…` 21 356 b | yes | deployed |
+| `acco-portal-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-staff-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-provider-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-notify-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-pay-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-ops-588` | `7856a4f1…` | `7856a4f1…` | yes | deployed |
+| `acco-chat-588` | unreadable | `bfb06284…` 18 159 b | no | **blocked** |
+
+**The one desk that is still wrong, and what that costs.** `acco-chat-588` answers `200` on `/` and its app is
+`Running`, but every authenticated Kudu endpoint — `/api`, `/api/deployments`, `/api/process`,
+`/api/vfs/site/wwwroot/shared/ui/` — returns the platform's styled `503 Service Unavailable`. That is the
+site-extensions container, not the app: FTP, zipdeploy and `/api/command` are all behind the same host, so
+there is no write channel to that docroot at all, and `WEBSITES_ENABLE_APP_SERVICE_STORAGE` is unset, so there
+is no Azure Files door either. The shape is the one §11J already documented: the plan sat at 94.4 % CPU over
+`acco-basic` between 14:00Z and 14:10Z while nine other apps share the same core. Bringing that container back
+means a start/stop or a restart of `acco-chat-588`, which this deployment explicitly excluded, so the desk was
+left alone and reported instead. **Until it is dealt with, a member who signs out from `chat.accofinder.com`
+still gets the dead-host error page** — the fix is live on the other seven doors.
+
+**Measured on the live estate, not inferred.** In the browser, signed out on `https://www.accofinder.com/`, the
+bar's *Log in* href is
+`https://account.accofinder.com/login?next=https%3A%2F%2Fwww.accofinder.com%2F`, and the identity-down banner
+("Sign-in is unavailable … browsing as a guest") is absent from the rendered page. `https://ops.accofinder.com/`
+redirects to `https://account.accofinder.com/login?next=https%3A%2F%2Fops.accofinder.com%2F` and renders the
+form. From a signed-in session, *Log out* landed on `https://account.accofinder.com/login` and `GET /api/me`
+went `200 → 401`, which is the proof that the session really ended rather than the page merely changing.
+
+**What the pipelines were missing, found while wiring the push-to-deploy.** Every workflow named resources that
+do not exist — `acco-web`, `acco-portal`, `acco-account`, `accoacr` — while the estate runs `acco-*-588` and
+`accoacr588`, so no CI deploy could ever have landed (§16's "all ten services are deployed" was true of Azure,
+not of GitHub: the apps were pushed by the local scripts in `.scratch/`). Eleven files corrected by
+`.scratch/fix-workflow-resource-names-2026-12-15.cjs`, verified by a scan that now finds no name without its
+`-588`. `chat.yml` also lacked `shared/**` in its `on.push.paths`, which meant a design-system fix reached the
+seven Node desks and silently not the Python one; it is in both filters now, and `maps.yml` stays without it on
+purpose because maps serves no HTML and bundles no `shared/ui`. The deploy jobs keep a **per-app** concurrency
+group: one group shared by eight services was measured on `2d75604` and GitHub cancelled every job but one, so
+serialising on the lock is not how this estate can be protected — the `production` environment's *required
+reviewer* setting is, because a push of the working tree touches all ten services' paths at once and ten
+simultaneous zipdeploys onto one B1 core is the outage in §11J.
+
+**The trap this section leaves behind.** A CI deploy replaces `/home/site/wwwroot` wholesale, so a push deploys
+whatever commit it came from. `HEAD` (`21a4ecb`) carries `shared/ui/navbar.js` at 15 040 bytes, md5
+`e93173ac0b6273d5e9654ce6edc96591` — still the hardcoded dev host, because today's fix exists only in the
+working tree. `origin/main` is one commit behind `HEAD`, with 230 modified and 43 untracked files on top of it
+(`git status --porcelain`, 14:20Z). **A push of anything that does not contain this file restores the bug on the
+seven desks that now serve it.** Commit the tree (or at least `shared/ui/navbar.js`) before pushing, and run
+`node tools/deploy/scan-staged-secrets.mjs --allow-list` first, as §16 asks.
+
+---
+
 ## 12. Stage 9 — the phone app
 
-**This stage waits for the domain.** The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.co.za` becomes `account.accofinder.co.za` and `portal.accofinder.co.za`. Azure's free host names do not follow that pattern — the account app is `acco-account.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Until Stage 5 runs, the phone stays on the Wi-Fi addresses it uses today.
+**This stage waits for the domain.** It no longer has to: `accofinder.com` went live on 2026-12-14 (§11I).
+The deployed shape of the app is "one host per service, derived from one name you own": `accofinder.com` becomes `www.accofinder.com`, `account.accofinder.com` and `portal.accofinder.com`. Azure's free host names do not follow that pattern — the account app is `acco-account-588.azurewebsites.net`, not `account.<something>` — so there is no value to type into Diagnostics that reaches a domain-less deployment, and `origins.js` is not the thing that is wrong. Before Stage 5 ran, the phone stayed on the Wi-Fi addresses it uses today.
 
-The mobile app needed a real change for this, and it has one: `apps/mobile/src/api/origins.js` now decides the topology from the single host value, so `192.168.0.18` means "one machine, three ports, http" and `accofinder.co.za` means "one host per service, https, no port". `tools/app-origins-check.js` proves that rule without a phone (51 assertions, all passing today), including the trap that made this necessary: Expo Go reports `192.168.0.18:8081`, and using 8081 as a service port dials the bundler and reports a healthy platform as dead.
+The mobile app needed a real change for this, and it has one: `apps/mobile/src/api/origins.js` now decides the topology from the single host value, so `192.168.0.18` means "one machine, three ports, http" and `accofinder.com` means "one host per service, https, no port". `tools/app-origins-check.js` proves that rule without a phone (51 assertions, all passing today), including the trap that made this necessary: Expo Go reports `192.168.0.18:8081`, and using 8081 as a service port dials the bundler and reports a healthy platform as dead.
 
 To point a build at the deployed platform, create `apps/mobile/.env.local` with one line:
 
 ```
-EXPO_PUBLIC_CF_HOST=accofinder.co.za
+EXPO_PUBLIC_CF_HOST=accofinder.com
 ```
 
-That file does not exist yet, and `apps/mobile/.env.local` is the form to use because `apps/mobile/.gitignore` already ignores `.env*.local` — a plain `.env` there would show up as an untracked file waiting to be committed. (No `https://`, no path. Expo inlines `EXPO_PUBLIC_*` at build time, so changing it means a new build, not a reload.) To test it *right now* without building anything: open the app in Expo Go, **Settings → Diagnostics → the address field**, and type the domain. Diagnostics then shows one host per service and its reachability probes hit the deployed hosts — which is also the fastest way to confirm the mobile path works before you spend an hour on a build.
+That file **now exists** (created 2026-12-14), and `apps/mobile/.env.local` is the form to use because `apps/mobile/.gitignore` already ignores `.env*.local` — a plain `.env` there would show up as an untracked file waiting to be committed. (No `https://`, no path. Expo inlines `EXPO_PUBLIC_*` at build time, so changing it means a new build, not a reload.) Its three origins were proven against `src/api/origins.js` without a phone: `https://www.accofinder.com`, `https://account.accofinder.com`, `https://portal.accofinder.com`. To test it *right now* without building anything: open the app in Expo Go, **Settings → Diagnostics → the address field**, and type the domain. Diagnostics then shows one host per service and its reachability probes hit the deployed hosts — which is also the fastest way to confirm the mobile path works before you spend an hour on a build.
 
 Things that are true about the app on a deployed platform:
 - It stores nothing about the session itself; the React Native cookie jar holds `cf_session` because the app talks to the same host the browser story describes. No code change is needed for the domain move, and there is no per-service host to type.
 - Deep links and "share listing" URLs come from `CF_PUBLIC_URL` on the web service, so a mismatch between that and what the app shows is a bug you will see as two different URLs for one listing.
-- Sign-in works only if `account.accofinder.co.za` is reachable over https with a valid certificate — the phone will not accept the self-signed convenience of LAN preview.
+- Sign-in works only if `account.accofinder.com` is reachable over https with a valid certificate — the phone will not accept the self-signed convenience of LAN preview.
 
 ---
 
@@ -1763,7 +2455,7 @@ Things that are true about the app on a deployed platform:
    - *Availability* — "Http Average Response Time" is not what you want first; use the platform's **Http Requests** failure metric, and alert if any app returns ≥ 500s.
    - *Health check failures* — the `/api/health` path from §6.1 exists precisely so this metric means something.
    - *Database connections* — alert near the ceiling from Stage 3.3; a pool exhaustion looks like a hung website, and a text message 20 minutes before is worth the five minutes of setup.
-4. **A weekly 10-minute habit:** open `https://accofinder.co.za`, sign in, look at the one thing that is yours. The failures that hurt are the ones where every page still loads but a background service quietly stopped.
+4. **A weekly 10-minute habit:** open `https://accofinder.com`, sign in, look at the one thing that is yours. The failures that hurt are the ones where every page still loads but a background service quietly stopped.
 
 ---
 
@@ -1814,7 +2506,9 @@ Everything below is committed and pushed — the code landed as `9b29c14`, with 
 
 14. **`tools/deploy/scan-staged-secrets.mjs` — the gate that runs before anything is pushed.** It reads the credential-shaped values out of `Desktop/accofinder-azure/secrets.txt` and every ignored `.env` in the tree, looks for each one in the staged content (`git show :<file>`) or in a committed tree (`--ref HEAD`), and prints *key names and file paths only* — never a value, not even a prefix, because this output is the kind of thing that gets pasted into a chat. `--allow-list` drops a hit that already exists in `HEAD`, which is the difference between "this commit leaks a password" and "this repository has always shipped one dev fallback". Both choices in it were forced by being wrong first: the first draft matched any `.env` value at all and produced 364 findings (`CF_ENV=production` is not a secret), and the allow-list search originally went through a shell string, which a password containing `$()` would have turned into a command — it now passes the value to `git grep` as an argv element. Run it as `node tools/deploy/scan-staged-secrets.mjs --allow-list` before every push; exit 1 means do not push. Its first real use found that two values, `CF_INTERNAL_SECRET` and the chat `CF_DB_PASSWORD`, are this repository's long-standing dev placeholders and have been in history since the first commit — which is why it prints *which* keys it allowed rather than a bare count.
 
-**Verified on this machine:** all fourteen items above as far as a machine with no Azure *and no Docker* can reach — the account zip is a valid archive with the expected contents and no secrets; a Node service laid out exactly like a deployed artefact binds `PORT`, boots, and serves `/static/accofinder.css`; notify and payments reach the shared `accofinder` database (`/api/ready` reported `database=ok`, payments 200); the three browser-facing suites pass from inside their own folders (portal 143/143, provider 59/59, web 84/84); the origins check passes 51 assertions; all 55 of the account service's PHP files parse under 8.4.25; and all ten workflow files plus the composite action parse as YAML, so `account.yml` will at least start before it can fail. One of those checks is worth calling out, because a gate that never fails is a gate nobody trusts: I ran §6.3's extension assertion against this PC's own PHP, and it did what it is supposed to do — printed `missing extension: pdo_pgsql` and exited 1. The same one-liner will therefore only pass in the pipeline when the image genuinely has all three. The pre-push gate from item 14 was tested the same way: a file containing a real Azure password was staged, the tool printed its key name and exited 1, and the commit was blocked until the file was unstaged.
+15. **The scheme a browser was served is declared, not guessed, and the account service prefixes siblings onto the registered domain.** Six files, from the measurements in §11K: `trust proxy` was added to `services/{ops,staff,provider,notify,payments}/src/core/App.js`, then each of those constructors began writing `x-forwarded-proto` from its own configured origin (`CF_SELF_URL`/`CF_PUBLIC_URL`/`CF_PROVIDER_PUBLIC`), because App Service's frontend terminates TLS and never names the scheme it spoke; and `services/account/src/Controllers/PageController.php:192` stopped prefixing `portal.`/`staff.`/`ops.` onto a front door that is already `www.accofinder.com`. **All six are live on Azure and none of them are in git** — item 1's "committed and pushed" sentence describes `9b29c14`; the five Node copies went by zip in §11K A, and the PHP one went as deployment `01b45fcc` at 18:05Z in §11K C, which also left the `CF_PORTAL` & friends settings on `acco-account-588` as a second, redundant layer of the same rule rather than the only thing holding the page up.
+
+**Verified on this machine:** all fifteen items above as far as a machine with no Azure *and no Docker* can reach — the account zip is a valid archive with the expected contents and no secrets; a Node service laid out exactly like a deployed artefact binds `PORT`, boots, and serves `/static/accofinder.css`; notify and payments reach the shared `accofinder` database (`/api/ready` reported `database=ok`, payments 200); the three browser-facing suites pass from inside their own folders (portal 143/143, provider 59/59, web 84/84); the origins check passes 51 assertions; all 55 of the account service's PHP files parse under 8.4.25; and all ten workflow files plus the composite action parse as YAML, so `account.yml` will at least start before it can fail. One of those checks is worth calling out, because a gate that never fails is a gate nobody trusts: I ran §6.3's extension assertion against this PC's own PHP, and it did what it is supposed to do — printed `missing extension: pdo_pgsql` and exited 1. The same one-liner will therefore only pass in the pipeline when the image genuinely has all three. The pre-push gate from item 14 was tested the same way: a file containing a real Azure password was staged, the tool printed its key name and exited 1, and the commit was blocked until the file was unstaged.
 
 **Now verified by CI rather than by me, because CI had Docker and I did not:** the image builds; `pdo_pgsql` compiles against `libpq-dev` in that base image; the Apache configuration parses (`Syntax OK`) and starts under `mpm_prefork`; the web SAPI serves `/static/accofinder.css` with HTTP 200 (52 115 bytes) from inside the image; and the application reaches the `pgsql:` PDO driver, failing only on the connection a GitHub runner does not have (§6.3 has the table, the two bugs, and the 500's stack trace). §7.5 has the same result for the other eight services.
 
@@ -1828,10 +2522,69 @@ Everything below is committed and pushed — the code landed as `9b29c14`, with 
 
 ## 16. What I still need from you to run the next stage
 
-Four of this section's questions are now closed by evidence rather than by answer: the resource group is `AccoFinder`; the region is `southafricanorth`; the plan is `acco-basic` at B1 and the registry is `accoacr`, both named as §16 used to ask; and Always On is already set per app — `true` on `acco-web`, `acco-account`, `acco-portal`, `acco-provider` and `false` on the five quiet ones, read back from `az webapp config show --query alwaysOn` on 2026-10-14, which is exactly §2.3's arithmetic applied. What is genuinely still open:
+Most of what this section used to ask for is closed by evidence rather than by answer: the resource group is
+`AccoFinder`; the region is `southafricanorth`; the plan is `acco-basic` at B1; **the domain question is
+answered — `accofinder.com`, bought, delegated to an Azure DNS zone, certificated, and live on every service
+(§11I)**; and the phone app has its host file (§12). What is genuinely still open, with the exact shape of
+each thing so it can be pasted rather than described:
 
-1. **The domain, and the two decisions from §5.0 that come with buying it** — the name itself, and whether Azure or the registrar answers DNS. Until you stand at a registrar's search box I cannot make Stages 5, 9 or the cross-service sign-in concrete, because no host value produces `acco-account.azurewebsites.net` as a cookie domain: `.azurewebsites.net` is on the Public Suffix List and browsers refuse it (§5.0 has the evidence and the can/cannot table). Every `accofinder.co.za` in this document is a placeholder I wrote, not a name you gave, so it stays wrong until you say the real one. This is the item that gates the last third of the plan; Stages 6–7 can carry on regardless.
-2. **The nine blank lines in `Desktop/accofinder-azure/secrets.txt`** — read out of the file rather than remembered: `CF_BREVO_API_KEY` and `CF_BREVO_FROM_EMAIL` (verification and reset mail), `CF_PAYSTACK_SECRET_KEY`, `CF_PAYSTACK_PUBLIC_KEY` and `CF_PAYSTACK_WEBHOOK_SECRET` (taking a payment and proving a webhook came from Paystack), `CF_MAPBOX_ACCESS_TOKEN` (address search and routing in `acco-maps`), and `CF_TWILIO_ACCOUNT_SID` / `CF_TWILIO_AUTH_TOKEN` / `CF_TWILIO_FROM` — the last three belong to the SMS path that `services/notify` and the account service's `TransportFactory` will use for a code by text. The file's other thirteen lines are already filled, and they are the ones this run made itself: the Postgres admin and the two database logins, `CF_INTERNAL_SECRET` and `CF_IDENTITY_KEY`, the blob SAS, the display name for Brevo mail, and the three registry credential lines. `apply-settings.sh` refuses to push an empty value, so the thirteen go and these nine wait. Until they are filled and that script is re-run, the apps will deploy and answer `/api/health` but cannot send a verification email, take a payment, or draw a map. Say the word if you want the settings that *are* present pushed first, so the missing ones are a named gap rather than a silent one.
-3. **The GitHub clicks, which are Stage 7.4** — twelve variables in total (three `AZURE_*`, nine `*_DEPLOY`), all of them copyable out of `github-checklist.md`. Nothing in this deployment asks you for a secret, and I am not able to write to your repository settings from here, so this is the one stretch where the mouse is yours. Adding a required reviewer to the `production` environment is the same five minutes spent on the cheapest safety net the platform has.
+1. **Brevo's three signing values** — they are generated per account in Brevo's own UI, so nothing outside
+   that dashboard can derive them: a `TXT` at `@` (`brevo-code:<token>`), and two `CNAME`s,
+   `brevo1._domainkey → b1.<token>.dkim.brevo.com` and `brevo2._domainkey → b2.<token>.dkim.brevo.com`.
+   Give me those three strings and I publish them in the same zone in one command each, then flip
+   `CF_SMTP_FROM` (`acco-notify-588`) and `CF_BREVO_FROM_EMAIL` (`acco-account-588`) from the Gmail address
+   they hold today to `no-reply@accofinder.com`. **Order matters and is the reason this is item 1:** Brevo
+   refuses to send from a sender it has not authenticated, so moving the address first would turn working
+   mail into refused mail. SPF (`v=spf1 include:spf.brevo.com ~all`) and DMARC (`p=none`) are already
+   published and verified resolvable.
+2. **Paystack's three keys, and two URLs typed into its dashboard** — `acco-pay-588` has
+   `CF_GATEWAY=auto` and no `CF_PAYSTACK_SECRET_KEY`, so `Config.gatewayMode()` resolves to the stub
+   (`services/payments/src/core/Config.js:203`) and **a payment on the live site is currently fabricated, not
+   charged**. The keys go in `Desktop/accofinder-azure/secrets.txt` and I push them; the URLs are read out of
+   the code rather than guessed: Paystack's redirect/authorised URL is
+   `https://pay.accofinder.com/pay/return` (`PaystackAdapter.js:48` builds it from `CF_PAYSTACK_BASE`, which
+   is already correct) and its webhook endpoint is `https://pay.accofinder.com/api/webhooks/paystack`
+   (`core/Router.js:85`), whose signing secret is the third key.
+3. **The two database passwords and the blob SAS that a settings dump printed (§11I)** — this one is yours to
+   run, not mine. `Desktop/accofinder-azure/secrets.txt` is outside this workspace and I have agreed not to
+   read it, so a rotation that has to write a new value into that file cannot be driven from here. Three
+   commands, in this order, from a normal shell:
 
-And one handoff that is not a question: the code and the pipelines are committed and pushed, and the build half of every one of them has run green on a GitHub runner (§7.5). The question that paragraph used to pose — whether `services/account/Dockerfile` builds at all, with `pdo_pgsql` compiling against that base image as the specific unknown — **was answered on 2026-10-14, and the answer is yes**: the image builds, its three extensions are loaded, Apache parses the shipped configuration, starts under `mpm_prefork`, serves the design system at `/static` with HTTP 200, and reaches the `pgsql:` driver through the web SAPI (§6.3 has the table and the two bugs the checks caught on the way). What has never run, and cannot until you add a variable, is the two Azure-facing steps: `azure/login` exchanging the run's OIDC token, and the deploy. If the first one goes red, paste the message rather than guessing at it — the two Azure-side failure shapes in §6.4 each have a one-line fix I can make from here.
+   ```bash
+   node tools/deploy/rotate-db-password.mjs --check        # today: all three lines say "ok"
+   # edit CF_DB_OWNER_PASSWORD and CF_DB_SERVICE_PASSWORD in secrets.txt to new values first, then:
+   node tools/deploy/rotate-db-password.mjs --rotate acco_owner
+   node tools/deploy/rotate-db-password.mjs --rotate acco_service
+   ```
+
+   `acco_owner` is used by `acco-account-588` alone; `acco_service` by the other seven that hold a database
+   credential at all (`acco-maps-588` holds none, it is stateless). After each `--rotate`, tell me and I will
+   push the new `CF_DB_PASS` to the apps that carry it **one at a time**, waiting for `/api/health` between
+   each — that is the lesson of §11J, and a parallel push here is a 20-minute outage. A blob SAS needs no
+   rotation if its own `se=` expiry has already passed; `plan`-style reading of the setting answers that in
+   one line, and it is the storage account key that has to be regenerated if it has not.
+4. **Whether the plan stays a B1** — §11J measured it: ten always-on containers *run* on one shared vCore and
+   cannot *start* on it (44–106 s alone, over 900 s together, and the platform kills the container when that
+   window ends). Right now that is a deploy-time problem, not a runtime one, so B1 is workable as long as
+   settings are written one app at a time. The day this takes real traffic, `B2s` (2 vCore, 3.5 GB) is the
+   step that makes a restart boring instead of an event. It is your money, so it is a question and not a
+   change: `az appservice plan update -g accofinder --name acco-basic --sku B2s`.
+5. **Twilio, only if SMS is ever wanted** — `CF_TWILIO_ACCOUNT_SID` / `CF_TWILIO_AUTH_TOKEN` /
+   `CF_TWILIO_FROM` are absent, `acco-notify-588` runs `CF_SMS_TRANSPORT=console`, and
+   `CF_MFA_SMS_ENABLED=false`, so a code by text is not a path anyone can fall down. Nothing is broken;
+   nothing is available either.
+6. **A word before any of this reaches GitHub.** The working tree is `209` files modified and `42` untracked
+   ahead of `HEAD` (`21a4ecb`), and production is running much of it: five `App.js` files, `PageController.php`,
+   every migration under `db/migrations/2026-12-*.sql`, `.github/workflows/ops.yml`. Nothing has been committed
+   or pushed here because that is yours to ask for, and the pre-push gate exists precisely so a push is a
+   decision — `node tools/deploy/scan-staged-secrets.mjs --allow-list` first, then `git commit`, then `git push`.
+   Say the word and I will do exactly that, per service, with the runbook updated to name the commit each app
+   is running. Until then the honest statement of what is live is this file, not `git log`.
+
+Two things this section used to ask for are **not** open any more, and it is worth naming them so nobody
+re-does the work: the GitHub variables (item 3 above, §7.4) are in and all ten services are deployed, and the
+question of whether `services/account/Dockerfile` builds was answered on 2026-10-14 — it builds, its three
+extensions load, and the app runs the working tree's code today (§11H). If a pipeline step goes red, paste the
+message rather than guessing at it: the Azure-side failure shapes in §6.4 and §11J each have a one-line fix
+I can make from here.
+

@@ -85,10 +85,10 @@
      sentence links to the page that re-renders them for the new status. */
   const R4_COPY = {
     in_progress: (id) => ({ text: 'This job is already in progress — your notes were not sent.', link: `/jobs/${id}#complete`, linkLabel: 'Open it to mark complete' }),
-    completed: () => ({ text: 'This job is already marked complete. The landlord has not confirmed it yet — nothing was changed.' }),
-    confirmed: () => ({ text: 'The landlord confirmed this job while you were writing. Your notes were not sent.' }),
-    approved: () => ({ text: 'That job is back with the landlord, so it is not on your list. Nothing was changed.', link: '/jobs?state=open', linkLabel: 'See your open jobs' }),
-    declined: () => ({ text: 'That job was declined by the landlord. It left your list.' }),
+    completed: () => ({ text: 'This job is already marked complete. The accommodation provider has not confirmed it yet — nothing was changed.' }),
+    confirmed: () => ({ text: 'The accommodation provider confirmed this job while you were writing. Your notes were not sent.' }),
+    approved: () => ({ text: 'That job is back with the accommodation provider, so it is not on your list. Nothing was changed.', link: '/jobs?state=open', linkLabel: 'See your open jobs' }),
+    declined: () => ({ text: 'That job was declined by the accommodation provider. It left your list.' }),
     cancelled: () => ({ text: 'That job was cancelled. It left your list.' }),
     assigned: (id) => ({ text: 'This job is waiting for you to accept it again — nothing was changed.', link: `/jobs/${id}`, linkLabel: 'Open the job' }),
   };
@@ -218,7 +218,7 @@
      can be in after a response is drawn from the server's own payload: which photos exist, who may
      delete them, whether the window (R5) is still open, and the sentence that says why not.
      Deliberately absent: a fake progress bar, and any control the payload did not grant. */
-  const PHOTO_CONFIRM = 'Delete this photo? The landlord reads a job’s evidence as it was sent.';
+  const PHOTO_CONFIRM = 'Delete this photo? The accommodation provider reads a job’s evidence as it was sent.';
 
   function evidenceCard(el) {
     return el.closest('[data-evidence-job]');
@@ -370,6 +370,11 @@
     });
     document.querySelectorAll('form[data-upload]').forEach((form) => {
       form.addEventListener('submit', (e) => { e.preventDefault(); uploadPhotos(form); });
+    });
+    // The server-rendered Delete buttons predate any upload, so photoItem() never touched them.
+    // Stamp the same sentence here — one source (PHOTO_CONFIRM) for both the static and redrawn strip.
+    document.querySelectorAll('[data-photo-delete]').forEach((button) => {
+      if (!button.dataset.confirm) button.dataset.confirm = PHOTO_CONFIRM;
     });
     bindChips();
     bindSwitches();

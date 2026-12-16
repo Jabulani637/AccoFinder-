@@ -6,15 +6,16 @@
  * JSON in the platform shape, and takes no cookie: these are other services' calls,
  * made on behalf of a human whose id arrives in `X-Acting-User` for the audit line.
  *
- * No rules live in this class — it reads query/body, calls MaintenanceService, and
- * serialises. The state machine is in models/RequestTransition, the SQL is in
- * repositories/MaintenanceRepo.
+ * No rules live in this class — it reads query/body, calls MaintenanceService or
+ * ContractService, and serialises. The state machine is in models/RequestTransition,
+ * the SQL is in repositories/MaintenanceRepo and repositories/ContractRepo.
  */
 class InternalController {
-  constructor({ maintenance, logger }) {
+  constructor({ maintenance, contracts, logger }) {
     this.maintenance = maintenance;
+    this.contracts = contracts;
     this.logger = logger;
-    for (const method of ['requests', 'createRequest', 'requestCategories', 'transition', 'providers', 'providerProfile', 'verification', 'events']) {
+    for (const method of ['requests', 'createRequest', 'requestCategories', 'transition', 'providers', 'providerProfile', 'verification', 'publishProfile', 'events', 'contractsList', 'contractOne', 'createContract', 'decideContract', 'contractJobs']) {
       this[method] = this[method].bind(this);
     }
   }
@@ -96,6 +97,95 @@ class InternalController {
         ...req.body, by_staff: req.body.by_staff || req.actingUser,
       });
       res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /internal/provider-profiles/:user_id/publication
+   * {verification, profile:{business_name, trades, service_areas, bio, available}, by_staff, note?, source?, application_id?}
+   *
+   * roles brief §6, called by ops. The `profile` block is what a reviewer approved on the member's application
+   * form; the service decides what may be published (`Validators.publication`) and what may be overwritten
+   * (`ProviderRepo.seedProfile`). This route is not a general profile write and is not how a provider edits their
+   * own desk — that is `PUT /api/mine/profile`, where the person is the one typing.
+   */
+  async publishProfile(req, res, next) {
+    try {
+      const out = await this.maintenance.publishProfile(req.params.user_id, {
+        ...req.body, by_staff: req.body.by_staff || req.actingUser,
+      });
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * ---------------- host↔provider agreements (docs/roles-applications-contracts-brief.md §7) ----------
+   *
+   * These exist as HTTP rather than as portal SQL for the reason portal itself writes on its Config:
+   * `maintenance.*` is this service's schema, and the desks that show the data are not the ones allowed to
+   * write it. A landlord clicks "Invite" on portal; the agreement row lands here, and both desks read the
+   * same endpoint, so the host's roster and the provider's invitations can never disagree about the count.
+   */
+
+  /** GET /internal/contracts?landlord_id=&provider_id=&property_id=&status= — one side's roster. */
+  async contractsList(req, res, next) {
+    try {
+      const out = await this.contracts.list(req.query);
+      this.logger.info(`GET /internal/contracts ${JSON.stringify(out.filters)} → ${out.contracts.length}/${out.total}${this.actorOf(req)}`);
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** GET /internal/contracts/:id — one agreement, names and scope words included. */
+  async contractOne(req, res, next) {
+    try {
+      // The acting user is the viewer: `can_revoke` and `i_am` are side-aware, and a detail read that
+      // dropped them would hand a host the provider's Accept button.
+      res.json({ contract: await this.contracts.one(req.params.id, req.actingUser || null) });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /internal/contracts {landlord_id, provider_user_id, property_id?, trades?, rate_note?, scope_note?, valid_from?, valid_to?} */
+  async createContract(req, res, next) {
+    try {
+      const out = await this.contracts.propose({ ...req.body, by_user: req.body.by_user || req.actingUser });
+      res.status(out.reused ? 200 : 201).json(out);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /internal/contracts/:id/decide {action: accept|decline|revoke, by_user, note?} */
+  async decideContract(req, res, next) {
+    try {
+      const out = await this.contracts.decide(req.params.id, {
+        ...req.body, by_user: req.body.by_user || req.body.actor || req.actingUser,
+      });
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /internal/contracts/:id/jobs — how much work hangs off it, for the sentence a revoke screen needs.
+   *
+   * Scoped by whichever party the caller names, because the service token proves a peer, not a person:
+   * without it any internal caller could walk ids and count a host's jobs.
+   */
+  async contractJobs(req, res, next) {
+    try {
+      res.json(await this.contracts.jobsOn(req.params.id, {
+        landlordId: req.query.landlord_id, providerId: req.query.provider_id,
+      }));
     } catch (err) {
       next(err);
     }

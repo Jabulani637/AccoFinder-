@@ -20,7 +20,7 @@
 <body class="<?= !empty($bare) ? 'cf-auth-bare' : '' ?>">
 <?php if (empty($bare)): ?>
 <header class="cf-nav">
-    <a class="cf-logo" href="<?= e($platformUrl ?? 'http://accofinder.localhost') ?>">
+    <a class="cf-logo" href="<?= e($platformUrl ?? 'http://accofinder.test') ?>">
         <span class="cf-logo-mark">A</span><span class="cf-logo-word">AccoFinder</span>
     </a>
     <nav class="cf-nav-links">
@@ -86,8 +86,16 @@
     // the login form, which reads as a wrong password. /session-check lives on the host that minted
     // the cookie, so it is the only place that can tell "yes" from "kept" — and it reports a refusal
     // instead of hiding one. Every successful sign-in below goes through it.
+    //
+    // |target| is now optional, and leaving it out is the common case. Which desk a member belongs on is
+    // a fact about their grants, and grants are read from the database by the service; a page that picked
+    // the destination itself had to be told the table of destinations and went on deciding from `role`,
+    // which is one column and therefore cannot express a person who hosts and provides. With no target
+    // the door asks DeskLanding instead (docs/roles-applications-contracts-brief.md §4).
     window.cfAfterSignIn = function (target) {
-        location.href = '/session-check?next=' + encodeURIComponent(target);
+        location.href = target
+            ? '/session-check?next=' + encodeURIComponent(target)
+            : '/session-check';
     };
 
     // Counts |seconds| down into |node| ("Try again in 0:45"), then calls |done|.

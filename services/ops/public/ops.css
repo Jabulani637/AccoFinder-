@@ -1,0 +1,128 @@
+/* AccoFinder ops portal — only what the shared design system does not have.
+   Colours and radii come from shared/ui/accofinder.css variables; no inline styles. */
+
+.cf-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.cf-page-title { margin: 0 0 2px; font-size: 26px; }
+
+.cf-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.cf-stat-card { background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); padding: 16px; }
+.cf-stat-value { font-size: 32px; font-weight: 800; line-height: 1.1; }
+.cf-stat-label { color: var(--cf-text-2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.cf-stat-note { margin-top: 6px; font-size: 13px; color: var(--cf-text-2); }
+.cf-stat-accent { border-top: 3px solid var(--cf-primary); }
+.cf-stat-warn { border-top: 3px solid var(--cf-amber); }
+.cf-stat-ok { border-top: 3px solid var(--cf-green); }
+.cf-stat-bad { border-top: 3px solid var(--cf-red); }
+
+.cf-card-title { padding: 12px 16px 0; font-size: 17px; font-weight: 700; }
+.cf-card-sub { padding: 0 16px 12px; color: var(--cf-text-2); font-size: 13px; }
+.cf-ops-section { margin-bottom: 16px; overflow: hidden; }
+
+.cf-table-wrap { overflow-x: auto; }
+.cf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cf-table th, .cf-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--cf-line-faint); vertical-align: top; }
+.cf-table th { color: var(--cf-text-2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.cf-table tbody tr:last-child td { border-bottom: 0; }
+.cf-table td.cf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-table .cf-row-title { font-weight: 600; }
+.cf-table tr.cf-invite-row td { background: var(--cf-canvas); border-bottom: 0; }
+
+.cf-empty { padding: 20px 16px 24px; }
+.cf-empty p { margin: 0 0 4px; }
+
+.cf-form { padding: 0 16px 16px; display: grid; gap: 12px; }
+.cf-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--cf-text-2); }
+.cf-form-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
+.cf-form-actions { display: flex; gap: 8px; align-items: end; }
+.cf-form .cf-form-actions { padding-bottom: 2px; }
+
+.cf-inline-form { display: inline-flex; gap: 8px; align-items: center; margin: 0; }
+.cf-inline-form .cf-input { width: auto; }
+
+.cf-copy-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 16px 4px; }
+.cf-copy-row .cf-input { flex: 1; min-width: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+.cf-flash { margin-bottom: 16px; }
+.cf-card.cf-flash { padding: 12px 16px; }
+.cf-card.cf-flash .cf-card-title { padding: 0 0 4px; }
+
+.cf-auth-card .cf-form { padding: 0; }
+.cf-auth-wrap { padding-top: 24px; }
+.cf-auth-card h1 { font-size: 24px; }
+
+.cf-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; padding: 12px 16px; }
+.cf-kv div { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 10px 12px; }
+.cf-kv dt { font-size: 12px; color: var(--cf-text-2); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; margin-bottom: 2px; }
+.cf-kv dd { margin: 0; font-weight: 600; }
+
+/* ---------- front desk ---------- */
+.cf-search-bar { display: flex; gap: 8px; margin-bottom: 4px; }
+.cf-search-bar .cf-input { flex: 1; }
+
+.cf-form-wide { padding: 16px; gap: 16px; }
+.cf-fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 12px; }
+.cf-fieldset legend { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+.cf-form-inline { border-top: 1px solid var(--cf-line-faint); padding-top: 12px; margin-top: 4px; }
+
+.cf-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.cf-block-text { padding: 0 16px 12px; white-space: pre-wrap; }
+
+.cf-money-list { padding: 8px 16px 16px; display: grid; gap: 6px; }
+.cf-money-list > div { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.cf-money-list .cf-money-total { border-top: 1px solid var(--cf-line); padding-top: 8px; font-size: 15px; }
+.cf-money-list .cf-money-due strong { color: var(--cf-red); }
+.cf-money-list .cf-money-ok strong { color: var(--cf-green); }
+
+.cf-btn-ghost { background: transparent; border: 1px solid var(--cf-line); }
+
+.cf-status-confirmed { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-status-checked_in { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-checked_out { background: var(--cf-canvas); color: var(--cf-text-2); }
+.cf-status-cancelled { background: var(--cf-red-tint); color: var(--cf-red); }
+.cf-status-no_show { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-enquiry { background: var(--cf-amber-tint); color: var(--cf-amber); }
+
+/* ---------- receipt ---------- */
+.cf-receipt-body { background: var(--cf-canvas); }
+.cf-receipt { max-width: 760px; margin: 24px auto; background: #fff; border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow); padding: 32px; }
+.cf-receipt-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; border-bottom: 2px solid var(--cf-line); padding-bottom: 16px; }
+.cf-receipt-head h1 { margin: 0 0 4px; font-size: 24px; }
+.cf-receipt-head p { margin: 0; color: var(--cf-text-2); font-size: 13px; }
+.cf-receipt-ref { text-align: right; }
+.cf-receipt-word { letter-spacing: .18em; font-size: 12px; font-weight: 800; color: var(--cf-text-2); }
+.cf-receipt-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 16px 0; }
+.cf-receipt-meta span { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--cf-text-2); }
+.cf-receipt-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 16px; }
+.cf-receipt-table th, .cf-receipt-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--cf-line-faint); }
+.cf-receipt-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--cf-text-2); }
+.cf-receipt-table .cf-num { text-align: right; font-variant-numeric: tabular-nums; }
+.cf-receipt-table tfoot td { font-weight: 600; }
+.cf-receipt-balance td { border-top: 2px solid var(--cf-line); font-size: 16px; }
+.cf-receipt-payments h2 { font-size: 15px; margin: 8px 0; }
+.cf-receipt-foot { border-top: 1px solid var(--cf-line-faint); padding-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cf-receipt-foot p { margin: 0; color: var(--cf-text-2); }
+.cf-receipt-actions { display: flex; gap: 8px; }
+
+@media print {
+  .cf-receipt-body { background: #fff; }
+  .cf-receipt { margin: 0; box-shadow: none; border-radius: 0; max-width: none; }
+  .no-print { display: none !important; }
+}
+
+/* ---------- housekeeping board ---------- */
+.cf-hk-to_clean { background: var(--cf-red-tint); color: var(--cf-red); }
+.cf-hk-cleaning { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-hk-inspected { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-hk-ready { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-fault-open { background: var(--cf-red-tint); color: var(--cf-red); }
+.cf-fault-in_progress { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-fault-fixed { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-lost-stored { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-lost-returned { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-lost-disposed { background: var(--cf-line-faint); color: var(--cf-text-2); }
+
+/* ---------- document vault ---------- */
+.cf-doc-expired { background: var(--cf-red-tint); color: var(--cf-red); }
+.cf-doc-expiring { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-doc-valid { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-form-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500; }

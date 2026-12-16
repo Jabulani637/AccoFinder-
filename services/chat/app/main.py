@@ -83,7 +83,7 @@ class ChatApplication:
         app = FastAPI(
             title=SERVICE_TITLE,
             version=SERVICE_VERSION,
-            description="Real-time seeker ↔ landlord messaging (chat.accofinder.localhost).",
+            description="Real-time seeker ↔ landlord messaging (chat.accofinder.test).",
             lifespan=lifespan,
         )
         app.state.config = config

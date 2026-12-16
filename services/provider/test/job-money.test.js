@@ -33,7 +33,7 @@ const VIEWER = 7;
 
 const payConfig = {
   payApiUrl: 'http://pay.test',
-  payWebUrl: 'http://pay.accofinder.localhost',
+  payWebUrl: 'http://pay.accofinder.test',
   internalSecret: SECRET,
   payTimeoutMs: 2000,
   breakerThreshold: 3,
@@ -117,7 +117,7 @@ function desk({ pay, quote = '1850.00', status = 'confirmed' } = {}) {
 function rail(answer) {
   return {
     forJob: async () => answer,
-    receiptUrl: (id) => `http://pay.accofinder.localhost/invoices/${id}`,
+    receiptUrl: (id) => `http://pay.accofinder.test/invoices/${id}`,
   };
 }
 
@@ -210,7 +210,7 @@ test('a working peer giving a bad status does not open the breaker', async () =>
 
 test('the receipt link is only made when a browser origin is known', () => {
   const { pay } = client(() => charges([]));
-  assert.equal(pay.receiptUrl(410), 'http://pay.accofinder.localhost/invoices/410');
+  assert.equal(pay.receiptUrl(410), 'http://pay.accofinder.test/invoices/410');
   const bare = new PayClient({ config: { ...payConfig, payWebUrl: '' }, fetchImpl: async () => charges([]) });
   assert.equal(bare.receiptUrl(410), '', 'a link to an origin this launch does not serve is worse than no link');
   assert.equal(pay.receiptUrl(0), '');
@@ -325,7 +325,7 @@ test('a payout this page could not read is not reported as a missing payout', as
   const { money } = await service.detail({ id: VIEWER }, 412);
   assert.equal(money.state, 'payout_unread');
   assert.notEqual(money.state, 'payee_missing');
-  assert.equal(money.invoice_url, 'http://pay.accofinder.localhost/invoices/410', 'the bill it did read stays on the page');
+  assert.equal(money.invoice_url, 'http://pay.accofinder.test/invoices/410', 'the bill it did read stays on the page');
 });
 
 test('somebody else\'s transfer is never rendered, and never silent', async () => {

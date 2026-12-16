@@ -4,7 +4,7 @@
  * The platform has two shapes, and the difference is transport, not deployment:
  *
  *  - A computer on your Wi-Fi (the development stack and `tools/phone-preview.ps1`): one address,
- *    three TCP ports, plain http. A phone cannot resolve `accofinder.localhost`, so it dials the
+ *    three TCP ports, plain http. A phone cannot resolve `accofinder.test`, so it dials the
  *    PC by address — `http://192.168.0.18:3020`, `…:8000`, `…:3100`.
  *  - The deployed platform (any real domain): one host name per service, no ports, and https only
  *    — `https://accofinder.example`, `https://account.accofinder.example`,
@@ -23,8 +23,15 @@
 /** The platform's own service numbers, kept here so `config.js` has one source for them. */
 export const LAN_PORTS = { web: 3020, account: 8000, portal: 3100 };
 
-/** The subdomain each service answers on once the platform has a real domain. */
-export const PLATFORM_SUBDOMAINS = { web: '', account: 'account', portal: 'portal' };
+/**
+ * The subdomain each service answers on once the platform has a real domain.
+ *
+ * `web` is on `www`, not the apex. `services/web` answers the apex with a 301 to `www`, which is
+ * what a browser wants — but a redirect is not what a phone's `fetch` wants: a 301 in answer to a
+ * POST is followed as a bodyless GET, so every write would arrive as a read and look like a broken
+ * API. The `www` origin answers directly, so nothing has to be redirected.
+ */
+export const PLATFORM_SUBDOMAINS = { web: 'www', account: 'account', portal: 'portal' };
 
 const trim = (value) => String(value || '').trim().replace(/\/+$/, '');
 
@@ -34,8 +41,8 @@ const isIpv4 = (host) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 /**
  * Split the one host value into the shape it describes.
  *
- * Accepts `192.168.0.18`, `192.168.0.18:8081`, `accofinder.co.za`, `www.accofinder.co.za` and
- * `https://accofinder.co.za` — an explicit scheme is honoured, because a build that names one has
+ * Accepts `192.168.0.18`, `192.168.0.18:8081`, `accofinder.com`, `www.accofinder.com` and
+ * `https://accofinder.com` — an explicit scheme is honoured, because a build that names one has
  * said what it means.
  *
  * A port inside the value is dropped on purpose. The only port a phone ever sees there is Metro's
@@ -59,7 +66,10 @@ export function classifyHost(value) {
   const portSplit = name.match(/^(.*):(\d+)$/);
   const bare = portSplit ? portSplit[1] : name;
 
-  if (isIpv4(bare) || bare === 'localhost' || bare.endsWith('.localhost')) {
+  // `.localhost` and `.test` are special-use names with no public DNS: a phone on the Wi-Fi
+  // cannot resolve either, so both are addressed like a machine, never like the deployed domain.
+  if (isIpv4(bare) || bare === 'localhost' || bare.endsWith('.localhost')
+    || bare === 'test' || bare.endsWith('.test')) {
     return { mode: 'lan', host: bare, scheme: scheme || 'http' };
   }
   // Everything else that carries a dot is a domain: the deployed platform, over https by default.
@@ -79,7 +89,7 @@ export function lanUrl(host, port) {
 }
 
 /**
- * A deployed origin for one service: the apex for web, a named subdomain for the others.
+ * A deployed origin for one service: `www` for web, a named subdomain for the others.
  *
  * `scheme` is only for a caller that knows better than the host value; left out, the scheme the
  * host itself carried wins, and a bare domain means https.

@@ -18,16 +18,23 @@
  */
 const REQUEST_COLUMNS = `
   r.id, r.listing_id, r.tenant_id, r.landlord_id, r.category_id, r.provider_id,
+  r.property_id, r.contract_id, r.source, r.raised_by,
   r.title, r.description, r.urgency, r.status,
   r.landlord_note, r.decided_at, r.assigned_at, r.quote_zar,
   to_char(r.scheduled_for, 'YYYY-MM-DD') AS scheduled_for,
   r.started_at, r.completed_at, r.completion_notes, r.confirmed_at, r.rating,
   r.created_at, r.updated_at,
-  c.name AS category_name, c.slug AS category_slug`;
+  c.name AS category_name, c.slug AS category_slug,
+  ct.status AS contract_status, ct.scope_note AS contract_scope, ct.rate_note AS contract_rate_note`;
 
+/**
+ * `maintenance.contract` is this schema's own table, so the terms a job runs under come with the row
+ * rather than in a second read per card (§7). The join is on a primary key, so it cannot multiply rows.
+ */
 const REQUEST_FROM = `
   FROM maintenance.service_request r
-  LEFT JOIN maintenance.service_category c ON c.id = r.category_id`;
+  LEFT JOIN maintenance.service_category c ON c.id = r.category_id
+  LEFT JOIN maintenance.contract ct ON ct.id = r.contract_id`;
 
 /** Columns the state machine may write, mapped to their SQL expression. */
 const TRANSITION_COLUMNS = {
@@ -42,11 +49,19 @@ const TRANSITION_COLUMNS = {
   landlord_note: 'landlord_note',
   decided_at: 'decided_at',
   rating: 'rating',
+  // §7: assigning the job under an agreement stamps the agreement on it. It is in the whitelist
+  // because the assign move writes it in the SAME guarded UPDATE as provider_id — a job whose
+  // provider and whose contract are set by two statements is a job that can be caught halfway.
+  contract_id: 'contract_id',
 };
+
+/** `service_request.source` — the three ways work enters the table (migrations/2026-12-15-role-grants.sql §4). */
+const SOURCES = ['tenant_report', 'host_request', 'scheduled'];
 
 /** What an INSERT … RETURNING gives back (own columns only — no joins in an INSERT). */
 const INSERT_RETURNING = `
   id, listing_id, tenant_id, landlord_id, category_id, provider_id,
+  property_id, contract_id, source, raised_by,
   title, description, urgency, status,
   landlord_note, decided_at, assigned_at, quote_zar,
   to_char(scheduled_for, 'YYYY-MM-DD') AS scheduled_for,
@@ -66,13 +81,16 @@ class MaintenanceRepo {
   // MaintenanceService asks portal over HTTP (MarketClient, §8.1) and only this
   // service's own INSERT happens in this file.
 
-  async insert(target, { listingId, tenantId, landlordId, categoryId, title, description, urgency }) {
+  async insert(target, { listingId, tenantId, landlordId, categoryId, title, description, urgency,
+    propertyId = null, contractId = null, source = 'tenant_report', raisedBy = null }) {
     return target.one(
       `INSERT INTO maintenance.service_request
-          (listing_id, tenant_id, landlord_id, category_id, title, description, urgency, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+          (listing_id, tenant_id, landlord_id, category_id, title, description, urgency, status,
+           property_id, contract_id, source, raised_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)
        RETURNING ${INSERT_RETURNING}`,
-      [listingId, tenantId, landlordId, categoryId, title, description, urgency]
+      [listingId, tenantId, landlordId, categoryId, title, description, urgency,
+        propertyId, contractId, source, raisedBy]
     );
   }
 
@@ -94,7 +112,8 @@ class MaintenanceRepo {
 
   /** Filter set shared by the list endpoint and its count. */
   static where({ landlordId = null, tenantId = null, providerId = null, statuses = null,
-    listingId = null, requestId = null, fromId = null }) {
+    listingId = null, requestId = null, fromId = null,
+    propertyId = null, contractId = null, source = null }) {
     const clauses = [];
     const params = [];
     const add = (fragment, value) => {
@@ -106,6 +125,12 @@ class MaintenanceRepo {
     if (tenantId) add('r.tenant_id = ?', tenantId);
     if (providerId) add('r.provider_id = ?', providerId);
     if (listingId) add('r.listing_id = ?', listingId);
+    // A host's desk asks "everything at this building", which is a question no listing id answers:
+    // the boiler room, the parking gate and the empty flat on the top floor are one property and may
+    // have no units published at all (brief §7).
+    if (propertyId) add('r.property_id = ?', propertyId);
+    if (contractId) add('r.contract_id = ?', contractId);
+    if (source) add('r.source = ?', source);
     if (fromId) add('r.id > ?', fromId);
     if (statuses && statuses.length) add('r.status = ANY(?::text[])', statuses);
     return { sql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
@@ -217,4 +242,4 @@ class MaintenanceRepo {
   }
 }
 
-module.exports = { MaintenanceRepo };
+module.exports = { MaintenanceRepo, REQUEST_SOURCES: SOURCES };

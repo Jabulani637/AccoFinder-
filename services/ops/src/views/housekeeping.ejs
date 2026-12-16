@@ -1,0 +1,243 @@
+<%- include('partials/header') %>
+
+<% const p = scope.property; const multi = scope.properties.length > 1; %>
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Housekeeping</h1>
+    <p class="muted"><%= p.name %> · rooms, linen, faults and lost property.</p>
+  </div>
+  <div class="row wrap">
+    <form method="get" action="/housekeeping" class="cf-inline-form">
+      <% if (multi) { %><input type="hidden" name="property" value="<%= p.id %>"><% } %>
+      <label class="small muted" for="date">Day</label>
+      <input class="cf-input" id="date" type="date" name="date" value="<%= date %>" onchange="this.form.submit()">
+    </form>
+    <span class="cf-chip"><%= scope.kind === 'owner' ? 'Owner' : (scope.member ? scope.member.role : scope.role) %></span>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-ok">
+    <div class="cf-stat-value"><%= counts.ready %></div>
+    <div class="cf-stat-label">Rooms ready</div>
+    <div class="cf-stat-note">of <%= counts.rooms %> on the board</div>
+  </div>
+  <div class="cf-stat-card cf-stat-warn">
+    <div class="cf-stat-value"><%= counts.toClean %></div>
+    <div class="cf-stat-label">Still to clean</div>
+    <div class="cf-stat-note"><%= counts.cleaning %> being cleaned · <%= counts.inspected %> inspected</div>
+  </div>
+  <div class="cf-stat-card cf-stat-bad">
+    <div class="cf-stat-value"><%= counts.faultsOpen %></div>
+    <div class="cf-stat-label">Open faults</div>
+    <div class="cf-stat-note">reported, not fixed</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= counts.suppliesLow %></div>
+    <div class="cf-stat-label">Supplies at the floor</div>
+    <div class="cf-stat-note"><%= counts.lostStored %> lost items held</div>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section" id="rooms">
+  <div class="cf-card-title">Rooms for <%= fmt.date(date) %></div>
+  <div class="cf-card-sub">Move a room as the work happens: to clean → cleaning → inspected → ready.</div>
+  <% if (!rooms.length) { %>
+    <div class="cf-empty">
+      <p><strong>No rooms yet.</strong></p>
+      <p class="muted small">Create the units in the accommodation provider portal and they appear on this board.</p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Room</th><th>Occupancy</th><th>State</th><th>Update</th></tr></thead>
+        <tbody>
+          <% rooms.forEach((r) => { %>
+            <tr>
+              <td class="cf-row-title"><%= r.title %><div class="small muted">sleeps <%= r.capacity %></div></td>
+              <td>
+                <% if (r.occupied) { %><span class="cf-status cf-status-live">Occupied</span><% } else { %><span class="small muted">Empty</span><% } %>
+              </td>
+              <td><span class="cf-status cf-hk-<%= r.state %>"><%= r.state.replace('_', ' ') %></span></td>
+              <td>
+                <form method="post" action="/housekeeping/rooms/<%= r.listing_id %>/state" class="cf-inline-form">
+                  <input type="hidden" name="date" value="<%= date %>">
+                  <select class="cf-input" name="state" aria-label="State for <%= r.title %>">
+                    <option value="to_clean" <%= r.state === 'to_clean' ? 'selected' : '' %>>To clean</option>
+                    <option value="cleaning" <%= r.state === 'cleaning' ? 'selected' : '' %>>Cleaning</option>
+                    <option value="inspected" <%= r.state === 'inspected' ? 'selected' : '' %>>Inspected</option>
+                    <option value="ready" <%= r.state === 'ready' ? 'selected' : '' %>>Ready</option>
+                  </select>
+                  <input class="cf-input" type="text" name="notes" maxlength="500" placeholder="Note (optional)" value="<%= r.notes || '' %>" aria-label="Note for <%= r.title %>">
+                  <button class="cf-btn" type="submit">Save</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<section class="cf-card cf-ops-section" id="supplies">
+  <div class="cf-card-title">Linen, toiletries and cleaning supplies</div>
+  <div class="cf-card-sub">Keep the count honest; the board flags anything at or below its floor.</div>
+  <% if (supplies.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Item</th><th>Qty / reorder floor</th><th>Status</th></tr></thead>
+        <tbody>
+          <% supplies.forEach((s) => { %>
+            <tr>
+              <td class="cf-row-title"><%= s.item %></td>
+              <td>
+                <form method="post" action="/housekeeping/supplies/<%= s.id %>" class="cf-inline-form">
+                  <input type="hidden" name="date" value="<%= date %>">
+                  <input class="cf-input" type="number" name="qty" min="0" max="100000" step="1" value="<%= s.qty %>" aria-label="Quantity of <%= s.item %>" title="Quantity">
+                  <input class="cf-input" type="number" name="min_qty" min="0" max="100000" step="1" value="<%= s.min_qty %>" aria-label="Minimum for <%= s.item %>" title="Reorder floor">
+                  <button class="cf-btn cf-btn-ghost" type="submit">Save</button>
+                </form>
+              </td>
+              <td>
+                <% if (Number(s.qty) <= Number(s.min_qty)) { %><span class="cf-status cf-fault-open">Reorder</span>
+                <% } else { %><span class="cf-status cf-status-live">In stock</span><% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <p class="cf-empty small muted">Nothing counted yet — add the first item below.</p>
+  <% } %>
+  <form method="post" action="/housekeeping/supplies" class="cf-form cf-form-grid cf-form-inline">
+    <input type="hidden" name="date" value="<%= date %>">
+    <label>Item
+      <input class="cf-input" type="text" name="item" required maxlength="80" placeholder="e.g. bath towels" value="<%= form.item || '' %>">
+    </label>
+    <label>Qty
+      <input class="cf-input" type="number" name="qty" min="0" max="100000" step="1" value="<%= form.qty !== undefined ? form.qty : 0 %>">
+    </label>
+    <label>Reorder floor
+      <input class="cf-input" type="number" name="min_qty" min="0" max="100000" step="1" value="<%= form.min_qty !== undefined ? form.min_qty : 0 %>">
+    </label>
+    <div class="cf-form-actions"><button class="cf-btn" type="submit">Add stock item</button></div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section" id="faults">
+  <div class="cf-card-title">Maintenance log</div>
+  <div class="cf-card-sub">Reported, in progress, fixed — with what the repair cost.</div>
+  <% if (faults.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead>
+          <tr><th>Reported</th><th>Fault</th><th>Room</th><th>Status</th><% if (!scope.isHousekeeper) { %><th class="cf-num">Cost</th><% } %><th></th></tr>
+        </thead>
+        <tbody>
+          <% faults.forEach((f) => { %>
+            <tr>
+              <td class="small muted"><%= fmt.ago(f.opened_at) %></td>
+              <td class="cf-row-title"><%= f.title %><% if (f.detail) { %><div class="small muted"><%= f.detail %></div><% } %></td>
+              <td><%= f.room_title || 'Whole property' %></td>
+              <td><span class="cf-status cf-fault-<%= f.status %>"><%= f.status.replace('_', ' ') %></span></td>
+              <% if (!scope.isHousekeeper) { %><td class="cf-num"><%= f.cost > 0 ? fmt.money(f.cost) : '—' %></td><% } %>
+              <td>
+                <form method="post" action="/housekeeping/faults/<%= f.id %>/status" class="cf-inline-form">
+                  <input type="hidden" name="date" value="<%= date %>">
+                  <select class="cf-input" name="status" aria-label="Status for <%= f.title %>">
+                    <option value="open" <%= f.status === 'open' ? 'selected' : '' %>>Open</option>
+                    <option value="in_progress" <%= f.status === 'in_progress' ? 'selected' : '' %>>In progress</option>
+                    <option value="fixed" <%= f.status === 'fixed' ? 'selected' : '' %>>Fixed</option>
+                  </select>
+                  <% if (!scope.isHousekeeper) { %>
+                    <input class="cf-input" type="number" name="cost" min="0" max="1000000" step="1" placeholder="Cost" aria-label="Cost for <%= f.title %>">
+                  <% } %>
+                  <button class="cf-btn cf-btn-ghost" type="submit">Save</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <p class="cf-empty small muted">No faults reported.</p>
+  <% } %>
+  <form method="post" action="/housekeeping/faults" class="cf-form cf-form-grid cf-form-inline">
+    <input type="hidden" name="date" value="<%= date %>">
+    <label>What is broken
+      <input class="cf-input" type="text" name="title" required maxlength="140" placeholder="e.g. geyser leak in room 2" value="<%= form.title || '' %>">
+    </label>
+    <label>Room
+      <select class="cf-input" name="room_listing_id">
+        <option value="">Whole property</option>
+        <% rooms.forEach((r) => { %><option value="<%= r.listing_id %>"><%= r.title %></option><% }) %>
+      </select>
+    </label>
+    <label>Detail
+      <input class="cf-input" type="text" name="detail" maxlength="1000" placeholder="Optional detail" value="<%= form.detail || '' %>">
+    </label>
+    <div class="cf-form-actions"><button class="cf-btn" type="submit">Report fault</button></div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section" id="lost">
+  <div class="cf-card-title">Lost property</div>
+  <div class="cf-card-sub">What was found, where it is held, and whether it went home.</div>
+  <% if (lost.length) { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Found</th><th>Item</th><th>Room</th><th>Held by</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          <% lost.forEach((l) => { %>
+            <tr>
+              <td class="small muted"><%= fmt.date(l.found_on) %></td>
+              <td class="cf-row-title"><%= l.description %><% if (l.notes) { %><div class="small muted"><%= l.notes %></div><% } %></td>
+              <td><%= l.room_title || '—' %></td>
+              <td><%= l.held_by || '—' %></td>
+              <td><span class="cf-status cf-lost-<%= l.status %>"><%= l.status %></span></td>
+              <td>
+                <form method="post" action="/housekeeping/lost/<%= l.id %>/status" class="cf-inline-form">
+                  <input type="hidden" name="date" value="<%= date %>">
+                  <select class="cf-input" name="status" aria-label="Status for <%= l.description %>">
+                    <option value="stored" <%= l.status === 'stored' ? 'selected' : '' %>>Stored</option>
+                    <option value="returned" <%= l.status === 'returned' ? 'selected' : '' %>>Returned</option>
+                    <option value="disposed" <%= l.status === 'disposed' ? 'selected' : '' %>>Disposed</option>
+                  </select>
+                  <button class="cf-btn cf-btn-ghost" type="submit">Save</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } else { %>
+    <p class="cf-empty small muted">Nothing in the lost-property box.</p>
+  <% } %>
+  <form method="post" action="/housekeeping/lost" class="cf-form cf-form-grid cf-form-inline">
+    <input type="hidden" name="date" value="<%= date %>">
+    <label>What was found
+      <input class="cf-input" type="text" name="description" required maxlength="300" placeholder="e.g. black phone charger" value="<%= form.description || '' %>">
+    </label>
+    <label>Found on
+      <input class="cf-input" type="date" name="found_on" value="<%= form.found_on || date %>">
+    </label>
+    <label>Room
+      <select class="cf-input" name="room_listing_id">
+        <option value="">Common area</option>
+        <% rooms.forEach((r) => { %><option value="<%= r.listing_id %>"><%= r.title %></option><% }) %>
+      </select>
+    </label>
+    <label>Held by
+      <input class="cf-input" type="text" name="held_by" maxlength="120" placeholder="e.g. front desk safe" value="<%= form.held_by || '' %>">
+    </label>
+    <div class="cf-form-actions"><button class="cf-btn" type="submit">Log item</button></div>
+  </form>
+</section>
+
+<%- include('partials/footer') %>

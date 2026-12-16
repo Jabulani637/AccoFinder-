@@ -1,0 +1,93 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">New booking</h1>
+    <p class="muted"><%= scope.property.name %></p>
+  </div>
+  <a class="cf-btn" href="/bookings">All bookings</a>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<form method="post" action="/bookings" class="cf-card cf-form cf-form-wide">
+  <fieldset class="cf-fieldset">
+    <legend>The guest</legend>
+    <div class="cf-form-grid">
+      <label>Full name *
+        <input class="cf-input" type="text" name="full_name" required maxlength="120" value="<%= form.full_name || '' %>">
+      </label>
+      <label>Phone
+        <input class="cf-input" type="tel" name="phone" maxlength="30" value="<%= form.phone || '' %>">
+      </label>
+      <label>Email
+        <input class="cf-input" type="email" name="email" maxlength="254" value="<%= form.email || '' %>">
+      </label>
+      <label>ID / passport type
+        <select class="cf-input" name="id_type">
+          <option value="sa_id" <%= (form.id_type || 'sa_id') === 'sa_id' ? 'selected' : '' %>>SA ID</option>
+          <option value="passport" <%= form.id_type === 'passport' ? 'selected' : '' %>>Passport</option>
+          <option value="other" <%= form.id_type === 'other' ? 'selected' : '' %>>Other</option>
+        </select>
+      </label>
+      <label>ID / passport number
+        <input class="cf-input" type="text" name="id_number" maxlength="40" value="<%= form.id_number || '' %>">
+      </label>
+      <label>Vehicle registration
+        <input class="cf-input" type="text" name="vehicle_reg" maxlength="20" value="<%= form.vehicle_reg || '' %>">
+      </label>
+    </div>
+    <label>Guest notes
+      <textarea class="cf-input" name="notes" rows="2" maxlength="1000"><%= form.notes || '' %></textarea>
+    </label>
+  </fieldset>
+
+  <fieldset class="cf-fieldset">
+    <legend>The stay</legend>
+    <div class="cf-form-grid">
+      <label>Room *
+        <select class="cf-input" name="room_listing_id" required>
+          <option value="">Choose a room…</option>
+          <% rooms.forEach((room) => { %>
+            <option value="<%= room.id %>" <%= String(form.room_listing_id || '') === String(room.id) ? 'selected' : '' %>><%= room.title %> — <%= room.capacity %> sleeps — <%= fmt.money(room.rent_zar) %>/night</option>
+          <% }) %>
+        </select>
+      </label>
+      <label>Arrival *
+        <input class="cf-input" type="date" name="check_in" required value="<%= form.check_in || today %>">
+      </label>
+      <label>Departure *
+        <input class="cf-input" type="date" name="check_out" required value="<%= form.check_out || '' %>">
+      </label>
+      <label>Guests
+        <input class="cf-input" type="number" name="guests" min="1" max="50" value="<%= form.guests || 1 %>">
+      </label>
+      <label>Nightly rate (R)
+        <input class="cf-input" type="number" name="nightly_rate" min="0" step="0.01" placeholder="room rate" value="<%= form.nightly_rate || '' %>">
+      </label>
+      <label>Source
+        <select class="cf-input" name="source">
+          <% [['phone','Phone'],['walk_in','Walk-in'],['email','Email'],['online','Online'],['agent','Agent'],['other','Other']].forEach(([k,l]) => { %>
+            <option value="<%= k %>" <%= (form.source || 'phone') === k ? 'selected' : '' %>><%= l %></option>
+          <% }) %>
+        </select>
+      </label>
+      <label>Start as
+        <select class="cf-input" name="status">
+          <option value="confirmed" <%= (form.status || 'confirmed') === 'confirmed' ? 'selected' : '' %>>Confirmed</option>
+          <option value="enquiry" <%= form.status === 'enquiry' ? 'selected' : '' %>>Enquiry only</option>
+        </select>
+      </label>
+    </div>
+    <label>Booking notes
+      <textarea class="cf-input" name="booking_notes" rows="2" maxlength="1000"><%= form.booking_notes || '' %></textarea>
+    </label>
+  </fieldset>
+
+  <div class="cf-form-actions">
+    <button class="cf-btn cf-btn-primary" type="submit">Save booking</button>
+    <a class="cf-btn" href="/bookings">Cancel</a>
+  </div>
+</form>
+
+<%- include('partials/footer') %>

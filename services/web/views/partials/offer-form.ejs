@@ -35,10 +35,10 @@
            autocomplete="off" value="<%= values.rent_zar %>" aria-describedby="of-rent-help">
     <p class="cf-field-help" id="of-rent-help">
       <% if (band && band.low < asking) { %>
-        The landlord is asking <%= h.money(asking) %> a month. Seekers here usually start between
+        The accommodation provider is asking <%= h.money(asking) %> a month. Residents here usually start between
         <%= h.money(band.low) %> and <%= h.money(band.high) %>.
       <% } else { %>
-        The landlord is asking <%= h.money(asking) %> a month.
+        The accommodation provider is asking <%= h.money(asking) %> a month.
       <% } %>
       A number at or above the asking price answers itself as accepted.
     </p>
@@ -79,7 +79,7 @@
     <textarea class="cf-textarea" id="of-message" name="message" maxlength="2000" required
               autocomplete="off"
               placeholder="e.g. Two of us, both working in Woodstock. We can start the 1st and would take the flat for 18 months."><%= values.message || letter %></textarea>
-    <p class="cf-field-help">The landlord reads this with your number. At least 20 characters — a bare
+    <p class="cf-field-help">The accommodation provider reads this with your number. At least 20 characters — a bare
       figure is not an application.</p>
   </div>
 
@@ -96,7 +96,7 @@
     </div>
   </div>
   <p class="cf-field-help">Both optional. Leave them blank if you would rather say nothing —
-    they come from <a href="/profile">my profile</a>, and only what you send here reaches the landlord.</p>
+    they come from <a href="/profile">my profile</a>, and only what you send here reaches the accommodation provider.</p>
 
   <input type="hidden" name="next" value="/offers">
   <p class="cf-form-error" id="cf-offer-error" aria-live="polite"></p>

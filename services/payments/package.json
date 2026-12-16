@@ -2,7 +2,7 @@
   "name": "accofinder-payments",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder payments engine (pay.accofinder.localhost) — the only service that touches money: Paystack gateway, ledger, charges, payouts, subscriptions",
+  "description": "AccoFinder payments engine (pay.accofinder.test) — the only service that touches money: Paystack gateway, ledger, charges, payouts, subscriptions",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

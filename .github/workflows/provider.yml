@@ -25,5 +25,5 @@ jobs:
       service: provider
       # §1b suggests Azure or a VPS for this one — smallest surface, so it is the service most
       # likely to move; PROVIDER_DEPLOY stays unset until its target is chosen.
-      app_name: acco-provider
+      app_name: acco-provider-588
       deploy_flag: PROVIDER_DEPLOY

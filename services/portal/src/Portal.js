@@ -32,6 +32,9 @@ const { EventRepository } = require('./repositories/EventRepository');
 const { PropertyRepository } = require('./repositories/PropertyRepository');
 const { PropertyPhotoRepository } = require('./repositories/PropertyPhotoRepository');
 const { BlockRepository } = require('./repositories/BlockRepository');
+const { SupportRepository } = require('./repositories/SupportRepository');
+const { HousingRepository } = require('./repositories/HousingRepository');
+const { ListingQaRepository } = require('./repositories/ListingQaRepository');
 
 const { TaxonomyService } = require('./services/TaxonomyService');
 const { ListingService } = require('./services/ListingService');
@@ -48,6 +51,10 @@ const { PropertyPhotoService } = require('./services/PropertyPhotoService');
 const { DashboardService } = require('./services/DashboardService');
 const { RentLedger } = require('./services/RentLedger');
 const { MaintenanceService } = require('./services/MaintenanceService');
+const { AttentionCentre } = require('./services/AttentionCentre');
+const { SupportService } = require('./services/SupportService');
+const { HousingService } = require('./services/HousingService');
+const { ListingQaService } = require('./services/ListingQaService');
 
 const { PageController } = require('./controllers/PageController');
 const { ListingController } = require('./controllers/ListingController');
@@ -63,6 +70,9 @@ const { RentController } = require('./controllers/RentController');
 const { SessionController } = require('./controllers/SessionController');
 const { NotificationController } = require('./controllers/NotificationController');
 const { InternalController } = require('./controllers/InternalController');
+const { SupportController } = require('./controllers/SupportController');
+const { HousingController } = require('./controllers/HousingController');
+const { QaController } = require('./controllers/QaController');
 
 /**
  * Composition root: builds core -> repositories -> services -> controllers, then registers the
@@ -102,6 +112,10 @@ class Portal {
       properties: new PropertyRepository(this.db),
       propertyPhotos: new PropertyPhotoRepository(this.db),
       blocks: new BlockRepository(this.db),
+      support: new SupportRepository(this.db),
+      housing: new HousingRepository(this.db),
+      // Web writes the public questions; this is the landlord's read of the same rows.
+      qa: new ListingQaRepository(this.db),
     };
     this.repos = repos;
 
@@ -286,6 +300,31 @@ class Portal {
       identity: this.identity,
       config: this.config,
     });
+    /**
+     * The dashboard's one question — "what needs me today?" — answered from the three reads that
+     * already exist: the rent ledger, the application counts, and provider's request list. It adds
+     * no table and no arithmetic: the money is payments' statement, the leases are the stays on it.
+     */
+    this.services.attention = new AttentionCentre({
+      applications: this.services.application,
+      rent: this.services.rent,
+      maintenance: this.services.maintenance,
+      // Public questions on the landlord's listings, read from the same table web writes.
+      questions: new ListingQaService({ qaRepo: repos.qa }),
+    });
+    /**
+     * The platform's own help desk (§15). Kept apart from `maintenance` on purpose: this is a
+     * customer of AccoFinder asking AccoFinder, not a tenant reporting a broken tap to a landlord.
+     */
+    this.services.support = new SupportService({ support: repos.support });
+    /**
+     * Phase 3's bedroom inventory and the tenancies that hang off it. The rules that must hold are in
+     * the database (one live allocation per bed, one per student, a bed belongs to its room); this
+     * service owns the judgement calls on top and never writes an "occupied" flag — the bed_state view
+     * answers that. Money is not computed here: a stay's rent is read from payments by the same client
+     * the application acceptance used to open it.
+     */
+    this.services.housing = new HousingService({ housing: repos.housing, pay: this.pay });
 
     this.auth = new SessionAuth({ config: this.config, cookies: this.cookies, identity: this.identity });
 
@@ -293,12 +332,17 @@ class Portal {
       pages: new PageController({
         config: this.config,
         dashboardService: this.services.dashboard,
+        attentionService: this.services.attention,
+        chatService: this.services.chat,
         listingService: this.services.listing,
         photoService: this.services.photo,
         applicationService: this.services.application,
         availabilityService: this.services.availability,
         propertyService: this.services.property,
         taxonomyService: this.services.taxonomy,
+        // L7's acceptance form asks which free bed the applicant takes, so the page reads the same
+        // inventory the decision will write to.
+        housingService: this.services.housing,
         LISTING_STATUSES: ['draft', 'submitted', 'live', 'rejected', 'deactivated'],
       }),
       listings: new ListingController({
@@ -321,6 +365,10 @@ class Portal {
         applicationService: this.services.application,
         listingService: this.services.listing,
         availabilityService: this.services.availability,
+        // An acceptance places the person into a free bed, so the decision cannot be recorded before
+        // the room is read. Optional in the constructor so a Kernel without housing still decides —
+        // it simply accepts without placing, which is the state this module was in before Phase 3.
+        housingService: this.services.housing,
       }),
       negotiations: new NegotiationController({
         config: this.config,
@@ -370,7 +418,24 @@ class Portal {
         // service's ownership check instead of inventing a second one here.
         applicationService: this.services.application,
       }),
-      maintenance: new MaintenanceController({ maintenance: this.services.maintenance }),
+      maintenance: new MaintenanceController({
+        maintenance: this.services.maintenance,
+        // §7: an invitation and a host-raised job both name a building, and `listings.property` is this
+        // service's own table — the picker is read here rather than passed through the provider client.
+        propertyService: this.services.property,
+      }),
+      support: new SupportController({ support: this.services.support }),
+      qa: new QaController({
+        config: this.config,
+        listingService: this.services.listing,
+        qa: new ListingQaService({ qaRepo: repos.qa }),
+      }),
+      housing: new HousingController({
+        housing: this.services.housing,
+        // The housing pages sit under a building it has to recognise, so it reads the portfolio
+        // through the module that already proves ownership.
+        propertyService: this.services.property,
+      }),
       session: new SessionController({
         config: this.config,
         auth: this.auth,
@@ -384,6 +449,10 @@ class Portal {
         photoService: this.services.photo,
         photos: this.photosCore,
         listings: repos.listings,
+        // §8.1 `GET /internal/properties/:id`: provider asks this service who owns a building,
+        // because `listings.property` is portal's table and a contract or a host-raised job is
+        // about the place rather than a unit in it.
+        properties: repos.properties,
       }),
     };
 
@@ -518,6 +587,14 @@ class Portal {
     // ---- phase 2: scheduled discounts on one unit (brief §3) --------------------------------
     pages('/listings/:id(\\d+)/promotions', c.promotions, 'index');
 
+    // ---- public questions on one unit: answer in place, hide or reveal ----------------------
+    // The conversation is written on www; this screen is where the landlord reads all of it,
+    // including the posts they have hidden. Numeric ids, so /listings/new can never match here.
+    pages('/listings/:id(\\d+)/questions', c.qa, 'index');
+    form('/listings/:id(\\d+)/questions/:postId(\\d+)/reply', c.qa, 'reply');
+    form('/listings/:id(\\d+)/questions/:postId(\\d+)/hide', c.qa, 'hide');
+    form('/listings/:id(\\d+)/questions/:postId(\\d+)/reveal', c.qa, 'reveal');
+
     // ---- rent: the host's ledger, and the retry that opens a stay ---------------------------
     pages('/rent', c.rent, 'index');
     api('/api/rent', c.rent, 'api');
@@ -531,6 +608,50 @@ class Portal {
     // Idempotent in payments (a job with an invoice reports that invoice), so the retry door a host
     // sees when a close-out could not reach the billing service is safe to press twice.
     form('/maintenance/:id(\\d+)/invoice', c.maintenance, 'invoice');
+
+    // ---- §7: the host's own providers, and the work they raise for themselves ----------------
+    // `/providers` finds somebody, `/contracts` is the record of who agreed. The two are separate pages
+    // because the two questions are different ("who could do this" vs "who is mine"), and the invite
+    // lives on the first so a host never has to leave the directory to act on it.
+    pages('/contracts', c.maintenance, 'contracts');
+    form('/providers/invite', c.maintenance, 'invite');
+    form('/contracts/:id(\\d+)/revoke', c.maintenance, 'revoke');
+    form('/maintenance/new', c.maintenance, 'raiseJob');
+
+    // ---- platform support: our own help desk, not a tenant's maintenance request (§15) --------
+    pages('/support', c.support, 'index');
+    pages('/support/:id(\\d+)', c.support, 'show');
+    api('/api/support', c.support, 'api');
+    form('/support', c.support, 'create');
+    form('/support/:id(\\d+)/reply', c.support, 'reply');
+    form('/support/:id(\\d+)/close', c.support, 'close');
+    form('/support/:id(\\d+)/reopen', c.support, 'reopen');
+
+    // ---- housing: bedroom inventory, allocations desk, tenant register, placement papers -------
+    // Fixed paths before the id routes for the same reason /properties/new is ordered that way.
+    pages('/housing', c.housing, 'index');
+    pages('/housing/allocations', c.housing, 'allocations');
+    pages('/housing/tenants', c.housing, 'tenants');
+    pages('/housing/allocations/:id(\\d+)', c.housing, 'allocation');
+    pages('/housing/documents/:id(\\d+)', c.housing, 'document');
+    pages('/housing/properties/:id(\\d+)', c.housing, 'property');
+    pages('/housing/rooms/:id(\\d+)', c.housing, 'room');
+    form('/housing/buildings', c.housing, 'addBuilding');
+    form('/housing/buildings/:id(\\d+)/delete', c.housing, 'deleteBuilding');
+    form('/housing/floors', c.housing, 'addFloor');
+    form('/housing/floors/:id(\\d+)/delete', c.housing, 'deleteFloor');
+    form('/housing/rooms/:id(\\d+)/placement', c.housing, 'placeRoom');
+    form('/housing/rooms/:id(\\d+)/beds', c.housing, 'addBed');
+    form('/housing/beds/:id(\\d+)/state', c.housing, 'bedState');
+    form('/housing/beds/:id(\\d+)/delete', c.housing, 'deleteBed');
+    form('/housing/allocations', c.housing, 'allocate');
+    form('/housing/allocations/:id(\\d+)/confirm', c.housing, 'confirm');
+    form('/housing/allocations/:id(\\d+)/cancel', c.housing, 'cancel');
+    form('/housing/allocations/:id(\\d+)/transfer', c.housing, 'transfer');
+    form('/housing/allocations/:id(\\d+)/check-in', c.housing, 'checkIn');
+    form('/housing/allocations/:id(\\d+)/check-out', c.housing, 'checkOut');
+    form('/housing/allocations/:id(\\d+)/review', c.housing, 'review');
+    form('/housing/allocations/:id(\\d+)/documents', c.housing, 'issueDocument');
 
     // ---- HTML form actions (302 + flash, or the form re-rendered with .cf-form-error) --------
     form('/listings', c.listings, 'create');
@@ -629,6 +750,12 @@ class Portal {
     internal('/internal/listings/:id(\\d+)', 'show');
     internal('/internal/listings/:id(\\d+)/photos', 'uploadPhotos', 'post');
     internal('/internal/listings/:id(\\d+)/transition', 'transition', 'post');
+    /**
+     * A building, and who owns it (§8.1). `services/provider` needs the owner before it can accept a
+     * contract scoped to a property or a job raised at one — the host's portal states both, and this is
+     * the answer that turns the statement into a check.
+     */
+    internal('/internal/properties/:id(\\d+)', 'property');
 
     /**
      * Hybrid pricing's seeker-facing door (brief §4): `services/web` renders the cards and the

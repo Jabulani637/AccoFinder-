@@ -74,7 +74,7 @@
         <div class="cf-form-error">
           <p>
             This unit is advertised as free from <%= lane.available_from %>, but your own calendar
-            cannot free it until <%= lane.stale_from %>. Seekers are reading a date that is not real.
+            cannot free it until <%= lane.stale_from %>. Residents are reading a date that is not real.
           </p>
           <form method="post" action="/listings/<%= lane.listing_id %>/availability/publish" class="row">
             <button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Publish <%= lane.stale_from %></button>
@@ -94,7 +94,8 @@
                 <span class="muted small"> · <%= b.reason.replace(/_/g, ' ') %><%= b.label ? ` · ${b.label}` : '' %></span>
               </span>
               <% if (b.removable) { %>
-                <form method="post" action="/blocks/<%= b.id %>/remove">
+                <form method="post" action="/blocks/<%= b.id %>/remove" data-portal="confirm"
+                      data-confirm="Remove these marked dates? The unit becomes bookable again for them.">
                   <button class="cf-btn cf-btn-sm cf-btn-danger" type="submit">Remove</button>
                 </form>
               <% } else { %>
@@ -127,7 +128,7 @@
             <input type="text" name="note" maxlength="200">
           </label>
           <p class="cf-hint">
-            A block never moves the advertised date earlier. If it overtakes the date seekers are
+            A block never moves the advertised date earlier. If it overtakes the date residents are
             reading, this page tells you and raises it in the same step.
           </p>
           <button class="cf-btn cf-btn-primary" type="submit">Save block</button>

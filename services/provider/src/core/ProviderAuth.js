@@ -6,10 +6,10 @@ const { IdentityClient } = require('./IdentityClient');
 /**
  * ProviderAuth — this portal's access rule, on top of IdentityClient (CONTRACTS §2):
  *
- *   account.users.role === 'provider' AND is_verified AND NOT is_suspended
+ *   the account holds the `provider` grant AND is_verified AND NOT is_suspended
  *
  * Pages answer 302 → account login when anonymous and render `errors/forbidden`
- * (with a "register as Service provider" link) when signed in but not entitled.
+ * (with a link to the provider application on the mart) when signed in but not entitled.
  * JSON APIs answer 401 / 403 in the platform error shape.
  *
  * A passing provider also gets their maintenance.provider_profile row created
@@ -51,10 +51,26 @@ class ProviderAuth {
     };
   }
 
+  /**
+   * Does this account hold the provider desk?
+   *
+   * Brief §6 makes this the sentence that matters: a tradesperson reaches this desk through an approved
+   * `role_application(kind='provider')`, not through the role radio they used to tick at sign-up. The grant list is
+   * what is asked; `role` answers only for an identity service that has no list to give, so that a desk deployed
+   * before §3 cannot lock out the providers it was already serving.
+   * @param {object|null} user @returns {boolean}
+   */
+  holdsProvider(user) {
+    if (!user) return false;
+    const caps = IdentityClient.capabilities(user);
+    if (caps.length) return caps.includes('provider');
+    return user.role === this.config.role;
+  }
+
   /** Why a signed-in user may not use this portal: null = allowed. */
   denialFor(user) {
     if (!user) return null;
-    if (user.role !== this.config.role) return { status: 403, code: 'wrong_role', reason: 'role' };
+    if (!this.holdsProvider(user)) return { status: 403, code: 'wrong_role', reason: 'role' };
     if (user.is_suspended) return { status: 403, code: 'suspended', reason: 'suspended' };
     if (!user.is_verified) return { status: 403, code: 'unverified', reason: 'unverified' };
     return null;
@@ -109,7 +125,8 @@ class ProviderAuth {
             user,
             reason: denial.reason,
             loginUrl: this.config.loginUrl(ProviderAuth.selfUrl(req, this.config)),
-            registerUrl: `${this.config.registerUrl}&next=${encodeURIComponent(ProviderAuth.selfUrl(req, this.config))}`,
+            // The provider desk is applied for on the mart, not registered for here (brief §2.5).
+            applyUrl: this.config.deskApplyUrl,
             accountUrl: this.config.accountUrl,
           });
         }

@@ -96,7 +96,7 @@ class Config {
 
     this.cookie = {
       name: pick('CF_COOKIE_NAME', 'cf_session'),
-      domain: pick('CF_COOKIE_DOMAIN', '.accofinder.localhost'),
+      domain: pick('CF_COOKIE_DOMAIN', '.accofinder.test'),
       flashName: 'cf_flash',
       secure: bool('CF_COOKIE_SECURE', false),
       httpOnly: true,
@@ -106,21 +106,23 @@ class Config {
 
     this.urls = {
       self: pick('CF_SELF_URL', `http://portal.${this.cookie.domain.replace(/^\./, '')}`),
-      account: pick('CF_ACCOUNT_WEB_URL', 'http://account.accofinder.localhost'),
+      account: pick('CF_ACCOUNT_WEB_URL', 'http://account.accofinder.test'),
       /** Identity API base (CONTRACTS §1) — the only route to `account.*` for this service. */
       identityApi: pick('CF_ACCOUNT_API', 'http://127.0.0.1:8000').replace(/\/+$/, ''),
       chatApi: pick('CF_CHAT_URL', 'http://127.0.0.1:4000'),
-      chatWeb: pick('CF_CHAT_WEB_URL', 'http://chat.accofinder.localhost'),
+      chatWeb: pick('CF_CHAT_WEB_URL', 'http://chat.accofinder.test'),
       /** Maintenance API (CONTRACTS §8.2) — the only route to `maintenance.*` for this service. */
       providerApi: pick('CF_PROVIDER_API', 'http://127.0.0.1:3300').replace(/\/+$/, ''),
       /** Provider site — the link in a "you have been assigned" notice. */
-      providerWeb: pick('CF_PROVIDER_WEB_URL', 'http://provider.accofinder.localhost').replace(/\/+$/, ''),
+      providerWeb: pick('CF_PROVIDER_WEB_URL', 'http://provider.accofinder.test').replace(/\/+$/, ''),
+      /** Accommodation operations desk — the owner's entry into the ops portal. */
+      opsWeb: pick('CF_OPS_WEB_URL', 'http://ops.accofinder.test').replace(/\/+$/, ''),
       /** Notification engine (CONTRACTS §6) — the only route to a user's bell for this service. */
       notifyApi: pick('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, ''),
       /** Same engine as a member sees it — where a bell row with no link of its own goes. */
-      notifyWeb: pick('CF_NOTIFY_WEB_URL', 'http://notify.accofinder.localhost').replace(/\/+$/, ''),
+      notifyWeb: pick('CF_NOTIFY_WEB_URL', 'http://notify.accofinder.test').replace(/\/+$/, ''),
       /** Seeker site: links in notifications sent to a tenant point here, not at the portal. */
-      web: pick('CF_WEB', 'http://accofinder.localhost').replace(/\/+$/, ''),
+      web: pick('CF_WEB', 'http://accofinder.test').replace(/\/+$/, ''),
       /**
        * The billing site as a browser sees it — the link on the host's rent page that takes them to
        * their own payouts and plan invoices, and the origin every payment link in the maintenance desk
@@ -128,8 +130,18 @@ class Config {
        * cannot use it, so the pair is spelled the same way provider (`providerApi` / `providerWeb`) and
        * notify already spell it. Unset, it falls back to the dev origin payments itself uses.
        */
-      payWeb: pick('CF_PAY_URL', 'http://pay.accofinder.localhost').replace(/\/+$/, ''),
+      payWeb: pick('CF_PAY_URL', 'http://pay.accofinder.test').replace(/\/+$/, ''),
     };
+
+    /**
+     * Where a member refused this portal is sent: the mart's host application page
+     * (roles-applications-contracts-brief §2.5). It used to be `${urls.account}/register?role=landlord`, and that
+     * link is what this task exists to kill — registration now makes a plain account and cannot grant a desk, so
+     * the bounced visitor was being sent to a form that could not do the one thing they needed. No `next` is
+     * carried: `/become-host` answers an unauthenticated visitor with a login link that already holds their own
+     * URL, and an approved host is returned here by the desk page's own post-approval hop.
+     */
+    this.urls.hostApply = `${this.urls.web}/become-host`;
 
     /** Shared dev secret for every internal account call (CONTRACTS §1/§8). */
     this.internalSecret = pick('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');

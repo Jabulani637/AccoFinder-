@@ -4,7 +4,7 @@ const { IdentityClient } = require('./IdentityClient');
 const { PeerUnavailableError } = require('./PeerUnavailableError');
 
 /**
- * BillingAuth — the browser half of the access rule for pay.accofinder.localhost.
+ * BillingAuth — the browser half of the access rule for pay.accofinder.test.
  *
  * CONTRACTS §4: "Browser (by cookie, each role sees only its own money)". So the gate
  * here is deliberately NOT role-based — a seeker, landlord, provider, staff or admin

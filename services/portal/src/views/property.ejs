@@ -32,17 +32,19 @@
         <% } %>
         <% if (property.notes) { %>
           <hr class="cf-divider">
-          <div class="small muted">Notes — only you and AccoFinder staff see this, never a seeker.</div>
+          <div class="small muted">Notes — only you and AccoFinder staff see this, never a resident.</div>
           <div class="cf-hint"><%= property.notes %></div>
         <% } %>
       </div>
       <div class="cf-card-foot row wrap">
         <a class="cf-btn cf-btn-sm cf-btn-primary" href="/listings/new?property_id=<%= property.id %>">Add a unit</a>
         <a class="cf-btn cf-btn-sm" href="/properties/<%= property.id %>/edit">Edit property</a>
+        <a class="cf-btn cf-btn-sm" href="/housing/properties/<%= property.id %>">Rooms &amp; beds</a>
         <a class="cf-btn cf-btn-sm" href="/listings">All listings</a>
         <a class="cf-btn cf-btn-sm" href="/applications">Applications</a>
         <% if (!units.length) { %>
-          <form method="post" action="/properties/<%= property.id %>/delete" class="row wrap">
+          <form method="post" action="/properties/<%= property.id %>/delete" class="row wrap"
+                data-portal="confirm" data-confirm="Delete this property? It cannot be brought back.">
             <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Delete property</button>
           </form>
         <% } else { %>
@@ -59,7 +61,7 @@
       <div class="cf-card"><div class="cf-empty">
         <h2>No units here yet</h2>
         <p class="muted">
-          The address and the notes above are the property. A unit is a door a seeker can apply to —
+          The address and the notes above are the property. A unit is a door a resident can apply to —
           create one and it appears here.
         </p>
         <a class="cf-btn cf-btn-primary" href="/listings/new?property_id=<%= property.id %>">Create a unit</a>
@@ -91,7 +93,7 @@
           <% if (unit.stale_from) { %>
             <div class="cf-form-error">
               This unit advertises <%= unit.available_from %>, but the calendar cannot free it until
-              <%= unit.stale_from %>. Seekers are reading a date that is not real yet.
+              <%= unit.stale_from %>. Residents are reading a date that is not real yet.
             </div>
           <% } %>
         </div>
@@ -111,7 +113,7 @@
       <div class="cf-card-body">
         <p class="small muted">
           The yard, the gate, the laundry — what every unit at this address shares. These stay on the
-          building; a seeker reading one unit sees that unit's own photos first.
+          building; a resident reading one unit sees that unit's own photos first.
         </p>
         <form method="post" action="/properties/<%= property.id %>/photos" enctype="multipart/form-data"
               data-portal="uploader"

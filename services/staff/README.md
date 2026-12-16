@@ -1,6 +1,6 @@
 # services/staff — AccoFinder staff review portal
 
-`http://staff.accofinder.localhost` (dev port **3200**) — the internal Facebook-style
+`http://staff.accofinder.test` (dev port **3200**) — the internal Facebook-style
 moderation tool. Landlords submit listings from `services/portal`; **this service is the only
 place a submitted listing becomes `live` or `rejected`**.
 
@@ -57,11 +57,11 @@ here as well, so the service also works when reached directly on `:3200` without
 | `CF_PORT` | `3200` | HTTP port |
 | `CF_DB_HOST/PORT/NAME` | `127.0.0.1` / `5433` / `accofinder` | shared PostgreSQL |
 | `CF_DB_USER/PASSWORD` | `acco_service` / `acco_service_dev` | least-privilege app role |
-| `CF_COOKIE_DOMAIN` | `.accofinder.localhost` | SSO cookie scope |
+| `CF_COOKIE_DOMAIN` | `.accofinder.test` | SSO cookie scope |
 | `CF_SESSION_COOKIE` | `cf_session` | cookie set only by services/account |
 | `CF_SESSION_CACHE_MS` | `60000` | in-process session validation cache TTL |
-| `CF_ACCOUNT` | `http://account.accofinder.localhost` | login redirect target |
-| `CF_PORTAL` | `http://portal.accofinder.localhost` | portal origin: API base and photo fallback |
+| `CF_ACCOUNT` | `http://account.accofinder.test` | login redirect target |
+| `CF_PORTAL` | `http://portal.accofinder.test` | portal origin: API base and photo fallback |
 | `CF_MEDIA_BASE` | `CF_PORTAL` | only override it when photos are published from elsewhere (a CDN) |
 
 ## 3. Run
@@ -73,9 +73,9 @@ node src/server.js     # or npm start / npm run dev (--watch)
 ```
 
 Start it alongside the other services (each has its own `node src/server.js`); the gateway routes
-`staff.accofinder.localhost` → `:3200`. Without the gateway: `http://127.0.0.1:3200`
+`staff.accofinder.test` → `:3200`. Without the gateway: `http://127.0.0.1:3200`
 (sign-in redirects still point at the account subdomain, so the cookie must be on
-`.accofinder.localhost` — i.e. browse through the gateway for a real login).
+`.accofinder.test` — i.e. browse through the gateway for a real login).
 
 ## 4. Routes
 
@@ -155,7 +155,7 @@ Azure Blob container in prod) and hands every reader an **absolute** url, so sta
 is given:
 
 ```
-http://portal.accofinder.localhost/media/photos/<uuid>.jpg
+http://portal.accofinder.test/media/photos/<uuid>.jpg
 ```
 
 `core/MediaUrl.js` is the fallback for a row that arrives with only its storage key: a stored

@@ -131,12 +131,16 @@ class SessionController {
           role: user.role,
           is_verified: user.is_verified,
           is_suspended: user.is_suspended,
+          // The bar paints a door per grant rather than one tab per role word, so it needs the list (§4).
+          capabilities: user.capabilities || [],
         },
         portal: {
           app: 'provider',
           allowed: denial === null,
           reason: denial ? denial.reason : null,
-          register_url: this.config.registerUrl,
+          // Not `register_url`: this service has no way to register a provider (§2.5). The field is the mart's
+          // application page, and nothing reads it yet — the navbar's desk links are brief §10's job.
+          apply_url: this.config.deskApplyUrl,
         },
       });
     } catch (err) {

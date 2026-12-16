@@ -8,8 +8,11 @@ use AccoFinder\Core\Config;
 use AccoFinder\Core\NextUrl;
 use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
+use AccoFinder\Core\ServiceUrls;
 use AccoFinder\Core\View;
+use AccoFinder\Models\User;
 use AccoFinder\Services\AuthService;
+use AccoFinder\Services\DeskLanding;
 
 /**
  * The Facebook-accounts-style HTML pages this service owns: /register, /login
@@ -18,12 +21,35 @@ use AccoFinder\Services\AuthService;
  */
 final class PageController
 {
+    /**
+     * The signed-in account, read at most once per request.
+     *
+     * /session-check needs the record itself rather than the array the templates get: it asks DeskLanding
+     * for a destination from it, and writes `last_desk` back through it. Resolving the user twice on a page
+     * that runs once per sign-in would be two identity reads for one answer, and PHP gives this object a
+     * single request per process, so the memo cannot go stale the way a long-lived one would.
+     */
+    private ?User $memoUser = null;
+    private bool $memoRead = false;
+
     public function __construct(
         private readonly View $view,
         private readonly AuthService $auth,
         private readonly Config $config,
         private readonly NextUrl $nextUrl,
+        private readonly ServiceUrls $urls,
+        private readonly DeskLanding $desks,
     ) {
+    }
+
+    private function pageUser(Request $request): ?User
+    {
+        if (!$this->memoRead) {
+            $this->memoUser = $this->auth->authenticateForPage($request->cookie($this->config->sessionCookieName()));
+            $this->memoRead = true;
+        }
+
+        return $this->memoUser;
     }
 
     /** GET /login?next=… */
@@ -80,15 +106,24 @@ final class PageController
      */
     public function sessionCheck(Request $request): Response
     {
+        $user = $this->pageUser($request);
         $vars = $this->baseVars($request);
-        $target = $vars['next'];
+        // Nothing asked for a destination, so the account decides its own: the desk the grants allow,
+        // which for a member with none is the mart. A ?next= still outranks this — a desk that refused an
+        // unqualified visitor sends them back here with the address they actually wanted.
+        $target = $vars['nextExplicit'] ? $vars['next'] : ($user !== null ? $vars['landing'] : $vars['next']);
 
         // A ?next= that names this route would restart the check whose whole job is to end.
         if (strcasecmp((string) (parse_url($target, PHP_URL_PATH) ?: '/'), '/session-check') === 0) {
             $target = $vars['fallbackUrl'];
         }
 
-        if (is_array($vars['user'])) {
+        if ($user !== null) {
+            // Sent to a desk this account holds? Remember it, so the next sign-in opens there rather than
+            // at the front door. A ?next= to a desk they cannot open is deliberately not recorded —
+            // DeskLanding::remember() checks that, because one visit through a handoff is not a habit.
+            $this->desks->remember($user, $target);
+
             return Response::redirect($this->withHandoff($target, $request));
         }
 
@@ -103,9 +138,13 @@ final class PageController
         // of is one the browser must throw away, and that is a fact about this deployment, not about
         // the password. Saying "the session was refused" without naming which of the two did not
         // happen would leave the member checking something that was never wrong.
+        // `*.localhost` is special-cased by browsers: even a host inside it does not receive the
+        // cookie, so the screen must name the deployment instead of the password.
         $suffix = strtolower(ltrim($vars['cookieDomain'], '.'));
-        $vars['domainMismatch'] = $suffix === '' || !($vars['thisHost'] === $suffix
-            || str_ends_with($vars['thisHost'], '.' . $suffix));
+        $dot = strrpos($suffix, '.');
+        $tld = $dot === false ? $suffix : substr($suffix, $dot + 1);
+        $vars['domainMismatch'] = $suffix === '' || $tld === 'localhost'
+            || !($vars['thisHost'] === $suffix || str_ends_with($vars['thisHost'], '.' . $suffix));
 
         return Response::html($this->view->render('session-check', $vars));
     }
@@ -154,10 +193,33 @@ final class PageController
         return Response::html($this->view->render('home', $vars));
     }
 
+    /**
+     * POST|GET /logout — the sign-out for browsers without script, and for any control that posts a
+     * form instead of calling /api/logout.
+     *
+     * It answers with a redirect to the sign-in page rather than a body. Before this route existed a
+     * "Log out" link aimed at the account host landed on the 404 error screen, and a sign-out that ends
+     * on an error page leaves the member staring at a dead end with the login form — which is the page
+     * they asked for — still one click away.
+     *
+     * GET is accepted because this only ever revokes the caller's own session: there is no state a
+     * cross-site request could change on somebody else's behalf here, and a link-shaped sign-out must not
+     * be a 404.
+     */
+    public function logout(Request $request): Response
+    {
+        $result = $this->auth->logout(
+            $request->cookie($this->config->sessionCookieName()),
+            $request->host(),
+        );
+
+        return Response::redirect('/login')->withCookie($result['cookie']);
+    }
+
     /** HTML error page (used by App for 404/405/500 on browser routes). */
     public function errorPage(int $status, string $title, string $message): Response
     {
-        $platform = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
+        $platform = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.test');
 
         return Response::html($this->view->render('error', [
             'title' => $title,
@@ -170,50 +232,23 @@ final class PageController
             'next' => '',
             'nextParam' => '',
             'fallbackUrl' => $platform,
-            'roles' => [],
+            'landing' => $platform,
+            'desks' => [],
         ]), $status);
     }
 
     /**
-     * Sibling services, derived from the platform URL so the dev box and a real
-     * domain both work: http://accofinder.localhost -> http://portal.accofinder.localhost.
+     * Sibling services, derived from the platform URL so the dev box and a real domain both work.
      *
-     * A CF_PORTAL & friends override wins because that prefix trick needs a domain: on a
-     * plain address like http://192.168.0.18:3021 it would invent http://portal.192.168.0.18,
-     * which no DNS can answer. The phone preview separates its services by port instead,
-     * and the web service already reads these same keys.
+     * The derivation moved to Core\ServiceUrls, because a sign-in has to answer with a landing desk through
+     * the JSON API as well as through these pages, and two copies of "where the portal lives" is how one of
+     * them ends up wrong.
      *
      * @return array<string, string>
      */
     private function serviceUrls(): array
     {
-        $platform = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
-        $parts = parse_url($platform) ?: [];
-        $scheme = (string) ($parts['scheme'] ?? 'http');
-        $host = (string) ($parts['host'] ?? 'accofinder.localhost');
-        $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
-
-        $sub = static function (string $prefix) use ($scheme, $host, $port): string {
-            return $prefix === ''
-                ? $scheme . '://' . $host . $port
-                : $scheme . '://' . $prefix . '.' . $host . $port;
-        };
-
-        $override = function (string $envKey, string $fallback): string {
-            $value = trim($this->config->string($envKey, ''));
-
-            return $value === '' ? $fallback : rtrim($value, '/');
-        };
-
-        return [
-            'web' => $sub(''),
-            'www' => $override('CF_WWW', $sub('www')),
-            'portal' => $override('CF_PORTAL', $sub('portal')),
-            'staff' => $override('CF_STAFF', $sub('staff')),
-            'provider' => $override('CF_PROVIDER', $sub('provider')),
-            'chat' => $override('CF_CHAT', $sub('chat')),
-            'account' => $override('CF_ACCOUNT', $sub('account')),
-        ];
+        return $this->urls->all();
     }
 
     private function page(string $template, Request $request, string $title): Response
@@ -233,10 +268,10 @@ final class PageController
      */
     private function baseVars(Request $request): array
     {
-        $fallback = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.localhost');
+        $fallback = $this->config->string('CF_PLATFORM_URL', 'http://accofinder.test');
         $nextRaw = $request->queryParam('next');
         $next = $this->nextUrl->sanitize($nextRaw, $fallback);
-        $user = $this->auth->authenticate($request->cookie($this->config->sessionCookieName()));
+        $user = $this->pageUser($request);
         $urls = $this->serviceUrls();
 
         return [
@@ -250,14 +285,12 @@ final class PageController
             'accountUrl' => $this->config->string('CF_PUBLIC_URL', $request->origin()),
             'platformUrl' => $fallback,
             'urls' => $urls,
-            // CONTRACTS §2: every role lands on its OWN portal when nothing asked otherwise
-            'roleLanding' => [
-                'seeker' => $urls['web'],
-                'landlord' => $urls['portal'],
-                'provider' => $urls['provider'],
-                'staff' => $urls['staff'],
-                'admin' => $urls['staff'],
-            ],
+            // Where a sign-in ends when nothing asked for a destination. It used to be a table keyed on
+            // `role`, which quietly assumed one account is one thing; the answer is now derived from the
+            // grants the account holds, so a member who hosts a flat and fixes boilers lands where they were
+            // last working (brief §4). The browser no longer decides it, and cannot widen it.
+            'landing' => $user !== null ? $this->desks->urlFor($user) : $urls['web'],
+            'desks' => $user !== null ? $this->desks->desksFor($user) : [],
             'selfPath' => $request->path,
             'cookieName' => $this->config->sessionCookieName(),
             'isDev' => $this->config->string('CF_APP_ENV', 'production') !== 'production',
@@ -267,13 +300,6 @@ final class PageController
             'codeTtlMinutes' => max(1, $this->config->int('CF_OTP_TTL_MINUTES', 10)),
             'resendSeconds' => max(1, $this->config->int('CF_OTP_RESEND_WINDOW_SECONDS', 60)),
             'resetTtlMinutes' => max(1, $this->config->int('CF_RESET_TTL_MINUTES', 20)),
-            'roles' => [
-                // hi-fi 02 "I am a": the card names what the member is and says what they
-                // came to do. The value stays the internal slug every role gate checks.
-                ['value' => 'seeker', 'label' => 'Seeker', 'hint' => 'Looking to rent', 'icon' => 'i-search'],
-                ['value' => 'landlord', 'label' => 'Landlord', 'hint' => 'Listing a place', 'icon' => 'i-home'],
-                ['value' => 'provider', 'label' => 'Provider', 'hint' => 'Maintenance services', 'icon' => 'i-wrench'],
-            ],
         ];
     }
 }

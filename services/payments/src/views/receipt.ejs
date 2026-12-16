@@ -34,7 +34,7 @@
     <div class="pm-split-row"><span><%= line.kind_label %></span><span><%= fmt.money(line.gross_zar) %></span></div>
     <% if (line.fee) { %>
       <div class="pm-split-row"><span>Platform commission (<%= fmt.percent(line.fee.pct) %>, <%= line.fee.policy %>)</span><span><%= fmt.money(line.fee.platform_fee_zar) %></span></div>
-      <div class="pm-split-row"><span><%= charge.kind === 'invoice' ? 'Paid out to the provider' : 'Recognised by AccoFinder' %></span><span><%= fmt.money(line.fee.net_zar) %></span></div>
+      <div class="pm-split-row"><span><%= charge.kind === 'invoice' ? 'Paid out to the service professional' : 'Recognised by AccoFinder' %></span><span><%= fmt.money(line.fee.net_zar) %></span></div>
       <div class="pm-split-row pm-split-total"><span>Total</span><span><%= fmt.money(line.fee.gross_zar) %></span></div>
     <% } else { %>
       <div class="pm-split-row pm-split-total"><span>Total</span><span><%= fmt.money(line.gross_zar) %></span></div>

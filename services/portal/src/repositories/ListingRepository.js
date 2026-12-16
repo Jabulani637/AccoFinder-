@@ -37,12 +37,26 @@ class ListingRepository {
     (SELECT count(*) FROM applications.application a WHERE a.listing_id = l.id)::int AS application_count,
     (SELECT count(*) FROM applications.application a
       WHERE a.listing_id = l.id AND a.status = 'pending')::int AS pending_application_count,
+    -- The public Questions block's two numbers for this unit, so the listing row can offer the
+    -- button without a per-row read. "Unanswered" is the same rule the dashboard band counts:
+    -- a visible root question with no visible landlord reply under it.
+    (SELECT count(*) FROM listings.listing_post p
+      WHERE p.listing_id = l.id AND p.parent_id IS NULL AND p.status = 'visible')::int AS question_count,
+    (SELECT count(*) FROM listings.listing_post p
+      WHERE p.listing_id = l.id AND p.parent_id IS NULL AND p.status = 'visible'
+        AND NOT EXISTS (SELECT 1 FROM listings.listing_post r
+          WHERE r.parent_id = p.id AND r.status = 'visible' AND r.author_role = 'landlord'))::int AS unanswered_question_count,
     COALESCE((SELECT string_agg(a.name, ', ' ORDER BY a.name)
       FROM listings.listing_amenity la JOIN listings.amenity a ON a.id = la.amenity_id
-      WHERE la.listing_id = l.id), '') AS amenity_names`;
+      WHERE la.listing_id = l.id), '') AS amenity_names,
+    -- The room's bed inventory, so the landlord list can say "2 of 3 free" without a second read.
+    -- These are listings.room_inventory's own counts (the view Phase 3 already owns), not a copy.
+    ri.beds AS room_beds, ri.available_beds, ri.occupied_beds, ri.reserved_beds, ri.held_beds,
+    ri.room_state`;
 
   static FROM_SQL = `
     FROM listings.listing l
+    LEFT JOIN listings.room_inventory ri ON ri.listing_id = l.id
     LEFT JOIN listings.taxonomy_type t ON t.id = l.type_id
     LEFT JOIN listings.taxonomy_category c ON c.id = t.category_id`;
 

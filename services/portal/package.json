@@ -2,7 +2,7 @@
   "name": "accofinder-portal",
   "version": "1.0.0",
   "private": true,
-  "description": "AccoFinder landlord portal (portal.accofinder.localhost) — listing CRUD, photos, applications",
+  "description": "AccoFinder landlord portal (portal.accofinder.test) — listing CRUD, photos, applications",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

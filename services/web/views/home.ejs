@@ -92,9 +92,8 @@
 
       <% if (!listings.length) { %>
         <div class="cf-card cf-empty">
-          <h1>Live rentals</h1>
-          <p>Landlords publish through the portal and our staff team approves each listing before it appears here.</p>
-          <a class="cf-btn cf-btn-primary" href="<%= urls.portalUrl %>" rel="nofollow">List a property</a>
+          <h1>No Properties Found</h1>
+          <p>There are no properties available right now. Please check back later.</p>
         </div>
       <% } else { %>
         <h1 class="cf-sr">Live rentals<% if (user && user.isSeeker) { %> for you<% } %></h1>
@@ -120,7 +119,7 @@
           </div>
           <a class="cf-btn cf-btn-primary" href="<%= urls.registerUrl(currentUrl) %>">Create an account</a>
         </div>
-      <% } else if (user.isSeeker && !user.isVerified) { %>
+      <% } else if (!user.isVerified && !user.isSuspended) { %>
         <div class="cf-card cf-verify">
           <div class="cf-verify-head">
             <span class="cf-verify-icon"><%- icon('i-shield-check') %></span>

@@ -24,10 +24,12 @@ const { HttpError } = require('../core/HttpError');
  * always happens AFTER the tx closes, so no network hop ever holds a row lock.
  */
 class JobService {
-  constructor({ db, jobs, profiles, identity, market, config, logger, notify = null, jobPhotos = null, pay = null }) {
+  constructor({ db, jobs, profiles, contracts = null, identity, market, config, logger, notify = null, jobPhotos = null, pay = null }) {
     this.db = db;
     this.jobs = jobs;
     this.profiles = profiles;
+    /** §7: the agreements lane and the invitation badge are read through the same rules portal uses. */
+    this.contracts = contracts;
     this.identity = identity;
     this.market = market || null;
     this.notify = notify;
@@ -117,16 +119,38 @@ class JobService {
 
   async counts(user) {
     const providerId = JobService.toId(user);
-    const [states, returned] = await Promise.all([
+    const [states, returned, agreements] = await Promise.all([
       this.profiles.stateCounts(providerId),
       this.jobs.returnedCount(providerId),
+      // §7: the tab's badge counts unanswered invitations. Null contracts is the desk built without the
+      // agreements layer, and a badge of 0 would be a lie about a thing this build cannot see, so the lane
+      // prints no number at all.
+      this.contracts ? this.contracts.sideCounts({ providerId }) : null,
     ]);
-    return { ...states, returned };
+    return { ...states, returned, invitations: agreements ? agreements.proposed : null };
+  }
+
+  /**
+   * The invitations lane (§7). It shares the jobs page because it answers the same question — "what is
+   * waiting on me" — but its rows are agreements, not work orders, so they get their own partial rather than
+   * being dressed up as jobs.
+   */
+  async invitations(user) {
+    const providerId = JobService.toId(user);
+    const [out, counts] = await Promise.all([
+      this.contracts ? this.contracts.list({ provider_id: providerId, status: 'proposed,active' })
+        : { contracts: [], counts: null },
+      this.counts(user),
+    ]);
+    // Proposed first, then the live ones the host may revoke: `ContractRepo.list` already sorts that way,
+    // so this page needs no second sort to keep "answer this" above "you already agreed".
+    return { state: 'invitations', contracts: out.contracts, counts, agreement_counts: out.counts };
   }
 
   async list(user, state) {
     const bucket = Validators.jobState(state);
     const providerId = JobService.toId(user);
+    if (bucket === 'invitations') return this.invitations(user);
     if (bucket === 'returned') {
       // R15: history rows, not job rows — deliberately no shape(), because shape() is where the
       // buttons come from and a handed-back job has no move left for the person who returned it.

@@ -1,0 +1,143 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Statements</h1>
+    <p class="muted">
+      <%= property.name %> — the desk's revenue for one month, the operator's share, and the invoice that settles it.
+      Commission is worked out on money the desk actually received; online rent is shown for the record only because
+      AccoFinder already applied its platform fee when that payment settled.
+    </p>
+  </div>
+  <a class="cf-btn" href="/agencies">Back to agencies</a>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<form method="get" action="/agencies/statements" class="cf-card cf-form cf-form-grid">
+  <input type="hidden" name="property" value="<%= property.id %>">
+  <label>Month
+    <input class="cf-input" type="month" name="month" value="<%= range.month %>" max="<%= new Date().toISOString().slice(0, 7) %>" required>
+  </label>
+  <div class="cf-form-actions">
+    <button class="cf-btn cf-btn-primary" type="submit">Show month</button>
+  </div>
+</form>
+
+<% if (!mandate) { %>
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Self-managed</div>
+    <div class="cf-card-sub">
+      No agency is mandated on <%= property.name %>, so there is no operator commission for <%= range.month %>.
+      Appoint an agency from the <a href="/agencies">Agencies</a> page to have the desk split tracked here.
+    </div>
+  </section>
+<% } else { %>
+
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title"><%= mandate.agency_name %> · <%= range.month %></div>
+    <div class="cf-card-sub">
+      <%= mandate.scope %> mandate at <%= mandate.fee_pct %>% · active since <%= fmt.date(mandate.decided_at) %>
+      <%= mandate.is_platform ? ' · AccoFinder host' : '' %>
+    </div>
+
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <tbody>
+          <tr><th>Desk receipts</th><td class="cf-num">R <%= fmt.decimal(split.receipts, 2) %></td></tr>
+          <tr><th>Refunds</th><td class="cf-num">− R <%= fmt.decimal(split.refunds, 2) %></td></tr>
+          <tr><th>Gross the desk received</th><td class="cf-num"><strong>R <%= fmt.decimal(split.gross, 2) %></strong></td></tr>
+          <tr><th>Operator commission (<%= split.fee_pct %>%)</th><td class="cf-num"><strong>R <%= fmt.decimal(split.commission, 2) %></strong></td></tr>
+          <% if (mandate.is_platform) { %>
+            <tr><th>AccoFinder hosting fee</th><td class="cf-num">R <%= fmt.decimal(split.platform_cut, 2) %></td></tr>
+          <% } else { %>
+            <tr><th>AccoFinder platform fee (<%= split.platform_pct %>%)</th><td class="cf-num">R <%= fmt.decimal(split.platform_cut, 2) %></td></tr>
+            <tr><th><%= mandate.agency_name %> receives</th><td class="cf-num">R <%= fmt.decimal(split.agency_net, 2) %></td></tr>
+          <% } %>
+          <tr><th>You keep</th><td class="cf-num">R <%= fmt.decimal(split.landlord_net, 2) %></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted"><%= split.bookings %> booking<%= split.bookings === 1 ? '' : 's' %> took a payment at the desk this month.</p>
+
+    <div class="cf-row-line" style="margin-top: 1rem">
+      <% if (statement) { %>
+        <span class="cf-status cf-status-<%= charge && charge.status === 'paid' ? 'live' : 'submitted' %>">
+          Invoiced · <%= charge ? charge.status : 'raised' %>
+        </span>
+        <span class="small muted">
+          R <%= fmt.decimal(statement.commission_zar, 2) %> via payments · raised <%= fmt.date(statement.raised_at) %>
+          <%
+            const payUrl = charge && charge.checkout_url
+              ? (/^https?:\/\//i.test(charge.checkout_url) ? charge.checkout_url : paymentsUrl + charge.checkout_url)
+              : null;
+          %>
+          <% if (payUrl) { %>
+            · <a href="<%= payUrl %>">Pay / open in payments</a>
+          <% } else { %>
+            · <a href="<%= paymentsUrl %>/billing">Open payments</a>
+          <% } %>
+        </span>
+      <% } else if (canRaise) { %>
+        <form method="post" action="/agencies/statements/raise" class="cf-inline-form"
+              onsubmit="return confirm('Raise a payments invoice for R <%= fmt.decimal(split.commission, 2) %>?')">
+          <input type="hidden" name="property_id" value="<%= property.id %>">
+          <input type="hidden" name="month" value="<%= range.month %>">
+          <button class="cf-btn cf-btn-primary" type="submit">Raise invoice — R <%= fmt.decimal(split.commission, 2) %></button>
+        </form>
+        <span class="small muted">
+          <%= mandate.is_platform ? 'Billed by AccoFinder Hosting' : 'Billed for ' + mandate.agency_name %>
+          through payments.
+        </span>
+      <% } else if (scope.kind !== 'owner') { %>
+        <span class="small muted">The property owner raises and settles this invoice.</span>
+      <% } else { %>
+        <span class="small muted">Nothing over R 1.00 to invoice for this month.</span>
+      <% } %>
+    </div>
+  </section>
+
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Rent paid online · <%= range.month %></div>
+    <% if (online && online.ok) { %>
+      <div class="cf-card-sub">
+        R <%= fmt.decimal(online.total, 2) %> across <%= online.count %> settled rent charge<%= online.count === 1 ? '' : 's' %>
+        (AccoFinder's platform fee of R <%= fmt.decimal(online.platformFee, 2) %> was applied when each payment went through).
+      </div>
+      <p class="small muted">Shown for the record. Commission here covers desk receipts only, so this money is not invoiced twice.</p>
+    <% } else { %>
+      <div class="cf-card-sub">Online rent for this month could not be read from payments right now.</div>
+    <% } %>
+  </section>
+
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Invoice history</div>
+  <% if (!history.length) { %>
+    <div class="cf-empty"><p class="muted small">No statement has been raised for <%= property.name %> yet.</p></div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Month</th><th>Gross</th><th>Commission</th><th>Collected by</th><th>Status</th><th>Raised</th></tr></thead>
+        <tbody>
+          <% history.forEach((s) => { %>
+            <tr>
+              <td><%= fmt.date(s.period_start).slice(0, 7) %></td>
+              <td class="cf-num">R <%= fmt.decimal(s.gross_zar, 2) %></td>
+              <td class="cf-num">R <%= fmt.decimal(s.commission_zar, 2) %></td>
+              <td class="small"><%= s.charge_kind === 'hosting_fee' ? 'AccoFinder hosting' : (s.agency_name || 'invoice') %></td>
+              <td>
+                <% const cs = s.charge ? s.charge.status : 'unavailable'; %>
+                <span class="cf-status cf-status-<%= cs === 'paid' ? 'live' : (cs === 'failed' ? 'rejected' : 'submitted') %>"><%= cs %></span>
+              </td>
+              <td class="small muted"><%= fmt.date(s.raised_at) %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

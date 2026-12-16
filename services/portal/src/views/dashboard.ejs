@@ -29,32 +29,58 @@
       <% }); %>
     </div>
 
-    <%
-      // Zero problems = this band is absent, not "All good" (2-screens/02 §L1).
-      const band = [];
-      if (summary.attention.stale_applications > 0) {
-        band.push({ text: `${summary.attention.stale_applications} application(s) have been waiting more than 3 days`, href: '/applications?status=pending' });
-      }
-      if (summary.attention.past_dates > 0) {
-        band.push({ text: `${summary.attention.past_dates} live unit(s) advertise a date that has passed`, href: '/listings' });
-      }
-      if (summary.attention.unassigned > 0) {
-        band.push({ text: `${summary.attention.unassigned} unit(s) have no property yet`, href: '/properties' });
-      }
-    %>
-    <% if (band.length) { %>
-      <div class="cf-card">
-        <div class="cf-card-body">
-          <div class="cf-form-error">Needs attention</div>
-          <% band.forEach(function (row) { %>
-            <div class="row spread wrap">
-              <span class="small">• <%= row.text %></span>
-              <a class="cf-btn cf-btn-sm" href="<%= row.href %>">Open</a>
+    <%- include('partials/attention-home') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h2>Messages</h2>
+          <div class="small muted">Residents who messaged you about your units — reply in chat.</div>
+        </div>
+        <a class="cf-btn" href="<%= chatWebUrl %>" target="_self">Open chat</a>
+      </div>
+      <div class="cf-card-body">
+        <% if (!inbox.ok) { %>
+          <div class="cf-empty small">
+            Messages are unavailable right now — <a href="<%= chatWebUrl %>" target="_self">try chat directly</a>.
+          </div>
+        <% } else if (!inbox.count) { %>
+          <div class="cf-empty small">
+            No one has messaged you yet. When you accept an application, the chat with that resident opens here.
+          </div>
+        <% } else { %>
+          <div class="row wrap">
+            <span class="cf-chip"><%= inbox.count %> <%= inbox.count === 1 ? 'conversation' : 'conversations' %></span>
+            <% if (inbox.unread_total > 0) { %>
+              <span class="cf-chip"><%= inbox.unread_total %> unread from <%= inbox.unread_threads %> <%= inbox.unread_threads === 1 ? 'person' : 'people' %></span>
+            <% } else { %>
+              <span class="cf-chip off">all read</span>
+            <% } %>
+          </div>
+          <% inbox.conversations.slice(0, 4).forEach(function (thread) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div>
+                  <strong><%= thread.counterpart_name %></strong>
+                  <% if (thread.listing_title) { %><small class="muted">about</small> <%= thread.listing_title %><% } %>
+                  <% if (thread.unread > 0) { %><span class="cf-unread" title="<%= thread.unread %> unread"><%= thread.unread %></span><% } %>
+                </div>
+                <div class="small muted">
+                  <%= fmt.ago(thread.last_at) %> · <%= thread.last_from_me ? 'you: ' : '' %><%= fmt.truncate(thread.last_body || 'No messages yet', 100) %>
+                </div>
+              </div>
+              <a class="cf-btn cf-btn-sm<%= thread.unread > 0 ? ' cf-btn-primary' : '' %>" href="<%= thread.url %>" target="_self"><%= thread.unread > 0 ? 'Reply' : 'Open' %></a>
             </div>
           <% }); %>
-        </div>
+          <% if (inbox.count > 4) { %>
+            <div class="row spread wrap">
+              <span class="small muted">and <%= inbox.count - 4 %> more</span>
+              <a class="cf-btn cf-btn-sm" href="<%= chatWebUrl %>" target="_self">See all in chat</a>
+            </div>
+          <% } %>
+        <% } %>
       </div>
-    <% } %>
+    </div>
 
     <% const portfolio = summary.portfolio; %>
     <div class="cf-card">
@@ -125,7 +151,7 @@
         <% if (!summary.recentApplications.length) { %>
           <div class="cf-empty">
             <p>No applications yet.</p>
-            <p class="small">Submit a listing for review and it appears on the marketplace for seekers to apply.</p>
+            <p class="small">Submit a listing for review and it appears on the marketplace for residents to apply.</p>
           </div>
         <% } else { %>
           <% summary.recentApplications.forEach(function (app) { %>

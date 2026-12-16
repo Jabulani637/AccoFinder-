@@ -14,7 +14,7 @@ import { useTheme } from '../theme';
  * Diagnostics: the screen that answers "why can't my phone see my PC?".
  *
  * Expo Go hands the app the dev server's LAN address, so discovery is automatic there —
- * but nowhere else, and a phone on the Wi-Fi cannot resolve `web.accofinder.localhost`
+ * but nowhere else, and a phone on the Wi-Fi cannot resolve `web.accofinder.test`
  * either. So this screen shows which host won and why, lets the device store its own
  * address, and probes both services with plain `fetch` so the answer is the network's,
  * not the app's. A failed probe prints the exact message React Native gave: a refused
@@ -141,7 +141,7 @@ export default function Diagnostics() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="192.168.0.18, or accofinder.co.za"
+            placeholder="192.168.0.18, or accofinder.com"
             hint="Either form works, and there is nothing else to set: an address on your Wi-Fi means one machine reached by port over http, while a domain means each service by name over https — the web API on the domain itself, sign-in on account.<domain>, the landlord portal on portal.<domain>. Stored on this device only. The session cookie is set for the host the phone used, so the services must all hang off the one address or the one domain."
           />
           <Button label="Save" busy={saving} disabled={!draft.trim()} onPress={save} />

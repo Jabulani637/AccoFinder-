@@ -1,0 +1,177 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const ROOM_STATE = {
+    available: ['available', 'live'],
+    partially_occupied: ['partly full', 'submitted'],
+    fully_occupied: ['full', 'accepted'],
+    reserved: ['reserved', 'pending'],
+    held: ['held', 'pending'],
+    maintenance: ['no active beds', 'draft'],
+    under_maintenance: ['under maintenance', 'draft'],
+    inactive: ['inactive', 'deactivated'],
+  };
+  const byProperty = {};
+  rooms.forEach(function (r) {
+    const key = String(r.property_id);
+    if (!byProperty[key]) byProperty[key] = { name: r.property_name, id: r.property_id, rooms: [] };
+    byProperty[key].rooms.push(r);
+  });
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>Housing</h1>
+          <div class="small muted">
+            The rooms you let and the beds inside them. A room is a listing; a bed is the thing a
+            resident actually takes. Occupancy is read from the beds themselves, never typed in.
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/housing/allocations">Allocations</a>
+          <a class="cf-btn cf-btn-sm" href="/housing/tenants">Residents</a>
+          <a class="cf-btn cf-btn-sm" href="/properties">Properties</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= summary.buildings %> building(s)</span>
+        <span class="cf-chip"><%= summary.rooms %> room(s)</span>
+        <span class="cf-chip"><%= summary.beds %> bed(s)</span>
+        <span class="cf-chip"><%= summary.available_beds %> free</span>
+        <span class="cf-chip"><%= summary.occupied_beds %> occupied</span>
+        <span class="cf-chip"><%= summary.tenants %> checked in</span>
+        <% if (Number(summary.pending_allocations) > 0) { %>
+          <span class="cf-status cf-status-pending"><%= summary.pending_allocations %> held, awaiting confirm</span>
+        <% } %>
+        <% if (Number(summary.confirmed_allocations) > 0) { %>
+          <span class="cf-chip"><%= summary.confirmed_allocations %> confirmed</span>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (stale.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>Holds older than <%= holdHours %> hours</h2></div>
+        <div class="cf-card-body">
+          <p class="small muted">
+            These beds are blocked by an unconfirmed placement. Confirm it if the resident is coming, or
+            cancel it to put the bed back on the market.
+          </p>
+          <% stale.forEach(function (row) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= row.tenant_name %></strong> · bed blocked in <%= row.room_title %></div>
+                <div class="small muted">
+                  <%= row.ref %> · <%= row.property_name %> · held since <%= fmt.ago(row.created_at) %>
+                </div>
+              </div>
+              <a class="cf-btn cf-btn-sm" href="/housing/allocations/<%= row.id %>">Open</a>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (awaiting.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <h2>Accepted applicants with no bed (<%= awaiting.length %>)</h2>
+          <a class="cf-btn cf-btn-sm cf-btn-primary" href="/housing/allocations">Place them</a>
+        </div>
+        <div class="cf-card-body">
+          <% awaiting.forEach(function (a) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><%= a.applicant_name %></strong></div>
+                <div class="small muted">
+                  <%= a.property_name %> · <%= a.room_number ? `Room ${a.room_number} ` : '' %><%= a.room_title %>
+                  <% if (a.move_in_date) { %> · wants <%= fmt.date(a.move_in_date) %><% } %>
+                </div>
+              </div>
+              <a class="cf-btn cf-btn-sm" href="/housing/allocations">Allocate</a>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (!rooms.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No rooms yet</h2>
+        <p class="muted">
+          A room is one of your listings. Create or open a listing, then place it under a building and
+          floor on its housing page, and add the beds inside it here.
+        </p>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-primary" href="/listings/new">Create a listing</a>
+          <a class="cf-btn" href="/properties">Properties</a>
+        </div>
+      </div></div>
+    <% } %>
+
+    <% Object.keys(byProperty).forEach(function (key) { %>
+      <% const group = byProperty[key]; %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <h2><%= group.name %></h2>
+          <a class="cf-btn cf-btn-sm" href="/housing/properties/<%= group.id %>">Buildings &amp; floors</a>
+        </div>
+        <div class="cf-card-body">
+          <% group.rooms.forEach(function (room) { %>
+            <% const pill = ROOM_STATE[room.room_state] || [room.room_state, 'draft']; %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div>
+                  <strong><a href="/housing/rooms/<%= room.listing_id %>"><%= room.room_number ? `Room ${room.room_number}` : room.title %></a></strong>
+                  <% if (room.room_number) { %><span class="small muted"> · <%= room.title %></span><% } %>
+                </div>
+                <div class="small muted">
+                  <%= room.building_name || 'No building' %><%= room.floor_level !== null ? ` · floor ${room.floor_level}` : '' %>
+                  · <%= fmt.money(room.rent_zar) %>/month · capacity <%= room.advertised_capacity || '—' %>
+                </div>
+              </div>
+              <div class="row wrap">
+                <span class="cf-status cf-status-<%= pill[1] %>"><%= pill[0] %></span>
+                <span class="cf-chip"><%= room.beds %> bed(s)</span>
+                <span class="cf-chip"><%= room.available_beds %> free</span>
+                <% if (Number(room.occupied_beds) > 0) { %><span class="cf-chip"><%= room.occupied_beds %> in use</span><% } %>
+                <a class="cf-btn cf-btn-sm" href="/housing/rooms/<%= room.listing_id %>">Open</a>
+              </div>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% }); %>
+
+    <% if (allocations.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <h2>Live tenancies</h2>
+          <a class="cf-btn cf-btn-sm" href="/housing/allocations">All allocations</a>
+        </div>
+        <div class="cf-card-body">
+          <% allocations.forEach(function (al) { %>
+            <div class="cf-tile row spread wrap">
+              <div class="grow">
+                <div><strong><a href="/housing/allocations/<%= al.id %>"><%= al.ref %></a></strong> · <%= al.tenant_name %></div>
+                <div class="small muted">
+                  <%= al.property_name %> · <%= al.room_title %> · bed <%= al.bed_number %>
+                  · from <%= fmt.date(al.move_in_on) %>
+                </div>
+              </div>
+              <span class="cf-status cf-status-<%= al.status === 'active' ? 'accepted' : (al.status === 'confirmed' ? 'submitted' : 'pending') %>">
+                <%= statusWords[al.status] || al.status %>
+              </span>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

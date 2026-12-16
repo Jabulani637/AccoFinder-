@@ -89,6 +89,8 @@ class SessionController {
           role: user.role,
           is_verified: user.is_verified,
           is_suspended: user.is_suspended,
+          // Brief §4: the bar paints a door per grant, so the list travels with the answer it reads.
+          capabilities: user.capabilities || [],
         },
         portal: {
           app: 'notify',
@@ -96,7 +98,9 @@ class SessionController {
           // The bell belongs to every role; the premium toggle only to owners.
           is_owner: ownerDenial === null,
           owner_only_reason: ownerDenial ? ownerDenial.reason : null,
-          register_url: this.config.registerUrl,
+          // The owner desk is applied for on the mart, never registered for (§2.5). Unread so far; see
+          // services/provider's `/api/me` for the same rename.
+          apply_url: this.config.deskApplyUrl,
         },
       });
     } catch (err) {

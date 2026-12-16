@@ -162,7 +162,7 @@ return [
         $userId = (int) $out['user_id'];
         $code = $h->mailer->lastCode();
 
-        $result = $service->confirmVerification($h->email('case05'), $code, 'php-tests', 'account.accofinder.localhost');
+        $result = $service->confirmVerification($h->email('case05'), $code, 'php-tests', 'account.accofinder.test');
 
         assertKeys($result, ['ok', 'user', 'verified_via', 'cookie'], 'confirm payload');
         assertSame(true, $result['ok'], 'ok');
@@ -174,7 +174,7 @@ return [
         assertSame('cf_session', $result['cookie']['name'], 'cookie name');
         assertSame(true, $result['cookie']['httpOnly'], 'HttpOnly');
         assertSame('Lax', $result['cookie']['sameSite'], 'SameSite');
-        assertSame('.accofinder.localhost', $result['cookie']['domain'], 'Domain, so platform and portal share it');
+        assertSame('.accofinder.test', $result['cookie']['domain'], 'Domain, so platform and portal share it');
         assertSame(false, $result['cookie']['secure'], 'not Secure in a dev-shaped environment');
         assertSame(1209600, $result['cookie']['maxAge'], 'maxAge is the session TTL');
 
@@ -206,15 +206,15 @@ return [
             $service = $h->service();
             $service->register($h->seekerPayload('case05domain'));
             $inside = $service->confirmVerification($h->email('case05domain'), $h->mailer->lastCode(),
-                'php-tests', 'account.accofinder.localhost');
+                'php-tests', 'account.accofinder.test');
 
             // The shape development was built for: this host sits inside the configured domain, so
             // one cookie serves every subdomain of it.
             $renderedInside = Response::json(['ok' => true])->withCookie($inside['cookie'])->cookieHeaders();
-            assertContains($renderedInside[0], 'Domain=.accofinder.localhost', 'an inside host keeps the shared domain');
+            assertContains($renderedInside[0], 'Domain=.accofinder.test', 'an inside host keeps the shared domain');
 
             // The deployed shape that made every sign-in look broken. *.azurewebsites.net is a public
-            // suffix, so a cookie naming .accofinder.localhost is discarded on arrival (RFC 6265
+            // suffix, so a cookie naming .accofinder.test is discarded on arrival (RFC 6265
             // §5.2.3) and the member lands back on /login having done nothing wrong. Host-only is the
             // only cookie this browser will keep, so that is what gets written.
             $outside = $service->sessionCookie((string) $inside['cookie']['value'], 'acco-account.azurewebsites.net');
@@ -224,7 +224,7 @@ return [
             assertContains($renderedOutside[0], 'cf_session=', 'while the cookie itself is still there');
 
             // The bare host of the configured domain counts as inside it.
-            assertSame('.accofinder.localhost', $service->cookieDomainFor('accofinder.localhost'),
+            assertSame('.accofinder.test', $service->cookieDomainFor('accofinder.test'),
                 'the domain itself may store a cookie for itself');
             assertSame('', $service->cookieDomainFor('acco-account.azurewebsites.net'),
                 'an unrelated host may not');
@@ -354,7 +354,7 @@ return [
         $userId = (int) $out['user_id'];
         $service->confirmVerification($h->email('case11'), $h->mailer->lastCode());
 
-        $login = $service->login($h->email('case11'), 'Sunfl0wer-9', 'php-tests', 'account.accofinder.localhost', '127.0.0.1');
+        $login = $service->login($h->email('case11'), 'Sunfl0wer-9', 'php-tests', 'account.accofinder.test', '127.0.0.1');
 
         assertKeys($login, ['user', 'token', 'cookie'], 'login payload');
         assertSame('ACTIVE', $login['user']['status'], 'active');
@@ -369,7 +369,7 @@ return [
         $service->register(array_merge($h->seekerPayload('case12'), ['phone' => '+27 82 100 2012']));
 
         $error = $h->expectHttp(
-            static fn (): array => $service->login($h->email('case12'), 'Sunfl0wer-9', 'php-tests', 'account.accofinder.localhost', '127.0.0.1'),
+            static fn (): array => $service->login($h->email('case12'), 'Sunfl0wer-9', 'php-tests', 'account.accofinder.test', '127.0.0.1'),
             403,
             'account_unverified',
         );
@@ -380,7 +380,7 @@ return [
         assertSame(['email', 'sms'], $step['channels'], 'both channels they gave us are offered');
         assertSame('/api/verify/resend', $step['routes']['resend'], 'the route that resends');
         assertSame('/api/verify', $step['routes']['confirm'], 'the route that confirms');
-        assertContains((string) $step['page'], 'account.accofinder.localhost/verify', 'the page to send them to');
+        assertContains((string) $step['page'], 'account.accofinder.test/verify', 'the page to send them to');
 
         assertSame(0, $h->count('sessions'), 'the right password alone mints nothing');
         assertSame(2, $h->count('otp_codes'), 'and the refused login issued no extra code');
@@ -435,7 +435,7 @@ return [
         $userId = (int) $out['user_id'];
         $service->confirmVerification($h->email('case14'), $h->mailer->lastCode());
 
-        $login = $service->login($h->email('case14'), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+        $login = $service->login($h->email('case14'), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
         assertSame(2, $h->count('sessions'), 'the member was signed in');
 
         $suspended = $service->adminSetSuspended($userId, true, 1);
@@ -510,7 +510,7 @@ return [
         $out = $service->register($h->seekerPayload('case17'));
         $userId = (int) $out['user_id'];
         $service->confirmVerification($h->email('case17'), $h->mailer->lastCode());
-        $login = $service->login($h->email('case17'), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+        $login = $service->login($h->email('case17'), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
         $h->mailer->reset();
 
         $service->forgotPassword($h->email('case17'), '127.0.0.1');
@@ -626,7 +626,7 @@ return [
         // The account was already proved, so the reset answer carries no verification step.
         assertTruthy(!isset($reset['verification_required']), 'a verified account is not sent back through verification');
 
-        $login = $service->login($h->email('case19'), 'Newdoor-42', 'php-tests', 'account.accofinder.localhost', '127.0.0.1');
+        $login = $service->login($h->email('case19'), 'Newdoor-42', 'php-tests', 'account.accofinder.test', '127.0.0.1');
         assertSame('ACTIVE', $login['user']['status'], 'a reset never costs the member their verified state');
         assertTruthy($service->authenticate((string) $login['token'])?->id === $userId, 'and the new session works');
     }),
@@ -666,11 +666,11 @@ return [
         $service->confirmVerification($h->email('case21'), $h->mailer->lastCode());
         $h->mailer->reset();
 
-        $phone = $service->login($h->email('case21'), 'Sunfl0wer-9', 'phone', 'account.accofinder.localhost', '127.0.0.1');
-        $laptop = $service->login($h->email('case21'), 'Sunfl0wer-9', 'laptop', 'account.accofinder.localhost', '127.0.0.1');
+        $phone = $service->login($h->email('case21'), 'Sunfl0wer-9', 'phone', 'account.accofinder.test', '127.0.0.1');
+        $laptop = $service->login($h->email('case21'), 'Sunfl0wer-9', 'laptop', 'account.accofinder.test', '127.0.0.1');
         assertSame(3, $h->count('sessions'), 'the verify session plus two devices');
 
-        $logout = $service->logout((string) $phone['token'], 'account.accofinder.localhost');
+        $logout = $service->logout((string) $phone['token'], 'account.accofinder.test');
         assertSame(true, $logout['revoked'], 'logout reports the row it removed');
         assertSame(0, (int) $logout['cookie']['maxAge'], 'and hands back an expired cookie');
         assertTruthy($service->authenticate((string) $phone['token']) === null, 'the signed-out token is dead');
@@ -845,7 +845,7 @@ return [
         // needed" when the digest already carries the parameters the deployment hashes with today —
         // a cheaper service would legitimately rewrite it and the case would prove nothing.
         $changedBefore = (string) $h->userRow($legacyId)['password_changed_at'];
-        $login = $service->login($h->email('case23-legacy'), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+        $login = $service->login($h->email('case23-legacy'), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
         assertTruthy(isset($login['token']), 'the legacy bcrypt account signs in');
 
         $upgraded = (string) $h->userRow($legacyId)['password_hash'];
@@ -861,7 +861,7 @@ return [
         $service->confirmVerification($h->email('case23'), $code);
         assertSame($steady, (string) $h->userRow($userId)['password_hash'], 'verifying is not a rehash');
 
-        $again = $service->login($h->email('case23'), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+        $again = $service->login($h->email('case23'), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
         assertTruthy(isset($again['token']), 'the Argon2id account signs in');
         assertSame($steady, (string) $h->userRow($userId)['password_hash'], 'a current digest is not rewritten on every login');
 
@@ -870,7 +870,7 @@ return [
         assertSame($steady, (string) $h->userRow($userId)['password_hash'], 'a failed login leaves the digest alone');
 
         // And a deployment that has fallen back to bcrypt does not use it to downgrade a strong row.
-        $downgrade = $bcryptService->login($h->email('case23'), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+        $downgrade = $bcryptService->login($h->email('case23'), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
         assertTruthy(isset($downgrade['token']), 'the member still gets in on the fallback build');
         assertTruthy(str_starts_with((string) $h->userRow($userId)['password_hash'], '$argon2id$'),
             'the fallback scheme does not replace an Argon2id digest with a weaker one');
@@ -996,12 +996,12 @@ return [
             $service = $h->service();
             $tag = 'case26check';
             $service->register($h->seekerPayload($tag));
-            $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests', 'account.accofinder.localhost');
+            $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests', 'account.accofinder.test');
             $token = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
-                'account.accofinder.localhost', '127.0.0.1')['token'];
+                'account.accofinder.test', '127.0.0.1')['token'];
 
             $pages = $h->pages();
-            $portal = 'http://portal.accofinder.localhost/dashboard';
+            $portal = 'http://portal.accofinder.test/dashboard';
 
             // The good half: a session that arrives is a silent handoff, not a page.
             $kept = $pages->sessionCheck(getPage('/session-check', ['next' => $portal], ['cf_session' => $token]));
@@ -1017,13 +1017,13 @@ return [
             assertTruthy(!isset($refused->headers()['location']), 'and no Location header to bounce the browser on');
             assertContains($refused->body(), 'did not keep the session', 'the screen names what happened');
             assertContains($refused->body(), 'acco-account.azurewebsites.net', 'with the measured host');
-            assertContains($refused->body(), '.accofinder.localhost', 'and the domain the cookie asks for');
+            assertContains($refused->body(), '.accofinder.test', 'and the domain the cookie asks for');
             assertMissing($refused->body(), 'http-equiv="refresh"', 'nothing on it moves the browser by itself');
 
             // The other cause, drawn only when the addresses rule this one out: a browser that kept
             // nothing although it could have. Same host family as the cookie domain, no cookie sent.
             $blocked = $pages->sessionCheck(getPage('/session-check', ['next' => '/listings'], [],
-                'account.accofinder.localhost'));
+                'account.accofinder.test'));
             assertContains($blocked->body(), 'The address is not the reason',
                 'an inside-the-domain host with no cookie is a browser problem, and the screen says so');
             assertMissing($blocked->body(), 'not your password',
@@ -1033,13 +1033,36 @@ return [
             // host (the same ?next= whitelist the login page enforces, on a route that answers 302).
             $loop = $pages->sessionCheck(getPage('/session-check', ['next' => '/session-check'],
                 ['cf_session' => $token]));
-            assertSame(['http://accofinder.localhost'], $loop->headers()['location'] ?? [],
+            assertSame(['http://accofinder.test'], $loop->headers()['location'] ?? [],
                 'a ?next= naming this route lands on the platform instead of re-running the check');
 
             $wide = $pages->sessionCheck(getPage('/session-check', ['next' => 'https://evil.example/x'],
                 ['cf_session' => $token]));
-            assertSame(['http://accofinder.localhost'], $wide->headers()['location'] ?? [],
+            assertSame(['http://accofinder.test'], $wide->headers()['location'] ?? [],
                 'and an off-whitelist ?next= never reaches the Location header');
+        }),
+
+    caseFor('deployment · a domain the browser will not share',
+        'a single-label cookie domain is treated as host-only and the handoff hands over instead',
+        static function (Harness $h): void {
+            // `*.localhost` is the shape this project used before `.test`: every engine narrows
+            // Domain=.accofinder.localhost to the issuing host, so a service that reports it as a
+            // shared domain answers "the browser will carry this" and skips the ticket.
+            $service = $h->service(['CF_COOKIE_DOMAIN' => '.accofinder.localhost']);
+            $tag = 'case26single';
+            $service->register($h->seekerPayload($tag));
+            $token = (string) $service->confirmVerification($h->email($tag), $h->mailer->lastCode(),
+                'php-tests', 'account.accofinder.localhost')['cookie']['value'];
+
+            assertSame('', $service->cookieDomainFor('account.accofinder.localhost'),
+                'a host inside a single-label domain still gets no shared Domain=');
+
+            $pages = $h->pages(['CF_COOKIE_DOMAIN' => '.accofinder.localhost']);
+            $kept = $pages->sessionCheck(getPage('/session-check', ['next' => 'http://accofinder.localhost/'],
+                ['cf_session' => $token], 'account.accofinder.localhost'));
+            assertSame(302, $kept->status(), 'a session that is present is still redirected');
+            $location = (string) ($kept->headers()['location'][0] ?? '');
+            assertContains($location, 'signin=', 'and the target that cannot see the cookie is given a ticket');
         }),
 
     caseFor('deployment · the sign-in handoff',
@@ -1145,10 +1168,10 @@ return [
             $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
             $userId = (int) $out['user_id'];
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
-                'account.accofinder.localhost');
+                'account.accofinder.test');
 
             $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
-                'account.accofinder.localhost', '127.0.0.1');
+                'account.accofinder.test', '127.0.0.1');
 
             assertSame(true, $challenge['challenge_required'], 'the password alone does not sign a landlord in');
             assertTruthy(!isset($challenge['token']), 'and nothing is minted while the factor is outstanding');
@@ -1232,7 +1255,7 @@ return [
             $out = $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
             $userId = (int) $out['user_id'];
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode());
-            $held = $service->login($h->email($tag), 'Sunfl0wer-9', '', 'account.accofinder.localhost', '127.0.0.1');
+            $held = $service->login($h->email($tag), 'Sunfl0wer-9', '', 'account.accofinder.test', '127.0.0.1');
             $service->adminSetSuspended($userId, true, 1);
 
             $error = $h->expectHttp(
@@ -1300,18 +1323,18 @@ return [
             $tag = 'case29domain';
             $service->register(array_merge($h->seekerPayload($tag), ['role' => 'landlord']));
             $service->confirmVerification($h->email($tag), $h->mailer->lastCode(), 'php-tests',
-                'account.accofinder.localhost');
+                'account.accofinder.test');
             $challenge = $service->login($h->email($tag), 'Sunfl0wer-9', 'php-tests',
-                'account.accofinder.localhost', '127.0.0.1');
+                'account.accofinder.test', '127.0.0.1');
             $done = $service->verifyMfaChallengeByHandle(
                 (string) $challenge['mfa']['challenge'],
                 $h->mailer->lastCode(),
                 '',
                 'php-tests',
-                'account.accofinder.localhost',
+                'account.accofinder.test',
             );
 
-            assertSame('.accofinder.localhost', $done['cookie']['domain'],
+            assertSame('.accofinder.test', $done['cookie']['domain'],
                 'MFA finishes with the same Domain= a password login carries');
         }),
 ];
@@ -1340,7 +1363,7 @@ function linkInMail(string $body): string
  * @param array<string, string> $query
  * @param array<string, string> $cookies
  */
-function getPage(string $path, array $query = [], array $cookies = [], string $host = 'account.accofinder.localhost'): Request
+function getPage(string $path, array $query = [], array $cookies = [], string $host = 'account.accofinder.test'): Request
 {
     $server = $_SERVER;
     $get = $_GET;
@@ -1371,7 +1394,7 @@ function getPage(string $path, array $query = [], array $cookies = [], string $h
  * @param array<string, mixed>        $fields
  * @param array<string, string>       $headers lower-cased header name => value
  */
-function postRequest(string $path, array $fields, array $headers = [], string $host = 'account.accofinder.localhost'): Request
+function postRequest(string $path, array $fields, array $headers = [], string $host = 'account.accofinder.test'): Request
 {
     $server = $_SERVER;
     $post = $_POST;

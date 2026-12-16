@@ -5,7 +5,7 @@ const Config = require('./core/Config');
 const Logger = require('./core/Logger');
 
 /**
- * Entry point for services/web (accofinder.localhost). Thin by design: build the
+ * Entry point for services/web (accofinder.test). Thin by design: build the
  * dependency graph, listen on CF_PORT (default 3020), and shut down cleanly so a
  * restart does not leave a socket behind.
  */

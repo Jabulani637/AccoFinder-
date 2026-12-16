@@ -151,6 +151,60 @@ class Validators {
     return { values, errors };
   }
 
+  /**
+   * POST /internal/provider-profiles/:user_id/publication — the five fields an approval may publish, read
+   * through one allowlist.
+   *
+   * The caller is a peer forwarding what a member typed on `/become-provider`, and that same form holds an ID
+   * number, a mobile, a WhatsApp tick, a company registration, a tax reference, an insurance policy and two
+   * references. Those stop here, in the one place that has to say why: the keys are named and nothing else is
+   * looked at, so a field added to the application form publishes nothing until somebody decides — in this
+   * function, where the decision is readable — that it belongs on a card a stranger can open.
+   *
+   * Caps come from `profile()` above, so a seeded value is never one the provider could not have typed
+   * themselves; the desk would otherwise display a row its own PUT refuses. Unlike `profile()`, nothing is
+   * required: an application may legitimately leave the business name blank (someone trading under their own
+   * name) and the publication still has to be able to set `verification`.
+   *
+   * @param {object} input the peer's `profile` block, in this table's own column names
+   * @param {Array<{id:number}>} categories the service_category rows a trade may be
+   */
+  static publication(input = {}, categories = []) {
+    const src = input && typeof input === 'object' ? input : {};
+    const errors = {};
+    const values = {};
+
+    const name = Validators.text(src.business_name, { max: 120, name: 'Business name' });
+    if (name.error) errors.business_name = name.error;
+    values.business_name = name.value;
+
+    // An unknown trade id is dropped rather than refused: an application's answers are a snapshot, and a
+    // category retired after someone applied must not cost them the publication of the nine that survived.
+    const known = new Set(categories.map((c) => Number(c.id)));
+    const rawTrades = Validators.idList(src.trades);
+    const trades = rawTrades.filter((t) => !known.size || known.has(t));
+    if (trades.length > 24) errors.trades = 'No more than 24 trades.';
+    values.trades = trades;
+    values.trades_dropped = rawTrades.length - trades.length;
+
+    // Under two characters is a stray comma on a textarea, and these are the directory's filter chips.
+    values.service_areas = Validators.list(src.service_areas, { maxItems: 24 }).filter((a) => a.length >= 2);
+
+    const bio = Validators.text(src.bio, { max: 2000, name: 'Bio' });
+    if (bio.error) errors.bio = bio.error;
+    values.bio = bio.value;
+
+    // NULL means "say nothing about availability", which is the answer whenever the caller has no tick to pass
+    // on. `profile()` defaults a missing key to true because its form always submits the checkbox; a peer's
+    // payload has no such guarantee, and guessing here would flip a provider's switch.
+    const tick = src.available;
+    values.available = (tick === undefined || tick === null || tick === '')
+      ? null
+      : (typeof tick === 'boolean' ? tick : ['1', 'true', 'yes', 'on'].includes(String(tick).trim().toLowerCase()));
+
+    return { values, errors };
+  }
+
   static availability(input = {}) {
     const source = input || {};
     const raw = source.available === undefined ? source.availability : source.available;
@@ -201,9 +255,14 @@ class Validators {
   }
 
   /** /jobs?state=… → one of the three provider buckets. */
+  /**
+   * ?state= tabs on GET /jobs. `invitations` is not a job bucket — it is the agreements lane
+   * (docs/roles-applications-contracts-brief.md §7), listed here because one page answers "what is waiting
+   * for me", and an unanswered invitation waits exactly as loudly as an unaccepted job.
+   */
   static jobState(value) {
     const s = String(value || 'open').trim().toLowerCase();
-    return ['open', 'active', 'done', 'returned'].includes(s) ? s : 'open';
+    return ['open', 'active', 'done', 'returned', 'invitations'].includes(s) ? s : 'open';
   }
 }
 

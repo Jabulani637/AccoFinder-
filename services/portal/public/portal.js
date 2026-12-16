@@ -151,10 +151,13 @@
       const match = this.form.action.match(/\/applications\/(\d+)\/decision/);
       if (!match || !decision) { this.form.submit(); return; }
       const note = (this.form.querySelector('textarea[name="note"]') || {}).value || '';
+      // The acceptance form's bed picker travels with the decision; the no-JS post carries it in the
+      // same form. Absent means "the only free bed", which the server accepts.
+      const bed = (this.form.querySelector('select[name="bed_id"]') || {}).value || '';
       try {
         const data = await window.cfApi(`/api/applications/${match[1]}/decision`, {
           method: 'PUT',
-          body: { decision, note },
+          body: { decision, note, bed_id: bed || undefined },
         });
         if (window.cfToast) window.cfToast(`Application ${data.to}.`);
         setTimeout(() => window.location.reload(), 350);

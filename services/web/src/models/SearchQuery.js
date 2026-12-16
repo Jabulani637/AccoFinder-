@@ -34,6 +34,12 @@ class SearchQuery {
     this.types = SearchQuery.slugs(raw.type);
     this.type = this.types[0] || '';
     this.term = SearchQuery.text(q.q, SearchQuery.MAX_Q);
+    /**
+     * Landlord ids whose name matched `term`, filled by ListingService from the identity
+     * directory. Never read from the URL: a caller cannot widen a search to arbitrary owners.
+     * @type {number[]}
+     */
+    this.landlordIds = [];
     this.city = SearchQuery.text(q.city, SearchQuery.MAX_CITY);
     this.min = SearchQuery.money(q.min);
     this.max = SearchQuery.money(q.max);
@@ -47,6 +53,12 @@ class SearchQuery {
      * `available_from` is the promise, the blocks are what the landlord actually knows.
      */
     this.available = SearchQuery.day(q.available);
+    /**
+     * "Include rooms that are already taken". Off is the useful default — a seeker is looking for a
+     * place they can apply to — and `?taken=1` widens the page to full rooms, which the cards then
+     * badge and strip of their Apply action.
+     */
+    this.taken = ['1', 'true', 'on', 'yes'].includes(String(q.taken ?? q.include_taken ?? '').trim().toLowerCase());
     /**
      * "How far will I have to travel" — the pin the search is measured from. It arrives as
      * `near=lat,lng`, put there by a marker click, a map drag, or by resolving a typed
@@ -174,7 +186,7 @@ class SearchQuery {
     return Boolean(this.cat || this.types.length || this.term || this.city)
       || this.min !== null || this.max !== null || this.lease !== null
       || this.capacity !== null || this.rooms !== null || this.available !== null
-      || this.near !== null;
+      || this.near !== null || this.taken;
   }
 
   get offset() { return (this.page - 1) * this.perPage; }
@@ -185,6 +197,7 @@ class SearchQuery {
       cat: this.cat, type: this.types.join(','), q: this.term, city: this.city,
       min: this.min, max: this.max, lease: this.lease, capacity: this.capacity,
       rooms: this.rooms, available: this.available,
+      taken: this.taken ? '1' : '',
       near: this.near ? `${this.near.lat},${this.near.lng}` : '',
       radius: this.near && this.radius !== SearchQuery.DEFAULT_RADIUS ? this.radius : '',
       place: this.place,
@@ -211,6 +224,7 @@ class SearchQuery {
     if (this.capacity !== null) bits.push(`${this.capacity}+ sleepers`);
     if (this.available) bits.push(`free on ${SearchQuery.dayLabel(this.available)}`);
     if (this.near) bits.push(`within ${this.radius} km${this.place ? ` of ${this.place}` : ''}`);
+    if (this.taken) bits.push('including taken');
     return bits.join(' ') || 'All listings';
   }
 

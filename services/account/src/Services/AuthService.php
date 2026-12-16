@@ -11,6 +11,7 @@ use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Logger;
 use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
+use AccoFinder\Core\Text;
 use AccoFinder\Core\ValidationException;
 use AccoFinder\Models\User;
 use AccoFinder\Repositories\AuthProviderRepository;
@@ -114,7 +115,10 @@ final class AuthService
             'phone' => $phone,
             'password_hash' => $this->hashPassword((string) $input['password']),
             'full_name' => User::inputString($input, 'full_name'),
-            'role' => strtolower(User::inputString($input, 'role')),
+            // Whatever the form used to send for `role`: a sign-up is one kind of thing, and the host and
+            // provider desks are granted later by /api/applications. The field is ignored rather than
+            // trusted, so an old bundle that still posts role=landlord cannot hand itself a portal.
+            'role' => User::DEFAULT_ROLE,
             'is_verified' => $autoVerified,
         ]);
 
@@ -144,6 +148,61 @@ final class AuthService
             . ' verified=' . ($autoVerified ? 'yes' : 'no (otp pending)'));
 
         return $payload;
+    }
+
+    /**
+     * POST /api/internal/users — the ops portal's invite acceptance.
+     *
+     * A property owner invites a manager or housekeeper by email; the invitee follows the
+     * link, chooses a password, and services/ops calls this endpoint with the shared token.
+     * The account is born verified because the invite link already proved the mailbox — the
+     * ordinary OTP round-trip would only ask the same person to prove the same inbox twice.
+     *
+     * The role is restricted to User::INVITED_ROLES here: this is the one path that skips
+     * the public sign-up form, so it must not become a way to mint a landlord or an admin.
+     *
+     * @param array<string, mixed> $input email, full_name, password, role
+     * @return array<string, mixed> {user}
+     */
+    public function createInvitedUser(array $input): array
+    {
+        $email = strtolower(trim((string) ($input['email'] ?? '')));
+        $fullName = trim((string) ($input['full_name'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
+        $role = strtolower(trim((string) ($input['role'] ?? '')));
+
+        $errors = [];
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $errors['email'] = 'A valid email address is required.';
+        }
+        if (Text::characters($fullName) < 2 || Text::characters($fullName) > 120) {
+            $errors['full_name'] = 'Tell us a name between 2 and 120 characters.';
+        }
+        if (strlen($password) < 8 || strlen($password) > 200) {
+            $errors['password'] = 'Choose a password of at least 8 characters.';
+        }
+        if (!in_array($role, User::INVITED_ROLES, true)) {
+            $errors['role'] = 'Invites are for manager or housekeeper accounts.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException($errors);
+        }
+        if ($this->users->findByEmail($email) !== null) {
+            throw new DuplicateUserException('email');
+        }
+
+        $user = $this->users->create([
+            'email' => $email,
+            'phone' => null,
+            'password_hash' => $this->hashPassword($password),
+            'full_name' => $fullName,
+            'role' => $role,
+            'is_verified' => true,
+        ]);
+        $this->profiles->ensure($user->id);
+        $this->logger->info('invited user created id=' . $user->id . ' role=' . $role . ' email=' . $email);
+
+        return ['user' => $user->toSessionArray()];
     }
 
     /**
@@ -432,7 +491,7 @@ final class AuthService
     /** Where a code gets entered. Same origin as the login pages, never a browser-supplied URL. */
     private function verifyPageUrl(): string
     {
-        return rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.localhost'), '/') . '/verify';
+        return rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.test'), '/') . '/verify';
     }
 
     /**
@@ -973,11 +1032,25 @@ final class AuthService
         ];
     }
 
-    /** POST /api/logout — hard-invalidate every row of the incoming session's sign-in family. */
+    /**
+     * POST /api/logout — hard-invalidate every row of the incoming session's sign-in family.
+     *
+     * The cookie is expired even when the store cannot answer. A member who asks to be signed out and
+     * gets a 500 instead keeps a live session in the browser and is then shown an error page where the
+     * login form should be, which is worse for them than a sign-out whose server-side half has to be
+     * redone — and that cookie cannot reach the row either way. `revoked: false` is the honest answer,
+     * and the log says what failed.
+     */
     public function logout(?string $rawToken, string $requestHost = ''): array
     {
-        $deleted = $this->sessions->deleteByToken($rawToken);
-        $this->logger->info('logout session_removed=' . ($deleted ? 'yes' : 'no'));
+        $deleted = false;
+
+        try {
+            $deleted = $this->sessions->deleteByToken($rawToken);
+            $this->logger->info('logout session_removed=' . ($deleted ? 'yes' : 'no'));
+        } catch (Throwable $error) {
+            $this->logger->error('logout could not reach the session store — ' . $error::class . ': ' . $error->getMessage());
+        }
 
         return [
             'ok' => true,
@@ -992,6 +1065,26 @@ final class AuthService
         $result = $this->sessions->validate($rawToken);
 
         return $result === null ? null : $result['user'];
+    }
+
+    /**
+     * The identity read behind the HTML pages only: the same lookup, except that a store which cannot
+     * answer is reported as "nobody is signed in" rather than escaping as a 500.
+     *
+     * /api/* keeps failing truthfully, because a peer service that read "no user" out of an outage would
+     * sign the whole estate out on a network blip. A page has nothing to get wrong: the login screen a
+     * member sees while their session cannot be read is the screen they need anyway, and the cause
+     * belongs in the log rather than in front of them.
+     */
+    public function authenticateForPage(?string $rawToken): ?User
+    {
+        try {
+            return $this->authenticate($rawToken);
+        } catch (Throwable $error) {
+            $this->logger->warn('identity read for an HTML page failed — ' . $error::class . ': ' . $error->getMessage());
+
+            return null;
+        }
     }
 
     // ----------------------------------------------------------------- handoff
@@ -1386,7 +1479,7 @@ final class AuthService
         $this->resets->cancelAllForUser($user->id);
         $this->resets->create(hash('sha256', $token), $user->id, $ttl, $ip);
 
-        $link = rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.localhost'), '/')
+        $link = rtrim($this->config->string('CF_PUBLIC_URL', 'http://account.accofinder.test'), '/')
             . '/reset?token=' . $token;
         $sent = $this->mailer->send(
             $user->email,
@@ -1672,7 +1765,7 @@ final class AuthService
      * environment, and Domain only where the browser is allowed to keep it.
      *
      * RFC 6265 §5.2.3 discards a cookie whose Domain= is neither the responding host nor
-     * one of its ancestors. Attaching `.accofinder.localhost` to a response served from
+     * one of its ancestors. Attaching `.accofinder.test` to a response served from
      * `acco-account.azurewebsites.net` therefore never enabled shared sign-in: it guaranteed
      * that no session survived anywhere, and every page behind the login read as though
      * nobody had signed in. A host-only cookie is the honest floor — it is kept by the host
@@ -1694,13 +1787,23 @@ final class AuthService
         );
     }
 
-    /** The configured shared domain, but only for a host that may legally store it. */
+    /**
+     * The configured shared domain, but only for a host that may legally store it.
+     *
+     * RFC 6265 §5.2.3 is necessary but not enough. Browsers special-case the name `localhost`:
+     * `Domain=.accofinder.localhost` is narrowed to the issuing host, never shared. Returning it
+     * anyway made every caller that asks "will the browser carry this to the next host?" answer
+     * yes, so /session-check skipped the handoff ticket and the member landed on the next service
+     * signed out. A domain the browser will not share is reported as no domain at all.
+     */
     public function cookieDomainFor(string $requestHost): string
     {
         $configured = strtolower(trim($this->config->cookieDomain()));
         $host = strtolower(trim($requestHost));
         $suffix = ltrim($configured, '.');
-        if ($configured === '' || $host === '' || $suffix === '') {
+        $dot = strrpos($suffix, '.');
+        $tld = $dot === false ? $suffix : substr($suffix, $dot + 1);
+        if ($configured === '' || $host === '' || $suffix === '' || $tld === 'localhost') {
             return '';
         }
 

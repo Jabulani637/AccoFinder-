@@ -1,0 +1,16 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>Page not found</h1>
+      <p class="muted"><%= error ? error.message : 'That route does not exist on the ops portal.' %></p>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/">Dashboard</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

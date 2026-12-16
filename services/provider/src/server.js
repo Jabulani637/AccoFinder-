@@ -16,6 +16,7 @@ const { JobRepo } = require('./repositories/JobRepo');
 const { JobPhotoRepo } = require('./repositories/JobPhotoRepo');
 const { DirectoryRepo } = require('./repositories/DirectoryRepo');
 const { MaintenanceRepo } = require('./repositories/MaintenanceRepo');
+const { ContractRepo } = require('./repositories/ContractRepo');
 const { EventRepo } = require('./repositories/EventRepo');
 
 const { MediaStore } = require('./core/MediaStore');
@@ -25,10 +26,12 @@ const { ProfileService } = require('./services/ProfileService');
 const { JobService } = require('./services/JobService');
 const { JobPhotoService } = require('./services/JobPhotoService');
 const { MaintenanceService } = require('./services/MaintenanceService');
+const { ContractService } = require('./services/ContractService');
 
 const { SessionController } = require('./controllers/SessionController');
 const { DashboardController } = require('./controllers/DashboardController');
 const { JobController } = require('./controllers/JobController');
+const { ContractController } = require('./controllers/ContractController');
 const { JobPhotoController } = require('./controllers/JobPhotoController');
 const { ProfileController } = require('./controllers/ProfileController');
 const { DirectoryController } = require('./controllers/DirectoryController');
@@ -38,7 +41,7 @@ const { InternalController } = require('./controllers/InternalController');
 
 /**
  * ProviderPortal — composition root for services/provider
- * (http://provider.accofinder.localhost, port 3300).
+ * (http://provider.accofinder.test, port 3300).
  *
  * Layering, top to bottom: Router → Controllers → Services → Repositories → Db, with
  * identity resolved over HTTP (IdentityClient) instead of the `account` schema.
@@ -65,6 +68,7 @@ class ProviderPortal {
       jobPhotos: new JobPhotoRepo(this.db),
       directory: new DirectoryRepo(this.db),
       maintenance: new MaintenanceRepo(this.db),
+      contracts: new ContractRepo(this.db),
       events: new EventRepo(this.db),
     };
 
@@ -97,10 +101,27 @@ class ProviderPortal {
       identity: this.identity,
       logger: this.logger,
     });
+    /**
+     * Built before the services that stamp an agreement on a job: `maintenance.contract` is this desk's
+     * schema, so the host↔provider rules live here once and both the provider's own transitions and the
+     * §8.2 calls from portal read them off the same object (roles brief §7).
+     */
+    this.services.contracts = new ContractService({
+      db: this.db,
+      contracts: this.repos.contracts,
+      profiles: this.repos.profiles,
+      identity: this.identity,
+      market: this.market,
+      notify: this.notify,
+      events: this.repos.events,
+      config: this.config,
+      logger: this.logger,
+    });
     this.services.jobs = new JobService({
       db: this.db,
       jobs: this.repos.jobs,
       profiles: this.repos.profiles,
+      contracts: this.services.contracts,
       identity: this.identity,
       market: this.market,
       notify: this.notify,
@@ -112,6 +133,7 @@ class ProviderPortal {
     this.services.maintenance = new MaintenanceService({
       db: this.db,
       requests: this.repos.maintenance,
+      contracts: this.services.contracts,
       profiles: this.repos.profiles,
       directory: this.repos.directory,
       events: this.repos.events,
@@ -127,6 +149,7 @@ class ProviderPortal {
       }),
       dashboard: new DashboardController({ profile: this.services.profile, jobs: this.services.jobs }),
       jobs: new JobController({ jobs: this.services.jobs }),
+      contracts: new ContractController({ contracts: this.services.contracts, logger: this.logger }),
       photos: new JobPhotoController({
         jobPhotos: this.services.jobPhotos, photos: this.photos, config: this.config,
       }),
@@ -134,7 +157,9 @@ class ProviderPortal {
       directory: new DirectoryController({ profile: this.services.profile }),
       ratings: new RatingsController({ jobs: this.services.jobs }),
       notifications: new NotificationController({ notify: this.notify, config: this.config }),
-      internal: new InternalController({ maintenance: this.services.maintenance, logger: this.logger }),
+      internal: new InternalController({
+        maintenance: this.services.maintenance, contracts: this.services.contracts, logger: this.logger,
+      }),
     };
 
     this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });

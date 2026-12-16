@@ -541,10 +541,10 @@ function html(locals) {
   return plain(ejs.render(fs.readFileSync(VIEW, 'utf8'), {
     fmt: App.formatters(),
     me: { id: LANDLORD, full_name: 'Host Person', email: 'host@example.com', role: 'landlord' },
-    selfUrl: 'http://portal.accofinder.localhost',
-    accountUrl: 'http://account.accofinder.localhost',
-    chatWebUrl: 'http://chat.accofinder.localhost',
-    webUrl: 'http://accofinder.localhost',
+    selfUrl: 'http://portal.accofinder.test',
+    accountUrl: 'http://account.accofinder.test',
+    chatWebUrl: 'http://chat.accofinder.test',
+    webUrl: 'http://accofinder.test',
     flashes: [],
     ...locals,
   }, { filename: VIEW }));

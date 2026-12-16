@@ -11,7 +11,7 @@ const Conversation = require('../models/Conversation');
  *  2. reuse an existing thread if `chat.participant` already pairs them,
  *  3. otherwise POST /api/conversations on the chat service (127.0.0.1:4000),
  *     forwarding the caller's `cf_session` so chat runs its own SessionAuth,
- *  4. the controller 302s the browser to chat.accofinder.localhost/conversation/:id.
+ *  4. the controller 302s the browser to chat.accofinder.test/conversation/:id.
  *
  * Chat being down or refusing is surfaced as ServiceUnavailableError / HttpError
  * and rendered as the friendly 502 page — never a silent dead link.

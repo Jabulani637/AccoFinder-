@@ -3,6 +3,10 @@
 <%
   const tabs = [
     ['open', 'Awaiting accept', counts && counts.open],
+    // §7: agreements are a different row shape, but they belong on this page because they are the other
+    // thing that waits on an answer. The badge is omitted rather than zeroed when this build has no
+    // agreements layer to count.
+    ['invitations', 'Invitations', counts && counts.invitations],
     ['active', 'On the job', counts && counts.active],
     ['done', 'Completed', counts && counts.done],
     ['returned', 'Handed back', counts && counts.returned],
@@ -10,13 +14,17 @@
   // R14: one list, one sort, two waits. The tab total stays what the list can fill.
   const waiting = jobs.filter((j) => j.status === 'completed');
   const closed = jobs.filter((j) => j.status === 'confirmed');
+  const openAgreements = (typeof contracts !== 'undefined' ? contracts : [])
+    .filter((c) => c.status === 'proposed');
+  const liveAgreements = (typeof contracts !== 'undefined' ? contracts : [])
+    .filter((c) => c.status === 'active');
 %>
 
 <div class="cf-page-head">
   <div>
     <h1>My jobs</h1>
-    <p class="muted small">Maintenance work a landlord assigned to you.
-      Accept it, do it, mark it complete — the landlord confirms and rates at the end.</p>
+    <p class="muted small">Maintenance work an accommodation provider assigned to you.
+      Accept it, do it, mark it complete — the accommodation provider confirms and rates at the end.</p>
   </div>
   <div class="row">
     <a class="cf-btn cf-btn-sm" href="/ratings">Ratings</a>
@@ -28,17 +36,34 @@
   <nav class="cf-tabs">
     <% for (const [key, label, n] of tabs) { %>
       <a href="/jobs?state=<%= key %>" class="<%= state === key ? 'active' : '' %>">
-        <%= label %> <span>(<%= fmt.count(n) %>)</span>
+        <%= label %> <% if (n !== null && n !== undefined) { %><span>(<%= fmt.count(n) %>)</span><% } %>
       </a>
     <% } %>
   </nav>
 
-  <% if (!jobs.length) { %>
+  <% if (state === 'invitations') { %>
+    <% if (!openAgreements.length && !liveAgreements.length) { %>
+      <div class="cf-empty">
+        No agreements are waiting for you. When an accommodation provider wants you on their properties,
+        the invitation appears here before any job does.
+      </div>
+    <% } %>
+    <% if (openAgreements.length) { %>
+      <div class="pf-lane-head">Needs your answer &middot; <%= fmt.count(openAgreements.length) %></div>
+      <% for (const agreement of openAgreements) { %><%- include('partials/contract-card', { agreement }) %><% } %>
+    <% } %>
+    <% if (liveAgreements.length) { %>
+      <div class="pf-lane-head">In place &middot; <%= fmt.count(liveAgreements.length) %></div>
+      <% for (const agreement of liveAgreements) { %><%- include('partials/contract-card', { agreement }) %><% } %>
+      <p class="small muted">Every job assigned to you under one of these carries its terms, and a job from a
+        host you have no agreement with opens a single-job one by itself.</p>
+    <% } %>
+  <% } else if (!jobs.length) { %>
     <div class="cf-empty">
       <% if (state === 'open') { %>Nothing waiting for you — new assignments appear here first.<% }
          else if (state === 'active') { %>No job is in progress. Accept one from the “Awaiting accept” tab.<% }
          else if (state === 'returned') { %>Nothing handed back. A job you hand back stays listed here, so the record of what you were given does not disappear.<% }
-         else { %>Nothing completed yet. Jobs you mark complete move here until the landlord confirms.<% } %>
+         else { %>Nothing completed yet. Jobs you mark complete move here until the accommodation provider confirms.<% } %>
     </div>
   <% } %>
 
@@ -46,7 +71,7 @@
     <%# R15: read by history, not by ownership — the hand-back cleared provider_id, so these
         rows cannot be opened. The list links to nothing, and says so once. %>
     <% if (jobs.length) { %>
-      <div class="pf-lane-head">Read-only — a job you handed back is the landlord's to place</div>
+      <div class="pf-lane-head">Read-only — a job you handed back is the accommodation provider's to place</div>
     <% } %>
     <% for (const row of jobs) { %>
       <div class="pf-job">
@@ -68,13 +93,13 @@
               timeline reads it cold. This column is already labelled "Your reason", so it shows the
               words the provider typed. %>
           <div>Your reason: <b><%= fmt.label(String(row.reason || '').replace(/^Declined assignment:\s*/, '') || '—', '—') %></b></div>
-          <div>If the landlord gives it back to you, it returns to “Awaiting accept” as a new assignment.</div>
+          <div>If the accommodation provider gives it back to you, it returns to “Awaiting accept” as a new assignment.</div>
         </div>
       </div>
     <% } %>
   <% } else if (state === 'done') { %>
     <% if (waiting.length) { %>
-      <div class="pf-lane-head">Waiting on the landlord &middot; <%= fmt.count(waiting.length) %></div>
+      <div class="pf-lane-head">Waiting on the accommodation provider &middot; <%= fmt.count(waiting.length) %></div>
       <% for (const job of waiting) { %><%- include('partials/job-card', { job }) %><% } %>
     <% } %>
     <% if (closed.length) { %>

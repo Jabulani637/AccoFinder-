@@ -183,6 +183,31 @@ class IdentityClient {
     return status === 400 || status === 401 || status === 403;
   }
 
+  /**
+   * The desks this account may open, as the identity service computed them (brief §3).
+   *
+   * Same rule as services/portal's client, and for the same reason: the answer to "may you work this desk" is a
+   * list now, not the one `role` word the service was built against. `can_host`/`can_provider` are folded in
+   * because a public card carries the flags without the list, and the `role` arms are the shim for an account
+   * service predating §3 — a desk that has not been updated still reads `role`, and `role` is still maintained.
+   *
+   * @param {object} raw the session-shaped user
+   * @returns {string[]}
+   */
+  static capabilities(raw) {
+    const list = Array.isArray(raw.capabilities)
+      ? raw.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (raw.can_host) list.push('host');
+    if (raw.can_provider) list.push('provider');
+    const role = String(raw.role || '').toLowerCase();
+    if (role === 'staff' || role === 'admin') list.push('staff');
+    if (role === 'landlord') list.push('host');
+    if (role === 'provider') list.push('provider');
+    if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    return [...new Set(list)];
+  }
+
   static #normalize(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
     return {
@@ -194,6 +219,7 @@ class IdentityClient {
       // /api/me does not expose is_suspended yet; absent means "not reported as suspended"
       is_suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
       suspended_reported: raw.is_suspended !== undefined && raw.is_suspended !== null,
+      capabilities: IdentityClient.capabilities(raw),
     };
   }
 
@@ -343,6 +369,63 @@ class IdentityClient {
       out.set(id, await this.user(id));
     }
     return out;
+  }
+
+  /**
+   * GET /api/internal/users?ids=… — the grants behind a page of directory rows (roles brief §6, requirement 4).
+   *
+   * This exists because two facts about a provider live in two services, and the directory only holds one of
+   * them: `maintenance.provider_profile.verification` says what the last approval published, while
+   * `account.users.can_provider` says whether the person still holds the desk. A row can therefore read
+   * `verified` while its owner was revoked from another screen. Reading the grant is what turns that from an
+   * invisible lie into a filtered row.
+   *
+   * One batched call per page, never one per row: a directory listing is this desk's busiest read, and a check
+   * that costs sixty round trips is a check that gets switched off. `toPublicCard()` cannot answer it either —
+   * a card carries no grants by design (brief §3), so only its `role` arm would ever fire, and an account
+   * approved under a different role word would read as ungranted.
+   *
+   * @returns {Promise<{ok:boolean, records:Map<string,object>, asked:Set<string>, problem:string|null}>}
+   *          `ok:false` means the identity service refused to answer, and the caller must keep its current
+   *          behaviour rather than drop rows on a guess (§9.1: an unavailable peer is not a denial). `asked` is
+   *          the id set the answer actually covers, so a caller that asked for more than the batch limit can tell
+   *          "this row was checked and failed" from "this row was never looked at".
+   */
+  async grants(ids) {
+    const unique = Array.from(new Set((ids || [])
+      .filter((v) => v !== null && v !== undefined && v !== '')
+      .map((v) => String(v))
+      .filter((v) => /^[0-9]+$/.test(v)))).slice(0, 100);
+    const asked = new Set(unique);
+    if (!unique.length) return { ok: true, records: new Map(), asked, problem: null };
+
+    const headers = { 'X-Internal-Token': this.config.internalSecret };
+    for (const host of [{ base: this.config.accountInternalUrl, label: 'internal' }]) {
+      const res = await this.#request(host, `/api/internal/users?ids=${encodeURIComponent(unique.join(','))}&per_page=100`, headers);
+      if (res.transportError) {
+        return { ok: false, records: new Map(), asked: new Set(), problem: res.transportError };
+      }
+      // 404/405 is an account service that predates the §4 `ids` filter. That is a peer to deploy, not a reason
+      // to hide providers, so it degrades the same way an outage does — and says which one it was.
+      if (IdentityClient.#isMissing(res.status)) {
+        return { ok: false, records: new Map(), asked: new Set(), problem: 'account has no ids filter on GET /api/internal/users' };
+      }
+      if (res.status >= 400) return { ok: false, records: new Map(), asked: new Set(), problem: `HTTP ${res.status}` };
+      const rows = (res.data && res.data.users) || [];
+      const records = new Map();
+      for (const raw of rows) {
+        if (!raw || raw.id === undefined || raw.id === null) continue;
+        const capabilities = IdentityClient.capabilities(raw);
+        records.set(String(raw.id), {
+          capabilities,
+          provider: capabilities.includes('provider'),
+          host: capabilities.includes('host'),
+          suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
+        });
+      }
+      return { ok: true, records, asked, problem: null };
+    }
+    return { ok: false, records: new Map(), asked: new Set(), problem: 'unreachable' };
   }
 
   /** Display name with a graceful fallback for anonymous/unknown users. */

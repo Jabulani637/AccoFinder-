@@ -177,10 +177,10 @@ settings (deployed). `Config::get()` prefers a process environment variable over
 | `CF_DEV_REVEAL_OTP` | `false` | Needs `CF_APP_ENV=dev` as well; ignored on every other environment. |
 | `CF_LOGIN_MAX_ATTEMPTS` / `CF_LOGIN_IP_MAX_ATTEMPTS` | `10` / `30` | |
 | `CF_LOGIN_WINDOW_MINUTES` / `CF_LOGIN_BLOCK_MINUTES` | `15` / `15` | |
-| `CF_PUBLIC_URL` | `http://account.accofinder.localhost` | The only base used for verification and reset links. |
+| `CF_PUBLIC_URL` | `http://account.accofinder.test` | The only base used for verification and reset links. |
 | `CF_MFA_REQUIRED_ROLES` | `landlord` | Empty means no role is challenged. |
 | `CF_SIGNIN_TICKET_TTL_SECONDS` | `60` | How long a handoff ticket stays redeemable. Floored at 10 s. A redirect, not a login link — raise it only if a member's browser is slower than that. |
-| `CF_COOKIE_DOMAIN` | `.accofinder.localhost` | Attached to `cf_session` only when the responding host is inside it (RFC 6265 §5.2.3). On `*.azurewebsites.net` the browser would discard such a cookie, so the service writes it host-only and uses the handoff ticket instead. |
+| `CF_COOKIE_DOMAIN` | `.accofinder.test` | Attached to `cf_session` only when the responding host is inside it (RFC 6265 §5.2.3). On `*.azurewebsites.net` the browser would discard such a cookie, so the service writes it host-only and uses the handoff ticket instead. |
 
 ## 9. Database
 
@@ -236,3 +236,43 @@ php -d extension_dir=<php ext dir> -d extension=pdo_pgsql -d extension=pgsql \
   way the two deployment hosts do: with `CF_PLATFORM_URL` pointed at a host no cookie can ever reach.
 - The rehearsal of the migration and rollback over a seeded, old-shape database is
   `.scratch/acco-rollback-rehearsal.php --from=<old schema.sql>` (outside the repository).
+
+
+## 11. Sign-out, and the page a member lands on
+
+Sign-out is the one flow where a failure must never be shown as a wall. A member who asks to leave their
+session is asking for the sign-in page, and an outage on the identity service used to answer them with
+"Something went wrong / HTTP 500 / server_error" on `/login` — because `POST /api/logout` threw when it
+could not delete the row, and the page it then redirected to threw while resolving the same cookie.
+
+Three rules hold it open now, and each is in the file that enforces it:
+
+- `AuthService::logout()` expires the cookie even when the session store cannot be reached. It returns
+  `revoked: false` and logs the failure, because the row that survives is unreachable to that cookie
+  anyway, while a member left on an error page keeps a live session in the browser.
+- `PageController::baseVars()` reads identity through `AuthService::authenticateForPage()`, which turns
+  a store failure into "nobody is signed in" for **HTML pages only**. `/api/*` still fails truthfully: a
+  peer service that read "no user" out of an outage would sign the whole estate out on a network blip.
+- `POST /logout` and `GET /logout` exist and answer `302 /login` with the expired cookie. Before them a
+  "Log out" link aimed at this host fell through to the 404 screen, which is the same dead end wearing a
+  different number. GET is accepted because the route revokes only the caller's own session, so there is
+  no cross-site state for a CSRF guard to protect (the guard in `Core/App.php` covers `/api/*`).
+
+The browser side of that button lives in `shared/ui/navbar.js` and had two defects of its own; they are
+recorded under **UI** in `docs/CONVENTIONS.md`.
+
+### The dev-box symptom worth recognising
+
+`GET /healthz` answering `"database": "unreachable"` on a machine where Postgres is running normally
+usually means PHP has no driver, not that the server is down. `Core/Database.php` now checks
+`PDO::getAvailableDrivers()` first so the log line says which:
+
+```
+[account] ERROR health probe: database unreachable — PHP has no pdo_pgsql driver, so no Postgres host is
+reachable from this process. Start the dev server with -d extension_dir=<php ext dir>
+-d extension=php_pdo_pgsql.dll (loaded drivers: none).
+```
+
+The cause is the command line, never the database: `php -S` started without `-d extension_dir=…` looks
+for the extension DLLs in the wrong directory and loads none, so every page that reads identity 500s. §10
+above has the flag set that works, and `tools/phone-preview.ps1` builds the same arguments.

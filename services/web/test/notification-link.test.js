@@ -3,7 +3,7 @@
 /**
  * The navbar bell only follows links to origins this site has a relationship with, so the
  * billing host has to be one of them: a payment notice that arrives naming
- * pay.accofinder.localhost is the correct destination, and rewriting it to the notification
+ * pay.accofinder.test is the correct destination, and rewriting it to the notification
  * centre would drop the member on a page that lists the row instead of the receipt.
  *
  * The second half is landlord P2: an `application.new` notice used to point at /applications, a

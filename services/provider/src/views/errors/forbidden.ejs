@@ -1,28 +1,35 @@
 <%- include('../partials/plain-head') %>
 <div class="cf-card">
-  <h1>Service provider portal</h1>
+  <h1>Service Professional portal</h1>
   <% if (reason === 'role') { %>
-    <p>You are signed in as <strong><%= fmt.label(user && user.full_name, 'someone') %></strong>
-      with the role <code><%= fmt.label(user && user.role, 'unknown') %></code>.
-      This portal only serves accounts registered as a <strong>Service provider</strong>
-      (plumbers, electricians, roofers, cleaners…).</p>
-    <p class="muted">Landlords use <a href="<%= config.portalUrl %>">the landlord portal</a>;
-      tenants raise maintenance on <a href="<%= config.webUrl %>">the AccoFinder site</a>.</p>
+    <p>You are signed in as <strong><%= fmt.label(user && user.full_name, 'someone') %></strong>.
+      Your AccoFinder account is a plain one, and this job desk only opens for a service provider that
+      AccoFinder has approved — plumbers, electricians, roofers, cleaners…</p>
+    <p>Applying is a short form on the AccoFinder site: who you are, your ID, the trades you work in and where
+      you can travel. A reviewer reads it and you get an email either way. Once it is approved, hosts invite you
+      to jobs at their properties and this portal is where you work them.</p>
+    <p class="muted">Renting a property out instead? Accommodation Providers use
+      <a href="<%= config.portalUrl %>">the accommodation provider portal</a>; residents raise maintenance on
+      <a href="<%= config.webUrl %>">the AccoFinder site</a>.</p>
   <% } else if (reason === 'unverified') { %>
     <p>Your account still needs verifying. Confirm your phone or email with the account service,
       then come back.</p>
   <% } else if (reason === 'suspended') { %>
-    <p>This provider account is suspended, so it cannot take jobs.
+    <p>This service professional account is suspended, so it cannot take jobs.
       Contact the AccoFinder staff team to discuss it.</p>
+  <% } else { %>
+    <p>This portal serves service providers that AccoFinder has approved.</p>
   <% } %>
 
   <div class="cf-form-actions">
-    <a class="cf-btn cf-btn-primary" href="<%= registerUrl %>">Register as “Service provider”</a>
+    <% if (typeof applyUrl !== 'undefined' && applyUrl && reason !== 'suspended') { %>
+      <a class="cf-btn cf-btn-primary" href="<%= applyUrl %>">Apply to be a service provider</a>
+    <% } %>
     <a class="cf-btn" href="<%= loginUrl %>">Sign in with another account</a>
     <a class="cf-btn" href="<%= accountUrl %>/">Account centre</a>
   </div>
-  <p class="cf-hint">Registration and verification live only on
-    <a href="<%= accountUrl %>">the AccoFinder account centre</a> — pick <strong>Service provider</strong>
-    as the account type when you sign up.</p>
+  <p class="cf-hint">Signing up and verifying your details happen on
+    <a href="<%= accountUrl %>">the AccoFinder account centre</a>. The provider desk itself is an application,
+    so it is reviewed rather than chosen at sign-up — one account can hold both desks.</p>
 </div>
 <%- include('../partials/plain-foot') %>

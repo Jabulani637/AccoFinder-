@@ -1,0 +1,93 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Agencies</h1>
+    <p class="muted">You stay the owner. An agency runs the desk on your behalf only while a mandate you proposed is active — revoke it and their access ends immediately.</p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<% properties.forEach((p) => { %>
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title"><%= p.name %></div>
+    <div class="cf-card-sub"><%= [p.address, p.suburb, p.city].filter(Boolean).join(', ') || 'No address recorded' %></div>
+
+    <% if (p.active) { %>
+      <div class="cf-row-line">
+        <span class="cf-status cf-status-live">Operated by <%= p.active.agency_name %><%= p.active.agency_platform ? ' · AccoFinder host' : '' %></span>
+        <span class="small muted"><%= p.active.scope %> · <%= p.active.fee_pct %>% fee · active since <%= fmt.date(p.active.decided_at || p.active.created_at) %></span>
+      </div>
+      <form method="post" action="/agencies/<%= p.active.id %>/revoke" class="cf-inline-form"
+            onsubmit="return confirm('End this agency’s mandate? Their staff lose access immediately.')">
+        <button class="cf-btn cf-btn-danger" type="submit">Revoke mandate</button>
+      </form>
+      <p class="small" style="margin-top: 0.5rem">
+        <a class="cf-btn" href="/agencies/statements?property=<%= p.id %>">Commission statements</a>
+        <span class="muted">the month split and the invoice that settles <%= p.active.agency_name %>’s share</span>
+      </p>
+    <% } else if (p.proposed) { %>
+      <div class="cf-row-line">
+        <span class="cf-status cf-status-submitted">Offer sent to <%= p.proposed.agency_name %></span>
+        <span class="small muted">waiting for them to accept · <%= p.proposed.fee_pct %>%<%= p.proposed.scope !== 'manage' ? ' · ' + p.proposed.scope : '' %></span>
+      </div>
+      <form method="post" action="/agencies/<%= p.proposed.id %>/revoke" class="cf-inline-form">
+        <button class="cf-btn" type="submit">Withdraw offer</button>
+      </form>
+    <% } else { %>
+      <div class="cf-row-line">
+        <span class="cf-status cf-status-draft">Self-managed</span>
+        <span class="small muted">you work this property yourself</span>
+      </div>
+
+      <% if (agencies.length) { %>
+        <form method="post" action="/agencies/propose" class="cf-form cf-form-grid">
+          <input type="hidden" name="property_id" value="<%= p.id %>">
+          <label>Agency
+            <select class="cf-input" name="agency_id" required>
+              <% agencies.forEach((a) => { %>
+                <option value="<%= a.id %>"><%= a.name %><%= a.platform ? ' (AccoFinder host)' : '' %> — <%= a.platform ? 'fixed' : 'default' %> <%= a.fee_pct %>%</option>
+              <% }) %>
+            </select>
+          </label>
+          <label>What they do
+            <select class="cf-input" name="scope">
+              <option value="manage">Manage — run the desk, rooms and money</option>
+              <option value="market">Market — bring guests, you run operations</option>
+              <option value="recruit">Recruit — sign new properties for AccoFinder</option>
+            </select>
+          </label>
+          <label>Fee %
+            <input class="cf-input" type="number" name="fee_pct" min="0" max="50" step="0.5" value="<%= agencies[0].fee_pct %>" required>
+          </label>
+          <label>Note for the agency (optional)
+            <input class="cf-input" type="text" name="note" maxlength="500">
+          </label>
+          <% if (agencies.some((a) => a.platform)) { %>
+            <p class="small muted">AccoFinder Hosting applies immediately at its own fixed fee; the Fee % above is used for other agencies.</p>
+          <% } %>
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit">Send mandate offer</button>
+          </div>
+        </form>
+      <% } else { %>
+        <div class="cf-empty">
+          <p><strong>No agencies registered yet.</strong></p>
+          <p class="muted small">AccoFinder registers agencies; once one is approved and has accepted its invite, it appears here.</p>
+        </div>
+      <% } %>
+    <% } %>
+
+    <% if (p.history.length) { %>
+      <div class="small muted" style="margin-top: 0.75rem">
+        History:
+        <% p.history.forEach((m) => { %>
+          <span><%= m.agency_name %> · <%= m.status %> <%= fmt.date(m.decided_at || m.revoked_at || m.created_at) %></span><br>
+        <% }) %>
+      </div>
+    <% } %>
+  </section>
+<% }) %>
+
+<%- include('partials/footer') %>

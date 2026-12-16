@@ -14,23 +14,23 @@
      unescaped print that outputs it carries no reader-supplied text. */
   const notice = sent
     ? 'This is a <strong>sample (fixture) listing</strong>, so your application is held in this process only —' +
-      ' nothing was written to the database and no landlord was notified. Turn <code>CF_FIXTURES</code> off once' +
+      ' nothing was written to the database and no accommodation provider was notified. Turn <code>CF_FIXTURES</code> off once' +
       ' real listings exist.'
-    : 'The landlord sees you in their portal now. Their answer lands in your bell, and an acceptance can' +
-      ' also reach you by email or SMS — however this landlord sends their letter.';
+    : 'The accommodation provider sees you in their portal now. Their answer lands in your bell, and an acceptance can' +
+      ' also reach you by email or SMS — however this accommodation provider sends their letter.';
   const steps = [
-    { label: 'Application received', desc: 'The landlord can now see your details', state: 'done', when: when(app.createdAt) },
+    { label: 'Application received', desc: 'The accommodation provider can now see your details', state: 'done', when: when(app.createdAt) },
     {
-      label: 'Landlord reviewing',
-      desc: app.isPending ? 'It is in the landlord\'s portal' : (decided ? 'The landlord answered' : 'Closed before an answer'),
+      label: 'Accommodation Provider reviewing',
+      desc: app.isPending ? 'It is in the accommodation provider\'s portal' : (decided ? 'The accommodation provider answered' : 'Closed before an answer'),
       state: app.isPending ? 'now' : 'done',
       when: app.isPending ? 'now' : (decided ? when(app.decidedAt) : 'no date recorded'),
     },
     {
       label: decided ? app.statusLabel : (app.status === 'withdrawn' ? 'Withdrawn by you' : 'Decision'),
-      desc: decided ? 'What the landlord sent is below' : (app.status === 'withdrawn' ? 'No decision was recorded' : 'Approve or decline'),
+      desc: decided ? 'What the accommodation provider sent is below' : (app.status === 'withdrawn' ? 'No decision was recorded' : 'Approve or decline'),
       state: closed ? 'done' : 'todo',
-      when: decided ? when(app.decidedAt) : (app.status === 'withdrawn' ? 'no date recorded' : 'when the landlord answers'),
+      when: decided ? when(app.decidedAt) : (app.status === 'withdrawn' ? 'no date recorded' : 'when the accommodation provider answers'),
     },
   ];
   /* 13-track's heading is not the page's name — it is the step you are on, printed as a
@@ -123,7 +123,7 @@
         <h2>Your acceptance letter</h2>
         <div class="cf-letter">
           <div class="cf-letter-head">
-            From the landlord
+            From the accommodation provider
             <% if (app.decidedAt) { %><span class="muted"><%= h.timeAgo(app.decidedAt) %></span><% } %>
           </div>
           <div class="cf-letter-body"><%= app.decisionLetter %></div>
@@ -133,7 +133,7 @@
     </div>
     <div class="cf-card-foot">
       <span class="small muted">Every decision lands in your bell first. An acceptance letter may also go out by
-        email or SMS, on whichever channels the landlord set for this listing — and it stays on this page either way.</span>
+        email or SMS, on whichever channels the accommodation provider set for this listing — and it stays on this page either way.</span>
     </div>
   </div>
 
@@ -147,7 +147,7 @@
         <a class="cf-btn" href="<%= app.listingHref %>">Open listing</a>
       </div>
       <div class="cf-card-foot">
-        <span class="small muted">The listing's own page has the address, the photos and the landlord's answer times.</span>
+        <span class="small muted">The listing's own page has the address, the photos and the accommodation provider's answer times.</span>
       </div>
     </aside>
   <% } %>
@@ -162,7 +162,7 @@
       <a class="cf-btn cf-btn-primary" href="/applications">All my applications</a>
     <% } %>
     <% if (!sent) { %>
-      <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message landlord</a>
+      <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message accommodation provider</a>
     <% } %>
     <% if (app.canWithdraw) { %>
       <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">

@@ -5,7 +5,7 @@ const { HttpError } = require('../core/HttpError');
 const { Validators } = require('../core/Validators');
 
 /**
- * BillingController — the browser surface of pay.accofinder.localhost (CONTRACTS §4
+ * BillingController — the browser surface of pay.accofinder.test (CONTRACTS §4
  * "Browser (by cookie, each role sees only its own money)"):
  *
  *   GET  /                        the Facebook-style billing page (same look, per-role product)

@@ -261,6 +261,71 @@ class MarketClient {
     return { state: STATE.DOWN, data: null, tried: 'portal+web' };
   }
 
+  /**
+   * A building, and who owns it (portal §8.1 `GET /internal/properties/:id`).
+   *
+   * Why this exists next to `listing()`: a host-raised job and a per-property contract are both about a
+   * BUILDING, not about a unit (§7). `listings.property` is portal's table, so "does this host own this
+   * place" is a question only portal can answer authoritatively, and the name the provider's desk prints
+   * for an agreement is portal's too. Same tri-state as every other read: `missing` is portal saying no,
+   * `down` is portal not being able to say, and only the first one stops a write.
+   */
+  async property(propertyId) {
+    const id = Number(propertyId);
+    if (!Number.isFinite(id) || id <= 0) return { state: STATE.MISSING, data: null };
+    const res = await this.#call(
+      `p:${id}`, 'market', `${this.baseUrl}/internal/properties/${encodeURIComponent(String(id))}`,
+      { 'X-Internal-Token': this.config.internalSecret }
+    );
+    if (res.state !== STATE.OK) return { state: res.state, data: null, status: res.status, error: res.error };
+    const src = (res.data && (res.data.property || res.data.data || res.data)) || null;
+    if (!src || src.id === undefined) return { state: STATE.DOWN, data: null, reason: 'unparsed_answer' };
+    const landlord = src.landlord_id === undefined || src.landlord_id === null || src.landlord_id === ''
+      ? null : String(src.landlord_id);
+    return {
+      state: STATE.OK,
+      data: {
+        id: String(src.id),
+        landlord_id: landlord,
+        name: String(src.name || src.title || ''),
+        city: String(src.city || ''),
+        address: String(src.address || ''),
+      },
+    };
+  }
+
+  /**
+   * Property names for contract/agreement rows, over HTTP and never throwing: a card shows
+   * "Whole portfolio" or "Property #12" when portal is not answering, and the row stays actionable.
+   */
+  async decorateProperties(rows, { limit = 40 } = {}) {
+    const list = Array.isArray(rows) ? rows : [rows];
+    const ids = Array.from(new Set(list.map((r) => r && r.property_id).filter(Boolean).map(String)))
+      .slice(0, limit);
+    const byId = new Map();
+    for (const id of ids) {
+      // eslint-disable-next-line no-await-in-loop
+      byId.set(id, await this.property(id));
+    }
+    for (const row of list) {
+      if (!row) continue;
+      if (!row.property_id) {
+        // No building named is a portfolio-wide agreement, not a read that failed. Saying so here is what
+        // stops a host's roster printing "property unavailable" above terms that deliberately cover everything.
+        row.property_context = 'none';
+        continue;
+      }
+      const hit = byId.get(String(row.property_id));
+      const data = hit && hit.state === STATE.OK ? hit.data : null;
+      row.property_context = data ? 'live' : (hit && hit.state === STATE.MISSING ? 'unknown_property' : 'unavailable');
+      if (data) {
+        if (data.name) row.property_name = data.name;
+        if (data.city) row.property_city = data.city;
+      }
+    }
+    return Array.isArray(rows) ? rows : list[0];
+  }
+
   /** §5 tenancy proof: does this user hold an ACCEPTED application on this listing? */
   async tenancy({ listingId, tenantId }) {
     const url = `${this.baseUrl}/internal/applications?listing_id=${encodeURIComponent(String(listingId))}`

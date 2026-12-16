@@ -1,0 +1,138 @@
+<%
+/*
+ * One page, two desks: /become-host and /become-provider (roles-applications-contracts-brief §5, §6).
+ *
+ * The form is a real <form> with enctype="multipart/form-data" and it is the whole mechanism.
+ * public/js/desk-application.js only upgrades the send into a fetch() so the refusals can be printed beside
+ * the fields instead of on the next page load; with scripting off the browser posts the same body and the
+ * controller answers with a flash, having kept the answers as a draft so nothing has to be retyped.
+ *
+ * What is deliberately *not* here: any rule. The labels, help text and option lists come from
+ * src/models/DeskApplication.js, and every one of them exists because account's RoleApplication model has a
+ * requirement it maps to. When the two disagree, account is right, and the disagreement shows up as a red
+ * line under the field.
+ */
+const isHost = kind === 'host';
+const showForm = desk.maySubmit;
+const pill = desk.state === 'not_started' ? 'draft' : desk.state;
+%>
+<main class="cf-container cf-narrow cf-desk">
+  <section class="cf-card">
+    <div class="cf-card-head cf-desk-head">
+      <h1><%= copy.heading %></h1>
+      <span class="cf-status cf-status-<%= pill %>"><%= desk.label %></span>
+    </div>
+    <div class="cf-card-body">
+      <p class="muted"><%= copy.blurb %></p>
+
+      <% if (!available) { %>
+        <div class="cf-flash cf-flash-warn">
+          <strong>We cannot read your application right now.</strong>
+          <p>The account service is not answering, so this page does not know whether you have already applied.
+            You can write your answers here, but saving may fail until it is back. Try the
+            <a href="<%= statusUrl %>">desks page</a> in a minute.</p>
+        </div>
+      <% } %>
+
+      <% if (!user.isVerified) { %>
+        <div class="cf-flash cf-flash-info">
+          <strong>Confirm your email first.</strong>
+          <p>We only review an application from a member who proved their address. Finish that step, then come
+            back — anything you have typed here is kept as a draft.</p>
+        </div>
+      <% } %>
+
+      <% if (desk.state !== 'not_started') { %>
+        <div class="cf-desk-state cf-desk-state-<%= pill %>">
+          <p class="cf-desk-state-note">
+            <% if (desk.requestedItem) { %>
+              <strong>A reviewer asked:</strong> <%= desk.requestedItem %>
+            <% } else { %>
+              <%= desk.note %>
+            <% } %>
+          </p>
+          <% if (desk.reason) { %>
+            <p class="cf-desk-state-note"><strong>What the reviewer said:</strong> <%= desk.reason %></p>
+          <% } %>
+          <% if (desk.granted) { %>
+            <div class="cf-desk-actions">
+              <a class="cf-btn cf-btn-primary" href="<%= isHost && config.portalUrl ? config.portalUrl : statusUrl %>" rel="nofollow">
+                <%= isHost ? 'Open my hosting portal' : 'My provider desk' %>
+              </a>
+            </div>
+          <% } %>
+          <% if (!desk.maySubmit && desk.open) { %>
+            <form class="cf-inline-form" method="post" action="/desk-applications/<%= kind %>/withdraw">
+              <p class="small muted">Withdrawing closes this application and deletes the document you attached. You can apply again afterwards.</p>
+              <button class="cf-btn cf-btn-outline cf-btn-sm" type="submit">Withdraw this application</button>
+            </form>
+          <% } %>
+        </div>
+      <% } %>
+
+      <% if (!showForm) { %>
+        <p class="small muted">
+          Nothing more to send for this desk right now.
+          <a href="<%= statusUrl %>">Where my desks stand</a>.
+        </p>
+      <% } %>
+    </div>
+  </section>
+
+  <% if (showForm) { %>
+  <form class="cf-card cf-desk-form" id="cf-desk-form" method="post" action="<%= formAction %>"
+        enctype="multipart/form-data" data-endpoint="<%= applyUrl %>" data-status-url="<%= statusUrl %>"
+        data-cf-desk>
+    <div class="cf-card-body">
+      <div class="cf-form-error cf-desk-summary" data-desk-summary role="status" hidden></div>
+      <div class="cf-desk-progress" data-desk-progress hidden>
+        <strong>Sending your application…</strong>
+        <span class="small muted">The document is uploaded with it, so this can take a moment on a phone signal.</span>
+      </div>
+
+      <%
+        /* A field carrying `section` opens a group; the ones after it belong to that group. The headings are
+           in the model, so the order a person fills this in is decided in one file. */
+        const groups = [];
+        fields.forEach(function (f) {
+          if (f.section || !groups.length) groups.push({ title: f.section || '', items: [] });
+          groups[groups.length - 1].items.push(f);
+        });
+      %>
+      <% groups.forEach(function (group) { %>
+        <div class="cf-desk-group">
+          <% if (group.title) { %><h2><%= group.title %></h2><% } %>
+          <div class="cf-grid">
+            <% group.items.forEach(function (f) { %>
+              <% const stored = f.type === 'references' ? '' : (values[f.name] === undefined || values[f.name] === null ? '' : String(values[f.name])); %>
+              <%- include('partials/desk-field', {
+                field: f,
+                value: stored,
+                error: errors[f.name] || '',
+                values: values,
+                references: references,
+                maxBytes: maxBytes,
+                document: document,
+                documentUrl: documentUrl,
+                sealed: sealed
+              }) %>
+            <% }); %>
+          </div>
+        </div>
+      <% }); %>
+
+      <div class="cf-desk-foot">
+        <p class="small muted"><%= copy.privacy %></p>
+        <div class="cf-desk-buttons">
+          <button class="cf-btn cf-btn-outline" type="submit" name="save" value="draft"
+                  formaction="<%= draftAction %>">Save for later</button>
+          <button class="cf-btn cf-btn-primary" type="submit"><%= isHost ? 'Apply to host' : 'Apply to be a provider' %></button>
+        </div>
+        <p class="small muted">
+          <a href="/profile">Your profile</a> · <a href="<%= statusUrl %>">My desks</a>
+        </p>
+      </div>
+    </div>
+  </form>
+  <% } %>
+</main>

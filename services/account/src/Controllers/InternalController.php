@@ -11,6 +11,7 @@ use AccoFinder\Core\Response;
 use AccoFinder\Core\ValidationException;
 use AccoFinder\Models\User;
 use AccoFinder\Services\AuthService;
+use AccoFinder\Services\RoleApplicationService;
 
 /**
  * Service-to-service API (CONTRACTS.md §1 + §4): other AccoFinder services call
@@ -23,12 +24,16 @@ use AccoFinder\Services\AuthService;
  *   GET  /api/internal/users            §4 staff directory
  *   GET  /api/internal/users/:user_id   §4 staff directory, one record
  *   POST /api/internal/admin/:user_id   §4 suspend|unsuspend|set_role|set_verified
+ *   GET  /api/internal/applications     §4 role-application queue (brief §5)
+ *   GET  /api/internal/applications/:id · /document · POST …/decide
+ *   GET  /api/internal/users/:user_id/applications
  */
 final class InternalController
 {
     public function __construct(
         private readonly AuthService $auth,
         private readonly Config $config,
+        private readonly RoleApplicationService $applications,
     ) {
     }
 
@@ -88,8 +93,13 @@ final class InternalController
     }
 
     /**
-     * GET /api/internal/users?q=&role=&verified=&suspended=&page=&per_page=
+     * GET /api/internal/users?q=&role=&verified=&suspended=&ids=&page=&per_page=
      * → {users, total, page, per_page} (CONTRACTS §4 staff management).
+     *
+     * `ids` is a comma list, capped at UserRepository::SEARCH_BATCH, and it is here for the batched question a
+     * directory page asks: "of these people I have already selected, who still holds the grant and who has been
+     * suspended since". Answering it one call per row is what makes a defence-in-depth check too expensive to
+     * run, and a check too expensive to run is a check that gets dropped.
      */
     public function users(Request $request): Response
     {
@@ -102,6 +112,7 @@ final class InternalController
             'role' => (string) $request->input('role', ''),
             'verified' => self::tribool($request->input('verified', '')),
             'suspended' => self::tribool($request->input('suspended', '')),
+            'ids' => $request->input('ids', ''),
         ];
 
         return Response::json([
@@ -149,6 +160,111 @@ final class InternalController
         };
 
         return Response::json(['ok' => true, 'user' => $user->toStaffRecord()]);
+    }
+
+    /** POST /api/internal/users {email, full_name, password, role} → 201 {user} (ops invite). */
+    public function createUser(Request $request): Response
+    {
+        $this->guard($request);
+
+        $result = $this->auth->createInvitedUser([
+            'email' => $request->input('email', ''),
+            'full_name' => $request->input('full_name', ''),
+            'password' => $request->input('password', ''),
+            'role' => $request->input('role', ''),
+        ]);
+
+        return Response::json($result, 201);
+    }
+
+    /**
+     * GET /api/internal/applications?kind=&status=&limit=&offset= → {applications, counts} (§4, ops queue).
+     *
+     * The rows are `RoleApplication::toQueueRow()`: the form a reviewer has to compare against a document, the
+     * applicant's name and contact, and an ID number reduced to its last four digits. A full national ID in a
+     * list screen is a list of national IDs, and the queue is read by more people than a decision is made by.
+     */
+    public function applications(Request $request): Response
+    {
+        $this->guard($request);
+
+        return Response::json($this->applications->queue(
+            strtolower(trim((string) $request->queryParam('kind', ''))),
+            strtolower(trim((string) $request->queryParam('status', ''))),
+            min(max((int) ($request->queryParam('limit', '50') ?: 50), 1), 200),
+            max(0, (int) ($request->queryParam('offset', '0') ?: 0)),
+        ));
+    }
+
+    /** GET /api/internal/applications/:id → one application, as the queue sees it. */
+    public function application(Request $request): Response
+    {
+        $this->guard($request);
+
+        return Response::json($this->applications->detail($this->applicationId($request)));
+    }
+
+    /** GET /api/internal/applications/:id/document → the attached proof, inline. */
+    public function applicationDocument(Request $request): Response
+    {
+        $this->guard($request);
+        $file = $this->applications->reviewDocument($this->applicationId($request));
+
+        return Response::file($file['path'], $file['mime'], $file['name'])
+            ->withHeader('Cache-Control', 'private, no-store')
+            ->withHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    /**
+     * POST /api/internal/applications/:id/decide {action, reviewer_id, reason?, requested_item?}
+     * → {application, user} (§4).
+     *
+     * The grant and the application are written in one transaction inside the service, so a reviewer's
+     * "approved" can never exist without the desk it promises. `reviewer_id` is required because a decision
+     * that cannot be traced to a person is not an audit trail.
+     */
+    public function decideApplication(Request $request): Response
+    {
+        $this->guard($request);
+
+        $reviewerId = (int) $request->input('reviewer_id', 0);
+        if ($reviewerId <= 0) {
+            throw new HttpException(400, 'bad_reviewer_id', 'A decision records who made it.');
+        }
+        $action = strtolower(trim((string) $request->input('action', '')));
+
+        return Response::json($this->applications->decide(
+            $this->applicationId($request),
+            $action,
+            $reviewerId,
+            is_string($request->input('reason', '')) ? trim((string) $request->input('reason', '')) : '',
+            is_string($request->input('requested_item', ''))
+                ? trim((string) $request->input('requested_item', ''))
+                : '',
+        ));
+    }
+
+    /** GET /api/internal/users/:user_id/applications → what one account has applied for. */
+    public function userApplications(Request $request): Response
+    {
+        $this->guard($request);
+
+        $user = $this->auth->userForStaff((int) (string) $request->param('user_id', '0'));
+        if ($user === null) {
+            throw HttpException::notFound('No such user.');
+        }
+
+        return Response::json(['applications' => $this->applications->mine($user)]);
+    }
+
+    private function applicationId(Request $request): int
+    {
+        $id = (int) (string) $request->param('id', '0');
+        if ($id <= 0) {
+            throw new HttpException(400, 'bad_application_id', 'Application ids are positive integers.');
+        }
+
+        return $id;
     }
 
     /** '' / absent / 'all' means "do not filter on this flag"; anything else is a real boolean. */

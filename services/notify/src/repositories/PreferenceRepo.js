@@ -3,8 +3,9 @@ const { Preferences } = require('../models/Preferences');
 
 /**
  * PreferenceRepo — SQL over `notify.recipient_preference`: the recipient's own
- * channel opt-out (Phase 5 brief §5). Created by scripts/db-init.mjs
- * (`EXTENSIONS`), because the original db/schema.sql predates the recipient side.
+ * channel opt-out (Phase 5 brief §5). Created by
+ * db/migrations/2026-12-05-notify-recipient-preference.sql and mirrored in
+ * db/schema.sql; the original schema predated the recipient side.
  *
  * Reads never create rows — "no row" means "not asked yet", which resolves to
  * `Preferences.defaults()` (consented). Only the recipient's own authenticated

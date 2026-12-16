@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AccoFinder\Core;
 
+use AccoFinder\Controllers\ApplicationController;
 use AccoFinder\Controllers\AuthController;
 use AccoFinder\Controllers\HealthController;
 use AccoFinder\Controllers\InternalController;
@@ -17,12 +18,15 @@ use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
+use AccoFinder\Repositories\RoleApplicationRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\TenantProfileRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use AccoFinder\Services\AuthService;
+use AccoFinder\Services\DeskLanding;
+use AccoFinder\Services\RoleApplicationService;
 use AccoFinder\Services\TenantProfileService;
 use AccoFinder\Services\TransportFactory;
 use Throwable;
@@ -56,11 +60,13 @@ final class App
         $transports = TransportFactory::create($config, $logger);
 
         $profiles = new ProfileRepository($db);
+        $users = new UserRepository($db);
+        $urls = new ServiceUrls($config);
 
         $auth = new AuthService(
             $config,
             $db,
-            new UserRepository($db),
+            $users,
             new SessionRepository($db),
             new SigninTicketRepository($db),
             new OtpRepository($db),
@@ -76,11 +82,27 @@ final class App
             $logger,
         );
 
+        // Which desk a member lands on is a decision, and it is made here rather than in a template so that
+        // the same answer comes out of /session-check, /api/me and the application queue (brief §4).
+        $desks = new DeskLanding($urls, $users);
+        $crypto = Crypto::fromConfig($config);
+        $roleApplications = new RoleApplicationService(
+            $config,
+            $db,
+            new RoleApplicationRepository($db),
+            $users,
+            $crypto,
+            new ApplicationStorage($config, $logger),
+            $transports->mailer,
+            $urls,
+            $logger,
+        );
+
         $tenantProfiles = new TenantProfileService(
             new TenantProfileRepository($db),
             new UserRepository($db),
             $profiles,
-            Crypto::fromConfig($config),
+            $crypto,
             $logger,
         );
 
@@ -92,10 +114,10 @@ final class App
             new PageController($view, $auth, $config, new NextUrl(
                 $config->allowedHostSuffix(),
                 self::allowedNextPorts($config),
-            )),
+            ), $urls, $desks),
             $auth,
         );
-        $app->registerRoutes($auth, $config, $tenantProfiles);
+        $app->registerRoutes($auth, $config, $tenantProfiles, $roleApplications);
         $logger->info('account service ready (' . $config->string('CF_APP_ENV', 'dev') . ')'
             . ' db=' . $config->string('CF_DB_HOST') . ':' . $config->int('CF_DB_PORT') . '/' . $config->string('CF_DB_NAME')
             . ' as ' . $config->string('CF_DB_USER'));
@@ -103,13 +125,18 @@ final class App
         return $app;
     }
 
-    private function registerRoutes(AuthService $auth, Config $config, TenantProfileService $tenantProfiles): void
-    {
+    private function registerRoutes(
+        AuthService $auth,
+        Config $config,
+        TenantProfileService $tenantProfiles,
+        RoleApplicationService $roleApplications,
+    ): void {
         $api = new AuthController($auth, $config);
         $users = new UserController($auth);
         $profile = new ProfileController($auth, $config);
         $tenantProfile = new TenantProfileController($auth, $tenantProfiles, $config);
-        $internal = new InternalController($auth, $config);
+        $applications = new ApplicationController($auth, $roleApplications, $config);
+        $internal = new InternalController($auth, $config, $roleApplications);
         $health = new HealthController($config, $this->db, $this->logger);
 
         // JSON API (CONTRACTS.md §4)
@@ -144,12 +171,28 @@ final class App
         $this->router->post('/api/password/reset', [$api, 'passwordReset']);
         $this->router->get('/api/users/:id', [$users, 'show']);
 
+        // Brief §5/§6: a member applies for the host and provider capacities from their own account.
+        // There is no user_id in any of these paths — an application is filed about the caller.
+        $this->router->get('/api/applications', [$applications, 'mine']);
+        $this->router->get('/api/applications/:kind', [$applications, 'show']);
+        $this->router->post('/api/applications/:kind', [$applications, 'submit']);
+        $this->router->post('/api/applications/:kind/withdraw', [$applications, 'withdraw']);
+        $this->router->get('/api/applications/:kind/document', [$applications, 'document']);
+
         // service-to-service API (§1 + §4), authenticated by X-Internal-Token
         $this->router->get('/api/session/validate', [$internal, 'validateSession']);
         $this->router->post('/api/internal/session/exchange', [$internal, 'exchangeSession']);
         $this->router->get('/api/internal/users', [$internal, 'users']);
+        $this->router->post('/api/internal/users', [$internal, 'createUser']);
         $this->router->get('/api/internal/users/:user_id', [$internal, 'user']);
         $this->router->post('/api/internal/admin/:user_id', [$internal, 'admin']);
+        // the reviewers' side of brief §5/§6: ops reads the queue and decides it, and the applicant is named
+        // by the application id rather than by whoever is asking.
+        $this->router->get('/api/internal/applications', [$internal, 'applications']);
+        $this->router->get('/api/internal/applications/:id', [$internal, 'application']);
+        $this->router->get('/api/internal/applications/:id/document', [$internal, 'applicationDocument']);
+        $this->router->post('/api/internal/applications/:id/decide', [$internal, 'decideApplication']);
+        $this->router->get('/api/internal/users/:user_id/applications', [$internal, 'userApplications']);
 
         // probes (§9 resilience) — never behind a token, never carrying secrets
         $this->router->get('/healthz', [$health, 'health']);
@@ -165,6 +208,11 @@ final class App
         $this->router->get('/reset', [$this->pages, 'resetForm']);
         // the post-sign-in door: off this host only once the cookie is proven to be there
         $this->router->get('/session-check', [$this->pages, 'sessionCheck']);
+        // the no-JS sign-out, and the answer for a "Log out" link aimed at this host: a redirect to the
+        // sign-in page, never a 404 error screen. The guard above only covers /api/*, which is why a
+        // form post with no X-Requested-With header reaches it.
+        $this->router->post('/logout', [$this->pages, 'logout']);
+        $this->router->get('/logout', [$this->pages, 'logout']);
     }
 
     /**

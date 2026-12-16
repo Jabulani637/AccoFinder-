@@ -97,11 +97,19 @@ class SigninHandoff {
     res.cookie(name, token, options);
   }
 
-  /** The configured shared domain, but only where a browser may legally store it. */
+  /**
+   * The configured shared domain, but only where a browser may legally store it.
+   *
+   * Browsers special-case the name `localhost`: `*.localhost` cookies are host-only whatever
+   * Domain= says, so writing it is a lie that also fails the next host. No domain is the honest
+   * answer, and the cookie this middleware writes is then host-only for this host.
+   */
   static domainFor(configured, host) {
     const wanted = String(configured || '').replace(/^\.+/, '').toLowerCase();
     const here = String(host || '').toLowerCase();
-    if (!wanted || !here) return '';
+    if (!wanted || !here || !wanted.includes('.')) return '';
+    const tld = wanted.slice(wanted.lastIndexOf('.') + 1);
+    if (tld === 'localhost') return '';
     return here === wanted || here.endsWith(`.${wanted}`) ? String(configured) : '';
   }
 

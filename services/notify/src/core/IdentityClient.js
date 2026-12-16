@@ -104,6 +104,27 @@ class IdentityClient {
     return out.filter((h) => /^https?:\/\//.test(h.base));
   }
 
+  /**
+   * The grants this account holds, computed the way every desk computes them — see services/portal's
+   * `IdentityClient.capabilities()` for the full reasoning. The list is what makes §2.5's owner gate mean
+   * "approved to host" rather than "the column says landlord"; the `role` arms keep an unmigrated identity
+   * service from reading a vetted host as somebody who lost their desk.
+   * @param {object} raw @returns {string[]}
+   */
+  static capabilities(raw) {
+    const list = Array.isArray(raw.capabilities)
+      ? raw.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (raw.can_host) list.push('host');
+    if (raw.can_provider) list.push('provider');
+    const role = String(raw.role || '').toLowerCase();
+    if (role === 'staff' || role === 'admin') list.push('staff');
+    if (role === 'landlord') list.push('host');
+    if (role === 'provider') list.push('provider');
+    if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    return [...new Set(list)];
+  }
+
   static normalize(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
     const truthy = (v) => v === true || v === 1 || v === 't' || v === 'true';
@@ -115,6 +136,7 @@ class IdentityClient {
       is_verified: truthy(raw.is_verified),
       is_suspended: truthy(raw.is_suspended),
       suspended_reported: raw.is_suspended !== undefined && raw.is_suspended !== null,
+      capabilities: IdentityClient.capabilities(raw),
     };
   }
 

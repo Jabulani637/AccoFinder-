@@ -1,0 +1,43 @@
+/* ---------- landlord rail ---------------------------------------------------
+   The portal is a two-column page: the business-manager rail and the work area.
+   The rail has to stay put while the work area scrolls, and scroll by itself
+   when the menu is taller than the window (there are fifteen rows here), so a
+   long menu never drags the page beside it and the page never drags the menu.
+   Both offsets derive from --cf-nav-h, the token accofinder.css gives every
+   sticky rail, so a change to the bar height cannot misalign this one. web.css
+   keeps its feed rails sticky the same way; the portal had no stylesheet until
+   now, so the rule lives here rather than in the shared design system, which
+   three other services read. */
+.cf-columns-2 > .cf-side {
+  min-width: 0;
+  position: sticky;
+  top: calc(var(--cf-nav-h) + var(--cf-pad-top));
+  max-height: calc(100vh - var(--cf-nav-h) - var(--cf-pad-top) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cf-line) transparent;
+}
+.cf-columns-2 > .cf-side::-webkit-scrollbar { width: 8px; }
+.cf-columns-2 > .cf-side::-webkit-scrollbar-track { background: transparent; }
+.cf-columns-2 > .cf-side::-webkit-scrollbar-thumb { background: var(--cf-line); border-radius: 4px; }
+.cf-columns-2 > .cf-side::-webkit-scrollbar-thumb:hover { background: var(--cf-border-control); }
+
+/* At 1000px accofinder.css stacks the page to one column, so a full-height
+   sticky rail would pin the menu over the work area. Let it flow again. */
+@media (max-width: 1000px) {
+  .cf-columns-2 > .cf-side {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+
+/* ---------- tenant reviews: a five-glyph verdict ----------------------------
+   The star line the decision page and a stay's own page render for a resident's
+   rating. It uses the same --cf-amber token the seeker-facing star control does,
+   so a 4-star verdict reads one way across the product. */
+.cf-stars { color: var(--cf-amber); letter-spacing: 1px; }
+

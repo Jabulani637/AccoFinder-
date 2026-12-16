@@ -36,7 +36,7 @@ const { MaintenanceController } = require('./controllers/MaintenanceController')
 const { AuditController } = require('./controllers/AuditController');
 
 /**
- * StaffPortal — composition root for services/staff (staff.accofinder.localhost).
+ * StaffPortal — composition root for services/staff (staff.accofinder.test).
  *
  * Layering, top to bottom (docs/CONVENTIONS.md):
  *   Router → Controllers → Services → Gateways / Repositories → HTTP peers | Db

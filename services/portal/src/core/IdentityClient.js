@@ -134,6 +134,33 @@ class IdentityClient {
     return user;
   }
 
+  /**
+   * The desks this account may open, as the identity service computed them.
+   *
+   * The portal used to answer "are you a host?" from `account.users.role`, one column for a question that has
+   * several answers since grants stacked (docs/roles-applications-contracts-brief.md §1, §3). The list arrives in
+   * the payload every desk already fetches, so reading it costs nothing; the two booleans are folded in because
+   * `/api/users/:id` publishes the flags without the list, and a missing entry has to mean "not granted" rather
+   * than "unknown, show the door". The `role` arms are the shim for an account service predating §3 — the same
+   * widening account applies in `User::capabilities()` — and they never fire once every deployment sends the list.
+   *
+   * @param {object} raw the session-shaped user
+   * @returns {string[]}
+   */
+  static capabilities(raw) {
+    const list = Array.isArray(raw.capabilities)
+      ? raw.capabilities.map((c) => String(c).toLowerCase()).filter(Boolean)
+      : [];
+    if (raw.can_host) list.push('host');
+    if (raw.can_provider) list.push('provider');
+    const role = String(raw.role || '').toLowerCase();
+    if (role === 'staff' || role === 'admin') list.push('staff');
+    if (role === 'landlord') list.push('host');
+    if (role === 'provider') list.push('provider');
+    if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    return [...new Set(list)];
+  }
+
   /** The validate payload, normalised so the rest of the portal can trust the types. */
   static #normalize(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
@@ -144,6 +171,7 @@ class IdentityClient {
       role: String(raw.role || ''),
       is_verified: raw.is_verified === true || raw.is_verified === 1 || raw.is_verified === 't',
       is_suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
+      capabilities: IdentityClient.capabilities(raw),
     };
   }
 

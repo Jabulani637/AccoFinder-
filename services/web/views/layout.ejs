@@ -14,15 +14,12 @@
       </div>
     <% } %>
     <%- include('partials/nav') %>
-    <% if (typeof identityUnavailable !== 'undefined' && identityUnavailable) { %>
-      <div class="cf-container cf-fixtures-note">
-        <div class="cf-flash cf-flash-info" role="status">
-          <strong>Sign-in is unavailable.</strong>
-          The identity service is not answering, so you are browsing as a guest. Listings and search work as
-          normal; applying and chat are paused until it is back.
-        </div>
-      </div>
-    <% } %>
+    <%/* No identity-outage strip here, on purpose. `identityUnavailable` still reaches the templates
+        (SessionAuth sets it, RoleGate turns a protected route into its 503 page), but a banner across
+        every public page was the loudest thing on the site for a problem the visitor cannot act on:
+        listings, search and the listing pages all keep working, so the notice only advertised that
+        something upstream was down. A route that genuinely needs a session says so where it is
+        attempted, in the language of that action. */%>
 
     <%- body %>
 

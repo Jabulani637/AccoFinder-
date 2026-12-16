@@ -1,11 +1,18 @@
 <?php
 
 /**
- * GET /register — hi-fi desktop 02, "STEP 1 OF 2". The role picker is the design's
- * three cards (Seeker / Landlord / Provider); the submit button says "Send me a code"
- * because that is what this step does — /verify is step 2. A 409 from a taken email or
- * number is answered with the two doors that actually exist for that member, not a sentence.
- * Vars: $roles, $next, $fallbackUrl, $nextParam, $user, $roleLanding, $codeTtlMinutes, $isDev.
+ * GET /register — hi-fi desktop 02, "STEP 1 OF 2", minus the step that was not one.
+ *
+ * This page used to open with three cards — Seeker, Host, Provider — and that question was the wrong one to
+ * ask a person on their first second here. Choosing "Host" could not make anybody a host: it wrote one value
+ * into one column, and the portal it named was a portal with nothing in it until someone listed a property.
+ * An account is now the only thing a sign-up creates (docs/roles-applications-contracts-brief.md §2), and a
+ * host or provider desk is applied for afterwards, on its own form, with the documents that decision needs.
+ *
+ * The submit button still says "Send me a code", because that is what this step does — /verify is step 2.
+ * A 409 from a taken email or number is answered with the two doors that actually exist for that member,
+ * not a sentence.
+ * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $user, $codeTtlMinutes, $isDev, $landing.
  */
 ?>
 <main class="cf-auth-wrap">
@@ -18,7 +25,7 @@
         <div class="cf-card">
             <?php if (!empty($user)): ?>
                 <h2>Already signed in as <?= e($user['full_name']) ?></h2>
-                <p class="cf-auth-sub"><?= e($user['email']) ?> · role <?= e($user['role']) ?></p>
+                <p class="cf-auth-sub"><?= e($user['email']) ?></p>
                 <div class="row">
                     <a class="cf-btn cf-btn-primary" href="<?= e($next ?: $fallbackUrl) ?>">Continue</a>
                     <a class="cf-btn" href="/login<?= e($nextParam ?? '') ?>">Log in as someone else</a>
@@ -29,21 +36,6 @@
                 <p class="cf-auth-sub">It is quick and easy.</p>
 
                 <form id="register-form" autocomplete="on" novalidate>
-                    <span class="cf-label">I am a</span>
-                    <div class="cf-auth-roles" id="role-pick">
-                        <?php foreach ($roles as $index => $role): ?>
-                            <label class="cf-auth-role<?= $index === 0 ? ' selected' : '' ?>" for="role-<?= e($role['value']) ?>">
-                                <input type="radio" name="role" id="role-<?= e($role['value']) ?>"
-                                       value="<?= e($role['value']) ?>"<?= $index === 0 ? ' checked' : '' ?> hidden>
-                                <span class="cf-auth-role-tile">
-                                    <svg class="cf-ic" aria-hidden="true"><use href="/static/icons.svg#<?= e($role['icon']) ?>"></use></svg>
-                                </span>
-                                <b><?= e($role['label']) ?></b>
-                                <small><?= e($role['hint']) ?></small>
-                            </label>
-                        <?php endforeach; ?>
-                    </div>
-
                     <div class="cf-auth-row">
                         <span>
                             <label class="cf-label" for="full_name">Full name</label>
@@ -58,7 +50,6 @@
                                 <input class="cf-input" id="phone" name="phone" type="tel" autocomplete="tel" placeholder="082 555 0148">
                                 <svg class="cf-ic cf-ic-sm cf-valid-tick" aria-hidden="true"><use href="/static/icons.svg#i-check"></use></svg>
                             </span>
-                            <p class="cf-help">Optional. Codes and application updates can go here.</p>
                         </span>
                     </div>
 
@@ -102,19 +93,20 @@
 
                     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send me a code</button>
 
+                    <?php /* Said rather than asked: the two desks the platform has used to make people choose
+                             between at sign-up are now things you apply for once you are in, and each needs
+                             paperwork a form on this page could not carry. */ ?>
+                    <p class="cf-help">
+                        One account opens everything. Renting needs nothing further; listing a property or
+                        offering maintenance is applied for from your account, and we review it.
+                    </p>
+
                     <p class="cf-auth-foot">Already have an account?
                         <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
                     </p>
                 </form>
             <?php endif; ?>
         </div>
-
-        <?php if (!empty($isDev)): ?>
-            <p class="small muted">A new account is born pending and cannot sign in until its code is entered
-                at /verify; CF_AUTO_VERIFY_ON_REGISTER is the dev-only way round that, for a database with
-                nobody's inbox attached. Codes expire after <?= (int) ($codeTtlMinutes ?? 10) ?> minutes and the
-                dev transports print them to logs/account.log.</p>
-        <?php endif; ?>
     </div>
 </main>
 
@@ -122,18 +114,17 @@
     (function () {
         const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
         const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
-        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
         const form = document.getElementById('register-form');
         if (!form) {
             return;
         }
 
-        const pick = document.getElementById('role-pick');
-        pick.addEventListener('change', function () {
-            pick.querySelectorAll('.cf-auth-role').forEach(function (card) {
-                card.classList.toggle('selected', card.querySelector('input').checked);
-            });
-        });
+        // Where a finished sign-up goes. Empty unless the member was sent here aiming somewhere specific:
+        // a new account holds no grants, and the desk it should open is the account service's answer, not a
+        // table this page was handed.
+        const landingTarget = function () {
+            return NEXT_EXPLICIT ? NEXT : '';
+        };
 
         const dupe = document.getElementById('dupe');
         const dupeTitle = document.getElementById('dupe-title');
@@ -172,7 +163,6 @@
                 email: form.email.value.trim(),
                 phone: form.phone.value.trim(),
                 password: password,
-                role: (form.querySelector('input[name="role"]:checked') || {}).value || 'seeker',
             };
 
             errorBox.textContent = '';
@@ -190,9 +180,8 @@
                     // No session yet: the code goes to the email/phone just given.
                     hint.hidden = false;
                     hint.textContent = 'Account created — sending your code…';
-                    const target = (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT;
                     location.href = '/verify?email=' + encodeURIComponent(payload.email)
-                        + '&next=' + encodeURIComponent(target);
+                        + (NEXT_EXPLICIT ? '&next=' + encodeURIComponent(NEXT) : '');
                     return;
                 }
                 // register() per CONTRACTS §4 only answers {user_id}; the browser
@@ -213,7 +202,7 @@
                 }
                 hint.hidden = false;
                 hint.textContent = 'Account created — taking you to AccoFinder…';
-                cfAfterSignIn((NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[payload.role] || NEXT);
+                cfAfterSignIn(landingTarget());
             } catch (err) {
                 if (err.code === 'email_taken' || err.code === 'phone_taken') {
                     openDupe(err.code, payload.email);

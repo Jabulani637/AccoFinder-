@@ -50,7 +50,7 @@
           <div class="row grow">
             <div class="cf-avatar"><%= String(thread.applicant.name || '?').trim().slice(0, 1).toUpperCase() %></div>
             <div class="grow">
-              <div><strong><%= thread.applicant.name || 'A seeker' %></strong></div>
+              <div><strong><%= thread.applicant.name || 'A resident' %></strong></div>
               <div class="small muted">
                 <%= thread.seeker_area ? `area: ${thread.seeker_area}` : 'no area given' %> ·
                 <%= thread.application.occupants %> occupant(s) ·

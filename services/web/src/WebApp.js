@@ -5,6 +5,7 @@ const path = require('path');
 const cookieParser = require('cookie-parser');
 
 const SessionAuth = require('./core/SessionAuth');
+const CanonicalHost = require('./middleware/CanonicalHost');
 const ErrorHandler = require('./middleware/ErrorHandler');
 const ApiGuard = require('./middleware/ApiGuard');
 const RoleGate = require('./middleware/RoleGate');
@@ -17,7 +18,7 @@ const SigninHandoff = require('./middleware/SigninHandoff');
  * the route table (the task's "no App in src/core" rule, so this lives at src/).
  *
  * Stack order matters and is the whole design:
- *   security headers → static passthrough (/static, /assets — no session work)
+ *   canonical host (apex → www) → security headers → static passthrough (/static, /assets — no session work)
  *   → cookie parser → body parsers → SigninHandoff (?signin= → a session of our own) → SessionAuth (req.user) → ApiGuard
  *   → RequestLocals (views + req.flash) → routes → 404 → ErrorHandler
  */
@@ -32,6 +33,7 @@ class WebApp {
 
     this.gate = new RoleGate({ config: deps.config, logger: deps.logger });
     this.apiGuard = new ApiGuard({ logger: deps.logger });
+    this.canonicalHost = new CanonicalHost({ config: deps.config });
     this.security = new SecurityHeaders({ config: deps.config });
     this.locals = new RequestLocals({
       config: deps.config,
@@ -98,6 +100,7 @@ class WebApp {
      */
     app.set('trust proxy', 1);
 
+    app.use(this.canonicalHost.middleware());
     app.use(this.security.middleware());
 
     // Design-system files (navbar.js / accofinder.css) and our own assets are
@@ -150,18 +153,20 @@ class WebApp {
     const home = this.bound(c.home);
     const search = this.bound(c.search);
     const listing = this.bound(c.listing);
+    const property = this.bound(c.property);
     const application = this.bound(c.application);
     const api = this.bound(c.api);
     const auth = this.bound(c.auth);
     const issues = this.bound(c.issues);
     const notifications = this.bound(c.notifications);
     const profile = this.bound(c.profile);
+    const roles = this.bound(c.roles);
     const offers = this.bound(c.offers);
     const pages = this.bound(c.pages);
     const maps = this.bound(c.maps);
     const compare = this.bound(c.compare);
 
-    const verified = this.gate.requireVerifiedSeeker();
+    const verified = this.gate.requireVerifiedMember();
     const loggedIn = this.gate.requireUser();
     /**
      * Every map route spends the platform's vendor quota, so a caller gets a fixed
@@ -170,6 +175,21 @@ class WebApp {
     const mapBudget = this.mapBudget ? this.mapBudget.middleware() : (req, res, next) => next();
     /** The report stub writes an operator log line, so it is a member-only, budgeted action. */
     const reportBudget = this.reportBudget ? this.reportBudget.middleware() : (req, res, next) => next();
+    /** Questions are words published under a listing: a member gets a handful a minute. */
+    const qaBudget = this.qaBudget ? this.qaBudget.middleware() : (req, res, next) => next();
+    /**
+     * A desk application is `multipart/form-data`, because a person standing in a hallway photographs the
+     * document that proves they may let the place and the file has to reach the service that keeps it. So the
+     * body is taken as one Buffer (`express.raw`) and forwarded byte-for-byte by RoleApplicationService:
+     * nothing is parsed, nothing is written, and the deed does not pass through a host that has no file
+     * store, no retention rule and no business holding a member's title deed (brief §5, POPIA §14).
+     * The limit is the document ceiling plus room for the field text; the two global parsers above never
+     * touch a multipart body, so no other reader has consumed the stream by the time this runs.
+     */
+    const upload = express.raw({
+      type: (req) => String(req.headers['content-type'] || '').toLowerCase().includes('multipart/form-data'),
+      limit: this.config.applicationMaxBytes,
+    });
 
     // ---- identity / infrastructure -----------------------------------------
     app.get('/api/me', this.h(auth.me));
@@ -207,6 +227,10 @@ class WebApp {
     app.post('/api/profile', loggedIn, this.h(profile.updateApi));
     app.get('/api/tenant-profile', loggedIn, this.h(profile.showTenantApi));
     app.post('/api/tenant-profile', loggedIn, this.h(profile.updateTenantApi));
+    // Applying for a desk, as JSON. The multipart face of the same write is below, and both go to the same
+    // controller method so the two cannot drift.
+    app.post('/api/desk-applications/:kind', upload, this.h(roles.submitApi));
+    app.post('/api/desk-applications/:kind/withdraw', loggedIn, this.h(roles.withdraw));
 
     // ---- map proxy (CONTRACTS §7) ------------------------------------------
     // The browser asks www, www asks the map service: no internal secret ever reaches a
@@ -222,8 +246,15 @@ class WebApp {
     app.get('/search', this.h(search.index));
     app.get('/search/latest', this.h(search.latest));
     app.get('/listing/:id', this.h(listing.index));
+    // The building's front door: every room it has on the market, each with its own photo and
+    // availability, so a seeker who liked one door can see the rest without searching again.
+    app.get('/property/:id', this.h(property.show));
     app.post('/listing/:id/apply', verified, this.h(listing.applyForm));
     app.post('/listing/:id/save', loggedIn, this.h(listing.saveForm));
+    // Public questions and comments: asking is the verified-seeker gate applying already uses;
+    // answering additionally allows the listing's landlord, which ListingQaService decides.
+    app.post('/listing/:id/questions', verified, qaBudget, this.h(listing.askQuestionForm));
+    app.post('/listing/:id/questions/:postId/reply', loggedIn, qaBudget, this.h(listing.replyQuestionForm));
     app.get('/listing/:id/apply', verified, this.h(listing.applyPage));
     // The offer flow, in the same two faces: a page and an API that call one service method, so the
     // no-JavaScript path and the phone cannot fall out of step with the thread portal holds.
@@ -252,6 +283,18 @@ class WebApp {
     app.get('/profile', loggedIn, this.h(profile.index));
     app.post('/profile', loggedIn, this.h(profile.updateForm));
     app.post('/tenant-profile', loggedIn, this.h(profile.updateTenantForm));
+    // Applying to hold a desk (roles-applications-contracts-brief §5/§6). The gate is `loggedIn` rather than
+    // `verified` on purpose: a member who has not confirmed their address should still be able to read what an
+    // application asks for, and account's own refusal — "we only review an application from a member who
+    // proved their address" — is the sentence that sends them to do it. One rule, stated once, by the service
+    // that owns it.
+    app.get('/become-host', loggedIn, this.h(roles.hostPage));
+    app.get('/become-provider', loggedIn, this.h(roles.providerPage));
+    app.post('/become-host', loggedIn, upload, this.h(roles.submitForm));
+    app.post('/become-provider', loggedIn, upload, this.h(roles.submitForm));
+    app.get('/desk-applications', loggedIn, this.h(roles.statusPage));
+    app.get('/desk-applications/:kind/document', loggedIn, this.h(roles.document));
+    app.post('/desk-applications/:kind/withdraw', loggedIn, this.h(roles.withdraw));
     app.get('/location', this.h(pages.location));
     app.get('/community', this.h(pages.community));
     app.get('/messages', (req, res) => res.redirect(302, this.config.chatPublicUrl));

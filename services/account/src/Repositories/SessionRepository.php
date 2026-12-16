@@ -60,7 +60,13 @@ final class SessionRepository
         }
 
         $row = $this->db->fetchOne(
+            // The three grant columns are named because this is the projection every other desk reads:
+            // /api/session/validate returns User::toSessionArray(), and a column left out of the SELECT would
+            // come back as can_host=false for a landlord who has been approved — the desk would only open for
+            // accounts whose legacy role mirror still said `landlord`, which is exactly the split a grant is
+            // supposed to end.
             'SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_suspended,
+                    u.can_host, u.can_provider, u.last_desk,
                     s.token_hash, COALESCE(s.family_token_hash, s.token_hash) AS family_token_hash,
                     s.expires_at
              FROM account.sessions s

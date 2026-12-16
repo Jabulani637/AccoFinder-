@@ -113,6 +113,9 @@ class SessionController {
           role: user.role,
           is_verified: user.is_verified,
           is_suspended: user.is_suspended,
+          // The shared bar's doors are per grant now (brief §4); this desk's own framing stays on `role`,
+          // because the money a member owes and the money a member earns are read from the ledger, not a column.
+          capabilities: user.capabilities || [],
         },
         portal: {
           app: 'payments',

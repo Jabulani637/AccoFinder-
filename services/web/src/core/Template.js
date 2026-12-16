@@ -66,7 +66,17 @@ class Template {
     money: (amount) => Money.format(amount),
     /** Sprite id for an amenity slug, so "What is included" reads as icons not bullets. */
     amenityIcon: (slug) => Template.AMENITY_ICONS[String(slug || '')] || 'i-check',
+    /** "2.4 MB" from a byte count, for the one place a page names a file it is holding on to. */
+    bytes: (value) => Template.bytes(value),
   };
+
+  /** Kept to two significant-ish digits: a member is comparing a phone photo against a 10 MB ceiling. */
+  static bytes(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '0 kB';
+    if (n < 102400) return `${Math.max(1, Math.round(n / 1024))} kB`;
+    return `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+  }
 
   /** Slugs are `listings.amenity.slug`; an unmapped one still gets a tick. */
   static AMENITY_ICONS = {

@@ -18,10 +18,17 @@ vendor/
 __pycache__/
 .pytest_cache/
 
-# Uploaded listing photos: local-dev storage, replaced by the object-storage abstraction
-services/portal/storage/photos/
-!services/portal/storage/.gitkeep
-services/portal/tmp/
+# Uploaded bytes: local-dev storage, replaced by the object-storage abstraction. One rule for every
+# service rather than one per desk, because the shape of the mistake is the same everywhere: a document
+# someone uploaded while testing (`services/ops/storage/documents/1/*.pdf` was sitting there on
+# 2026-12-15) rides into a commit on the next `git add`, and a repository is not where a member's paper
+# lives. No file under a service's storage/, tmp/ or var/ is tracked today, so widening this removes nothing.
+# var/ is the account service's own writable root — CF_APPLICATION_STORAGE defaults to
+# services/account/var/applications, which is where signed ID documents and title deeds land (brief §5).
+services/*/storage/
+services/*/tmp/
+services/*/var/
+!services/*/storage/.gitkeep
 
 # Local scratch pages and agent state that are not part of the app
 live-search.html

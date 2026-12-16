@@ -1,0 +1,149 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  /* One phrase per state, said from the host's side. The statuses are provider's words for the row;
+     what a host has to know is whether they are the one waiting. */
+  const STATE_WORDS = {
+    proposed: 'waiting for their answer',
+    active: 'in place',
+    declined: 'they declined',
+    revoked: 'ended',
+  };
+  const PILL = { active: 'accepted', proposed: 'pending', declined: 'declined', revoked: 'rejected' };
+  const pill = (status) => `<span class="cf-status cf-status-${PILL[status] || 'draft'}">${STATE_WORDS[status] || status}</span>`;
+  const invitedBy = (row) => String(row.proposed_by) === String(row.landlord_user_id) ? 'you invited them' : 'they offered to work for you';
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div>
+          <h1>My providers</h1>
+          <div class="small muted"><%= total %> agreement(s) between you and a service professional.
+            An agreement is the terms they work under at your buildings — a trade list, a rate, the dates.</div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm cf-btn-primary" href="/providers">Find a provider</a>
+          <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance desk</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <% statuses.forEach(function (key) { %>
+          <a class="cf-chip <%= status === key ? 'selected' : '' %>"
+             href="/contracts<%= key === 'all' ? '' : `?status=${key}` %>">
+            <%= key === 'all' ? 'everything' : (STATE_WORDS[key] || key) %><% if (counts && key !== 'all') { %> (<%= counts[key] || 0 %>)<% } %>
+          </a>
+        <% }); %>
+      </div>
+    </div>
+
+    <% if (unavailable) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>The maintenance service is not reachable</h2>
+        <p class="muted">Nothing has been lost or changed — your agreements live with AccoFinder's maintenance
+          service and it is not answering just now. Reload in a moment.</p>
+      </div></div>
+    <% } else if (!contracts.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No agreements <%= status === 'all' ? 'yet' : `that are “${STATE_WORDS[status] || status}”` %></h2>
+        <p class="muted">Invite someone from the <a href="/providers">service professional directory</a>.
+          You do not need an agreement to send a job — assigning a provider you have no terms with opens one
+          for that single job, and it shows up here.</p>
+      </div></div>
+    <% } %>
+
+    <% contracts.forEach(function (agreement) { %>
+      <% const tally = jobs.get(String(agreement.id)) || null;
+         /* The same name the directory card invited: a host who invited "Demo Plumbing & Electrical" and then
+            finds "Demo Provider" on the roster has two rows to reconcile for one agreement. */
+         const headline = agreement.provider_business || agreement.provider_name; %>
+      <div class="cf-card">
+        <div class="cf-card-head row spread">
+          <div class="row grow">
+            <div class="cf-avatar"><%= String(headline || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
+            <div class="grow">
+              <h2><%= headline %></h2>
+              <div class="small muted">
+                <%= agreement.trade_names && agreement.trade_names.length ? agreement.trade_names.join(', ') : 'any trade they are registered for' %>
+                · <%= agreement.scope_words %>
+                <% if (agreement.property_city) { %> · <%= agreement.property_city %><% } %>
+              </div>
+              <% if (agreement.provider_business && agreement.provider_name) { %>
+                <div class="small muted">Account held by <%= agreement.provider_name %></div>
+              <% } %>
+              <div class="small muted"><%= invitedBy(agreement) %> · <%= fmt.ago(agreement.proposed_at) %></div>
+            </div>
+          </div>
+          <%- pill(agreement.status) %>
+        </div>
+
+        <div class="cf-card-body row wrap">
+          <span class="cf-chip"><%= fmt.date(agreement.valid_from) %> → <%= agreement.valid_to ? fmt.date(agreement.valid_to) : 'no end date' %></span>
+          <% if (agreement.expired) { %><span class="cf-chip">past its end date</span><% } %>
+          <% if (agreement.is_portfolio) { %><span class="cf-chip">every building you have</span><% } %>
+          <% if (tally && !tally.unavailable) { %>
+            <span class="cf-chip"><%= tally.total %> job(s) under it<%= tally.live ? `, ${tally.live} still running` : '' %></span>
+          <% } %>
+          <% if (agreement.property_context && agreement.property_context !== 'live' && agreement.property_context !== 'none') { %>
+            <span class="cf-chip">building could not be confirmed right now</span>
+          <% } %>
+        </div>
+
+        <% if (agreement.rate_note) { %>
+          <div class="cf-card-body">
+            <div class="small"><strong>Agreed terms</strong></div>
+            <p class="small muted"><%= agreement.rate_note %></p>
+          </div>
+        <% } %>
+        <% if (agreement.scope_note && agreement.scope_note !== 'single job') { %>
+          <div class="cf-card-body"><p class="small muted"><%= agreement.scope_note %></p></div>
+        <% } %>
+        <% if (agreement.decision_note) { %>
+          <div class="cf-card-body"><p class="small muted">Reason given: <%= agreement.decision_note %></p></div>
+        <% } %>
+
+        <% if (agreement.can_revoke) { %>
+          <% const withdrawn = agreement.status === 'proposed'; %>
+          <hr class="cf-divider">
+          <div class="cf-card-body">
+            <details class="cf-details">
+              <summary class="small"><strong><%= withdrawn ? 'Withdraw this invitation' : 'End this agreement' %></strong></summary>
+              <form method="post" action="/contracts/<%= agreement.id %>/revoke" class="row wrap">
+                <input class="cf-input" type="text" name="note" required maxlength="1000"
+                       placeholder="<%= withdrawn ? 'Why (kept on your roster)' : 'Why — the provider is shown this' %>">
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger"
+                        data-portal="confirm"
+                        data-confirm="<%= withdrawn
+                          ? `Withdraw the invitation to ${headline}?`
+                          : `End the agreement with ${headline}? Jobs already on it stay as they are.` %>">
+                  <%= withdrawn ? 'Withdraw invitation' : 'End agreement' %>
+                </button>
+              </form>
+              <p class="small muted"><%= withdrawn
+                ? 'They never have to answer it. Nothing about your other agreements changes.'
+                : `Jobs already raised on it stay where they are${tally && !tally.unavailable && tally.live
+                    ? ` — ${tally.live} of them still running` : ''}.` %></p>
+            </details>
+          </div>
+        <% } else if (agreement.status === 'proposed') { %>
+          <div class="cf-card-body">
+            <p class="small muted">They have the invitation on their own desk. Accepting it is their move, not yours —
+              <a href="/providers?property=<%= agreement.property_id || '' %>">invite them for another building</a>
+              if you need terms somewhere else.</p>
+          </div>
+        <% } %>
+      </div>
+    <% }); %>
+
+    <% if (!unavailable && contracts.length) { %>
+      <div class="cf-card"><div class="cf-card-body">
+        <p class="small muted">A job you assign to someone you have no agreement with is still allowed — it opens one
+          marked “this job only”, so you are never asked to sign terms before a burst pipe gets fixed.</p>
+      </div></div>
+    <% } %>
+  </main>
+</div>
+<%- include('partials/foot') %>

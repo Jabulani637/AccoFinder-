@@ -1,5 +1,5 @@
 <%/*
-  Left rail for pay.accofinder.localhost — .pm-* is this service's own layout (public/
+  Left rail for pay.accofinder.test — .pm-* is this service's own layout (public/
   payments.css), everything else is the shared design system. Defensive about locals
   because the SAME partial renders on /, /invoices/:id and (via head.ejs) anywhere a
   charge shape is in scope. It links out to the sibling portals; it never reads them.
@@ -8,14 +8,27 @@
   const here = typeof path !== 'undefined' ? String(path) : '/';
   const u = typeof user !== 'undefined' && user ? user : null;
   const role = u ? String(u.role || '') : '';
-  const portalFor = {
-    landlord: [config.portalUrl, 'Landlord portal'],
-    provider: [config.providerUrl, 'Provider portal'],
-    seeker: [config.webUrl, 'Find a place'],
-    staff: [config.staffUrl, 'Staff console'],
-    admin: [config.staffUrl, 'Staff console'],
-  };
-  const home = portalFor[role] || [config.webUrl, 'AccoFinder'];
+  /*
+    Which desks this account may open, read from the grant list (docs/roles-applications-contracts-brief §3, §4)
+    rather than from the one role word this partial used to switch on. The word cannot answer the question any
+    more: a member who hosts a flat and also fixes boilers holds both grants and used to be shown one door, and a
+    `manager` approved to host keeps the word `manager` — `grant()` leaves a role that already means an invitation
+    to a building alone, on purpose (RoleApplicationService::grant).
+    `ops` is deliberately not a door here: a property-team invite was never sent to a console from this rail, and
+    showing it one now would be a change of access, not a change of label. The role word is consulted only when
+    the identity payload carries no list at all, so a desk older than §3 keeps billing the same people.
+  */
+  const caps = Array.isArray(u && u.capabilities) ? u.capabilities : [];
+  const DOORS = [
+    ['host', config.portalUrl, 'Accommodation Provider portal'],
+    ['provider', config.providerUrl, 'Service Professional portal'],
+    ['staff', config.staffUrl, 'Staff console'],
+  ];
+  // The legacy spelling of the same list, for a payload that predates §3.
+  const ROLE_CAP = { landlord: 'host', provider: 'provider', staff: 'staff', admin: 'staff' };
+  const held = caps.length ? caps : (ROLE_CAP[role] ? [ROLE_CAP[role]] : []);
+  const doors = DOORS.filter(([cap]) => held.includes(cap));
+  const isProvider = held.includes('provider');
   const open = typeof totals !== 'undefined' && totals ? Number(totals.open_count) || 0 : 0;
   const paidOut = typeof totals !== 'undefined' && totals ? Number(totals.payout_count) || 0 : 0;
   const gw = typeof gateway !== 'undefined' && gateway ? gateway : null;
@@ -28,7 +41,7 @@
   </a>
   <a href="/#charges">Charges</a>
   <% if (typeof rent !== 'undefined' && rent && rent.wired) { %><a href="/#rent">Rent</a><% } %>
-  <% if (home[1] && role === 'provider') { %>
+  <% if (isProvider) { %>
     <a href="/#payouts">Payouts</a>
   <% } %>
 </div>
@@ -51,7 +64,10 @@
 <div class="cf-card">
   <div class="pm-side-title">Elsewhere</div>
   <div class="pm-nav">
-    <a href="<%= home[0] %>" target="_self" rel="noreferrer"><span><%= home[1] %></span></a>
+    <% for (const [cap, url, label] of doors) { %>
+      <a href="<%= url %>" target="_self" rel="noreferrer"><span><%= label %></span></a>
+    <% } %>
+    <a href="<%= config.webUrl %>" target="_self" rel="noreferrer"><span>Find a place</span></a>
     <a href="<%= config.accountUrl %>/settings">Account settings</a>
     <a href="<%= config.publicUrl %>/api/ready">Service status</a>
   </div>

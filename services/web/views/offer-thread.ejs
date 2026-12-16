@@ -11,14 +11,14 @@
   const agreed = thread.application.agreed_rent_zar;
   const amount = offer ? offer.rent_zar : agreed;
   const WORDS = {
-    awaiting_landlord: 'With the landlord',
+    awaiting_landlord: 'With the accommodation provider',
     awaiting_applicant: 'Your turn',
     accepted: 'Agreed',
     rejected: 'Declined',
     withdrawn: 'Withdrawn',
     expired: 'Ran out',
   };
-  const who = (role) => (role === 'applicant' ? 'You' : 'The landlord');
+  const who = (role) => (role === 'applicant' ? 'You' : 'The accommodation provider');
   const outcomeWords = {
     open: 'on the table', accepted: 'accepted', countered: 'countered', rejected: 'declined',
     withdrawn: 'withdrawn', expired: 'ran out', auto_accepted: 'accepted on the spot',
@@ -71,16 +71,16 @@
             <% /* A thread inside §4's collection window carries no turn deadline at all: the landlord
                    asked to see the offers together, so the seeker is told when that happens rather
                    than being shown an `hours_left` of 0 that reads as a missed deadline. */ %>
-            <strong>Your offer is in the landlord&rsquo;s collection window.</strong>
+            <strong>Your offer is in the accommodation provider&rsquo;s collection window.</strong>
             They gather offers for <%= thread.collect_hours_left %> more hour(s) and answer after
             that — when the window closes, their rules take the first look at your number before any
             human does.
           <% } else if (thread.your_turn) { %>
             <strong>You have <%= thread.hours_left %> hour(s) to answer.</strong>
-            Let it run out and the thread lapses on its own; the landlord keeps your application
+            Let it run out and the thread lapses on its own; the accommodation provider keeps your application
             either way.
           <% } else { %>
-            <strong><%= thread.waiting_on === 'the landlord' ? 'The landlord' : 'The applicant' %> has
+            <strong><%= thread.waiting_on === 'the landlord' ? 'The accommodation provider' : 'The applicant' %> has
               <%= thread.hours_left %> hour(s).</strong>
             Nothing more is needed from you until they answer.
           <% } %>
@@ -92,7 +92,7 @@
             That number is now locked onto your application
             (<%= thread.application.price_source === 'offer' ? 'from this offer' : 'from the listing' %>
             <% if (thread.application.price_locked_at) { %>, <%= h.timeAgo(thread.application.price_locked_at) %><% } %>),
-            so a later change to the listing's rent will not rewrite it. The landlord still has to
+            so a later change to the listing's rent will not rewrite it. The accommodation provider still has to
             accept or decline the <em>tenancy</em> itself — that answer comes from
             <a href="/applications/<%= thread.application_id %>">the application</a>, not from here.
           </div>
@@ -130,7 +130,7 @@
         <a class="cf-btn cf-btn-sm" href="/applications/<%= thread.application_id %>">The application</a>
         <% if (listing && !listing.isFixture) { %>
           <a class="cf-btn cf-btn-sm" href="/applications/<%= thread.application_id %>/conversation">
-            Message the landlord</a>
+            Message the accommodation provider</a>
         <% } %>
         <a class="cf-btn cf-btn-sm" href="/offers">All my offers</a>
       </div>
@@ -141,7 +141,7 @@
     <section class="cf-card">
       <div class="cf-card-head">
         <h2><%= thread.your_turn ? 'Your answer'
-          : thread.collecting ? 'While the landlord collects offers' : 'While the landlord decides' %></h2>
+          : thread.collecting ? 'While the accommodation provider collects offers' : 'While the accommodation provider decides' %></h2>
       </div>
       <div class="cf-card-body">
         <% if (!thread.your_turn) { %>
@@ -152,12 +152,12 @@
             <% /* The two waits are different sentences: one has a deadline on it and one has a window
                    the landlord chose in advance. */ %>
             <% if (thread.collecting) { %>
-              The landlord is collecting offers on this place for another
+              The accommodation provider is collecting offers on this place for another
               <%= thread.collect_hours_left %> hour(s). Your
               <%= amount === null ? 'number' : `${h.money(amount)} a month` %> waits with the rest, and
               their rules look at it the moment the window closes.
             <% } else { %>
-              The landlord has <%= amount === null ? 'your number' : `your ${h.money(amount)} a month` %>
+              The accommodation provider has <%= amount === null ? 'your number' : `your ${h.money(amount)} a month` %>
               and <%= thread.hours_left %> hour(s) to answer it.
             <% } %>
             This page updates when they do — there
@@ -176,7 +176,7 @@
             </div>
             <p class="small muted" style="margin-top:8px">
               Accepting locks this rent onto your application. It does not commit you to the tenancy
-              and it does not commit the landlord until they approve the application.
+              and it does not commit the accommodation provider until they approve the application.
             </p>
           </form>
         <% } %>

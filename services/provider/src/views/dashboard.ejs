@@ -15,12 +15,12 @@
   <div class="row wrap">
     <%- include('partials/verification-pill', { verification: summary.verification }) %>
     <div>
-      <label class="pf-switch" title="Shown in the landlord-facing directory">
+      <label class="pf-switch" title="Shown in the accommodation provider-facing directory">
         <input type="checkbox" data-bool data-switch="/api/mine/availability" <%= profile.available ? 'checked' : '' %>>
         <span class="pf-track"></span>
         <span class="small" data-switch-label><%= profile.available ? 'Available for work' : 'Not taking jobs right now' %></span>
       </label>
-      <div class="cf-hint">Landlords cannot assign new jobs while this is off. Jobs you already hold stay with you.</div>
+      <div class="cf-hint">Accommodation Providers cannot assign new jobs while this is off. Jobs you already hold stay with you.</div>
     </div>
   </div>
 </div>
@@ -30,7 +30,7 @@
     <div class="pf-callout">
       <div class="grow">
         <h2>Complete your profile</h2>
-        <p class="muted small">Landlords find and hire you from the directory: add a business name
+        <p class="muted small">Accommodation Providers find and hire you from the directory: add a business name
           (3+ characters) and at least one trade, plus the areas you serve.</p>
       </div>
       <a class="cf-btn cf-btn-primary" href="/profile">Add business details</a>
@@ -38,7 +38,7 @@
   </div>
 <% } else if (!summary.discoverable) { %>
   <div class="cf-card"><div class="pf-callout"><div class="grow cf-warning">
-    Add at least one service area on your profile so landlords searching by area can find you.
+    Add at least one service area on your profile so accommodation providers searching by area can find you.
   </div><a class="cf-btn cf-btn-sm" href="/profile">Fix profile</a></div></div>
 <% } %>
 
@@ -56,14 +56,14 @@
     <div class="cf-stat-note"><a href="/jobs?state=active">in progress</a></div>
   </div>
   <div class="cf-stat-card cf-stat-ok">
-    <div class="cf-stat-label">Waiting on the landlord</div>
+    <div class="cf-stat-label">Waiting on the accommodation provider</div>
     <div class="cf-stat-value"><%= fmt.count(stats.awaiting_confirm) %></div>
     <div class="cf-stat-note"><a href="/jobs?state=done">complete — needs their confirmation</a></div>
   </div>
   <div class="cf-stat-card cf-stat-ok">
     <div class="cf-stat-label">Closed</div>
     <div class="cf-stat-value"><%= fmt.count(stats.confirmed_jobs) %></div>
-    <div class="cf-stat-note"><a href="/jobs?state=done">confirmed by the landlord</a></div>
+    <div class="cf-stat-note"><a href="/jobs?state=done">confirmed by the accommodation provider</a></div>
   </div>
   <div class="cf-stat-card">
     <div class="cf-stat-label">Average rating</div>
@@ -83,16 +83,16 @@
         <%- include('partials/verification-pill', { verification: summary.verification }) %>
         <% if (summary.verification === 'verified') { %>
           Staff-verified: you sit in the top band of the directory ranking, ahead of pending and
-          unverified providers.
+          unverified service professionals.
         <% } else if (summary.verification === 'pending') { %>
-          Your paperwork is with the staff team, who review the longest wait first. Landlords can
-          still find and hire you — you rank below the verified providers.
+          Your paperwork is with the staff team, who review the longest wait first. Accommodation Providers can
+          still find and hire you — you rank below the verified service professionals.
         <% } else if (summary.verification === 'suspended') { %>
-          Suspended: you are not in the directory and a landlord cannot assign you new work.
+          Suspended: you are not in the directory and an accommodation provider cannot assign you new work.
           Every job already on your list stays yours to finish.
         <% } else { %>
-          Only a staff review sets this — there is no field on this desk that changes it. Landlords
-          can still find and hire you; you rank below the verified and pending providers.
+          Only a staff review sets this — there is no field on this desk that changes it. Accommodation Providers
+          can still find and hire you; you rank below the verified and pending service professionals.
         <% } %>
       </p>
     </div>
@@ -131,7 +131,7 @@
     <a class="cf-btn cf-btn-sm" href="/jobs">All jobs</a>
   </div>
   <% if (!workspace.jobs.length) { %>
-    <div class="cf-empty">No assignments right now. New jobs from landlords land here.</div>
+    <div class="cf-empty">No assignments right now. New jobs from accommodation providers land here.</div>
   <% } %>
   <% for (const job of workspace.jobs) { %>
     <%- include('partials/job-card', { job }) %>

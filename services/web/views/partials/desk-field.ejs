@@ -1,0 +1,156 @@
+<%
+/*
+ * One desk-application control, drawn from the field table in src/models/DeskApplication.js — adding a
+ * question there puts it on /become-host or /become-provider, in its section, with its help text.
+ *
+ * Two things about the markup are load-bearing rather than stylistic:
+ *  - The names. `references[0][name]` and `services[]` are the two spellings that survive all three ways
+ *    this form travels: a browser with scripting off posting multipart, FormData from
+ *    public/js/desk-application.js, and the byte pipe through www into account's PHP parser. The `[]` on a
+ *    box group is not decoration — PHP's multipart parser keeps only the last of several fields with the
+ *    same plain name, so three ticks written as `services` arrive as one tick, and the member's plumbing
+ *    goes missing while their locksmithing is kept. With `services[]` the same key arrives as the list
+ *    account already knows how to read.
+ *  - The error slot. It is always in the DOM, hidden, so a refusal the script receives has somewhere to go
+ *    without building nodes for 31 fields, and a server-rendered refusal uses the same id. One target means
+ *    the two paths cannot disagree about where a message belongs.
+ *
+ * `id_number` is never echoed back. account seals the number on arrival and returns only its length and last
+ * four digits, so there is nothing here to print — the placeholder says what is held instead.
+ */
+const f = field;
+const id = 'cf-desk-' + f.name;
+const val = value === undefined || value === null ? '' : String(value);
+const err = typeof error === 'string' ? error : '';
+const errId = id + '-err';
+const hintId = f.hint ? id + '-hint' : '';
+const describe = [hintId, errId].join(' ');
+const checked = val === 'on' || val === '1' || val === 'true';
+const chosen = val.split(/[,\n]/).map(function (v) { return v.trim(); });
+/* Conditional fields (nationality, insurance_ref) are hidden by the script. With scripting off they stay
+   visible and optional, which is the safe direction: nobody is blocked from a field they could have filled. */
+const cond = f.showIf
+  ? ' data-show-if="' + f.showIf + '" data-show-unless="' + (f.showUnless || []).join(',') + '"'
+  : '';
+%>
+<div class="cf-field<%= f.type === 'boxes' || f.type === 'radios' || f.type === 'references' ? ' cf-desk-group-field' : '' %><%= f.half ? ' cf-desk-half' : '' %><%= f.consent ? ' cf-desk-consent' : '' %>"<%= cond %>>
+  <% if (f.type === 'check') { %>
+    <label class="cf-desk-check">
+      <input type="checkbox" name="<%= f.name %>" value="on"
+             <% if (checked) { %>checked<% } %>
+             <% if (f.required) { %>required<% } %>
+             <% if (err) { %>aria-invalid="true"<% } %>
+             aria-describedby="<%= describe %>">
+      <span><%= f.label %></span>
+    </label>
+  <% } else if (f.type === 'radios') { %>
+    <fieldset class="cf-desk-fieldset">
+      <legend class="cf-label"><%= f.label %><% if (f.required) { %> *<% } %></legend>
+      <% (f.options || []).forEach(function (option, i) { %>
+        <label class="cf-desk-check">
+          <input type="radio" name="<%= f.name %>" value="<%= option.value %>"
+                 id="<%= id %>-<%= i %>"
+                 <% if (val === option.value) { %>checked<% } %>
+                 <% if (f.required && i === 0) { %>required<% } %>>
+          <span><%= option.label %></span>
+        </label>
+      <% }); %>
+      <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    </fieldset>
+  <% } else if (f.type === 'boxes') { %>
+    <fieldset class="cf-desk-fieldset">
+      <legend class="cf-label"><%= f.label %><% if (f.required) { %> *<% } %></legend>
+      <% if (!(f.options || []).length) { %>
+        <div class="cf-field-help"><%= f.missing || 'The list is not loading right now.' %></div>
+      <% } else { %>
+        <div class="cf-desk-chips">
+          <% (f.options || []).forEach(function (option, i) { %>
+            <label class="cf-desk-chip">
+              <input type="checkbox" name="<%= f.name %>[]" value="<%= option.value %>"
+                     id="<%= id %>-<%= i %>"
+                     <% if (chosen.indexOf(option.value) !== -1) { %>checked<% } %>>
+              <span><%= option.label %></span>
+            </label>
+          <% }); %>
+        </div>
+      <% } %>
+      <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    </fieldset>
+  <% } else if (f.type === 'references') { %>
+    <fieldset class="cf-desk-fieldset">
+      <legend class="cf-label"><%= f.label %></legend>
+      <% references.forEach(function (row) { %>
+        <div class="cf-desk-ref">
+          <label class="cf-visually-hidden" for="cf-desk-ref-<%= row.index %>-name">Reference <%= row.index + 1 %> name</label>
+          <input class="cf-input" id="cf-desk-ref-<%= row.index %>-name" name="<%= row.name %>" type="text"
+                 maxlength="80" autocomplete="off" placeholder="Name"
+                 value="<%= values['reference_' + row.index + '_name'] || '' %>">
+          <label class="cf-visually-hidden" for="cf-desk-ref-<%= row.index %>-phone">Reference <%= row.index + 1 %> mobile</label>
+          <input class="cf-input" id="cf-desk-ref-<%= row.index %>-phone" name="<%= row.phone %>" type="tel"
+                 maxlength="30" autocomplete="off" placeholder="Mobile"
+                 value="<%= values['reference_' + row.index + '_phone'] || '' %>">
+        </div>
+      <% }); %>
+      <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+    </fieldset>
+  <% } else if (f.type === 'file') { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <input class="cf-input cf-desk-file" id="<%= id %>" name="<%= f.name %>" type="file"
+           accept="<%= f.accept || '' %>"
+           <% if (err) { %>aria-invalid="true"<% } %>
+           aria-describedby="<%= describe %>">
+    <div class="cf-field-error" id="<%= errId %>"<% if (!err) { %> hidden<% } %>><%= err %></div>
+    <div class="cf-field-help" data-desk-file-note>
+      <% if (document) { %>
+        Keeping <a href="<%= documentUrl %>" rel="nofollow"><%= document.name %></a> (<%= h.bytes(document.bytes) %>) unless you choose another file.
+      <% } else { %>
+        PDF, JPG or PNG, 10 MB or less.
+      <% } %>
+    </div>
+    <% if (f.hint) { %><div class="cf-field-help"><%= f.hint %></div><% } %>
+  <% } else if (f.type === 'select') { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <select class="cf-select" id="<%= id %>" name="<%= f.name %>"
+            <% if (f.follows) { %>data-follows="<%= f.follows %>"<% } %>
+            <% if (f.accepts) { %>data-accepts="<%= JSON.stringify(f.accepts) %>"<% } %>
+            aria-describedby="<%= describe %>">
+      <option value="">Choose one</option>
+      <% (f.options || []).forEach(function (option) { %>
+        <option value="<%= option.value %>"<% if (val === option.value) { %> selected<% } %>><%= option.label %></option>
+      <% }); %>
+    </select>
+    <% if (f.hint) { %><div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div><% } %>
+  <% } else if (f.type === 'textarea') { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <textarea class="cf-textarea" id="<%= id %>" name="<%= f.name %>" rows="<%= f.rows || 4 %>"
+              <% if (f.max) { %>maxlength="<%= f.max %>"<% } %>
+              <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } %>
+              <% if (f.required) { %>required<% } %>
+              <% if (err) { %>aria-invalid="true"<% } %>
+              aria-describedby="<%= describe %>"><%= val %></textarea>
+  <% } else { %>
+    <label class="cf-label" for="<%= id %>"><%= f.label %><% if (f.required) { %> *<% } %></label>
+    <input class="cf-input" id="<%= id %>" name="<%= f.name %>"
+           type="<%= f.type || 'text' %>"
+           value="<%= val %>"
+           <% if (f.max) { %>maxlength="<%= f.max %>"<% } %>
+           <% if (f.min !== undefined) { %>min="<%= f.min %>"<% } %>
+           <% if (f.type === 'number') { %><% if (f.max !== undefined) { %>max="<%= f.max %>"<% } %> step="<%= f.step || 1 %>" inputmode="decimal"<% } %>
+           <% if (f.inputmode && f.type !== 'number') { %>inputmode="<%= f.inputmode %>"<% } %>
+           <% if (f.autocomplete) { %>autocomplete="<%= f.autocomplete %>"<% } else { %>autocomplete="off"<% } %>
+           <% if (f.name === 'id_number') { %>spellcheck="false" data-desk-sealed="<%= sealed ? '1' : '' %>"
+             placeholder="<%= sealed ? 'On file · ••••' + (values.id_last4 || '') : 'e.g. 9001015009087' %>"<% } %>
+           <% if (f.required) { %>required<% } %>
+           <% if (err) { %>aria-invalid="true"<% } %>
+           aria-describedby="<%= describe %>">
+  <% } %>
+  <% /* One error slot per field, whether or not the server already filled it: the script writes into the same
+       id a server-rendered refusal used, so the two paths cannot disagree about where a message belongs. */ %>
+  <% if (f.type !== 'file') { %>
+    <div class="cf-field-error" id="<%= errId %>"<% if (!err) { %> hidden<% } %>><%= err %></div>
+  <% } %>
+  <% const OWN_HINT = ['radios', 'boxes', 'references', 'file']; %>
+  <% if (OWN_HINT.indexOf(f.type) === -1 && f.hint) { %>
+    <div class="cf-field-help" id="<%= hintId %>"><%= f.hint %></div>
+  <% } %>
+</div>

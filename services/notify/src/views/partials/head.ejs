@@ -8,7 +8,9 @@
   <link rel="stylesheet" href="/assets/notify.css">
 </head>
 <body>
-  <div id="cf-nav" data-app="notify" data-role="<%= user ? user.role : '' %>"></div>
+  <%/* The grants are printed so the first paint is the member's own set of doors (brief §4); a comma-separated
+      list rather than a script, because this site's CSP allows no inline bootstrap. */%>
+  <div id="cf-nav" data-app="notify" data-signin-url="<%= config.accountUrl %>/login" data-role="<%= user ? user.role : '' %>" data-capabilities="<%= user && user.capabilities ? user.capabilities.join(',') : '' %>"></div>
   <div class="nf-shell">
     <aside class="nf-side">
       <%- include('sidebar') %>

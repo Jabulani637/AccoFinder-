@@ -23,7 +23,7 @@ const SECTIONS = [
   {
     key: 'identity',
     title: 'Who you are',
-    help: 'Printed exactly as it appears on your document. A landlord needs this to draw up a lease.',
+    help: 'Printed exactly as it appears on your document. An accommodation provider needs this to draw up a lease.',
     fields: [
       { name: 'first_name', label: 'First name', max: 60, required: true, autocomplete: 'given-name' },
       { name: 'last_name', label: 'Surname', max: 60, required: true, autocomplete: 'family-name' },
@@ -43,7 +43,7 @@ const SECTIONS = [
   {
     key: 'address',
     title: 'Where you live now',
-    help: 'Your current address. Landlords check it against the utilities bill they ask for.',
+    help: 'Your current address. Accommodation Providers check it against the utilities bill they ask for.',
     fields: [
       { name: 'street', label: 'Street and number', max: 160, required: true, autocomplete: 'street-address' },
       { name: 'suburb', label: 'Suburb', max: 60, required: true, autocomplete: 'address-level3' },
@@ -81,7 +81,7 @@ const SECTIONS = [
   {
     key: 'household',
     title: 'Who and what you bring',
-    help: 'Answer honestly — these are the things a landlord most often evicts over.',
+    help: 'Answer honestly — these are the things an accommodation provider most often evicts over.',
     fields: [
       { name: 'occupants', label: 'People moving in', type: 'number', min: 0, max: 20, autocomplete: 'off' },
       { name: 'has_vehicle', label: 'I have a vehicle', type: 'checkbox', autocomplete: 'off' },
@@ -90,7 +90,7 @@ const SECTIONS = [
       { name: 'pet_desc', label: 'Pets', max: 120, autocomplete: 'off', hint: 'Breed and size, if any' },
       { name: 'smokes', label: 'I smoke', type: 'checkbox', autocomplete: 'off' },
       { name: 'likes', label: 'What you like, how you live', type: 'textarea', max: 500, rows: 4, autocomplete: 'off',
-        hint: 'Optional. A landlord reads this with your application — working from home, a garden, quiet hours, pets you help walk.' },
+        hint: 'Optional. An accommodation provider reads this with your application — working from home, a garden, quiet hours, pets you help walk.' },
     ],
   },
   {

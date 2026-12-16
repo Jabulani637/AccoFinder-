@@ -1,0 +1,139 @@
+<%- include('partials/header') %>
+
+<%
+  const PILL = { open: 'submitted', in_progress: 'pending', waiting: 'draft', resolved: 'accepted', closed: 'rejected' };
+  const STATUS_WORD = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting on customer', resolved: 'Resolved', closed: 'Closed' };
+  const activeStatuses = ['open', 'in_progress', 'waiting'];
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Support desk</h1>
+    <p class="muted">AccoFinder customers asking AccoFinder for help — account, listing verification, billing, visibility, technical and complaints. A resident's repair request belongs on the maintenance desk instead.</p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<section class="cf-stat-grid">
+  <div class="cf-stat-card cf-stat-accent">
+    <div class="cf-stat-value"><%= counts.active %></div>
+    <div class="cf-stat-label">Active tickets</div>
+    <div class="cf-stat-note"><%= counts.open %> open · <%= counts.waiting %> waiting on customer</div>
+  </div>
+  <div class="cf-stat-card <%= counts.awaiting_staff ? 'cf-stat-warn' : '' %>">
+    <div class="cf-stat-value"><%= counts.awaiting_staff %></div>
+    <div class="cf-stat-label">Awaiting a staff reply</div>
+    <div class="cf-stat-note">the customer spoke last</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= counts.unassigned %></div>
+    <div class="cf-stat-label">Unassigned</div>
+    <div class="cf-stat-note">nobody owns these yet</div>
+  </div>
+  <div class="cf-stat-card <%= counts.overdue ? 'cf-stat-warn' : '' %>">
+    <div class="cf-stat-value"><%= counts.overdue %></div>
+    <div class="cf-stat-label">Past the first-answer promise</div>
+    <div class="cf-stat-note"><%= counts.follow_ups_due %> follow-up(s) due today or earlier</div>
+  </div>
+  <div class="cf-stat-card">
+    <div class="cf-stat-value"><%= counts.settled_week %></div>
+    <div class="cf-stat-label">Settled this week</div>
+    <div class="cf-stat-note">resolved or closed in 7 days</div>
+  </div>
+</section>
+
+<% if (oldestOverdue) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="status">
+    Oldest missed promise: <strong><%= oldestOverdue.ref %></strong> was due <%= fmt.dateTime(oldestOverdue.due_at) %>.
+  </div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Queue</div>
+  <form method="get" action="/support" class="cf-form cf-form-grid" style="margin-top: .75rem">
+    <label>Status
+      <select class="cf-input" name="status">
+        <option value="active" <%= filters.status === 'active' ? 'selected' : '' %>>Active (open, in progress, waiting)</option>
+        <option value="all" <%= filters.status === 'all' ? 'selected' : '' %>>All</option>
+        <% statuses.forEach((s) => { %>
+          <option value="<%= s %>" <%= filters.status === s ? 'selected' : '' %>><%= STATUS_WORD[s] || s %></option>
+        <% }); %>
+      </select>
+    </label>
+    <label>Priority
+      <select class="cf-input" name="priority">
+        <option value="">Any</option>
+        <% priorities.forEach((p) => { %>
+          <option value="<%= p %>" <%= filters.priority === p ? 'selected' : '' %>><%= p %></option>
+        <% }); %>
+      </select>
+    </label>
+    <label>Category
+      <select class="cf-input" name="category">
+        <option value="">Any</option>
+        <% Object.entries(categories).forEach(([key, word]) => { %>
+          <option value="<%= key %>" <%= filters.category === key ? 'selected' : '' %>><%= word %></option>
+        <% }); %>
+      </select>
+    </label>
+    <label>Owner
+      <select class="cf-input" name="assigned">
+        <option value="" <%= !filters.assigned ? 'selected' : '' %>>Anyone</option>
+        <option value="me" <%= filters.assigned === 'me' ? 'selected' : '' %>>Assigned to me</option>
+        <option value="unassigned" <%= filters.assigned === 'unassigned' ? 'selected' : '' %>>Unassigned</option>
+      </select>
+    </label>
+    <label>Search
+      <input class="cf-input" type="search" name="q" value="<%= filters.q %>" maxlength="80" placeholder="Reference or subject">
+    </label>
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Filter</button>
+      <a class="cf-btn" href="/support">Clear</a>
+    </div>
+  </form>
+</section>
+
+<% if (!tickets.length) { %>
+  <div class="cf-card"><div class="cf-empty">
+    <h2>No tickets in this view</h2>
+    <p class="muted">A customer opens a ticket from the accommodation provider portal's Support page.</p>
+  </div></div>
+<% } %>
+
+<% tickets.forEach((ticket) => { %>
+  <% const overdue = activeStatuses.includes(ticket.status) && ticket.due_at && new Date(ticket.due_at) < new Date(); %>
+  <section class="cf-card cf-ops-section" data-ticket-id="<%= ticket.id %>">
+    <div class="cf-card-title">
+      <a href="/support/<%= ticket.id %>"><%= ticket.subject %></a>
+      <span class="cf-status cf-status-<%= PILL[ticket.status] || 'draft' %>" style="margin-left: 8px"><%= STATUS_WORD[ticket.status] || ticket.status %></span>
+    </div>
+    <div class="cf-card-sub">
+      <%= ticket.ref %> · <%= categories[ticket.category] || ticket.category %> ·
+      <%= ticket.requester_name %> · opened <%= fmt.ago(ticket.created_at) %>
+      <% if (ticket.property_name) { %> · <%= ticket.property_name %><% } %>
+    </div>
+    <div class="row wrap" style="margin-top: .5rem">
+      <span class="cf-chip"><%= ticket.priority %> priority</span>
+      <% if (ticket.priority === 'urgent') { %><span class="cf-status cf-status-rejected">urgent</span><% } %>
+      <% if (activeStatuses.includes(ticket.status) && ticket.last_reply_by === 'requester') { %>
+        <span class="cf-status cf-status-pending">customer spoke last</span>
+      <% } %>
+      <% if (!ticket.assigned_to) { %><span class="cf-chip">unassigned</span><% } else { %><span class="cf-chip">owner #<%= ticket.assigned_to %></span><% } %>
+      <% if (ticket.open_follow_ups) { %><span class="cf-chip"><%= ticket.open_follow_ups %> follow-up(s)</span><% } %>
+      <% if (ticket.message_count) { %><span class="cf-chip"><%= ticket.message_count %> message(s)</span><% } %>
+      <% if (overdue) { %><span class="cf-status cf-status-rejected">overdue</span><% } else if (activeStatuses.includes(ticket.status) && ticket.due_at) { %>
+        <span class="small muted">first answer due <%= fmt.dateTime(ticket.due_at) %></span>
+      <% } %>
+    </div>
+    <% if (ticket.last_preview) { %>
+      <p class="muted" style="margin-top: .5rem">
+        <%= ticket.last_author === 'staff' ? 'Support' : ticket.requester_name %>:
+        <%= fmt.truncate(ticket.last_preview, 200) %>
+      </p>
+    <% } %>
+  </section>
+<% }); %>
+
+<%- include('partials/footer') %>

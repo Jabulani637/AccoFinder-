@@ -29,7 +29,7 @@ const CARD = path.join(__dirname, '..', 'views', 'partials', 'listing-card.ejs')
 const EMPTY_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'acco-web-media-'));
 
 function urls(overrides = {}) {
-  const config = new Config({ CF_PORTAL: 'http://portal.accofinder.localhost', ...overrides }, EMPTY_ROOT);
+  const config = new Config({ CF_PORTAL: 'http://portal.accofinder.test', ...overrides }, EMPTY_ROOT);
   return new UrlBuilder({ config });
 }
 
@@ -52,9 +52,9 @@ test('a stored relative path resolves against the media base', () => {
 });
 
 test('with no CF_MEDIA_BASE the relative path still falls back to the portal origin', () => {
-  assert.equal(urls().photo('photos/6f1c.jpg'), 'http://portal.accofinder.localhost/media/photos/6f1c.jpg');
+  assert.equal(urls().photo('photos/6f1c.jpg'), 'http://portal.accofinder.test/media/photos/6f1c.jpg');
   assert.equal(urls({ CF_MEDIA_BASE: '' }).photo('photos/6f1c.jpg'),
-    'http://portal.accofinder.localhost/media/photos/6f1c.jpg', 'an empty setting is not a base');
+    'http://portal.accofinder.test/media/photos/6f1c.jpg', 'an empty setting is not a base');
 });
 
 test('a path that leaves the media folder, and an absent one, render no src', () => {
@@ -81,7 +81,7 @@ test('a listing whose photo row has no url still renders a src', () => {
   const listing = new Listing({ id: 7, title: 'Flat', photos: [{ path: 'photos/a.jpg', position: 0 }] });
   assert.equal(listing.coverSrc, 'photos/a.jpg');
   const html = renderCard(listing, urls());
-  assert.match(html, /src="http:\/\/portal\.accofinder\.localhost\/media\/photos\/a\.jpg"/);
+  assert.match(html, /src="http:\/\/portal\.accofinder.test\/media\/photos\/a\.jpg"/);
 });
 
 test('the public JSON srcs are what an <img> would get, per row or per bare path', () => {
@@ -96,7 +96,7 @@ test('the public JSON srcs are what an <img> would get, per row or per bare path
   const bare = new Listing({ id: 8, title: 'Flat', photos: [{ path: 'photos/b.jpg', position: 0 }] });
   assert.deepEqual(bare.toJSON().photos, ['photos/b.jpg'], 'the model only reports what it was given');
   assert.deepEqual(bare.photoRefs.map((ref) => urls().photo(ref)),
-    ['http://portal.accofinder.localhost/media/photos/b.jpg']);
+    ['http://portal.accofinder.test/media/photos/b.jpg']);
 });
 
 test('the card partial renders the absolute url it was given, unmodified', () => {

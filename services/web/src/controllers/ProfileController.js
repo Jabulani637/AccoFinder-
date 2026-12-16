@@ -7,7 +7,7 @@ const TenantProfile = require('../models/TenantProfile');
 const RoleGate = require('../middleware/RoleGate');
 
 /**
- * ProfileController — "my profile" (www.accofinder.localhost/profile).
+ * ProfileController — "my profile" (www.accofinder.test/profile).
  *
  * Three spellings of the same page, matching the rest of the service:
  *  - `index`     GET  /profile       the card + the edit form
@@ -142,7 +142,7 @@ class ProfileController extends Controller {
     const body = req.body || {};
     try {
       await this.profiles.saveTenant({ user, body, cookie: this.cookieHeader(req) });
-      req.flash('success', 'Your details are saved. Landlords see them when you apply.');
+      req.flash('success', 'Your details are saved. Accommodation Providers see them when you apply.');
       return res.redirect('/profile');
     } catch (err) {
       const fieldErrors = err instanceof HttpError && err.status === 400 && err.details ? err.details : null;

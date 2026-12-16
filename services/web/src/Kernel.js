@@ -23,6 +23,7 @@ const TaxonomyRepository = require('./repositories/TaxonomyRepository');
 const ChatRepository = require('./repositories/ChatRepository');
 const NearbyCache = require('./repositories/NearbyCache');
 const DemandRepository = require('./repositories/DemandRepository');
+const ListingQaRepository = require('./repositories/ListingQaRepository');
 
 const FixtureLoader = require('./services/FixtureLoader');
 const TaxonomyService = require('./services/TaxonomyService');
@@ -34,18 +35,22 @@ const NotificationService = require('./services/NotificationService');
 const ProfileService = require('./services/ProfileService');
 const OfferService = require('./services/OfferService');
 const DemandService = require('./services/DemandService');
+const ListingQaService = require('./services/ListingQaService');
 const PromotionService = require('./services/PromotionService');
 const CompareService = require('./services/CompareService');
+const RoleApplicationService = require('./services/RoleApplicationService');
 
 const HomeController = require('./controllers/HomeController');
 const SearchController = require('./controllers/SearchController');
 const ListingController = require('./controllers/ListingController');
+const PropertyController = require('./controllers/PropertyController');
 const ApplicationController = require('./controllers/ApplicationController');
 const ApiListingController = require('./controllers/ApiListingController');
 const AuthController = require('./controllers/AuthController');
 const IssueController = require('./controllers/IssueController');
 const NotificationController = require('./controllers/NotificationController');
 const ProfileController = require('./controllers/ProfileController');
+const RoleApplicationController = require('./controllers/RoleApplicationController');
 const OfferController = require('./controllers/OfferController');
 const MapsController = require('./controllers/MapsController');
 const CompareController = require('./controllers/CompareController');
@@ -95,6 +100,14 @@ class Kernel {
       baseUrl: this.config.accountInternalUrl, name: 'account', timeoutMs: this.config.httpTimeoutMs, logger: this.logger,
       breaker: this.#breaker('account'),
     });
+    // The upload half of the same peer (brief §5): a 10 MB document and a reply that has to seal an ID number
+    // before it answers. One breaker, because one process is behind both — an account that is too slow to
+    // accept a deed is too slow to render a profile page.
+    this.accountFilesClient = new HttpClient({
+      baseUrl: this.config.accountInternalUrl, name: 'account-files',
+      timeoutMs: this.config.applicationTimeoutMs, logger: this.logger,
+      breaker: this.#breaker('account'),
+    });
     // CONTRACTS §6: a landlord hears about a new applicant from the engine, never from a
     // row we write ourselves.
     this.notify = new NotifyClient({ config: this.config, logger: this.logger });
@@ -123,6 +136,15 @@ class Kernel {
       code: 'report_budget_exceeded',
       refusal: 'Too many reports from here',
     });
+    /** Questions are public writing: a member gets a handful a minute, not a billboard. */
+    this.qaBudget = new RequestBudget({
+      name: 'qa',
+      requests: 10,
+      windowMs: 60000,
+      logger: this.logger,
+      code: 'qa_budget_exceeded',
+      refusal: 'Too many questions from here',
+    });
 
     // ---- repositories (SQL only, plus the identity-API reader for user cards)
     this.listingRepo = new ListingRepository({ db: this.db, logger: this.logger });
@@ -134,6 +156,9 @@ class Kernel {
     // The seeker's own marks on a listing — a view and a save — which is brief §6's demand. The table
     // is the landlord service's schema and this service's only write there; see DemandRepository.
     this.demandRepo = new DemandRepository({ db: this.db, logger: this.logger });
+    // The public questions and comments under a listing. Same schema, same reason: the act
+    // happens on www's page, and portal reads the rows for the landlord's own screen.
+    this.listingQaRepo = new ListingQaRepository({ db: this.db, logger: this.logger });
     // Amenities are a five-bucket sweep at a geocoder's one request per second, so the
     // answer is kept for a day: the second seeker on a listing reads a row, not a vendor.
     this.nearbyCache = new NearbyCache({
@@ -150,6 +175,14 @@ class Kernel {
       listingRepo: this.listingRepo, userRepo: this.userRepo, fixtureLoader: this.fixtureLoader, logger: this.logger,
     });
     this.profileService = new ProfileService({ accountClient: this.accountClient, logger: this.logger });
+    // Applying to hold a desk (roles-applications-contracts-brief §5/§6). account owns the rows and the
+    // document, provider owns the list of trades, so www is a courier for both and keeps neither. The second
+    // client is the same peer on a longer clock: 2 s is what a page may wait for an answer, not what a member
+    // photographing a title deed in a hallway needs.
+    this.roleApplicationService = new RoleApplicationService({
+      accountClient: this.accountClient, filesClient: this.accountFilesClient,
+      providerClient: this.providerClient, logger: this.logger,
+    });
     // Brief §3's discounts are portal's arithmetic, so web only ever asks what a seeker may be shown.
     // One service for every surface that prints a price — the card, the detail page, the apply page, the
     // offer form and the JSON — because "one price at a time" fails the moment two of them ask
@@ -182,6 +215,10 @@ class Kernel {
     // Demand is web's own: the acts being counted happen on web's pages, and §6's landlord reads the
     // rows straight out of the shared schema rather than being told about them over HTTP.
     this.demandService = new DemandService({ demandRepo: this.demandRepo, logger: this.logger });
+    // Public questions: the listing page writes them, the landlord reads them in portal.
+    this.listingQaService = new ListingQaService({
+      qaRepo: this.listingQaRepo, notify: this.notify, config: this.config, logger: this.logger,
+    });
     // §5's comparison is the one page that needs three readers at once: the seeker's own bookmarks,
     // portal's answer times, and the map service's trips. It holds no state of its own and every seat
     // is optional, because a peer that is not answering costs a signal, not the page.
@@ -208,7 +245,11 @@ class Kernel {
         ...shared, listingService: this.listingService, applicationService: this.applicationService,
         conversationService: this.conversationService, nearbyCache: this.nearbyCache,
         offerService: this.offerService, demandService: this.demandService,
-        promotionService: this.promotionService,
+        promotionService: this.promotionService, qaService: this.listingQaService,
+      }),
+      property: new PropertyController({
+        ...shared, listingService: this.listingService, applicationService: this.applicationService,
+        demandService: this.demandService, promotionService: this.promotionService,
       }),
       application: new ApplicationController({
         ...shared, applicationService: this.applicationService, conversationService: this.conversationService,
@@ -224,6 +265,7 @@ class Kernel {
       profile: new ProfileController({
         ...shared, profileService: this.profileService, applicationService: this.applicationService,
       }),
+      roles: new RoleApplicationController({ ...shared, roleApplicationService: this.roleApplicationService }),
       offers: new OfferController({
         ...shared, offerService: this.offerService, listingService: this.listingService,
         applicationService: this.applicationService, promotionService: this.promotionService,
@@ -240,7 +282,7 @@ class Kernel {
       config: this.config, logger: this.logger, template: this.template, urls: this.urls,
       flashes: this.flashes, sessionAuth: this.sessionAuth, identity: this.identity,
       controllers: this.controllers,
-      mapBudget: this.mapBudget,
+      mapBudget: this.mapBudget, qaBudget: this.qaBudget,
     });
   }
 

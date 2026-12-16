@@ -1,5 +1,16 @@
 <%- include('partials/head') %>
 <%- include('partials/nav') %>
+<%
+  /* The words a host reads for the state of an agreement with the person on this card (§7). They live
+     here rather than as `provider.agreement.status`, because "proposed" is the database's word for it and
+     what the host needs is the sentence: whether they are waiting, working, or done. */
+  const AGREEMENT_WORDS = {
+    active: 'working with you',
+    proposed: 'invited, waiting for their answer',
+    declined: 'declined your invitation',
+    revoked: 'agreement ended',
+  };
+%>
 <div class="cf-container cf-columns-2">
   <%- include('partials/sidebar') %>
   <main>
@@ -8,36 +19,67 @@
     <div class="cf-card">
       <div class="cf-card-head row spread">
         <div>
-          <h1>Service providers</h1>
-          <div class="small muted"><%= providers.length %> provider(s) listed by AccoFinder's maintenance service,
-            best-matched first. Assign them from a request on your <a href="/maintenance">maintenance desk</a>.</div>
+          <h1>Service Professionals</h1>
+          <div class="small muted"><%= providers.length %> service professional(s) listed by AccoFinder's maintenance service,
+            best-matched first. Invite one to work for you, or assign them from a request on your
+            <a href="/maintenance">maintenance desk</a>.</div>
         </div>
-        <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance desk</a>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/contracts">My providers</a>
+          <a class="cf-btn cf-btn-sm" href="/maintenance">Maintenance desk</a>
+        </div>
+      </div>
+      <div class="cf-card-body row wrap">
+        <% if (property) { %>
+          <span class="cf-chip selected">inviting for building #<%= property %></span>
+          <a class="cf-chip" href="/providers">invite for the whole portfolio instead</a>
+        <% } %>
+        <a class="cf-chip" href="/providers">all trades</a>
+        <% categories.forEach(function (option) { %>
+          <a class="cf-chip <%= trade === String(option.id) || trade === option.slug ? 'selected' : '' %>"
+             href="/providers?trade=<%= option.slug %><%= property ? `&property=${property}` : '' %>"><%= option.name %></a>
+        <% }); %>
       </div>
       <div class="cf-card-body">
-        <p class="small muted">Names, trades and ratings come from provider.accofinder.localhost over its internal API
-          (CONTRACTS §8.2). This portal stores none of it.</p>
+        <p class="small muted">Names, trades and ratings come from provider.accofinder.test over its internal API
+          (CONTRACTS §8.2). This portal stores none of it — including the agreements below, which are the
+          maintenance service's rows read back over the same call.</p>
       </div>
     </div>
 
-    <% if (!providers.length) { %>
+    <% if (roster_unavailable) { %>
       <div class="cf-card"><div class="cf-empty">
-        <h2>No providers to show</h2>
-        <p class="muted">Either the maintenance service is not reachable right now, or no provider has registered for this trade yet.</p>
+        <h2>Your existing agreements could not be read</h2>
+        <p class="muted">The directory is shown, but the “already working with you” marks are not — do not
+          treat their absence as an invitation nobody has accepted yet.</p>
       </div></div>
     <% } %>
 
-    <% providers.forEach(function (provider) { %>
+    <% if (!providers.length) { %>
+      <div class="cf-card"><div class="cf-empty">
+        <h2>No service professionals to show</h2>
+        <p class="muted">Either the maintenance service is not reachable right now, or no service professional has registered for this trade yet.</p>
+      </div></div>
+    <% } %>
+
+    <% providers.forEach(function (provider) {
+         /* A host chooses a business, not a username: the trading name is what they agreed rates with, so it
+            leads the card and the account holder's name sits under it as the person to ask for. */
+         const headline = provider.business_name || provider.display_name;
+    %>
       <div class="cf-card">
         <div class="cf-card-head row spread">
           <div class="row grow">
-            <div class="cf-avatar"><%= String(provider.display_name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
+            <div class="cf-avatar"><%= String(headline || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() %></div>
             <div class="grow">
-              <h2><%= provider.display_name %></h2>
+              <h2><%= headline %></h2>
               <div class="small muted">
                 <%= provider.trade_names.length ? provider.trade_names.join(', ') : 'no trade recorded' %>
                 <% if (provider.service_areas && provider.service_areas.length) { %> · <%= provider.service_areas.join(', ') %><% } %>
               </div>
+              <% if (provider.business_name && provider.display_name) { %>
+                <div class="small muted">Account held by <%= provider.display_name %></div>
+              <% } %>
             </div>
           </div>
           <span class="cf-chip"><%= provider.verification || 'unverified' %></span>
@@ -47,8 +89,83 @@
           <span class="cf-chip"><%= provider.confirmed_jobs || 0 %> job(s) finished</span>
           <span class="cf-chip"><%= provider.active_jobs || 0 %> job(s) in hand</span>
           <% if (provider.available === false) { %><span class="cf-chip">not taking work</span><% } %>
+          <% if (provider.agreement) { %>
+            <span class="cf-chip"><%= AGREEMENT_WORDS[provider.agreement.status] || provider.agreement.status %> ·
+              <%= provider.agreement.scope_words %></span>
+          <% } %>
         </div>
         <% if (provider.bio) { %><div class="cf-card-body"><p class="small muted"><%= provider.bio %></p></div><% } %>
+
+        <%/* An invitation is an offer of terms, so it is sent once and then read on the roster: a host
+            who could press this twice would be asking the maintenance service to hold two live agreements
+            with the same person, which is the one thing its unique index refuses. */%>
+        <% if (!provider.agreement || provider.agreement.status === 'declined' || provider.agreement.status === 'revoked') { %>
+          <div class="cf-card-body">
+            <details class="cf-details">
+              <summary class="small"><strong>Invite <%= headline %> to work for you</strong></summary>
+              <form method="post" action="/providers/invite" class="cf-grid">
+                <input type="hidden" name="provider_user_id" value="<%= provider.user_id %>">
+                <div class="cf-field">
+                  <label class="cf-label" for="property-for-<%= provider.user_id %>">Which buildings does this cover?</label>
+                  <select class="cf-select" id="property-for-<%= provider.user_id %>" name="property_id">
+                    <option value="">Every property I have on AccoFinder</option>
+                    <% properties.forEach(function (option) { %>
+                      <option value="<%= option.id %>" <%= property && String(option.id) === String(property) ? 'selected' : '' %>>
+                        <%= option.name %><%= option.city ? ` — ${option.city}` : '' %>
+                      </option>
+                    <% }); %>
+                  </select>
+                  <div class="small muted">One agreement per building, so a host with a plumber for the whole
+                    portfolio does not need one per block.</div>
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label">Trades this covers (optional)</label>
+                  <%/* Category ids come from provider's own list, and a host who is asked to type them would
+                       invite nobody: the picker is the list, ticked by the filter they arrived with. */%>
+                  <% if (categories.length) { %>
+                    <div class="row wrap">
+                      <% categories.forEach(function (option) { %>
+                        <label class="cf-chip">
+                          <input type="checkbox" name="trades" value="<%= option.id %>"
+                                 <%= trade && (String(option.id) === String(trade) || option.slug === trade) ? 'checked' : '' %>>
+                          <%= option.name %>
+                        </label>
+                      <% }); %>
+                    </div>
+                  <% } else { %>
+                    <input class="cf-input" type="text" name="trades" placeholder="any trade they are registered for">
+                    <div class="small muted">The trade list is not reachable right now — leave this empty and the
+                      agreement covers every trade this professional is registered for.</div>
+                  <% } %>
+                  <div class="small muted">Nothing ticked means every trade they are registered for.</div>
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label" for="rates-for-<%= provider.user_id %>">Rate or terms agreed, in words (optional)</label>
+                  <textarea class="cf-input" id="rates-for-<%= provider.user_id %>" name="rate_note" rows="2" maxlength="1000"
+                            placeholder="R450 an hour, call-out waived for the first visit"></textarea>
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label" for="from-for-<%= provider.user_id %>">Valid from (optional)</label>
+                  <input class="cf-input" id="from-for-<%= provider.user_id %>" type="date" name="valid_from">
+                </div>
+                <div class="cf-field">
+                  <label class="cf-label" for="to-for-<%= provider.user_id %>">Valid until (optional)</label>
+                  <input class="cf-input" id="to-for-<%= provider.user_id %>" type="date" name="valid_to">
+                </div>
+                <div class="row wrap">
+                  <button type="submit" class="cf-btn cf-btn-primary">Send the invitation</button>
+                  <span class="small muted">They accept or decline it on their own desk; you see the answer on
+                    <a href="/contracts">My providers</a>.</span>
+                </div>
+              </form>
+            </details>
+          </div>
+        <% } else if (provider.agreement.status === 'proposed') { %>
+          <div class="cf-card-body">
+            <p class="small muted">You have an open invitation for <%= provider.agreement.scope_words %>.
+              <a href="/contracts">See it on your roster</a>.</p>
+          </div>
+        <% } %>
       </div>
     <% }); %>
   </main>

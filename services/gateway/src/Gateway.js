@@ -6,8 +6,12 @@ const path = require('path');
 
 /**
  * AccoFinder edge router (facebook.com-style): one listener on :80 that maps
- * subdomains of accofinder.localhost to the independent services. Also serves
+ * subdomains of accofinder.test to the independent services. Also serves
  * /static/* from the shared UI design system. Zero dependencies on purpose.
+ *
+ * An unknown subdomain is a 404, not a silent trip to the web app: serving one
+ * service under another's name looks healthy while the page, its cookie and its
+ * links are all wrong. Only a bare or IP Host (a probe, a LAN address) falls back.
  */
 
 /** RFC 7230 §6.1: connection-specific headers belong to one hop, never the next. */
@@ -17,17 +21,34 @@ const HOP_BY_HOP = new Set([
 ]);
 
 class Gateway {
-  constructor({ port = 80, routes = {}, staticDirs = {}, upstreamTimeoutMs = 30000 } = {}) {
+  constructor({ port = 80, routes = {}, staticDirs = {}, upstreamTimeoutMs = 30000, trustProxyProto = false, domain = 'accofinder.test' } = {}) {
     this.port = port;
     this.routes = routes;
     this.staticDirs = staticDirs;
     this.upstreamTimeoutMs = upstreamTimeoutMs;
+    this.trustProxyProto = trustProxyProto;
+    this.domain = String(domain || '').toLowerCase();
     this.mime = { '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
   }
 
+  /**
+   * The service a Host header names, or null for a name nobody owns.
+   *
+   * The apex is the whole domain, not a first label, so it is recognised before
+   * the subdomain lookup. A bare name, `localhost` or an IP is a probe rather
+   * than a service (the platform has no Host-less tenant), so those keep
+   * answering from the apex too.
+   */
   resolveTarget(host) {
-    const sub = String(host || '').split('.')[0].toLowerCase();
-    return this.routes[sub] || this.routes.apex;
+    const name = String(host || '').split(':')[0].toLowerCase();
+    if (name === this.domain) {
+      return this.routes.apex;
+    }
+    const sub = name.split('.')[0];
+    if (sub === '' || sub === 'localhost' || /^\d+$/.test(sub)) {
+      return this.routes.apex;
+    }
+    return this.routes[sub] || null;
   }
 
   /**
@@ -46,9 +67,23 @@ class Gateway {
     }
     headers['x-forwarded-for'] = req.socket.remoteAddress || '';
     headers['x-forwarded-host'] = req.headers.host || '';
-    headers['x-forwarded-proto'] = req.socket.encrypted ? 'https' : 'http';
+    headers['x-forwarded-proto'] = this.forwardedProto(req);
 
     return headers;
+  }
+
+  /**
+   * The scheme the browser used. Behind a TLS terminator this socket is plain
+   * http, so the only source of "https" is the ingress's own header — trusted
+   * only when the operator says an ingress strips the client's copy. Off by
+   * default, because an untrusted header would let a client claim https.
+   */
+  forwardedProto(req) {
+    if (this.trustProxyProto) {
+      const value = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+      if (value === 'https' || value === 'http') { return value; }
+    }
+    return req.socket.encrypted ? 'https' : 'http';
   }
 
   fail(res, target, error) {
@@ -149,7 +184,7 @@ class Gateway {
       upstream.on('error', () => clientSocket.destroy());
       clientSocket.on('error', () => upstream.destroy());
     });
-    this.server.listen(this.port, () => console.log(`[gateway] :${this.port} ->`, Object.entries(this.routes).map(([s, t]) => `${s}.${'accofinder.localhost'}:${t.port}`).join(', ')));
+    this.server.listen(this.port, () => console.log(`[gateway] :${this.port} ->`, Object.entries(this.routes).map(([s, t]) => `${s}.${this.domain}:${t.port}`).join(', ')));
   }
 }
 
@@ -163,6 +198,8 @@ const ROUTES = {
   provider: { name: 'provider', port: 3300 },
   notify: { name: 'notify', port: 3400 },
   pay:    { name: 'payments', port: 3500 },
+  maps:   { name: 'maps',   port: 3600 },
+  ops:    { name: 'ops',    port: 3700 },
 };
 
 if (require.main === module) {
@@ -171,6 +208,8 @@ if (require.main === module) {
     routes: ROUTES,
     staticDirs: { ui: path.join(__dirname, '..', '..', '..', 'shared', 'ui') },
     upstreamTimeoutMs: Number(process.env.CF_GATEWAY_TIMEOUT_MS || 30000),
+    trustProxyProto: /^(1|true|yes)$/i.test(String(process.env.CF_GATEWAY_TRUST_PROTO || '').trim()),
+    domain: process.env.CF_DEV_DOMAIN || 'accofinder.test',
   }).listen();
 }
 module.exports = { Gateway };

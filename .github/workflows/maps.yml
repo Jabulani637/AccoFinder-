@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Match the App Service stack (`NODE|24-lts` on acco-maps), not the version the pipelines
+          # Match the App Service stack (`NODE|24-lts` on acco-maps-588), not the version the pipelines
           # were drafted against: tests that run on a major the deployed app does not run on prove
           # less than they appear to.
           node-version: '24'
@@ -81,7 +81,7 @@ jobs:
     environment: production
     # Per-app lock; see _service-node.yml for why it is not one group shared by every service.
     concurrency:
-      group: deploy-acco-maps
+      group: deploy-acco-maps-588
       cancel-in-progress: false
     steps:
       # The repository has to be on disk before a *local* action can be used: `uses: ./...` is read
@@ -104,15 +104,15 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy acco-maps
+      - name: Deploy acco-maps-588
         uses: azure/webapps-deploy@v3
         with:
-          app-name: acco-maps
+          app-name: acco-maps-588
           package: dist/maps.zip
 
       - name: Confirm the runtime and the app state
         run: |
-          az webapp config show --name acco-maps --resource-group AccoFinder \
+          az webapp config show --name acco-maps-588 --resource-group AccoFinder \
             --query "{runtime:linuxFxVersion,ftps:ftpsState}" -o json
-          az webapp show --name acco-maps --resource-group AccoFinder \
+          az webapp show --name acco-maps-588 --resource-group AccoFinder \
             --query "{name:name,state:state,httpsOnly:httpsOnly,defaultHost:defaultHostName}" -o json

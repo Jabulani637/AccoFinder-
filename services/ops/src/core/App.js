@@ -1,0 +1,177 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const { HttpError } = require('./HttpError');
+const { ViewHelpers } = require('./ViewHelpers');
+
+/**
+ * App — framework layer: the Express instance, shared middlewares (cookies, body
+ * parsers, /static design system served from shared/ui, session identification,
+ * view locals) and the platform error contract {"error":{"code","message"}} for
+ * /api routes / HTML error pages elsewhere.
+ *
+ * Route registration lives in Router; this class owns no business rules.
+ */
+class App {
+  constructor({ config, logger, auth }) {
+    this.config = config;
+    this.logger = logger;
+    this.auth = auth;
+    this.fmt = new ViewHelpers(config);
+
+    this.http = express();
+    /**
+     * Exactly one hop is trusted, and it is whoever put the request on the wire: the gateway on this
+     * PC (`services/gateway` sets `x-forwarded-proto`), or App Service's frontend in production, which
+     * terminates the TLS the browser actually spoke. Left unset, `req.protocol` is `http` behind every
+     * deployment, so `SessionAuth`'s `?next=` names a URL the browser only reaches through a 301, and an
+     * address in a log line is the frontend's rather than the visitor's.
+     * Same line, same reason as `services/web/src/WebApp.js`.
+     */
+    this.http.set('trust proxy', 1);
+    /**
+     * …and because `trust proxy` alone is not enough on Azure, the scheme is declared.
+     *
+     * Measured on `https://ops.accofinder.com`: App Service's frontend terminates the browser's TLS,
+     * forwards plain HTTP to 8080, and sends **no `x-forwarded-proto` at all** — so the line above has
+     * nothing to believe, `req.protocol` stays `http`, and `SessionAuth` handed the account service
+     * `?next=http%3A%2F%2Fops.accofinder.com%2F`. Adding that header by hand flipped the redirect to
+     * https, which is what pinned the cause to the missing header rather than to this code.
+     *
+     * The authority is therefore what this deployment was configured to serve (`CF_SELF_URL`: https on
+     * Azure, http on the desk), not a header a client can write. The host is still the request's own, so
+     * a LAN preview keeps naming its IP, and on the desk this middleware is never mounted.
+     */
+    if (/^https:\/\//i.test(String(config.selfUrl || config.publicUrl || ''))) {
+      this.http.use((req, res, next) => {
+        req.headers['x-forwarded-proto'] = 'https';
+        next();
+      });
+    }
+    this.http.disable('x-powered-by');
+    this.http.set('etag', false);
+    this.http.set('view engine', 'ejs');
+    this.http.set('views', path.join(__dirname, '..', 'views'));
+
+    this.http.use(cookieParser());
+    this.http.use(express.json({ limit: '64kb' }));
+    this.http.use(express.urlencoded({ extended: false, limit: '256kb' }));
+
+    this.http.use('/static', express.static(config.sharedUiDir, { maxAge: '5m', index: false }));
+    this.http.use('/assets', express.static(config.publicDir, { maxAge: '5m', index: false }));
+
+    this.http.use(this.auth.identify());
+    this.http.use(this.viewLocals());
+    this.http.use(this.accessLog());
+  }
+
+  get expressApp() { return this.http; }
+
+  use(...args) {
+    this.http.use(...args);
+    return this;
+  }
+
+  viewLocals() {
+    return (req, res, next) => {
+      res.locals.fmt = this.fmt;
+      res.locals.config = this.config;
+      res.locals.app = 'ops';
+      res.locals.path = req.path;
+      res.locals.query = req.query;
+      next();
+    };
+  }
+
+  accessLog() {
+    return (req, res, next) => {
+      const started = Date.now();
+      res.on('finish', () => {
+        if (req.path === '/healthz' || req.path.startsWith('/static')) return;
+        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+      });
+      next();
+    };
+  }
+
+  /** State-changing API calls must carry X-Requested-With: fetch (docs/CONVENTIONS.md). */
+  xhrOnly() {
+    const SAFE = ['GET', 'HEAD', 'OPTIONS'];
+    return (req, res, next) => {
+      if (SAFE.includes(String(req.method).toUpperCase())) return next();
+      const header = String(req.get('x-requested-with') || '').toLowerCase();
+      if (header !== 'fetch') {
+        return next(new HttpError(403, 'invalid_request', 'State-changing API calls must send the X-Requested-With: fetch header'));
+      }
+      next();
+    };
+  }
+
+  /** The form-post counterpart: Origin/Referer must name this host. */
+  formCsrf() {
+    const SAFE = ['GET', 'HEAD', 'OPTIONS'];
+    return (req, res, next) => {
+      if (SAFE.includes(String(req.method).toUpperCase())) return next();
+      const stated = String(req.get('origin') || req.get('referer') || '');
+      let statedHost = '';
+      try {
+        statedHost = stated ? new URL(stated).host : '';
+      } catch (err) {
+        statedHost = '';
+      }
+      const host = String(req.get('host') || '');
+      if (statedHost && host && statedHost === host) return next();
+      return next(new HttpError(403, 'invalid_request', 'This form must be submitted from the ops site itself'));
+    };
+  }
+
+  wantsJson(req) {
+    return req.path.startsWith('/api/') || String(req.get('accept') || '').includes('application/json');
+  }
+
+  notFound() {
+    return (req, res, next) => {
+      next(new HttpError(404, 'not_found', `No ops route for ${req.method} ${req.path}`));
+    };
+  }
+
+  errorHandler() {
+    // eslint-disable-next-line no-unused-vars
+    return (err, req, res, next) => {
+      const error = err instanceof HttpError
+        ? err
+        : new HttpError(err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500, 'internal_error', (err && err.message) || 'Unexpected server error');
+      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (res.headersSent) return;
+      const publicError = error.code === 'internal_error'
+        ? new HttpError(500, 'internal_error', 'Something went wrong on our side. Try again.')
+        : error;
+      if (this.wantsJson(req)) {
+        return res.status(publicError.status).json(publicError.toJSON());
+      }
+      try {
+        const view = publicError.status === 404 ? 'not_found' : 'error';
+        res.status(publicError.status).render(view, { title: `${publicError.status} ${publicError.code}`, error: publicError, user: req.user });
+      } catch (renderErr) {
+        this.logger.error(`error page render failed: ${renderErr.message}`);
+        if (!res.headersSent) res.status(publicError.status).type('text/plain').send(`${publicError.status} ${publicError.message}`);
+      }
+    };
+  }
+
+  listen() {
+    return new Promise((resolve) => {
+      this.server = this.http.listen(this.config.port, '0.0.0.0', () => {
+        this.logger.info(`ops portal up ${this.config.summary()}`);
+        resolve(this.server);
+      });
+    });
+  }
+
+  async close() {
+    if (this.server) await new Promise((r) => this.server.close(r));
+  }
+}
+
+module.exports = { App };

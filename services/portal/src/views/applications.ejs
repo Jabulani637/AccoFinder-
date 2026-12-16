@@ -99,9 +99,9 @@
                   <% if (app.disclosure_token && !shown(app)) { %>
                     <a class="cf-btn cf-btn-sm" href="<%= qs({ identity: app.id }) %>">Rental details</a>
                   <% } %>
-                  <% if (app.status === 'accepted') { %>
+                  <% if (app.status === 'accepted' || app.status === 'pending') { %>
                     <form method="post" action="/applications/<%= app.id %>/chat">
-                      <button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Chat with applicant</button>
+                      <button class="cf-btn cf-btn-sm<%= app.status === 'accepted' ? ' cf-btn-primary' : '' %>" type="submit">Chat with applicant</button>
                     </form>
                   <% } %>
                 </div>

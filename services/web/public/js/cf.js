@@ -209,9 +209,10 @@
   /* Installability: the handoff asks for one product on a phone and on the web, and a
      manifest plus a worker is how a website becomes an app icon without an app store.
      /sw.js is served from the root by services/web, so its scope is the whole site.
-     A worker is only allowed on a secure context, and 127.0.0.1 counts as one — that is
-     the dev host here. Silent on failure: a page that works without a worker must not
-     say anything about one.
+     A worker is only allowed on a secure context, and loopback counts as one even over
+     plain http. The dev domain (`*.accofinder.test`) does not, so installability is
+     exercised over https or on 127.0.0.1. Silent on failure: a page that works without
+     a worker must not say anything about one.
      Registering from this deferred script rather than from a window 'load' handler: the
      listing photos come off a different origin, and while that service is slow or down the
      load event can sit pending for seconds — and a page that never fires load never

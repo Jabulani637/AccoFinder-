@@ -82,7 +82,7 @@
                   <span class="cf-chip" data-inherited="pin"><%= inherited && pinOf(inherited) ? `pin ${pinOf(inherited)}` : 'no map pin' %></span>
                 </div>
                 <div class="small muted" data-inherited="own-note" <%= inherited ? '' : 'hidden' %>>
-                  This is what the building says. A seeker reads this unit’s own street address and city
+                  This is what the building says. A resident reads this unit’s own street address and city
                   further down, so if the two disagree, the unit is the one to fix — editing the
                   building sends its live units back to AccoFinder for review rather than rewriting
                   them.
@@ -253,7 +253,7 @@
           <hr class="cf-divider">
           <h2>Acceptance letter</h2>
           <p class="small muted">
-            The letter a seeker receives when you accept their application for this listing — as an
+            The letter a resident receives when you accept their application for this listing — as an
             in-app notification, an email or an SMS, and as a copy on their AccoFinder application page.
             Write it in your own words, or leave it empty and AccoFinder sends its standard wording.
           </p>
@@ -261,15 +261,6 @@
             <label class="cf-label" for="approval_letter">Your letter</label>
             <textarea class="cf-textarea" id="approval_letter" name="approval_letter" maxlength="1600" rows="9"
                       placeholder="Good news, {applicant_name} — your room in {listing_title} is yours from {move_in_date}.&#10;&#10;Message me here to arrange the paperwork and the deposit.&#10;&#10;{landlord_name}"><%= val('approval_letter') %></textarea>
-            <div class="small muted">
-              Use these where you want this listing's or this applicant's details filled in:
-              <code>{applicant_name}</code> <code>{listing_title}</code> <code>{city}</code>
-              <code>{rent}</code> <code>{move_in_date}</code> <code>{occupants}</code>
-              <code>{landlord_name}</code> <code>{decided_on}</code> <code>{next_steps}</code>
-              (the note you type when you click Accept). Anything else you wrote is sent as it is.
-              Put the news in the first line: the notification bell shows that line only, while email,
-              SMS and the application page carry the whole letter.
-            </div>
             <div class="cf-form-error"><%= errors.approval_letter || '' %></div>
           </div>
           <div class="cf-field">

@@ -12,7 +12,7 @@
  *               PUT /api/mine/…     → X-Requested-With
  *   evidence:   GET|POST /api/jobs/:id/photos, DELETE /api/jobs/:id/photos/:photoId
  *               → multipart writes, R5 window + R6 owner + R7 caps (services/JobPhotoService)
- *   machines:   /internal/requests…, /internal/provider-profiles…/,
+ *   machines:   /internal/requests…, /internal/provider-profiles…/, /internal/contracts…,
  *               /api/events                                 → X-Internal-Token (§8.2)
  */
 class Router {
@@ -55,7 +55,7 @@ class Router {
   }
 
   register() {
-    const { session, dashboard, jobs, photos, profile, directory, ratings, notifications, internal } = this.c;
+    const { session, dashboard, jobs, photos, profile, directory, ratings, notifications, internal, contracts } = this.c;
     const h = Router.wrap;
     const i = () => this.internalGuard();
 
@@ -93,6 +93,10 @@ class Router {
     this.http.post('/api/jobs/:id(\\d+)/complete', this.writeGuard(), h(jobs.complete));
     this.http.post('/api/jobs/:id(\\d+)/decline-assignment', this.writeGuard(), h(jobs.decline));
 
+    // --- agreements (§7): the desk answers an invitation, it never writes one --
+    this.http.get('/api/mine/contracts', this.apiGuard(), h(contracts.apiList));
+    this.http.post('/api/contracts/:id(\\d+)/decide', this.writeGuard(), h(contracts.decide));
+
     // --- evidence on a job (design R5/R6/R7) — multipart, field `photos` ------
     this.http.get('/api/jobs/:id(\\d+)/photos', this.apiGuard(), h(photos.apiList));
     this.http.post('/api/jobs/:id(\\d+)/photos', this.writeGuard(), h(photos.apiAdd));
@@ -106,6 +110,16 @@ class Router {
     this.http.get('/internal/providers', i(), h(internal.providers));
     this.http.get('/internal/provider-profiles/:user_id(\\d+)', i(), h(internal.providerProfile));
     this.http.post('/internal/provider-profiles/:user_id(\\d+)/verification', i(), h(internal.verification));
+    // roles brief §6: an approval publishes the desk state and the directory profile in one call, so the
+    // directory a host filters cannot be waiting on the provider to open their own desk first.
+    this.http.post('/internal/provider-profiles/:user_id(\\d+)/publication', i(), h(internal.publishProfile));
+
+    // --- host↔provider agreements, roles brief §7 (portal's host desk is the caller) --
+    this.http.get('/internal/contracts', i(), h(internal.contractsList));
+    this.http.post('/internal/contracts', i(), h(internal.createContract));
+    this.http.get('/internal/contracts/:id(\\d+)', i(), h(internal.contractOne));
+    this.http.get('/internal/contracts/:id(\\d+)/jobs', i(), h(internal.contractJobs));
+    this.http.post('/internal/contracts/:id(\\d+)/decide', i(), h(internal.decideContract));
 
     // --- outbox pull, CONTRACTS §3.4 (consumers keep their own after_id) ------
     this.http.get('/api/events', i(), h(internal.events));

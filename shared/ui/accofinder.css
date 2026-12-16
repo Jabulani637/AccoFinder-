@@ -1,4 +1,4 @@
-﻿/* AccoFinder design system. Used by web/portal/staff/account/chat UIs.
+/* AccoFinder design system. Used by web/portal/staff/account/chat UIs.
    Tokens are imported from shared/ui/tokens.css — the published file from
    PROJECT-DESIGN/files/AccoFinder-developer-handoff/2-tokens (README: "Never hard-code a
    value that has a token"). Every --cf-* below is an alias of an --af-* token, so this file
@@ -95,6 +95,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
+/* A phone or tablet turning to landscape inflates text unless this is pinned, which is how
+   a card that grew between orientations breaks its own column. Applies at every width. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Last-resort guard so one oversized bitmap cannot widen the document past the viewport;
+   every image this app draws is already sized by its own component rule. */
+img { max-width: 100%; }
 /* type.body 16/24 at every width — the delta table on spec page 32 retires the 13–14px
    body text the 32 mobile mock-ups were drawn with. */
 body {
@@ -151,11 +157,19 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
   width: 340px; max-width: 34vw; height: 44px; margin-left: var(--cf-space-4);
   background: var(--cf-canvas); border-radius: 22px; padding: 0 var(--cf-space-4) 0 10px;
 }
+/* The band is a tap target, not a surface: painted last, it would otherwise sit over the
+   input and the submit button and swallow every click, leaving the box impossible to focus. */
 .cf-nav-search::after {
   content: ""; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
-  height: var(--cf-target);
+  height: var(--cf-target); pointer-events: none;
 }
 .cf-nav-search .cf-search-ic { width: var(--cf-icon-sm); height: var(--cf-icon-sm); color: var(--cf-text-2); flex: none; }
+.cf-nav-search-btn {
+  display: grid; place-items: center; flex: none;
+  width: 30px; height: 100%; padding: 0; border: 0; border-radius: var(--cf-radius-full);
+  background: none; color: var(--cf-text-2); cursor: pointer;
+}
+.cf-nav-search-btn:hover { color: var(--cf-text); }
 .cf-nav-search input {
   flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: none;
   font: inherit; font-size: var(--af-type-button-size); color: var(--cf-text); padding-left: var(--cf-space-2);
@@ -225,8 +239,19 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-menu a .cf-ic, .cf-menu button .cf-ic { color: var(--cf-text-2); }
 .cf-menu a:hover, .cf-menu button:hover { background: var(--cf-canvas); text-decoration: none; }
 .cf-menu hr { border: 0; border-top: 1px solid var(--cf-line-faint); margin: 6px 0; }
-/* Below the 3-column breakpoint the pill labels give way to icons, then to a menu. */
-@media (max-width: 1100px) { .cf-nav-link span { display: none; } .cf-nav-link { padding: 0 12px; } }
+/* The desktop bar (six labelled pills, a 340px search, the word mark, the bell and the avatar)
+   needs ~1450px of content, so any viewport below that overflows and the page scrolls sideways —
+   which is what left the gap down the right of the listing page on a 1280/1366/1440 laptop. Two
+   stops absorb it: first the search pill stops being a fixed 340 and takes whatever room is left
+   (max-width: 1400), then the pill labels give way to icons (max-width: 1280) so six icons never
+   crowd a shrinking box. The word mark steps aside at 900, and the phone tab bar takes over at 700. */
+@media (max-width: 1400px) {
+  .cf-nav-search { width: auto; flex: 1 1 0; min-width: 0; max-width: none; }
+}
+@media (max-width: 1280px) { .cf-nav-link span { display: none; } .cf-nav-link { padding: 0 12px; } }
+@media (max-width: 900px) {
+  .cf-nav .cf-logo-word { display: none; }
+}
 /* On a phone the bottom tab bar owns Home / Find / Account, so the icon pills are dropped
    rather than squeezed: at 360px the bar's minimum content width is 55px wider than the
    viewport, and a search pill that cannot shrink below its own minimum is what pushed the
@@ -463,6 +488,11 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-chip.selected { background: var(--cf-text); border-color: var(--cf-text); color: var(--cf-surface); }
 .cf-chip.selected::after { content: '\2713'; font-weight: 700; }
 .cf-chip:disabled, .cf-chip.off { color: var(--cf-disabled-fg); border-color: var(--cf-line); cursor: not-allowed; }
+/* A chip that reports a state rather than filtering (the landlord list's occupancy pill). Same tint
+   vocabulary as .cf-status, so "reserved" and "taken" read the way a status does everywhere else. */
+.cf-chip-warn { background: var(--cf-amber-tint); border-color: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-chip-danger { background: var(--cf-red-tint); border-color: var(--cf-red-tint); color: var(--cf-red); }
+.cf-chip-muted { color: var(--cf-text-2); }
 /* Tag (page 14): 24 tall, 10 side padding, radius.sm 8, 12/16 700, tint fill with the
    matching 700-level text. The tints are the tokens, so this is what dark mode gets. */
 .cf-status {
@@ -476,6 +506,12 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-status-live, .cf-status-accepted, .cf-status-approved, .cf-status-verified { background: var(--cf-green-tint); color: var(--cf-green); }
 .cf-status-rejected, .cf-status-declined { background: var(--cf-red-tint); color: var(--cf-red); }
 .cf-status-viewing-booked { background: var(--cf-tile); color: var(--cf-primary); }
+/* Unread counter — the messenger's thread badge and the portal dashboard's Messages card. */
+.cf-unread {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px;
+  border-radius: 10px; background: var(--cf-primary); color: var(--cf-on-primary);
+  font-size: 11px; font-weight: 700; vertical-align: middle;
+}
 /* A banner's heading takes danger-800, which is the pair page 06 lists at 8.22:1 on the
    error tint; 700 on 100 is only for the short label. */
 .cf-flash-error strong, .cf-banner--danger b { color: var(--cf-red-heading); }
@@ -606,21 +642,95 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-auth-solo h1 { font-size: var(--af-type-title-size); line-height: var(--af-type-title-line); font-weight: var(--af-type-title-weight); letter-spacing: var(--af-type-title-tracking); color: var(--cf-text); margin: 0 0 var(--cf-space-1); }
 .cf-auth-centered { text-align: center; }
 .cf-auth-centered .cf-card-head-lead { justify-items: center; }
-/* 01: the story panel's three props — decoration, never a control */
-.cf-auth-props { display: grid; gap: var(--cf-space-5); }
-.cf-auth-prop { position: relative; display: grid; gap: var(--cf-space-1); background: var(--cf-surface); border-radius: var(--cf-radius-lg); box-shadow: var(--cf-shadow-raised); padding: var(--cf-space-4); }
-.cf-auth-prop-post { display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); max-width: 380px; justify-self: end; }
-.cf-auth-prop-post strong { color: var(--cf-text); }
-.cf-auth-prop-post span { color: var(--cf-text-2); font-size: var(--af-type-body-size); }
-.cf-auth-prop-place { max-width: 420px; padding: 0; overflow: visible; }
-.cf-auth-prop-photo { height: 200px; display: grid; place-items: center; background: var(--cf-tile); border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 0 0; }
-.cf-auth-prop-photo .cf-ic { width: 96px; height: 96px; color: var(--cf-primary); }
-.cf-auth-prop-body { display: flex; align-items: baseline; justify-content: space-between; gap: var(--cf-space-3); padding: var(--cf-space-4); }
-.cf-auth-prop-body small { color: var(--cf-text-2); display: block; }
-.cf-auth-prop-price { font-size: var(--af-type-price-size); font-weight: var(--af-type-price-weight); color: var(--cf-text); }
-.cf-auth-prop-verify { position: absolute; right: calc(var(--cf-space-4) * -1); bottom: var(--cf-space-4); display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); align-items: center; padding: var(--cf-space-3) var(--cf-space-4); }
-.cf-auth-prop-verify .cf-ic { width: var(--cf-icon); height: var(--cf-icon); color: var(--cf-green); }
-.cf-auth-prop-verify small { color: var(--cf-text-2); }
+/* 01: the story panel's reel — twenty small windows into AccoFinder, one at a time.
+   Decoration only, never a control; desktop-only, and with scripting off the first
+   scene stays on screen as a still. */
+.cf-auth-reel { display: grid; gap: var(--cf-space-4); max-width: 420px; }
+.cf-auth-reel-stage { position: relative; height: 248px; }
+.cf-auth-scene { position: absolute; inset: 0; opacity: 0; transition: opacity .5s ease; pointer-events: none; }
+.cf-auth-scene.is-current { opacity: 1; }
+.cf-auth-scene-card {
+  height: 100%; display: grid; gap: var(--cf-space-4); align-content: start;
+  background: var(--cf-surface); border-radius: var(--cf-radius-lg);
+  box-shadow: var(--cf-shadow-raised); padding: var(--cf-space-5);
+}
+.cf-auth-scene-head { display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); align-items: center; }
+.cf-auth-scene-icon { width: 40px; height: 40px; border-radius: var(--cf-radius); display: grid; place-items: center; background: var(--cf-tile); color: var(--cf-primary); }
+.cf-auth-scene-icon .cf-ic { width: 20px; height: 20px; }
+.cf-auth-scene-copy strong { display: block; color: var(--cf-text); }
+.cf-auth-scene-copy small { color: var(--cf-text-2); }
+.cf-auth-scene-art { display: grid; gap: var(--cf-space-2); align-content: start; }
+.cf-auth-scene.is-current .cf-auth-scene-head,
+.cf-auth-scene.is-current .cf-auth-scene-art > * { animation: cf-scene-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+.cf-auth-scene.is-current .cf-auth-scene-art > :nth-child(2) { animation-delay: .1s; }
+.cf-auth-scene.is-current .cf-auth-scene-art > :nth-child(3) { animation-delay: .2s; }
+.cf-auth-scene.is-current .cf-auth-scene-art > :nth-child(4) { animation-delay: .3s; }
+@keyframes cf-scene-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* art: search */
+.cf-art-field { display: inline-flex; align-items: center; gap: var(--cf-space-2); padding: 10px var(--cf-space-3); border: 1px solid var(--cf-line); border-radius: var(--cf-radius); color: var(--cf-text); }
+.cf-art-chip { justify-self: start; padding: 2px 10px; border-radius: var(--cf-radius-pill); background: var(--cf-tile); color: var(--cf-primary); font-size: var(--af-type-label-size); font-weight: 600; }
+/* art: status */
+.cf-art-status { display: grid; grid-template-columns: auto 1fr; gap: var(--cf-space-3); align-items: center; padding: var(--cf-space-3); border-radius: var(--cf-radius); background: var(--cf-green-tint); }
+.cf-art-status .cf-ic { color: var(--cf-green); }
+.cf-art-status strong { display: block; color: var(--cf-text); }
+.cf-art-status small { color: var(--cf-text-2); }
+/* art: listing */
+.cf-art-listing { display: grid; grid-template-columns: auto 1fr auto; gap: var(--cf-space-3); align-items: center; }
+.cf-art-thumb { width: 56px; height: 56px; border-radius: var(--cf-radius); background: var(--cf-tile); color: var(--cf-primary); display: grid; place-items: center; }
+.cf-art-lines strong { display: block; color: var(--cf-text); }
+.cf-art-lines small { color: var(--cf-text-2); }
+.cf-art-price { font-weight: var(--af-type-price-weight); color: var(--cf-text); }
+/* art: steps */
+.cf-art-steps { display: flex; flex-wrap: wrap; gap: var(--cf-space-2); }
+.cf-art-step { padding: 4px 12px; border-radius: var(--cf-radius-pill); font-size: var(--af-type-label-size); font-weight: 600; }
+.cf-art-step.is-done { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-art-step.is-now { background: var(--cf-primary); color: var(--cf-on-primary); }
+/* art: chat */
+.cf-art-bubble { justify-self: start; max-width: 34ch; padding: 10px 14px; background: var(--cf-tile); color: var(--cf-text); border-radius: var(--cf-radius-lg) var(--cf-radius-lg) var(--cf-radius-lg) 4px; }
+.cf-art-bubble.is-me { justify-self: end; background: var(--cf-primary); color: var(--cf-on-primary); border-radius: var(--cf-radius-lg) var(--cf-radius-lg) 4px var(--cf-radius-lg); }
+.cf-art-typing { justify-self: start; display: inline-flex; gap: 4px; padding: 8px 12px; border-radius: var(--cf-radius-pill); background: var(--cf-tile); }
+.cf-art-typing i { width: 5px; height: 5px; border-radius: var(--cf-radius-full); background: var(--cf-text-2); animation: cf-typing 1.2s ease-in-out infinite; }
+.cf-art-typing i:nth-child(2) { animation-delay: .15s; }
+.cf-art-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes cf-typing { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: 1; } }
+/* art: rows */
+.cf-art-row { display: grid; grid-template-columns: auto 1fr auto; gap: var(--cf-space-3); align-items: center; padding: 10px var(--cf-space-3); border-radius: var(--cf-radius); background: var(--cf-canvas); }
+.cf-art-row .cf-ic { color: var(--cf-primary); }
+.cf-art-row b { color: var(--cf-text-2); font-weight: 600; }
+/* art: bars */
+.cf-art-bars { display: flex; align-items: flex-end; gap: var(--cf-space-3); height: 96px; }
+.cf-art-bars span { flex: 1; border-radius: var(--cf-radius-sm) var(--cf-radius-sm) 0 0; background: var(--cf-primary-tint-2); }
+.cf-art-bars span:nth-child(1) { height: 42%; }
+.cf-art-bars span:nth-child(2) { height: 64%; }
+.cf-art-bars span:nth-child(3) { height: 50%; }
+.cf-art-bars span:nth-child(4) { height: 88%; background: var(--cf-primary); }
+/* art: calendar */
+.cf-art-cal { display: flex; gap: var(--cf-space-2); }
+.cf-art-day { flex: 1; display: grid; justify-items: center; gap: 2px; padding: 8px 0; border-radius: var(--cf-radius); background: var(--cf-tile); color: var(--cf-text); font-weight: 700; }
+.cf-art-day small { font-size: var(--af-type-label-size); font-weight: 600; color: var(--cf-text-2); }
+.cf-art-day.is-pick { background: var(--cf-primary); color: var(--cf-on-primary); }
+.cf-art-day.is-pick small { color: var(--cf-on-primary); }
+/* art: paid */
+.cf-art-money { font-size: var(--af-type-price-size); font-weight: var(--af-type-price-weight); color: var(--cf-text); }
+.cf-art-tick { display: inline-flex; align-items: center; gap: 6px; color: var(--cf-green); font-weight: 700; }
+/* art: stars */
+.cf-art-star-line { display: inline-flex; gap: 4px; color: var(--cf-amber); }
+.cf-art-star-line .cf-ic { fill: currentColor; }
+.cf-art-note { color: var(--cf-text-2); }
+/* art: photos */
+.cf-art-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cf-space-2); }
+.cf-art-photos span { height: 72px; display: grid; place-items: center; border-radius: var(--cf-radius); background: var(--cf-tile); color: var(--cf-primary); }
+/* reel progress */
+.cf-auth-reel-dots { display: flex; gap: 6px; }
+.cf-auth-reel-dot { width: 6px; height: 6px; border-radius: var(--cf-radius-full); background: var(--cf-line-faint); transition: width .3s ease, background .3s ease; }
+.cf-auth-reel-dot.is-current { width: 18px; background: var(--cf-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .cf-auth-scene { transition: none; }
+  .cf-auth-scene.is-current .cf-auth-scene-head,
+  .cf-auth-scene.is-current .cf-auth-scene-art > * { animation: none; }
+  .cf-art-typing i { animation: none; }
+  .cf-auth-reel-dot { transition: none; }
+}
 /* inputs with the hi-fi's inline affordances: valid tick, Show button, strength bars */
 .cf-field-inline { position: relative; display: block; }
 .cf-field-inline .cf-input { padding-right: 88px; }
@@ -637,25 +747,6 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
 .cf-strength[data-score="2"] i:nth-child(-n+2) { background: var(--cf-amber); }
 .cf-strength[data-score="3"] i:nth-child(-n+3) { background: var(--cf-green); }
 .cf-help { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); margin: var(--cf-space-2) 0 0; }
-/* 02: the "I am a" role cards — icon tile, name, what the role does */
-.cf-auth-roles { display: grid; grid-template-columns: 1fr; gap: var(--cf-space-3); }
-@media (min-width: 640px) {
-  .cf-auth-roles { grid-template-columns: repeat(3, 1fr); }
-}
-.cf-auth-role {
-  display: grid; gap: var(--cf-space-3); align-content: start;
-  min-height: 120px; padding: var(--cf-space-4); cursor: pointer;
-  background: var(--cf-surface); border: 1px solid var(--cf-border-control);
-  border-radius: var(--cf-radius); transition: background var(--cf-motion), border-color var(--cf-motion);
-}
-.cf-auth-role:hover { background: var(--cf-canvas); }
-.cf-auth-role .cf-ic { width: var(--cf-icon); height: var(--cf-icon); color: var(--cf-primary); }
-.cf-auth-role-tile { width: 40px; height: 40px; border-radius: var(--cf-radius-sm); background: var(--cf-tile); display: grid; place-items: center; }
-.cf-auth-role b { font-size: var(--af-type-subheading-size); font-weight: 700; color: var(--cf-text); }
-.cf-auth-role small { font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
-.cf-auth-role.selected { border: 2px solid var(--cf-primary); background: var(--cf-tile); padding: calc(var(--cf-space-4) - 1px); }
-/* the tile only reads as a tile on a tinted card — on a selected one it flips to surface */
-.cf-auth-role.selected .cf-auth-role-tile { background: var(--cf-surface); }
 /* 02: two fields side by side, as measured on the screen */
 .cf-auth-row { display: grid; grid-template-columns: 1fr; gap: var(--cf-space-4); }
 @media (min-width: 640px) {
@@ -755,6 +846,18 @@ h4 { font-size: var(--af-type-body-size); line-height: var(--af-type-body-line);
   color: var(--cf-primary);
 }
 .cf-offer-counter[open] summary { margin-bottom: var(--cf-space-3); }
+
+/* An optional, secondary action that must not compete with the page's main one — "invite this
+   provider" on a directory card, "end this agreement" on a roster card. The host opens it, so the card
+   keeps its reading order and the form appears on their terms. Same summary weight as the counter above
+   because it is the same kind of thing: a form the card hides until it is asked for. */
+.cf-details { margin-top: var(--cf-space-2); }
+.cf-details summary {
+  cursor: pointer; min-height: var(--cf-target); display: flex; align-items: center;
+  font-weight: 700; font-size: var(--af-type-label-size); color: var(--cf-primary);
+}
+.cf-details[open] summary { margin-bottom: var(--cf-space-3); }
+.cf-details form { padding-top: var(--cf-space-1); }
 
 /* A job's invoice (landlord portal maintenance desk) — the money block on a closed job.
    It sits inside the job card, below the chips that describe the work, and it is the one thing on

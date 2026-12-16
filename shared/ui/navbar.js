@@ -34,6 +34,12 @@
     // A ranking is not a list, and `i-list` is already the word for a queue of rows to work through.
     Compare: 'i-sort',
     Settings: 'i-gear', Usage: 'i-graph', Providers: 'i-community', Listings: 'i-list',
+    Agencies: 'i-community', Recruitment: 'i-person',
+    // The two ways a member asks for a door (§5, §6). A home is what hosting is, and a wrench is what providing is.
+    'Become a host': 'i-house', 'Offer a service': 'i-wrench',
+    // A grant the member does not hold has no pill; a grant they do hold is the platform's business, which is
+    // what the shield says. `i-gear` already means "settings" two pills to the right of it.
+    Admin: 'i-shield-check',
   };
   const SPRITE = '/static/icons.svg';
   const icon = (label) => `<svg class="cf-ic" aria-hidden="true"><use href="${SPRITE}#${ICONS[label] || 'i-person'}"></use></svg>`;
@@ -41,37 +47,81 @@
   /**
    * A link is `[href, label]`; an `{owner}/path` prefix means "that service's origin",
    * and a link whose origin was never supplied is dropped rather than pointed at a
-   * same-origin path that does not exist.
+   * same-origin path that does not exist. An href that is a **list** is a set of alternates:
+   * the first one this deployment was given an origin for is the one that renders.
    */
   const LINKS = {
+    /**
+     * The two bars a member carries between desks.
+     *
+     * `web`'s table used to hold one row per role — seeker, landlord, provider — which was coherent only while
+     * registration picked one desk per person. Grants stack now (brief §1): the member who was approved to host
+     * keeps browsing, applying and messaging, and the member who does both plumbing and letting holds two
+     * grants at once. A row chosen by role throws half of that away, so the bar is a base plus one arm per
+     * capability, and a door appears only for a desk the account was approved for (brief §4).
+     *
+     * Rent is the billing service's page, not ours: the word is the same one the host's own sidebar uses for the
+     * figures beside it, because the two sides of one stay must not learn two names for the same money. It is
+     * offered to every signed-in member, including one whose application is still pending: that page answers "No
+     * stay is billing rent to you yet" rather than a 404, and a guest who has just been approved finds it
+     * already sitting there.
+     */
     web: {
-      // /community is services/web's own placeholder page, so the Community pill the hi-fi screens
-      // draw links to it; the feed it promises is what the community build replaces.
-      //
-      // Rent is the billing service's page, not ours: the word is the same one the host's own
-      // sidebar uses for the figures beside it, because the two sides of one stay must not learn
-      // two names for the same money. It is offered to every signed-in guest, including one whose
-      // application is still pending: that page answers "No stay is billing rent to you yet"
-      // rather than a 404, and a guest who has just been approved finds it already sitting there.
-      seeker: [['/', 'Home'], ['/search', 'Find'], ['/community', 'Community'], ['/messages', 'Messages'], ['/applications', 'Applications'], ['{pay}/', 'Rent']],
-      landlord: [['/', 'Home'], ['/search', 'Find'], ['{notify}/', 'Notifications'], ['{portal}/', 'Portal']],
-      provider: [['/', 'Home'], ['/search', 'Find'], ['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications'], ['{provider}/', 'Portal']],
-      staff: [['/', 'Home'], ['/search', 'Find'], ['{staff}/', 'Portal']],
+      // /community is services/web's own placeholder page, so the Community pill the hi-fi screens draw links to
+      // it; the feed it promises is what the community build replaces.
+      member: [['/', 'Home'], ['/search', 'Find'], ['/community', 'Community'], ['/messages', 'Messages'],
+        ['/applications', 'Applications'], ['{pay}/', 'Rent']],
       // Anonymous browsing: the marketplace is open, the member surfaces are behind sign-in.
-      '*': [['/', 'Home'], ['/search', 'Find'], ['/applications', 'Applications']],
+      anon: [['/', 'Home'], ['/search', 'Find'], ['/applications', 'Applications']],
+      grants: {
+        host: [['{portal}/', 'Portal']],
+        provider: [['{provider}/jobs', 'Jobs'], ['{provider}/directory', 'Market'], ['{notify}/', 'Notifications']],
+        // Ops is where administration lives (brief §1, §8). Until a deployment is given an ops origin, the staff
+        // desk is the same console under its old name, so the pill follows whichever host exists.
+        staff: [[['{ops}/', '{staff}/'], 'Admin']],
+        ops: [[['{ops}/', '{staff}/'], 'Portal']],
+      },
     },
-    portal: { '*': [['/', 'Dashboard'], ['/listings', 'Listings'], ['/applications', 'Applications'], ['/maintenance', 'Maintenance'], ['/providers', 'Providers']] },
+    /**
+     * The inbox bar: every member reads their own feed, and the settings the premium plans live under belong to
+     * the accounts that can buy them — the same owners `is_owner` decides in notify's own gate.
+     */
+    notify: {
+      member: [['/', 'Inbox']],
+      grants: {
+        host: [['/settings', 'Settings'], ['/usage', 'Usage']],
+        staff: [['/settings', 'Settings'], ['/usage', 'Usage']],
+      },
+    },
+    portal: { '*': [['/', 'Dashboard'], ['/listings', 'Listings'], ['/applications', 'Applications'], ['/housing', 'Housing'], ['/maintenance', 'Maintenance'], ['/support', 'Support'], ['/providers', 'Providers']] },
     staff: { '*': [['/', 'Dashboard'], ['/review', 'Review queue'], ['/listings', 'All listings'], ['/maintenance', 'Maintenance'], ['/users', 'Users']] },
     provider: { '*': [['/', 'Jobs'], ['/jobs', 'My jobs'], ['/profile', 'My profile'], ['/directory', 'Find work']] },
+    // Ops: the owner and manager see the team page; a housekeeper works the board only.
+    // These rows are keyed on the *property-team* role the desk's own membership table carries — not on a
+    // platform grant — because inside ops the question is which console this person works, not which doors they hold.
+    // Only the owner appoints an agency, so Agencies sits on the landlord line; an agency
+    // account works its mandated properties and manages its own team under /agencies.
+    ops: {
+      landlord: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff'], ['/agencies', 'Agencies']],
+      manager: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff']],
+      admin: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff'], ['/support', 'Support'], ['/admin/applications', 'Applications'], ['/admin/agencies', 'Agencies']],
+      agency: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/agencies', 'Agencies'], ['/agencies/leads', 'Recruitment']],
+      housekeeper: [['/', 'Dashboard'], ['/housekeeping', 'Housekeeping']],
+    },
     chat: { '*': [['/', 'Messages']] },
     payments: { '*': [['/', 'Billing']] },
-    notify: {
-      seeker: [['/', 'Inbox']],
-      '*': [['/', 'Inbox'], ['/settings', 'Settings'], ['/usage', 'Usage']],
-    },
   };
   /** Apps with a page at /profile — the avatar menu offers it only where it exists. */
   const PROFILE_PATH = { web: '/profile' };
+  /**
+   * Where a member asks for a desk they do not hold, as `[path, label, capability]`, on the host that serves it.
+   *
+   * Brief §5 and §6 put both forms on services/web, so no other desk is offered a link it would 404 on. The
+   * third entry is what hides the ask once the grant exists — the point of an application is that it ends.
+   */
+  const APPLY_PATHS = {
+    web: [['/become-host', 'Become a host', 'host'], ['/become-provider', 'Offer a service', 'provider']],
+  };
   /**
    * Pills that stay in the top bar on a phone. Below 700px the bottom tab bar owns Home,
    * Find and Account, so those pills are dropped there; Messages is not — hi-fi B1 draws it
@@ -81,13 +131,56 @@
   /** The search pill only renders where a search page exists (services/web). */
   const SEARCH_PATH = { web: '/search' };
   const SEARCH_PLACEHOLDER = 'Search places, people, suburbs';
+  /** What each grant says about the member, in the words the application forms use (brief §5, §6). */
+  const CAPABILITY_WORD = {
+    host: 'A property owner', provider: 'A service provider', staff: 'Staff', ops: 'A property team member',
+  };
   /** The same words the sign-up form asks with (CONTRACTS §2); the slug stays internal. */
   const ROLE_WORD = {
     seeker: 'A tenant', landlord: 'A property owner', provider: 'A service provider',
     staff: 'Staff', admin: 'Staff',
+    manager: 'A property manager', housekeeper: 'A housekeeper',
   };
+  /** `data-capabilities="host,provider"` — the same list `/api/me` answers with, printed server-side. */
+  function readCaps(value) {
+    if (Array.isArray(value)) return value.map((c) => String(c).toLowerCase()).filter(Boolean);
+    return String(value || '').split(/[,\s]+/).map((c) => c.trim().toLowerCase()).filter(Boolean);
+  }
+  /**
+   * The role word, translated for a deployment that has no grants list to hand the bar yet (brief §3).
+   *
+   * Every desk applies this same widening server-side — services/web's `User.normaliseCapabilities`, each
+   * `IdentityClient.capabilities` — and the bar is the one surface that can be loaded from a service that has not
+   * been updated while the identity service has, so it carries the fallback too. Without it a landlord whose desk
+   * predates §3 would lose the Portal pill they have always had, which is the opposite of what an additive
+   * change is for. Once every host publishes the list this table simply never fires.
+   */
+  const ROLE_CAPABILITY = {
+    landlord: 'host', provider: 'provider', staff: 'staff', admin: 'staff',
+    manager: 'ops', housekeeper: 'ops', agency: 'ops',
+  };
+  function grantsFor(role, caps) {
+    const held = (caps || []).slice();
+    if (!held.length && ROLE_CAPABILITY[role]) held.push(ROLE_CAPABILITY[role]);
+    return held;
+  }
+  /** The member's own line under their name: every desk they hold, because one account is allowed to be two. */
+  function memberWords(role, caps) {
+    const words = (caps || []).map((cap) => CAPABILITY_WORD[cap]).filter(Boolean);
+    if (words.length) return [...new Set(words)].join(' · ');
+    return ROLE_WORD[role] || role;
+  }
 
   function resolve(href) {
+    // An alternate list is read in order and the first origin this deployment was given wins, so one label can
+    // name a console that has not finished moving hosts yet (brief §8).
+    if (Array.isArray(href)) {
+      for (const candidate of href) {
+        const url = resolve(candidate);
+        if (url) return url;
+      }
+      return null;
+    }
     const m = /^\{(\w+)\}(.*)$/.exec(href);
     if (!m) return href;
     const origin = origins[m[1]];
@@ -95,8 +188,30 @@
     return String(origin).replace(/\/+$/, '') + (m[2] || '/');
   }
 
-  function linksFor(role) {
+  /**
+   * The pills for one mount, from the role the page printed and the grants the account holds.
+   *
+   * A bar that spans desks (web, notify) is built as its base plus every grant's doors, in a fixed order and
+   * deduplicated by URL — so a member approved as a host sees the host door appear over the same page they were
+   * already reading, and a member holding two grants gets both doors instead of whichever row a role lookup
+   * happened to pick. A bar inside one desk (portal, ops, provider, staff, chat, payments) still reads its
+   * role-keyed rows, because there the role says which console this person works rather than which doors they hold.
+   */
+  function linksFor(role, caps, signedIn) {
     const table = LINKS[app] || { '*': [['/', 'Home']] };
+    const held = caps && caps.length ? caps : [];
+    if (table.grants) {
+      const rows = (signedIn || held.length ? table.member : table.anon) || [];
+      const out = [];
+      const seen = {};
+      for (const [href, label] of rows.concat(...held.map((cap) => table.grants[cap] || []))) {
+        const url = resolve(href);
+        if (!url || seen[url]) continue;
+        seen[url] = true;
+        out.push({ url, label });
+      }
+      return out;
+    }
     const rows = table[role] || table['*'] || [];
     return rows.map(([href, label]) => {
       const url = resolve(href);
@@ -113,13 +228,60 @@
   }
 
   let currentRole = mount.dataset.role || '';
+  let currentCaps = grantsFor(currentRole, readCaps(mount.dataset.capabilities));
+  /** Whether the page itself already knows it is showing a member's bar. */
+  let memberBar = Boolean(currentRole || currentCaps.length);
 
   /** §9 one bell: a host opts in, and the engine behind it owns what is unread. */
   const bellOn = Boolean(mount.dataset.bell);
+  /**
+   * Where this deployment's sign-in page is, handed over by the page that mounted this bar.
+   *
+   * What used to be written into the markup below was the literal `http://account.accofinder.test/login`
+   * — a development host baked into the one file every desk serves. On the deployed estate that made the
+   * "Log in" button aim at a name no public DNS answers, and a sign-out landed the member on a browser
+   * error page instead of the form. The identity host is a setting (`CF_ACCOUNT`), so the setting has to
+   * arrive from the server that owns it. When a template does not supply it, the fallback below
+   * derives it from the host the page is being read from, so the bar still sends the member somewhere
+   * that answers instead of a development name baked into markup.
+   */
+  /** Every desk label this platform puts in front of the apex, from `tools/dev-hosts.ps1`. */
+  const DESK_LABEL = /^(?:www|account|portal|staff|provider|ops|chat|notify|pay|maps)\./;
+  /**
+   * The sign-in page of the deployment this bar is being served from, when the page itself did not
+   * say where it is.
+   *
+   * AccoFinder hosts are siblings everywhere it runs: `<desk>.accofinder.test` in development and
+   * `<desk>.accofinder.com` on the estate, with the identity service always at `account.<apex>`. So the
+   * apex under the current host is a fact about this request rather than a hostname written into a
+   * file, and taking it apart answers the question correctly on both deployments and on any future one.
+   *
+   * It gives up and returns the relative path when there is no apex to hang `account.` off: an IP
+   * address (a phone preview), `localhost`, or a platform host such as `acco-web-588.azurewebsites.net`.
+   * A relative path can be wrong, but it is wrong on a site the member can still reach, which beats a
+   * name that resolves nowhere.
+   */
+  function siblingSigninUrl() {
+    const host = String(location.hostname || '').toLowerCase();
+    if (!host.includes('.') || /^[0-9.]+$/.test(host) || /(^|\.)azurewebsites\.net$/.test(host)) return '/login';
+    const port = location.port ? ':' + location.port : '';
+    return location.protocol + '//account.' + host.replace(DESK_LABEL, '') + port + '/login';
+  }
+  const SIGNIN_URL = mount.dataset.signinUrl || siblingSigninUrl();
   const BELL_FEED = mount.dataset.notificationsUrl || '/api/notifications';
   const BELL_READ = mount.dataset.notificationsReadUrl || '/api/notifications/read';
   /** Only services/web has a page for the whole feed; other surfaces live in notify's own inbox. */
   const BELL_PAGE = mount.dataset.notificationsPage || '';
+  /**
+   * The empty feed is surface-specific: a provider is never told to "apply for a listing",
+   * and a landlord is not waiting on their own applications. Only web (seekers/landlords'
+   * marketplace side) keeps the original sentence.
+   */
+  const BELL_EMPTY = {
+    provider: 'Nothing yet. A job a landlord assigns to you will show up here.',
+    portal: 'Nothing yet. Rental applications and maintenance updates will show up here.',
+    staff: 'Nothing yet.',
+  }[app] || 'Nothing yet. Apply for a listing or chat with a landlord to get something here.';
   const BELL_MS = 20000;
   const bellMarkup = `
         <div class="cf-bell">
@@ -127,9 +289,20 @@
           <div class="cf-bell-menu" id="cf-bell-menu" role="menu"></div>
         </div>`;
 
-  function render(role) {
+  function render(role, caps, asMember) {
     currentRole = role || '';
-    const links = linksFor(currentRole);
+    currentCaps = caps || [];
+    memberBar = Boolean(asMember) || Boolean(currentRole || currentCaps.length);
+    const links = linksFor(currentRole, currentCaps, memberBar);
+    /**
+     * A door the account was not approved for never becomes a tab (brief §4) — but it stays something a member
+     * can ask for, and §5/§6 put those forms on services/web, so the way in rides under the avatar with the
+     * profile link rather than next to the desks they already hold. A grantless visitor sees neither: the bar
+     * offers them the sign-in button, and the application is what the refused desk sends them to after that.
+     */
+    const apply = memberBar ? (APPLY_PATHS[app] || [])
+      .filter(([, , cap]) => !currentCaps.includes(cap))
+      .map(([path, label]) => `<a href="${esc(path)}">${icon(label)}${esc(label)}</a>`).join('') : '';
     mount.className = 'cf-nav';
     mount.innerHTML = `
       <a class="cf-logo" href="/">
@@ -137,7 +310,9 @@
       </a>
       ${SEARCH_PATH[app] ? `
       <form class="cf-nav-search" method="get" action="${SEARCH_PATH[app]}" role="search">
-        ${icon('Search').replace('cf-ic', 'cf-ic cf-search-ic')}
+        <button type="submit" class="cf-nav-search-btn" aria-label="Search">
+          ${icon('Search').replace('cf-ic', 'cf-ic cf-search-ic')}
+        </button>
         <label class="cf-sr" for="cf-nav-q">Search AccoFinder</label>
         <input id="cf-nav-q" type="search" name="q" placeholder="${SEARCH_PLACEHOLDER}" maxlength="120" autocomplete="off">
       </form>` : ''}
@@ -146,7 +321,7 @@
       <div class="cf-nav-actions">
         ${bellOn ? bellMarkup : ''}
         <div id="cf-user-slot" class="row">
-          <a class="cf-btn cf-btn-primary cf-btn-sm" href="http://account.accofinder.localhost/login?next=${encodeURIComponent(location.href)}">Log in</a>
+          <a class="cf-btn cf-btn-primary cf-btn-sm" href="${esc(SIGNIN_URL + (SIGNIN_URL.includes('?') ? '&' : '?') + 'next=' + encodeURIComponent(location.href))}">Log in</a>
         </div>
       </div>
       <div id="cf-user-menu" class="cf-menu">
@@ -154,11 +329,26 @@
           <div><div class="cf-strong" id="cf-menu-name"></div><div class="small muted" id="cf-menu-role"></div></div></div>
         <hr>
         ${PROFILE_PATH[app] ? `<a href="${PROFILE_PATH[app]}">${icon('Profile')}My profile</a>` : ''}
+        ${apply}
         <button id="cf-logout">${icon('Settings')}Log out</button>
       </div>`;
   }
 
-  render(currentRole);
+  render(currentRole, currentCaps, false);
+
+  /**
+   * Enter in the search box must search on every keyboard. Implicit form submission covers
+   * a desktop Enter, but an on-screen "Go" key is not obliged to, so the one action the box
+   * exists for is stated rather than assumed. Delegated from the mount because render() can
+   * replace the form while a role is being resolved.
+   */
+  mount.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target || e.target.id !== 'cf-nav-q') return;
+    const form = e.target.form;
+    if (!form) return;
+    e.preventDefault();
+    if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
+  });
 
   function initials(n) { return String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase(); }
 
@@ -187,7 +377,7 @@
             + `<span class="cf-bell-body"><span class="cf-bell-title">${esc(n.title)}</span>`
             + `<span class="cf-bell-snip">${esc(n.body)}</span>`
             + `<span class="small muted">${esc(n.ago || '')}</span></span></a>`).join('')
-        : '<div class="cf-bell-empty">Nothing yet. Apply for a listing or chat with a landlord to get something here.</div>';
+        : `<div class="cf-bell-empty">${esc(BELL_EMPTY)}</div>`;
       let badge = button.querySelector('.cf-bell-count');
       const unread = Number((data && data.unread) || 0);
       // The same count the bell carries, mirrored onto the Messages pill (hi-fi 04).
@@ -252,18 +442,36 @@
 
   fetch('/api/me', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).then((u) => {
     if (!u || !u.user) { hideBell(); return; }
-    if (u.user.role && u.user.role !== currentRole) render(u.user.role);
+    const caps = grantsFor(u.user.role, readCaps(u.user.capabilities));
+    // Either half can move while the page is open, and the grants list is the one an approval changes — which is
+    // how a member who was just let onto the host desk sees the door appear without signing out first (§12).
+    if (u.user.role !== currentRole || caps.join(' ') !== currentCaps.join(' ')) render(u.user.role, caps, true);
     const slot = document.getElementById('cf-user-slot');
     slot.innerHTML = `<button class="cf-avatar" id="cf-avatar-btn" title="${esc(u.user.full_name)}">${esc(initials(u.user.full_name))}</button>`;
     document.getElementById('cf-menu-name').textContent = u.user.full_name;
-    document.getElementById('cf-menu-role').textContent = ROLE_WORD[u.user.role] || u.user.role;
+    document.getElementById('cf-menu-role').textContent = memberWords(u.user.role, caps);
     document.getElementById('cf-menu-avatar').textContent = initials(u.user.full_name);
     const menu = document.getElementById('cf-user-menu');
     document.getElementById('cf-avatar-btn').onclick = () => menu.classList.toggle('open');
     document.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target.id !== 'cf-avatar-btn') menu.classList.remove('open'); });
     document.getElementById('cf-logout').onclick = async () => {
-      await fetch('/api/logout', { method: 'POST', credentials: 'include' });
-      location.href = 'http://account.accofinder.localhost/login';
+      // Two things this call had to get right, and got wrong.
+      //
+      // The header: every desk refuses a state-changing /api/* call that does not carry
+      // `X-Requested-With: fetch` (ApiGuard, CONVENTIONS.md CSRF), so this request answered 403 and the
+      // session survived the click. The member was sent to the sign-in page still signed in.
+      //
+      // The navigation: a desk that cannot be reached must not strand the visitor on the page they just
+      // asked to leave, so the fetch is allowed to fail and the redirect happens either way. Clearing the
+      // cookie is what services/account's own sign-out does when its store is down, for the same reason.
+      try {
+        await fetch('/api/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'fetch' },
+        });
+      } catch (e) { /* offline, aborted, 500: the sign-in page is still the right place to land */ }
+      location.href = SIGNIN_URL;
     };
     startBell();
   }).catch(hideBell);
@@ -275,7 +483,13 @@
     clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
   };
   window.cfApi = async function (path, opts = {}) {
-    const r = await fetch(path, { credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    // A multipart or binary body must reach fetch untouched: JSON-encoding a FormData
+    // turns it into "{}", and multer then reads a request with no file parts at all.
+    const { body: raw, headers: extra, ...rest } = opts;
+    const carrier = raw instanceof FormData || raw instanceof Blob || raw instanceof URLSearchParams;
+    const headers = { 'X-Requested-With': 'fetch', ...(carrier ? {} : { 'Content-Type': 'application/json' }), ...(extra || {}) };
+    const body = raw === undefined ? undefined : carrier ? raw : JSON.stringify(raw);
+    const r = await fetch(path, { credentials: 'include', ...rest, headers, body });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(d?.error?.message || 'Request failed'), { status: r.status, code: d?.error?.code });
     return d;

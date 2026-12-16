@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const { NotifyClient } = require('../src/core/NotifyClient');
 
 const config = {
-  publicUrl: 'http://pay.accofinder.localhost',
+  publicUrl: 'http://pay.accofinder.test',
   notifyUrl: 'http://127.0.0.1:3400',
   internalSecret: 'test-secret',
 };
@@ -33,20 +33,20 @@ test('a relative notice link is sent with the billing origin on it', async () =>
     body: 'We have your payment of R 199,00.', link: '/invoices/17',
   });
   assert.equal(sent[0].path, '/api/notify');
-  assert.equal(sent[0].payload.link, 'http://pay.accofinder.localhost/invoices/17');
+  assert.equal(sent[0].payload.link, 'http://pay.accofinder.test/invoices/17');
 });
 
 test('the billing page itself is the destination for a notice with no path', async () => {
   const { sent, client } = capture();
   await client.paymentNotice({ recipientUserId: 9, kind: 'subscription.past_due', vars: { plan: 'Landlord Pro' }, link: '/' });
-  assert.equal(sent[0].payload.link, 'http://pay.accofinder.localhost/');
+  assert.equal(sent[0].payload.link, 'http://pay.accofinder.test/');
 });
 
 test('a link that already names an origin is left alone', async () => {
   const { sent, client } = capture();
   await client.paymentNotice({ recipientUserId: 9, kind: 'payment.refunded', vars: { amount: 'R 500,00' }, link: 'https://example.test/receipts/3' });
   assert.equal(sent[0].payload.link, 'https://example.test/receipts/3');
-  assert.equal(client.absoluteLink('/invoices/2'), 'http://pay.accofinder.localhost/invoices/2');
+  assert.equal(client.absoluteLink('/invoices/2'), 'http://pay.accofinder.test/invoices/2');
 });
 
 test('a notice with no copy of its own sends the kind and the facts, nothing else', async () => {

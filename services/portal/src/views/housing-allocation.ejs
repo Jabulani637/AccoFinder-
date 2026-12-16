@@ -1,0 +1,450 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  const al = allocation;
+  const isLive = ['pending', 'confirmed', 'active'].includes(al.status);
+  const mayConfirm = al.status === 'pending';
+  const mayCancel = ['pending', 'confirmed'].includes(al.status);
+  const mayCheckIn = !al.checked_in_on && ['pending', 'confirmed'].includes(al.status);
+  const mayCheckOut = !al.checked_out_on && ['active', 'confirmed', 'pending'].includes(al.status);
+  const mayTransfer = isLive;
+  const issued = {};
+  documents.forEach(function (d) { issued[d.kind] = d; });
+  const ready = {
+    placement_confirmation: ['confirmed', 'active', 'completed'].includes(al.status),
+    allocation_letter: ['confirmed', 'active', 'completed'].includes(al.status),
+    check_in_form: !!al.checked_in_on,
+    check_out_form: !!al.checked_out_on || al.status === 'completed',
+  };
+  const PILL = { pending: 'pending', confirmed: 'submitted', active: 'accepted', completed: 'live', cancelled: 'rejected', transferred: 'draft' };
+  const keys = function (list) { return Array.isArray(list) && list.length ? list.join(', ') : '—'; };
+  const meters = al.meter_readings && typeof al.meter_readings === 'object' ? al.meter_readings : {};
+  const stars = function (n) {
+    const full = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
+    return '★'.repeat(full) + '☆'.repeat(5 - full);
+  };
+  /* Whether this stay already carries a review, and this host's own verdict if so. */
+  const staysForTenant = (reputation && reputation.stays) || [];
+  const thisStay = staysForTenant.find(function (s) { return Number(s.id) === Number(al.id); });
+  const alreadyReviewed = !!(thisStay && thisStay.reviewed);
+  const mayReview = al.status === 'completed' && !alreadyReviewed;
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= al.ref %></h1>
+          <div class="small muted">
+            <%= al.tenant_name %> · <%= al.tenant_email %><%= al.tenant_phone ? ` · ${al.tenant_phone}` : '' %>
+          </div>
+        </div>
+        <span class="cf-status cf-status-<%= PILL[al.status] || 'draft' %>"><%= statusWords[al.status] || al.status %></span>
+      </div>
+      <div class="cf-card-body row wrap">
+        <span class="cf-chip"><%= al.property_name %></span>
+        <% if (al.building_name) { %><span class="cf-chip"><%= al.building_name %></span><% } %>
+        <span class="cf-chip"><%= al.room_number ? `Room ${al.room_number} ` : '' %><%= al.room_title %></span>
+        <span class="cf-chip">bed <%= al.bed_number %><%= al.bed_label ? ` · ${al.bed_label}` : '' %></span>
+        <span class="cf-chip"><%= fmt.money(al.rent_zar) %>/month</span>
+        <span class="cf-chip">deposit <%= fmt.money(al.deposit_zar) %></span>
+        <span class="cf-chip">from <%= fmt.date(al.move_in_on) %></span>
+        <% if (al.move_out_on) { %><span class="cf-chip">to <%= fmt.date(al.move_out_on) %></span><% } %>
+        <% if (al.checked_in_on) { %><span class="cf-chip">checked in <%= fmt.date(al.checked_in_on) %></span><% } %>
+        <% if (al.checked_out_on) { %><span class="cf-chip">checked out <%= fmt.date(al.checked_out_on) %></span><% } %>
+      </div>
+      <div class="cf-card-foot row wrap">
+        <a class="cf-btn cf-btn-sm" href="/housing/rooms/<%= al.listing_id %>">Open room</a>
+        <a class="cf-btn cf-btn-sm" href="/housing/allocations">All allocations</a>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Rent for this stay</h2></div>
+      <div class="cf-card-body">
+        <% if (rentProblem) { %>
+          <div class="cf-form-error">Payments could not be read: <%= rentProblem %></div>
+        <% } %>
+        <% if (al.lease && al.rent_summary) { %>
+          <div class="row wrap">
+            <span class="cf-chip">lease #<%= al.lease.id %></span>
+            <span class="cf-chip">billed <%= fmt.money(al.rent_summary.billed_zar) %></span>
+            <span class="cf-chip">received <%= fmt.money(al.rent_summary.received_zar) %></span>
+            <span class="cf-status cf-status-<%= Number(al.rent_summary.outstanding_zar) > 0 ? 'rejected' : 'accepted' %>">
+              outstanding <%= fmt.money(al.rent_summary.outstanding_zar) %>
+            </span>
+          </div>
+          <div class="small muted">Read from the payments service's own ledger — the same figures the rent page shows.</div>
+        <% } else if (!rentProblem) { %>
+          <p class="small muted">
+            No billing stay is linked to this allocation yet. A stay opens when the application is
+            accepted; if that failed, retry it from the <a href="/rent">rent page</a>.
+          </p>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>What can happen next</h2></div>
+      <div class="cf-card-body">
+        <% if (!mayConfirm && !mayCancel && !mayCheckIn && !mayCheckOut && !mayTransfer) { %>
+          <p class="small muted">This allocation is closed. Its record stays for the paper trail.</p>
+        <% } %>
+        <div class="row wrap">
+          <% if (mayConfirm) { %>
+            <form method="post" action="/housing/allocations/<%= al.id %>/confirm">
+              <button type="submit" class="cf-btn cf-btn-primary">Confirm the hold</button>
+            </form>
+          <% } %>
+          <% if (mayCheckIn) { %>
+            <a class="cf-btn cf-btn-primary" href="#check-in">Check in</a>
+          <% } %>
+          <% if (mayCheckOut) { %>
+            <a class="cf-btn" href="#check-out">Check out</a>
+          <% } %>
+          <% if (mayTransfer) { %>
+            <a class="cf-btn" href="#transfer">Transfer to another bed</a>
+          <% } %>
+        </div>
+
+        <% if (mayCancel) { %>
+          <hr class="cf-divider">
+          <form method="post" action="/housing/allocations/<%= al.id %>/cancel" class="row wrap"
+                data-portal="confirm" data-confirm="Cancel <%= al.ref %>? The bed goes back on the market.">
+            <div class="cf-field grow">
+              <label class="cf-label" for="cancel-reason">Why is it cancelled? (optional)</label>
+              <input class="cf-input" id="cancel-reason" type="text" name="reason" maxlength="300" placeholder="Resident changed their mind">
+            </div>
+            <button type="submit" class="cf-btn cf-btn-danger">Cancel allocation</button>
+          </form>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (mayTransfer) { %>
+      <div class="cf-card" id="transfer">
+        <div class="cf-card-head"><h2>Transfer to another bed</h2></div>
+        <div class="cf-card-body">
+          <% if (!beds.length) { %>
+            <p class="small muted">No other bed is free right now.</p>
+          <% } else { %>
+            <p class="small muted">
+              The current allocation closes as <em>transferred</em> and a new one opens on the
+              destination bed. History is kept on both.
+            </p>
+            <form method="post" action="/housing/allocations/<%= al.id %>/transfer" class="cf-grid">
+              <div class="cf-field">
+                <label class="cf-label" for="transfer-bed">Destination bed</label>
+                <select class="cf-select" id="transfer-bed" name="to_bed_id" required>
+                  <% beds.forEach(function (b) { %>
+                    <option value="<%= b.bed_id %>">Bed <%= b.number %> — <%= b.property_name %> · <%= b.room_number ? `Room ${b.room_number} ` : '' %><%= b.room_title %></option>
+                  <% }); %>
+                </select>
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="transfer-date">Effective on</label>
+                <input class="cf-input" id="transfer-date" type="date" name="effective_on">
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="transfer-rent">Monthly rent (ZAR)</label>
+                <input class="cf-input" id="transfer-rent" type="number" name="rent_zar" min="0" step="0.01" value="<%= al.rent_zar %>">
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="transfer-reason">Reason</label>
+                <input class="cf-input" id="transfer-reason" type="text" name="reason" minlength="3" maxlength="300" required placeholder="Room needed for repairs">
+              </div>
+              <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Move resident</button></div>
+            </form>
+          <% } %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (mayCheckIn) { %>
+      <div class="cf-card" id="check-in">
+        <div class="cf-card-head"><h2>Check in</h2></div>
+        <div class="cf-card-body">
+          <form method="post" action="/housing/allocations/<%= al.id %>/check-in" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="ci-date">Checked in on</label>
+              <input class="cf-input" id="ci-date" type="date" name="checked_in_on">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-method">Identity checked by</label>
+              <select class="cf-select" id="ci-method" name="identity_method">
+                <option value="sa_id">SA ID</option>
+                <option value="passport">Passport</option>
+                <option value="refugee_permit">Refugee permit</option>
+                <option value="student_card">Student card</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-condition">Room condition</label>
+              <select class="cf-select" id="ci-condition" name="condition_rating">
+                <option value="">Not rated</option>
+                <option value="good">Good</option>
+                <option value="fair">Fair</option>
+                <option value="damaged">Damaged</option>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-keys">Keys issued (comma-separated)</label>
+              <input class="cf-input" id="ci-keys" type="text" name="keys_issued" placeholder="front door, room key">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-water">Water meter</label>
+              <input class="cf-input" id="ci-water" type="number" name="meter_water" min="0" step="0.01">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-elec">Electricity meter</label>
+              <input class="cf-input" id="ci-elec" type="number" name="meter_electricity" min="0" step="0.01">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="ci-note">Condition note</label>
+              <textarea class="cf-input" id="ci-note" name="condition_note" rows="2" maxlength="600"></textarea>
+            </div>
+            <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Record check-in</button></div>
+          </form>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (mayCheckOut) { %>
+      <div class="cf-card" id="check-out">
+        <div class="cf-card-head"><h2>Check out</h2></div>
+        <div class="cf-card-body">
+          <form method="post" action="/housing/allocations/<%= al.id %>/check-out" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="co-date">Checked out on</label>
+              <input class="cf-input" id="co-date" type="date" name="checked_out_on">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-condition">Room condition</label>
+              <select class="cf-select" id="co-condition" name="condition_rating">
+                <option value="">Not rated</option>
+                <option value="good">Good</option>
+                <option value="fair">Fair</option>
+                <option value="damaged">Damaged</option>
+              </select>
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-returned">Keys returned (comma-separated)</label>
+              <input class="cf-input" id="co-returned" type="text" name="keys_returned">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-missing">Keys missing (comma-separated)</label>
+              <input class="cf-input" id="co-missing" type="text" name="keys_missing">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-charges">Outstanding charges (ZAR)</label>
+              <input class="cf-input" id="co-charges" type="number" name="outstanding_charges_zar" min="0" step="0.01" value="0">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-issues">Outstanding issues</label>
+              <input class="cf-input" id="co-issues" type="text" name="outstanding_issues" maxlength="600" placeholder="Broken blind, unpaid water">
+            </div>
+            <div class="cf-field">
+              <label class="cf-label" for="co-note">Condition note</label>
+              <textarea class="cf-input" id="co-note" name="condition_note" rows="2" maxlength="600"></textarea>
+            </div>
+            <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Record check-out</button></div>
+          </form>
+        </div>
+      </div>
+    <% } %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Placement papers</h2>
+        <span class="small muted"><%= documents.length %> issued</span>
+      </div>
+      <div class="cf-card-body">
+        <% if (!documents.length) { %>
+          <p class="small muted">No paper has been issued for this stay yet.</p>
+        <% } %>
+        <% documents.forEach(function (d) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div><strong><%= docWords[d.kind] || d.kind %></strong> · <%= d.number %></div>
+              <div class="small muted">Issued <%= fmt.datetime(d.issued_at) %><%= d.issued_by_name ? ` by ${d.issued_by_name}` : '' %></div>
+            </div>
+            <a class="cf-btn cf-btn-sm" href="/housing/documents/<%= d.id %>">Open / print</a>
+          </div>
+        <% }); %>
+        <hr class="cf-divider">
+        <% docKinds.forEach(function (kind) { %>
+          <% if (issued[kind]) { return; } %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div><%= docWords[kind] %></div>
+              <div class="small muted">
+                <% if (ready[kind]) { %>Ready to issue.<% } else { %>
+                  <%= kind === 'check_in_form' ? 'Available after check-in.' : (kind === 'check_out_form' ? 'Available after check-out.' : 'Available after the placement is confirmed.') %>
+                <% } %>
+              </div>
+            </div>
+            <% if (ready[kind]) { %>
+              <form method="post" action="/housing/allocations/<%= al.id %>/documents">
+                <input type="hidden" name="kind" value="<%= kind %>">
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Issue</button>
+              </form>
+            <% } %>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+
+    <% if (al.checked_in_on || al.checked_out_on) { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>Check records</h2></div>
+        <div class="cf-card-body">
+          <% if (al.checked_in_on) { %>
+            <div class="cf-tile">
+              <strong>Checked in <%= fmt.date(al.checked_in_on) %></strong>
+              <div class="small muted">
+                Identity: <%= al.identity_method || '—' %>
+                <% if (al.check_in_rating) { %> · condition <%= al.check_in_rating %><% } %>
+                · keys issued: <%= keys(al.keys_issued) %>
+                <% if (al.check_in_note) { %><br><%= al.check_in_note %><% } %>
+              </div>
+              <div class="small muted">
+                Meters at check-in:
+                water <%= meters.water !== undefined ? meters.water : '—' %>,
+                electricity <%= meters.electricity !== undefined ? meters.electricity : '—' %>
+                <% if (meters.gas !== undefined) { %>, gas <%= meters.gas %><% } %>
+              </div>
+            </div>
+          <% } %>
+          <% if (al.checked_out_on) { %>
+            <div class="cf-tile">
+              <strong>Checked out <%= fmt.date(al.checked_out_on) %></strong>
+              <div class="small muted">
+                <% if (al.check_out_rating) { %>Condition <%= al.check_out_rating %> · <% } %>
+                keys returned: <%= keys(al.keys_returned) %> · missing: <%= keys(al.keys_missing) %>
+                · charges <%= fmt.money(al.outstanding_charges_zar) %>
+                <% if (al.outstanding_issues) { %><br><%= al.outstanding_issues %><% } %>
+                <% if (al.check_out_note) { %><br><%= al.check_out_note %><% } %>
+              </div>
+            </div>
+          <% } %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (al.status === 'completed' || (reputation && reputation.count)) { %>
+      <div class="cf-card" id="review">
+        <div class="cf-card-head row spread wrap">
+          <h2>Review this resident</h2>
+          <% if (reputation && reputation.count) { %>
+            <span class="small muted">
+              <span class="cf-stars"><%= stars(reputation.average) %></span>
+              <%= reputation.average %>/5 from <%= reputation.count %> host review<%= reputation.count === 1 ? '' : 's' %>
+            </span>
+          <% } %>
+        </div>
+        <div class="cf-card-body">
+          <p class="small muted">
+            A review is what other hosts read before they accept this person. It can be written once
+            the stay has ended — this one
+            <%= al.status === 'completed' ? 'has, so it is ready for your verdict.' : 'is still live, so it opens after check-out.' %>
+          </p>
+
+          <% if (mayReview) { %>
+            <form method="post" action="/housing/allocations/<%= al.id %>/review" class="cf-grid">
+              <div class="cf-field">
+                <label class="cf-label" for="review-rating">Your rating</label>
+                <select class="cf-select" id="review-rating" name="rating" required>
+                  <option value="5">5 — Excellent resident</option>
+                  <option value="4">4 — Good</option>
+                  <option value="3">3 — Average</option>
+                  <option value="2">2 — Problems</option>
+                  <option value="1">1 — Would not rent to again</option>
+                </select>
+              </div>
+              <div class="cf-field">
+                <label class="cf-label" for="review-comment">What happened (optional, kept on the record)</label>
+                <textarea class="cf-input" id="review-comment" name="comment" rows="3" maxlength="1200"
+                          placeholder="Paid on time, left the room clean."></textarea>
+              </div>
+              <div class="row wrap"><button type="submit" class="cf-btn cf-btn-primary">Save review</button></div>
+            </form>
+          <% } else if (al.status === 'completed' && alreadyReviewed) { %>
+            <div class="small muted">You have reviewed this stay. Other hosts can read it now.</div>
+          <% } %>
+
+          <% if (reputation && reputation.reviews.length) { %>
+            <hr class="cf-divider">
+            <h3 class="small muted">What hosts have said about <%= al.tenant_name %></h3>
+            <% reputation.reviews.forEach(function (review) { %>
+              <div class="cf-tile">
+                <div class="row spread wrap">
+                  <div class="grow">
+                    <span class="cf-stars"><%= stars(review.rating) %></span>
+                    <strong><%= review.rating %>/5</strong>
+                    <span class="small muted">by <%= review.reviewer_name || 'a host' %><%= Number(review.allocation_id) === Number(al.id) ? ' (this stay)' : '' %></span>
+                  </div>
+                  <span class="small muted"><%= fmt.datetime(review.created_at) %></span>
+                </div>
+                <div class="small muted">
+                  <%= review.property_name %><%= review.property_city ? ` · ${review.property_city}` : '' %>
+                  — <%= review.room_number ? `Room ${review.room_number} ` : '' %><%= review.room_title %>
+                </div>
+                <% if (review.comment) { %><div><%= review.comment %></div><% } %>
+              </div>
+            <% }); %>
+          <% } else { %>
+            <div class="small muted">No host has reviewed <%= al.tenant_name %> yet.</div>
+          <% } %>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (transfers.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-head"><h2>Transfers</h2></div>
+        <div class="cf-card-body">
+          <% transfers.forEach(function (t) { %>
+            <div class="cf-tile">
+              <div>
+                <strong>Bed <%= t.from_bed_number %> → bed <%= t.to_bed_number %></strong>
+                <span class="cf-chip"><%= t.status %></span>
+              </div>
+              <div class="small muted">
+                <%= t.from_room %> → <%= t.to_room %> · effective <%= fmt.date(t.effective_on) %>
+                · <%= t.reason %>
+              </div>
+            </div>
+          <% }); %>
+        </div>
+      </div>
+    <% } %>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>History</h2></div>
+      <div class="cf-card-body">
+        <% if (!history.length) { %>
+          <p class="small muted">No history recorded.</p>
+        <% } %>
+        <% history.forEach(function (h) { %>
+          <div class="cf-tile row spread wrap">
+            <div class="grow">
+              <div>
+                <% if (h.from_status) { %><span class="cf-chip"><%= h.from_status %></span> → <% } %>
+                <strong><%= h.to_status %></strong>
+                <% if (h.reason) { %> · <%= h.reason %><% } %>
+              </div>
+              <div class="small muted">
+                <%= h.by_name || 'System' %> · <%= fmt.datetime(h.at) %>
+              </div>
+            </div>
+          </div>
+        <% }); %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

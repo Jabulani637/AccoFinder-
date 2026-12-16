@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
 const { RentService } = require('../src/services/RentService');
 
 const SRC = path.join(__dirname, '..', 'src');
-const ORIGIN = 'http://pay.accofinder.localhost';
+const ORIGIN = 'http://pay.accofinder.test';
 
 /**
  * The route table, read from where it is written: `this.http.get('<path>', <guards>, h(...))`.

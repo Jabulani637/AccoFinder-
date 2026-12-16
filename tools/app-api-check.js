@@ -308,7 +308,7 @@ async function main() {
   if (webFound.port !== 3020 || accountFound.port !== 8000) {
     ok('topology', `not the platform's own ports; this instance pair is what tools/phone-preview.ps1 starts for a LAN`);
   } else {
-    ok('topology', 'the platform’s own instances (the ones a browser on accofinder.localhost uses)');
+    ok('topology', 'the platform’s own instances (the ones a browser on accofinder.test uses)');
   }
 
   // Home / Find: the listings envelope, then the filter vocabulary the sheet sends.

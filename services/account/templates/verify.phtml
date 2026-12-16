@@ -9,7 +9,7 @@
  * There is deliberately no "text me instead" control here: /api/verify/resend answers a
  * known address with no phone by 422-ing, which would turn this public page into a way to
  * ask whether an address is registered. Sign-up already texts a code when a number was given.
- * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $roleLanding, $prefillEmail,
+ * Vars: $next, $fallbackUrl, $nextParam, $nextExplicit, $prefillEmail,
  *       $codeTtlMinutes, $resendSeconds, $isDev.
  */
 ?>
@@ -30,6 +30,7 @@
             <?php else: ?>
                 <p class="cf-auth-sub" id="verify-sub">We sent a code to the email address you signed up with.</p>
             <?php endif; ?>
+            <p class="cf-help">Not in your inbox after a minute? Check the spam folder, then ask for a new code.</p>
 
             <form id="verify-form" autocomplete="on">
                 <label class="cf-label" for="email">Email address</label>
@@ -74,7 +75,6 @@
     (function () {
         const NEXT = <?= ej($next ?: ($fallbackUrl ?? '/')) ?>;
         const NEXT_EXPLICIT = <?= ej((bool) ($nextExplicit ?? false)) ?>;
-        const ROLE_LANDING = <?= ej($roleLanding ?? []) ?>;
         const form = document.getElementById('verify-form');
         const errorBox = document.getElementById('form-error');
         const devHint = document.getElementById('dev-hint');
@@ -92,8 +92,11 @@
         // sending them back to /login to retype a password they just proved.
         let pending = null;
 
-        function targetFor(user) {
-            return (NEXT_EXPLICIT ? NEXT : null) || ROLE_LANDING[user && user.role] || NEXT;
+        function landingTarget() {
+            // Empty unless somebody asked for a destination: /session-check then sends the member to the
+            // desk their grants open, which for a brand-new account is the mart and for a verified landlord
+            // is the portal. The page cannot know either, and used to guess from `role`.
+            return NEXT_EXPLICIT ? NEXT : '';
         }
 
         function showChallenge(challenge) {
@@ -136,7 +139,7 @@
                     button.disabled = false;
                     return;
                 }
-                cfAfterSignIn(targetFor(data && data.user));
+                cfAfterSignIn(landingTarget());
             } catch (err) {
                 errorBox.textContent = err.message;
                 button.disabled = false;

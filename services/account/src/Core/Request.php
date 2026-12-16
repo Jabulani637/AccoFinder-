@@ -98,6 +98,23 @@ final class Request
         return new self($this->method, $this->path, $this->query, $this->body, $this->headers, $this->cookies, $this->server, $params);
     }
 
+    /**
+     * Uploaded files in PHP's own $_FILES shape, keyed by form field name.
+     *
+     * Read from the superglobal rather than carried as an eighth constructor argument for one reason:
+     * parseBody() already has to know about $_POST, and a multipart body populates $_POST *and* $_FILES
+     * while leaving `php://input` empty — so the two halves of one request are already split across a
+     * parameter and a superglobal, and a caller that wanted them together would have to be constructed
+     * twice. PHP fills $_FILES once per request, and this service handles exactly one request per
+     * invocation (public/index.php), so the read cannot straddle two uploads.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function files(): array
+    {
+        return $_FILES ?? [];
+    }
+
     public function param(string $name, ?string $default = null): ?string
     {
         return $this->params[$name] ?? $default;

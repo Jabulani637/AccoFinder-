@@ -1,6 +1,6 @@
 # services/portal — AccoFinder landlord portal
 
-`http://portal.accofinder.localhost` (dev port **3100**) — the product a landlord actually
+`http://portal.accofinder.test` (dev port **3100**) — the product a landlord actually
 uses: sign in with the shared `cf_session` cookie, create and edit listings, upload photos,
 submit for staff review, then accept or decline applications.
 
@@ -25,9 +25,9 @@ npm start                  # or: npm run dev (node --watch), or node src/server.
 ```
 
 Start it alongside the other services and the gateway (:80), which routes
-`portal.accofinder.localhost` here. Starting the process directly is fine — hit
+`portal.accofinder.test` here. Starting the process directly is fine — hit
 `http://127.0.0.1:3100` for the API — but the browser only sends the shared
-`.accofinder.localhost` cookie when you go through `http://portal.accofinder.localhost`,
+`.accofinder.test` cookie when you go through `http://portal.accofinder.test`,
 which is where the HTML pages work.
 
 Requires: PostgreSQL on `CF_DB_HOST:CF_DB_PORT` with `db/schema.sql` + `db/seeds/*` loaded,
@@ -45,7 +45,7 @@ users are rejected too (CONTRACTS §2).
 | `CF_SERVICE` / `CF_ENV` / `CF_PORT` | `portal` · `development` · `3100` | |
 | `CF_DB_HOST/PORT/NAME/USER/PASSWORD` | 127.0.0.1 · 5433 · accofinder · acco_service | no `search_path`; every repository fully qualifies its tables |
 | `CF_DB_POOL_MAX` / `CF_DB_SSL` | `6` / `false` | |
-| `CF_COOKIE_NAME` / `CF_COOKIE_DOMAIN` / `CF_COOKIE_SECURE` | `cf_session` · `.accofinder.localhost` · `false` | minted by services/account, read-only here |
+| `CF_COOKIE_NAME` / `CF_COOKIE_DOMAIN` / `CF_COOKIE_SECURE` | `cf_session` · `.accofinder.test` · `false` | minted by services/account, read-only here |
 | `CF_ACCOUNT_API` | `http://127.0.0.1:8000` | **identity origin** — `GET /api/session/validate`, `GET /api/users/:id`, `POST /api/logout` |
 | `CF_INTERNAL_SECRET` | dev fallback in `Config.js` | sent as `X-Internal-Token` on every identity call; set it in every real env |
 | `CF_IDENTITY_TIMEOUT_MS` | `2000` | per identity call (§9.1.2 request-path cap); slower/failed calls ⇒ 503 `identity_unavailable` |

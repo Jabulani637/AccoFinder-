@@ -53,6 +53,13 @@ class IdentityClient {
     this.internalHeaders = { 'x-internal-token': config.internalSecret };
     /** @type {Map<string, {user: User|null, expiresAt: number}>} */
     this.cache = cache || new Map();
+    /**
+     * Directory searches, keyed by term. Separate from the identity cache because the value
+     * is a list of ids, not a User — and a search page rendered twice in a minute should not
+     * cost two hops.
+     * @type {Map<string, {ids: number[], expiresAt: number}>}
+     */
+    this.searchCache = new Map();
     this.consecutiveFailures = 0;
     this.breakerOpenUntil = 0;
     this.outageUntil = 0;
@@ -166,6 +173,44 @@ class IdentityClient {
       out.set(id, await this.user(id));
     }
     return out;
+  }
+
+  /**
+   * Ids of the landlords whose name matches a search term (CONTRACTS §4 directory search).
+   *
+   * The listing row carries `landlord_id`; only account knows the name, so the search box's
+   * "people" half is answered by asking who matches and then filtering listings on the ids.
+   * Never throws: an identity outage costs the people half of the search, not the page.
+   * @returns {Promise<number[]>}
+   */
+  async searchUserIds(term, { role = 'landlord', limit = 100 } = {}) {
+    const q = String(term || '').trim().slice(0, 120);
+    if (!q) return [];
+    const key = `search:${role}:${q.toLowerCase()}`;
+    const cached = this.searchCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.ids;
+
+    for (const host of this.hosts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await host.client.get(
+          `/api/internal/users?q=${encodeURIComponent(q)}&role=${encodeURIComponent(role)}&per_page=${Number(limit) || 100}`,
+          { headers: this.internalHeaders },
+        );
+        if (!res.ok || !res.body || !Array.isArray(res.body.users)) continue;
+        const ids = res.body.users
+          .map((u) => Number(u && u.id))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (this.searchCache.size >= 500) this.searchCache.clear();
+        this.searchCache.set(key, { ids, expiresAt: Date.now() + this.ttlMs });
+        this.recordSuccess();
+        return ids;
+      } catch (err) {
+        this.lastProblem = `${host.label}: ${err.message}`;
+      }
+    }
+    if (this.logger) this.logger.warn(`directory search unavailable for "${q}" (identity down?)`);
+    return [];
   }
 
   /**

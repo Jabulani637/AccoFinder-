@@ -1,0 +1,157 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Agencies</h1>
+    <p class="muted">Register an agency and send its owner the invite. A suspended agency keeps its data but its staff cannot open any property.</p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+
+<% if (invitedUrl) { %>
+  <div class="cf-card cf-flash cf-flash-success" role="status">
+    <div class="cf-card-title">Owner invite ready</div>
+    <p class="muted small">Send this link to the agency owner. It stops working once they set a password, and the agency cannot accept mandates until they have.</p>
+    <div class="cf-copy-row">
+      <input class="cf-input" type="text" readonly value="<%= invitedUrl %>" aria-label="Agency owner invite link">
+      <button class="cf-btn" type="button" data-copy="<%= invitedUrl %>">Copy link</button>
+      <a class="cf-btn cf-btn-primary" href="mailto:?subject=<%= encodeURIComponent('Your AccoFinder agency account') %>&body=<%= encodeURIComponent('Your agency has been registered on AccoFinder. Set up the owner account here: ' + invitedUrl) %>">Email it</a>
+    </div>
+  </div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Register an agency</div>
+  <div class="cf-card-sub">The owner account is created when they accept the invite, with role “agency”.</div>
+  <form method="post" action="/admin/agencies" class="cf-form cf-form-grid">
+    <label>Agency name
+      <input class="cf-input" type="text" name="name" required minlength="2" maxlength="120">
+    </label>
+    <label>Registration number (optional)
+      <input class="cf-input" type="text" name="reg_no" maxlength="60">
+    </label>
+    <label>Owner email
+      <input class="cf-input" type="email" name="email" required maxlength="254">
+    </label>
+    <label>Default fee %
+      <input class="cf-input" type="number" name="fee_pct" min="0" max="50" step="0.5" value="15" required>
+    </label>
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Register and create invite</button>
+    </div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Registered agencies</div>
+  <% if (!rows.length) { %>
+    <div class="cf-empty"><p class="muted small">None yet.</p></div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Agency</th><th>Owner</th><th>Fee</th><th>Mandates</th><th>Staff</th><th>Leads</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          <% rows.forEach((a) => { %>
+            <tr>
+              <td class="cf-row-title">
+                <%= a.name %>
+                <% if (a.is_platform) { %><span class="cf-status cf-status-live">Built-in host</span><% } %>
+                <div class="small muted"><%= a.reg_no ? 'Reg ' + a.reg_no : 'no registration number' %></div>
+              </td>
+              <td>
+                <% if (a.is_platform) { %>
+                  <span class="muted small">Operated by platform staff</span>
+                <% } else if (a.owner_user_id) { %>
+                  <span class="cf-status cf-status-live">Joined</span>
+                <% } else { %>
+                  <span class="cf-status cf-status-submitted">Invite pending</span>
+                  <div class="small muted"><%= a.invited_email %></div>
+                <% } %>
+              </td>
+              <td><%= a.fee_pct %>%</td>
+              <td class="cf-num"><%= a.active_mandates %></td>
+              <td class="cf-num"><%= a.active_staff %></td>
+              <td class="cf-num"><%= a.leads %><div class="small muted"><%= a.signed_leads %> signed</div></td>
+              <td><span class="cf-status cf-status-<%= a.status === 'active' ? 'live' : 'rejected' %>"><%= a.status %></span></td>
+              <td class="cf-num">
+                <form method="post" action="/admin/agencies/<%= a.id %>/status" class="cf-inline-form">
+                  <input type="hidden" name="status" value="<%= a.status === 'active' ? 'suspended' : 'active' %>">
+                  <button class="cf-btn <%= a.status === 'active' ? 'cf-btn-danger' : '' %>" type="submit"><%= a.status === 'active' ? 'Suspend' : 'Reactivate' %></button>
+                </form>
+              </td>
+            </tr>
+            <% if (a.invite_url) { %>
+              <tr class="cf-invite-row">
+                <td colspan="8">
+                  <span class="small muted">Owner has not accepted yet — send them this link:</span>
+                  <div class="cf-copy-row">
+                    <input class="cf-input" type="text" readonly value="<%= a.invite_url %>" aria-label="Invite link for <%= a.name %>">
+                    <button class="cf-btn" type="button" data-copy="<%= a.invite_url %>">Copy link</button>
+                  </div>
+                </td>
+              </tr>
+            <% } %>
+            <tr class="cf-invite-row">
+              <td colspan="8">
+                <details <%= team === Number(a.id) ? 'open' : '' %>>
+                  <summary class="small">Team (<%= a.members.filter((m) => m.status === 'active').length %> active)</summary>
+                  <div style="margin-top: .75rem">
+                    <% if (a.members.length) { %>
+                      <div class="cf-table-wrap">
+                        <table class="cf-table">
+                          <thead><tr><th>Person</th><th>Role</th><th>Status</th><th></th></tr></thead>
+                          <tbody>
+                            <% a.members.forEach((m) => { %>
+                              <tr>
+                                <td><%= m.full_name || m.email %><div class="small muted"><%= m.email %></div></td>
+                                <td><%= m.role %></td>
+                                <td><span class="cf-status cf-status-<%= m.status === 'active' ? 'live' : (m.status === 'invited' ? 'submitted' : 'rejected') %>"><%= m.status %></span></td>
+                                <td class="cf-num">
+                                  <% if (m.status === 'invited' && m.invite_url) { %>
+                                    <input class="cf-input" type="text" readonly value="<%= m.invite_url %>" aria-label="Invite link for <%= m.email %>">
+                                    <button class="cf-btn" type="button" data-copy="<%= m.invite_url %>">Copy link</button>
+                                  <% } else if (m.status === 'active') { %>
+                                    <form method="post" action="/admin/agencies/<%= a.id %>/staff/<%= m.id %>/revoke" class="cf-inline-form">
+                                      <button class="cf-btn cf-btn-danger" type="submit">Remove</button>
+                                    </form>
+                                  <% } %>
+                                </td>
+                              </tr>
+                            <% }) %>
+                          </tbody>
+                        </table>
+                      </div>
+                    <% } else { %>
+                      <p class="muted small">No staff yet.</p>
+                    <% } %>
+                    <form method="post" action="/admin/agencies/<%= a.id %>/staff/invite" class="cf-form cf-form-grid" style="margin-top: .75rem">
+                      <label>Full name
+                        <input class="cf-input" type="text" name="full_name" required minlength="2" maxlength="120">
+                      </label>
+                      <label>Email
+                        <input class="cf-input" type="email" name="email" required maxlength="254">
+                      </label>
+                      <label>Role
+                        <select class="cf-input" name="role">
+                          <option value="manager">manager</option>
+                          <option value="agent">agent</option>
+                          <option value="housekeeper">housekeeper</option>
+                        </select>
+                      </label>
+                      <div class="cf-form-actions">
+                        <button class="cf-btn" type="submit">Invite staff</button>
+                      </div>
+                    </form>
+                  </div>
+                </details>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

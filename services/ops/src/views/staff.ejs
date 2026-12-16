@@ -1,0 +1,98 @@
+<%- include('partials/header') %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Staff at <%= scope.property.name %></h1>
+    <p class="muted">Managers run the desk and the reports; housekeepers see the cleaning board. Access is per property.</p>
+  </div>
+  <a class="cf-btn" href="/?property=<%= scope.property.id %>">Back to dashboard</a>
+</div>
+
+<% if (invitedUrl) { %>
+  <div class="cf-card cf-flash cf-flash-success" role="status">
+    <div class="cf-card-title">Invite ready</div>
+    <p class="muted small">Send this link to your new team member. It stops working once they set a password.</p>
+    <div class="cf-copy-row">
+      <input class="cf-input" type="text" readonly value="<%= invitedUrl %>" aria-label="Invite link">
+      <button class="cf-btn" type="button" data-copy="<%= invitedUrl %>">Copy link</button>
+      <a class="cf-btn cf-btn-primary" href="mailto:?subject=<%= encodeURIComponent('Your AccoFinder ops invite') %>&body=<%= encodeURIComponent('You have been added to ' + scope.property.name + ' on AccoFinder. Set your password here: ' + invitedUrl) %>">Email it</a>
+    </div>
+  </div>
+<% } %>
+
+<% if (error) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Invite someone</div>
+  <div class="cf-card-sub">The account is created when they accept, with their own password.</div>
+  <form method="post" action="/staff/invite" class="cf-form cf-form-grid">
+    <label>Full name
+      <input class="cf-input" type="text" name="full_name" required maxlength="120" value="<%= form.full_name || '' %>">
+    </label>
+    <label>Email
+      <input class="cf-input" type="email" name="email" required maxlength="254" value="<%= form.email || '' %>">
+    </label>
+    <label>Role
+      <select class="cf-input" name="role">
+        <option value="manager" <%= (form.role || '') === 'manager' ? 'selected' : '' %>>Manager — desk, reports, documents</option>
+        <option value="housekeeper" <%= (form.role || 'housekeeper') === 'housekeeper' ? 'selected' : '' %>>Housekeeper — cleaning board</option>
+      </select>
+    </label>
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Create invite</button>
+    </div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">People with access</div>
+  <% if (!team.length) { %>
+    <div class="cf-empty">
+      <p><strong>Just you, for now.</strong></p>
+      <p class="muted small">Invite a manager to run the desk, or a housekeeper to work the cleaning board.</p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>Person</th><th>Email</th><th>Role</th><th>Status</th><th>Since</th><th></th></tr></thead>
+        <tbody>
+          <% team.forEach((m) => { %>
+            <tr>
+              <td class="cf-row-title"><%= m.display_name %></td>
+              <td><%= m.email %></td>
+              <td><%= m.role %></td>
+              <td>
+                <span class="<%= fmt.statusClass(m.status === 'active' ? 'live' : (m.status === 'invited' ? 'submitted' : 'rejected')) %>"><%= m.status %></span>
+              </td>
+              <td><%= m.accepted_at ? fmt.date(m.accepted_at) : (m.invited_at ? 'invited ' + fmt.date(m.invited_at) : '—') %></td>
+              <td class="cf-num">
+                <% if (m.status !== 'revoked') { %>
+                  <form method="post" action="/staff/<%= m.id %>/revoke" class="cf-inline-form">
+                    <button class="cf-btn cf-btn-danger" type="submit">Remove</button>
+                  </form>
+                <% } else { %>
+                  <span class="small muted">revoked</span>
+                <% } %>
+              </td>
+            </tr>
+            <% if (m.status === 'invited' && m.invite_url) { %>
+              <tr class="cf-invite-row">
+                <td colspan="6">
+                  <span class="small muted">Not accepted yet — send them this link:</span>
+                  <div class="cf-copy-row">
+                    <input class="cf-input" type="text" readonly value="<%= m.invite_url %>" aria-label="Invite link for <%= m.email %>">
+                    <button class="cf-btn" type="button" data-copy="<%= m.invite_url %>">Copy link</button>
+                  </div>
+                </td>
+              </tr>
+            <% } %>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

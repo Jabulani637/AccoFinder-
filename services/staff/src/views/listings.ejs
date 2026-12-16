@@ -4,7 +4,7 @@
 <div class="cf-page-head">
   <div>
     <h1>All listings</h1>
-    <p class="muted small">Staff oversight browse — read-only here. Transitions: landlords move
+    <p class="muted small">Staff oversight browse — read-only here. Transitions: accommodation providers move
       draft → submitted and live ⇄ deactivated in the portal; staff move submitted → live / rejected on the review page.
       <span class="cf-chip">rows from <%= result.source %></span></p>
   </div>
@@ -26,7 +26,7 @@
 
   <form class="cf-search" method="get" action="/listings">
     <% if (result.status !== 'all') { %><input type="hidden" name="status" value="<%= result.status %>"><% } %>
-    <input class="cf-input" type="search" name="q" value="<%= result.q %>" placeholder="Search title, city, address or landlord">
+    <input class="cf-input" type="search" name="q" value="<%= result.q %>" placeholder="Search title, city, address or accommodation provider">
     <button class="cf-btn cf-btn-primary" type="submit">Search</button>
     <% if (result.q) { %><a class="cf-btn" href="/listings<%= fmt.qs({ status: result.status === 'all' ? '' : result.status }) %>">Clear</a><% } %>
   </form>
@@ -37,7 +37,7 @@
     <table class="cf-table">
       <thead>
         <tr>
-          <th>#</th><th>Listing</th><th>Type</th><th>Landlord</th><th>City</th>
+          <th>#</th><th>Listing</th><th>Type</th><th>Accommodation Provider</th><th>City</th>
           <th class="cf-num">Rent</th><th>Status</th><th>Updated</th><th></th>
         </tr>
       </thead>

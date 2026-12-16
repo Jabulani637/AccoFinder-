@@ -1,0 +1,103 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread wrap">
+        <div>
+          <h1>Questions — <%= listing.title %></h1>
+          <div class="small muted">
+            <%= counts.questions %> public question<%= counts.questions === 1 ? '' : 's' %>
+            · <%= counts.waiting %> waiting for your answer
+            · <%= counts.replies %> repl<%= counts.replies === 1 ? 'y' : 'ies' %>
+            <% if (counts.hidden) { %> · <%= counts.hidden %> hidden<% } %>
+          </div>
+        </div>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-sm" href="/listings">&larr; Listings</a>
+          <a class="cf-btn cf-btn-sm" href="<%= webUrl %>/listing/<%= listing.id %>#questions"
+             target="_blank" rel="noopener">View on www ↗</a>
+        </div>
+      </div>
+      <div class="cf-card-body">
+        <p class="small muted">
+          Anything a resident asks here is public. Answer in place; a hidden post comes off the
+          listing but is never deleted, so you can put it back.
+        </p>
+      </div>
+    </div>
+
+    <% if (!threads.length) { %>
+      <div class="cf-card">
+        <div class="cf-card-body">
+          <div class="cf-empty small">
+            No public questions on this listing yet. When a verified resident asks one on the
+            listing page, it appears here and on your dashboard.
+          </div>
+        </div>
+      </div>
+    <% } %>
+
+    <% threads.forEach(function (thread) { %>
+      <div class="cf-card" id="q-<%= thread.id %>">
+        <div class="cf-card-head row spread wrap">
+          <div class="row wrap">
+            <span class="cf-chip"><%= thread.authorName %></span>
+            <% if (thread.authorRole === 'landlord') { %><span class="cf-chip">accommodation provider</span><% } %>
+            <% if (thread.waiting) { %><span class="cf-status cf-status-pending">waiting for your answer</span><% } %>
+            <% if (thread.status === 'hidden') { %><span class="cf-status cf-status-rejected">hidden</span><% } %>
+          </div>
+          <span class="small muted"><%= fmt.datetime(thread.createdAt) %> · <%= fmt.ago(thread.createdAt) %></span>
+        </div>
+        <div class="cf-card-body">
+          <p><%= thread.body %></p>
+
+          <% thread.replies.forEach(function (reply) { %>
+            <div class="cf-card" style="margin-top:12px">
+              <div class="cf-card-head row spread wrap">
+                <div class="row wrap">
+                  <span class="cf-chip"><%= reply.authorRole === 'landlord' ? 'You' : reply.authorName %></span>
+                  <% if (reply.authorRole === 'landlord') { %><span class="cf-chip">accommodation provider</span><% } %>
+                  <% if (reply.status === 'hidden') { %><span class="cf-status cf-status-rejected">hidden</span><% } %>
+                </div>
+                <span class="small muted"><%= fmt.ago(reply.createdAt) %></span>
+              </div>
+              <div class="cf-card-body">
+                <p><%= reply.body %></p>
+                <form method="post"
+                      action="/listings/<%= listing.id %>/questions/<%= reply.id %>/<%= reply.status === 'hidden' ? 'reveal' : 'hide' %>">
+                  <button type="submit" class="cf-btn cf-btn-sm">
+                    <%= reply.status === 'hidden' ? 'Reveal' : 'Hide' %>
+                  </button>
+                </form>
+              </div>
+            </div>
+          <% }); %>
+
+          <% if (thread.status !== 'hidden') { %>
+            <form method="post" action="/listings/<%= listing.id %>/questions/<%= thread.id %>/reply"
+                  class="cf-field" style="margin-top:12px">
+              <label class="cf-label" for="qa-reply-<%= thread.id %>">Your answer</label>
+              <textarea class="cf-input" id="qa-reply-<%= thread.id %>" name="body" rows="3"
+                        required minlength="2" maxlength="1200"
+                        placeholder="Answer the question publicly…"></textarea>
+              <div class="row wrap">
+                <button type="submit" class="cf-btn cf-btn-primary">Post answer</button>
+              </div>
+            </form>
+          <% } %>
+
+          <form method="post" action="/listings/<%= listing.id %>/questions/<%= thread.id %>/<%= thread.status === 'hidden' ? 'reveal' : 'hide' %>">
+            <button type="submit" class="cf-btn cf-btn-sm">
+              <%= thread.status === 'hidden' ? 'Reveal question' : 'Hide question' %>
+            </button>
+          </form>
+        </div>
+      </div>
+    <% }); %>
+  </main>
+</div>
+<%- include('partials/foot') %>

@@ -42,6 +42,8 @@ class AuthController {
         role: user.role,
         is_verified: user.is_verified,
         is_suspended: user.is_suspended,
+        // Brief §4: the shared bar opens a door per grant, so the list has to travel with the answer it reads.
+        capabilities: user.capabilities || [],
       },
       staff: this.auth.isStaff(user),
       service: this.config.serviceName,
