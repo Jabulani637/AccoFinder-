@@ -148,8 +148,8 @@ class ListingController extends Controller {
          it is `canOfferNow`, and the row plus rollout is the helper's own question. */
       canOfferNow,
       offerFace: face,
-      // Drawn only when this visitor's own account can hold a save, so a landlord browsing the
-      // marketplace is not offered a heart that would write a row nobody will ever count.
+      // Drawn only when this visitor's own account can hold a save — an identity with the §2 suspension
+      // rule, not a desk: a member approved as a host or a provider still has a shortlist of their own.
       canSave: Boolean(this.demand && this.demand.canTrack(req.user)),
       budgets: Budget.chips(),
     };

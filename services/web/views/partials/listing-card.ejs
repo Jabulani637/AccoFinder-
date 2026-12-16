@@ -19,8 +19,8 @@
      refuses to ship. `listings.listing_demand_event` now exists, so it is a real form that posts: the
      button is still enhanced into a fetch() by `public/js/cards.js`, and with JavaScript off the press
      reloads this page, at the same filters, with a flash naming the state it reached.
-     `canSave` is the same predicate the read uses, so a landlord browsing the market is not offered a
-     heart that would store a row nobody counts and then draw it empty tomorrow. */
+     `canSave` is the same predicate the read uses — a member's identity, not their desk (§2.6) — so a
+     heart is never drawn on one page and refused on the next, and never drawn where nothing would store. */
   const saveable = typeof canSave !== 'undefined' && canSave === true && !listing.isFixture;
   const saveBack = (typeof savedReturn !== 'undefined' && savedReturn) || urls.listing(listing.id);
 %>

@@ -20,6 +20,11 @@
  * beacon: a browser that blocks JavaScript still reads a listing, and a page nobody read should not
  * count as somebody who might rent it.
  *
+ * Whose marks may be *stored* is a question about the member, and whose *count as demand* is a question
+ * about somebody else's rent number, so this file pins both separately. Brief §2 lets one account rent a
+ * flat, host a flat and fix a boiler at the same time; the gate used to read the legacy `role` word, which
+ * meant an approval cost a person their shortlist, and §2.6's fix is that it cannot.
+ *
  * `StubDb` is for the statements — it prints the SQL so the conflict targets can be read. `FakeDb` is
  * for the rules — it is a small in-memory table that honours both unique indexes, so a sequence of
  * presses behaves the way the real deduplication would and the service is not testing its own mock.
@@ -44,6 +49,17 @@ const SearchController = require('../src/controllers/SearchController');
 
 const SEEKER = { id: 7, role: 'seeker', isSeeker: true, canApply: true };
 const LANDLORD = { id: 3, role: 'landlord', isSeeker: false, canApply: false };
+
+/* The members brief §2 allows one account to be, spelled the way the identity payload spells them today.
+   `role` keeps its legacy word on purpose: a stale mirror is exactly the state these tests are about,
+   since `RoleApplicationService::revoke()` leaves the column alone when the other desk is still held. */
+const HOST = { id: 13, role: 'landlord', isSeeker: false, capabilities: ['host'], canHost: true };
+const PROVIDER = { id: 14, role: 'provider', isSeeker: false, capabilities: ['provider'], canProvide: true };
+const BOTH = { id: 15, role: 'seeker', capabilities: ['host', 'provider'], canHost: true, canProvide: true };
+/** A revoked provider who still hosts: the mirror still says `provider`, the grants say only `host`. */
+const REVOKED = { id: 16, role: 'provider', capabilities: ['host'], canHost: true };
+const STAFF = { id: 17, role: 'staff', isStaff: true, capabilities: ['staff'] };
+
 const viewsDir = path.join(__dirname, '..', 'views');
 
 // ============================================================ the two database stand-ins
@@ -85,7 +101,12 @@ class StubDb {
 class FakeDb extends StubDb {
   constructor(over = {}) {
     super(over);
-    this.table = (over.saved || []).map((id) => ({ listing_id: Number(id), user_id: 7, kind: 'save' }));
+    /* `saved: [7]` is the sample seeker's bookmark; `saved: [[7, 13]]` is somebody else's, in the same
+       pair shape `viewed` takes. The multi-role tests need a second member's rows, so they can prove a
+       host's page fills *their* hearts and not the seeker's. */
+    this.table = (over.saved || []).map((entry) => (Array.isArray(entry)
+      ? { listing_id: Number(entry[0]), user_id: Number(entry[1]), kind: 'save' }
+      : { listing_id: Number(entry), user_id: 7, kind: 'save' }));
     this.views = (over.viewed || []).map(([l, u]) => ({ listing_id: l, user_id: u, kind: 'view' }));
     this.nextId = 1;
   }
@@ -128,6 +149,16 @@ class FakeDb extends StubDb {
 
   async all(sql, params) {
     this.note(sql, params);
+    const flat = sql.replace(/\s+/g, ' ');
+    // `savedFor()` asks for one member's whole shortlist: `[userId, limit]`, ordered by when it was saved.
+    if (/ORDER BY created_at DESC/.test(flat)) {
+      const [userId, limit] = params || [];
+      return this.table
+        .filter((r) => r.kind === 'save' && r.user_id === Number(userId))
+        .slice(-Math.max(1, Number(limit) || 0))
+        .reverse()
+        .map((r, n) => ({ listing_id: String(r.listing_id), saved_at: new Date(1700000000000 + n * 1000) }));
+    }
     const [userId, ids] = params || [];
     return this.table
       .filter((r) => r.kind === 'save' && r.user_id === Number(userId) && ids.includes(r.listing_id))
@@ -234,42 +265,88 @@ test('idList takes models, numbers and strings, and drops everything that is not
 
 // ============================================================ service: who may be counted
 
-test('only a signed-in, unsuspended seeker is recorded, and the same rule reads and writes', () => {
+test('a member is recorded whoever they have been approved as, and the same rule reads and writes', () => {
+  /* The identity path hands over a plain object here and a `User` model there; both spell the same
+     person, and a heart that worked for only one of them would be drawn on a guess. The desk a member
+     holds is not part of the question — brief §2 says one account rents, hosts and fixes boilers, and
+     `listing_demand_event` rows are that person's own bookmarks. */
   const ok = [
     SEEKER,
-    // The identity path hands over a plain object here and a model there; both spell the same person,
-    // and a heart that worked for only one of them would be drawn on a guess.
     { id: '12', role: 'seeker' },
     { id: 12, isSeeker: true },
+    LANDLORD,
+    HOST,
+    { id: 3, role: 'landlord' },
+    { id: 4, role: 'provider' },
+    PROVIDER,
+    BOTH,
+    REVOKED,
+    STAFF,
+    { id: 20, role: 'landlord', isVerified: true, canHost: true },
   ];
   for (const user of ok) assert.equal(DemandService.canTrack(user), true, JSON.stringify(user));
 
   const no = [
     null, undefined, {},
-    LANDLORD,
-    { id: 3, role: 'landlord' },
-    { id: 4, role: 'provider' },
     { id: 5, isSeeker: true, isSuspended: true },
     { id: 6, isSeeker: true, suspended: true },
+    { id: 13, capabilities: ['host'], isSuspended: true },   // a grant is not a reprieve either
     { id: 0, isSeeker: true },
     { id: 'x', isSeeker: true },
     { isSeeker: true },                      // no id means nothing to deduplicate a refresh against
+    { capabilities: ['host'] },              // granted a desk, still nothing to hang a row on
   ];
   for (const user of no) assert.equal(DemandService.canTrack(user), false, JSON.stringify(user));
 });
 
-test('a press from somebody who cannot be tracked is refused in the words that name the fix', () => {
+test('what reaches a landlord\'s demand figure is narrower than what may be stored', () => {
+  /* A bookmark is the member's own business. A demand number is somebody else's rent, so only two kinds
+     of mark are kept out of it: a reviewer reading the market as their job, and a landlord marking their
+     own unit. Everything else a member does to a card counts, whoever else they have been approved as —
+     which is the whole point of reading the grants rather than the role word. */
+  const other = { id: 7, landlord_id: 3, isFixture: false };    // a unit belonging to landlord 3
+  const rivals = { id: 30, landlord_id: 13, isFixture: false }; // one belonging to the host, member 13
+
+  for (const user of [SEEKER, HOST, PROVIDER, BOTH, REVOKED]) {
+    assert.equal(DemandService.countsAsDemand(user, other), true, JSON.stringify(user));
+  }
+  assert.equal(DemandService.countsAsDemand(LANDLORD, rivals), true,
+    'a host looking at somebody else\'s flat is a person who might rent it');
+  assert.equal(DemandService.countsAsDemand(LANDLORD, other), false,
+    'marking up your own unit is not creating your own demand');
+  assert.equal(DemandService.countsAsDemand(HOST, rivals), false,
+    'the same rule holds for every desk, which is the point of reading grants rather than role words');
+  assert.equal(DemandService.countsAsDemand(
+    { id: 3, role: 'landlord' }, { id: 22, landlordId: 3, isFixture: false }), false, 'camelCase is the same unit');
+  assert.equal(DemandService.countsAsDemand(STAFF, other), false, 'a reviewer is not a seeker');
+  assert.equal(DemandService.countsAsDemand({ id: 4, role: 'staff', capabilities: ['staff'] }, other), false,
+    'granted staff rather than sorted as it — the same answer, read from the grant');
+  assert.equal(DemandService.countsAsDemand({ id: 5, role: 'staff', isStaff: false }, other), true,
+    'an account that only carries a stale `role` word is not a platform reviewer');
+  for (const user of [null, { id: 6, isSuspended: true }]) {
+    assert.equal(DemandService.countsAsDemand(user, other), false, JSON.stringify(user));
+  }
+  assert.equal(DemandService.countsAsDemand(SEEKER, null), true,
+    'the caller may ask before it has the row; the write still needs one');
+});
+
+test('a press from an account that cannot hold a row is refused in the words that name the fix', () => {
   assert.throws(() => DemandService.assertCanTrack(null), (err) => {
     assert.equal(err.status, 401);
     assert.match(err.message, /Log in/);
     return true;
   });
-  assert.throws(() => DemandService.assertCanTrack(LANDLORD), (err) => {
+  assert.throws(() => DemandService.assertCanTrack({ id: 6, isSuspended: true }), (err) => {
     assert.equal(err.status, 403);
-    assert.equal(err.code, 'not_a_seeker');
-    assert.match(err.message, /seeker account/);
+    assert.equal(err.code, 'account_suspended');
+    assert.match(err.message, /suspended/);
     return true;
   });
+  /* The refusals are the whole list. Nobody is ever told their account is the wrong *kind* of account,
+     which is the sentence that cost a member their shortlist: it named a column instead of a fix. */
+  for (const user of [SEEKER, HOST, PROVIDER, BOTH, REVOKED, STAFF]) {
+    assert.equal(DemandService.assertCanTrack(user), user, JSON.stringify(user));
+  }
 });
 
 test('a view never costs a seeker the page: a dead database still leaves the listing readable', async () => {
@@ -280,18 +357,31 @@ test('a view never costs a seeker the page: a dead database still leaves the lis
   assert.deepEqual(log.lines[0], ['warn', 'view not recorded'], 'and it says so in the log');
 });
 
-test('a view is written for a seeker on a real listing, and for nobody else', async () => {
+test('a view is written for a member looking at somebody else\'s unit, and for nobody else', async () => {
   const db = new FakeDb();
   const service = new DemandService({ demandRepo: new DemandRepository({ db }) });
-  const listing = { id: 7, isFixture: false };
+  const listing = { id: 7, landlord_id: 3, isFixture: false };
 
   assert.equal(await service.recordView(listing, SEEKER), true);
   assert.equal(db.calls.length, 1);
   await service.recordView(listing, null);
-  await service.recordView(listing, LANDLORD);                    // a landlord reading their own market
   await service.recordView({ id: 8, isFixture: true }, SEEKER);   // a demo row has no listing to point at
   await service.recordView(null, SEEKER);
-  assert.equal(db.calls.length, 1, 'none of those four wrote anything');
+  assert.equal(db.calls.length, 1, 'none of those three wrote anything');
+});
+
+test('the marks that are not interest in the market are the ones kept out of the number', async () => {
+  /* `recordView()` asks `countsAsDemand()`, so these four refusals are the demand rule rather than the
+     bookmark rule: the same member who is refused here is still offered a heart and still gets their own
+     saves drawn. `LANDLORD` viewing their *own* unit is the case, not viewing a rival's. */
+  const db = new FakeDb();
+  const service = new DemandService({ demandRepo: new DemandRepository({ db }) });
+  await service.recordView({ id: 21, landlord_id: 4, isFixture: false }, LANDLORD);  // somebody else's
+  await service.recordView({ id: 22, landlord_id: 3, isFixture: false }, LANDLORD);  // their own
+  await service.recordView({ id: 7, landlord_id: 3, isFixture: false }, STAFF);      // their job
+  await service.recordView({ id: 7, landlord_id: 3, isFixture: false }, { id: 9, isSuspended: true });
+  assert.equal(db.calls.length, 1, 'only the host reading a rival\'s flat was written');
+  assert.deepEqual(db.views.map((v) => [v.listing_id, v.user_id]), [[21, 3]]);
 });
 
 test('a demo listing refuses a save out loud instead of forgetting it', async () => {
@@ -388,17 +478,13 @@ test('a dead read leaves every heart empty rather than costing the seeker their 
   assert.equal(log.lines[0][1], 'saved state not read');
 });
 
-test('a deck read for a landlord or an anonymous visitor writes nothing and fills nothing', async () => {
+test('a deck read for an anonymous visitor asks the database nothing', async () => {
   const db = new FakeDb({ saved: [7] });
   const service = new DemandService({ demandRepo: new DemandRepository({ db }) });
   const cards = [{ id: 7 }, { id: 11 }];
   await service.decorate(cards, null);
   assert.equal(db.calls.length, 0, 'no id means no read to make');
   assert.deepEqual(cards.map((c) => c.saved), [false, false]);
-  await service.decorate(cards, LANDLORD);
-  assert.equal(db.calls.length, 0);
-  assert.deepEqual(cards.map((c) => c.saved), [false, false],
-    'nobody else\'s bookmarks are drawn on their page');
 });
 
 test('a single listing reads its own state the same way, and swallows the same failures', async () => {
@@ -406,15 +492,123 @@ test('a single listing reads its own state the same way, and swallows the same f
   const service = new DemandService({ demandRepo: new DemandRepository({ db: held }) });
   assert.equal(await service.isSaved({ id: 7, isFixture: false }, SEEKER), true);
   assert.equal(await service.isSaved({ id: 7, isFixture: true }, SEEKER), false);
-  assert.equal(await service.isSaved({ id: 7, isFixture: false }, LANDLORD), false);
+  assert.equal(await service.isSaved({ id: 7, isFixture: false }, LANDLORD), false,
+    'not because a host cannot hold a save, but because row 7 belongs to member 7: `user_id` is the scope');
+  assert.equal(await service.isSaved({ id: 7, isFixture: false }, null), false);
   const broken = new FakeDb({ throwOn: /SELECT 1 AS held/ });
   assert.equal(await new DemandService({ demandRepo: new DemandRepository({ db: broken }) })
     .isSaved({ id: 7, isFixture: false }, SEEKER), false);
 });
 
+// ============================== a grant must not cost a member their own data (§2.6)
+
+/* Five pages of the site read this one rule — the heart on a Find card, the feed post, the listing page,
+   `/compare`, and the home page's fault composer — so "nothing was lost when Operations approved me" is
+   proved here as behaviour, four times over and then once across desks. Each test presses the heart, reads
+   the deck back and asks for the shortlist, because all three used to answer differently for a member who
+   had just been given a desk: the gate was `user.isSeeker`, which is `false` the moment a grant arrives. */
+
+const surfaces = (saved) => {
+  const db = new FakeDb({ saved });
+  const service = new DemandService({ demandRepo: new DemandRepository({ db }) });
+  return { db, service };
+};
+
+test('a normal member can save a place, read it back and compare it', async () => {
+  const { db, service } = surfaces([]);
+  const listing = { id: 7, landlord_id: 3, isFixture: false };
+
+  assert.equal((await service.toggleSave(listing, SEEKER)).saved, true);
+  assert.equal(db.table.length, 1);
+  assert.equal(db.table[0].user_id, 7, 'the row is theirs, not the demo seeker\'s by accident');
+  const cards = await service.decorate([{ id: 7 }, { id: 11 }], SEEKER);
+  assert.deepEqual(cards.map((c) => c.saved), [true, false]);
+  assert.deepEqual((await service.shortlist(SEEKER)).map((r) => r.id), [7]);
+});
+
+test('a member approved as a host can still save places', async () => {
+  const { db, service } = surfaces([[7, 13]]);
+  const listing = { id: 11, landlord_id: 4, isFixture: false };
+
+  assert.equal(await service.isSaved({ id: 7, landlord_id: 4, isFixture: false }, HOST), true,
+    'the four flats put aside before the grant are still there');
+  assert.equal((await service.toggleSave(listing, HOST)).saved, true, 'and a new press still writes');
+  assert.equal(db.table.length, 2);
+  const cards = await service.decorate([{ id: 7 }, { id: 11 }, { id: 12 }], HOST);
+  assert.deepEqual(cards.map((c) => c.saved), [true, true, false]);
+  assert.deepEqual((await service.shortlist(HOST)).map((r) => r.id).sort((a, b) => a - b), [7, 11]);
+});
+
+test('a member approved as a service provider can still save places', async () => {
+  const { db, service } = surfaces([[9, 14]]);
+  const listing = { id: 7, landlord_id: 3, isFixture: false };
+
+  assert.equal((await service.toggleSave(listing, PROVIDER)).saved, true);
+  assert.equal(await service.isSaved({ id: 9, landlord_id: 3, isFixture: false }, PROVIDER), true);
+  assert.equal(db.table.length, 2, 'both rows are the provider\'s own: user_id 14');
+  assert.deepEqual(db.table.map((r) => r.user_id), [14, 14]);
+  const cards = await service.decorate([{ id: 7 }, { id: 9 }, { id: 11 }], PROVIDER);
+  assert.deepEqual(cards.map((c) => c.saved), [true, true, false]);
+});
+
+test('a member who is both a host and a provider keeps every personal surface', async () => {
+  const { db, service } = surfaces([[7, 15], [11, 15]]);
+  const cards = await service.decorate([{ id: 7 }, { id: 11 }, { id: 12 }], BOTH);
+  assert.deepEqual(cards.map((c) => c.saved), [true, true, false]);
+  assert.deepEqual((await service.shortlist(BOTH)).map((r) => r.id), [11, 7],
+    'the shortlist is theirs, newest first, whatever desks the account now holds');
+  assert.equal((await service.toggleSave({ id: 12, landlord_id: 4, isFixture: false }, BOTH)).saved, true);
+
+  /* The page half of the same claim, because the two are separately wired: a home feed for a member with
+     both grants carries the heart on its post cards, and the fault composer asks for their tenancies.
+     `canTrack` is what the template is handed, and `req.user` is what the composer asks about — neither
+     used to be true for this account. */
+  const h = harness({
+    db: new FakeDb({ saved: [[7, 15]] }),
+    similar: [listingRow()],
+    composer: { tenancies: [{ listingId: 21, title: 'Flat 2, Woodstock', city: 'Cape Town' }],
+      categories: [{ id: 3, name: 'Plumbing' }], providerOk: true },
+  });
+  const req = h.req({ user: BOTH, originalUrl: '/', path: '/' });
+  const html = await h.home.index(req, req.res);
+  assert.match(html, /<form class="cf-save-form"/, 'the feed post takes their press');
+  assert.match(html, /name="save" value="off"/, 'unit 7 is already theirs, read from user_id 15');
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /data-cf-composer-open/, 'the composer is the working one, not the hidden state');
+  assert.deepEqual(h.issueCalls.map((u) => u.id), [15], 'asked about this member, not about a role word');
+});
+
+test('revoking one capability leaves the other desk and the bookmarks alone', async () => {
+  /* The state `RoleApplicationService::revoke()` really produces: the provider grant is gone, the host
+     grant is held, and `users.role` still says `provider` because the column only follows the last desk
+     away. Personal data is scoped by `user_id` and nothing else, so no revocation touches it — and the
+     mirror is no longer read by the gate, so neither does the grant. */
+  const { db, service } = surfaces([[7, 16], [11, 16]]);
+  const cards = await service.decorate([{ id: 7 }, { id: 11 }, { id: 12 }], REVOKED);
+  assert.deepEqual(cards.map((c) => c.saved), [true, true, false], 'their saved places survived');
+  assert.deepEqual((await service.shortlist(REVOKED)).map((r) => r.id), [11, 7]);
+  assert.equal((await service.toggleSave({ id: 12, landlord_id: 4, isFixture: false }, REVOKED)).saved, true,
+    'and a fresh save still works');
+
+  /* Dropping the host grant too, into a plain account, must not read as a reason to forget anybody. */
+  const plain = { id: 16, role: 'provider', capabilities: [] };
+  assert.equal(await service.isSaved({ id: 7, landlord_id: 4, isFixture: false }, plain), true);
+
+  /* And the rows the market counts still answer to the grants, not the stale word: this account is no
+     longer a provider, so a save it makes is one landlord's bookmark rather than a reviewer's reading. */
+  assert.equal(DemandService.countsAsDemand(REVOKED, { id: 7, landlord_id: 3 }), true);
+  assert.equal(DemandService.countsAsDemand({ id: 16, role: 'provider', capabilities: ['staff'] },
+    { id: 7, landlord_id: 3 }), false, 'the same account granted staff is a reviewer now');
+  assert.equal(db.table.every((r) => r.user_id === 16), true, 'nothing was written against another member');
+});
+
 test('the coverage sentence that goes beside a demand number says what the number cannot mean', () => {
-  assert.match(DemandService.COVERAGE_NOTE, /signed-in seekers/);
-  assert.match(DemandService.COVERAGE_NOTE, /once per seeker per day/);
+  assert.match(DemandService.COVERAGE_NOTE, /signed-in members/);
+  assert.match(DemandService.COVERAGE_NOTE, /once per member per day/);
+  assert.match(DemandService.COVERAGE_NOTE, /reviewer/, 'it names the two kinds of mark it leaves out');
+  assert.match(DemandService.COVERAGE_NOTE, /own unit/);
+  assert.doesNotMatch(DemandService.COVERAGE_NOTE, /seeker/,
+    'the sentence a landlord reads cannot blame a desk the member no longer has');
   assert.doesNotMatch(DemandService.COVERAGE_NOTE, /page ?views?|hits?/i,
     'it must not promise a figure the table does not hold');
 });
@@ -527,17 +721,26 @@ function harness(over = {}) {
   };
 
   const template = new Template({ viewsDir });
+  /* The composer's tenancy read is recorded so a test can see *whose* account the home page asked about:
+     the gate used to be `req.user.isSeeker`, which stopped asking the moment a grant arrived, and an empty
+     `composer` is indistinguishable from a member with no tenancy once the page is rendered. */
+  const issueCalls = [];
   const deps = {
     template, config, urls,
     listingService: listings, applicationService: applications,
     conversationService: {}, offerService: offers, nearbyCache: null,
     taxonomyService: { async decorate() { return undefined; } },
-    issueService: { async available() { return { tenancies: [], categories: [], providerOk: true }; } },
+    issueService: {
+      async available(user) {
+        issueCalls.push(user);
+        return over.composer || { tenancies: [], categories: [], providerOk: true };
+      },
+    },
     demandService,
   };
 
   return {
-    db, log, config, urls, flashes, listing, req, template,
+    db, log, config, urls, flashes, listing, req, template, issueCalls,
     controller: new ListingController(deps),
     home: new HomeController(deps),
     search: new SearchController(deps),
@@ -592,20 +795,29 @@ test('a demo listing on the form face is a flash, not an error page', async () =
   assert.equal(h.db.calls.length, 0, 'and nothing was written against a row that has no id');
 });
 
-test('an account that cannot hold a save is answered by the gate, not by a half-written row', async () => {
+test('an account with no usable identity is refused by the gate, not by a half-written row', async () => {
   const h = harness();
   const nobody = h.req({ user: null, body: { save: 'on' } });
   await assert.rejects(h.controller.saveApi(nobody, nobody.res), (err) => {
     assert.equal(err.status, 401);
     return true;
   });
-  const landlord = h.req({ user: LANDLORD, body: { save: 'on' } });
-  await assert.rejects(h.controller.saveApi(landlord, landlord.res), (err) => {
+  const frozen = h.req({ user: { id: 6, role: 'seeker', isSuspended: true }, body: { save: 'on' } });
+  await assert.rejects(h.controller.saveApi(frozen, frozen.res), (err) => {
     assert.equal(err.status, 403);
-    assert.equal(err.code, 'not_a_seeker');
+    assert.equal(err.code, 'account_suspended');
+    assert.match(err.message, /suspended/, 'CONTRACTS §2: the sentence names the account, not a desk');
     return true;
   });
   assert.equal(h.db.calls.length, 0, 'neither refusal wrote');
+
+  /* Which desk a member holds is not in the answer at all: the very same press from an approved host is
+     a row of their own. This is the press the old `not_a_seeker` gate refused. */
+  const host = h.req({ user: HOST, body: { save: 'on' } });
+  await h.controller.saveApi(host, host.res);
+  assert.equal(host.res.jsonBody.saved, true);
+  assert.equal(host.res.jsonBody.listing_id, 7);
+  assert.deepEqual(h.db.table.map((r) => [r.listing_id, r.user_id]), [[7, 13]]);
 });
 
 // ============================================================ the detail page: view counted, heart drawn
@@ -634,16 +846,33 @@ test('a seeker who already saved it sees a filled heart, and the press will take
   assert.equal(h.db.views.length, 1, 'their own save does not stop the view being counted');
 });
 
-test('a landlord and an anonymous visitor are offered no heart at all', async () => {
-  const h = harness();
-  for (const user of [null, LANDLORD]) {
+test('every desk a member holds is still offered the heart on the listing page', async () => {
+  /* One harness per member, because a shared `FakeDb` would let the second iteration read the first's
+     views and answer nothing about the rule. Unit 7 belongs to landlord 3, so that one member is looking
+     at their own flat — a heart (their bookmark) and no view (not their own demand). */
+  for (const user of [SEEKER, LANDLORD, HOST, PROVIDER, BOTH, REVOKED]) {
+    const h = harness();
     const req = h.req({ user });
     const page = await h.controller.index(req, req.res);
-    assert.equal(page.includes('cf-save-form'), false, `${user ? user.role : 'anonymous'} got a heart`);
-    assert.equal(page.includes('cf-act-save'), false);
-    assert.match(page, /cf-btn-pair-one/, 'the price card quietly becomes the single Share button');
+    assert.match(page, /<form class="cf-save-form"/, `member ${user.id} was offered no heart`);
+    assert.match(page, /name="save" value="on"/, 'the press will produce a save for them too');
+    assert.equal(h.db.views.length, user.id === 3 ? 0 : 1, JSON.stringify(user));
   }
-  assert.equal(h.db.calls.length, 0, 'and nothing was counted for either of them');
+  const h = harness();
+  const req = h.req({ user: STAFF });
+  const page = await h.controller.index(req, req.res);
+  assert.match(page, /<form class="cf-save-form"/, 'a reviewer has their own bookmarks like anybody else');
+  assert.equal(h.db.views.length, 0, 'and their reading of the market is not a seeker\'s interest');
+});
+
+test('an anonymous visitor is offered no heart, and nothing is counted for them', async () => {
+  const h = harness();
+  const req = h.req({ user: null });
+  const page = await h.controller.index(req, req.res);
+  assert.equal(page.includes('cf-save-form'), false);
+  assert.equal(page.includes('cf-act-save'), false);
+  assert.match(page, /cf-btn-pair-one/, 'the price card quietly becomes the single Share button');
+  assert.equal(h.db.calls.length, 0, 'no state asked for, and nothing written');
 });
 
 test('a Kernel without the demand service still draws a working listing page', async () => {
@@ -765,9 +994,17 @@ test('search and home both hand the card the predicate, so a heart appears where
   assert.match(html, /name="save" value="off"/, 'the deck read its saved state in one query');
   assert.equal(h.db.calls.filter((c) => /SELECT listing_id/.test(c.sql)).length, 1);
 
-  const landlordReq = h.req({ user: LANDLORD, originalUrl: '/search', path: '/search' });
-  const landlordHtml = await h.search.results(landlordReq, landlordReq.res, {});
-  assert.equal(landlordHtml.includes('cf-save-form'), false);
+  /* The same predicate, whoever the account has since been approved as: a host gets the heart on a Find
+     card, and sees only their own rows filled — the seeker's save of unit 11 is not drawn on their page. */
+  const hostReq = h.req({ user: HOST, originalUrl: '/search', path: '/search' });
+  const hostHtml = await h.search.results(hostReq, hostReq.res, {});
+  assert.match(hostHtml, /<form class="cf-save-form"/);
+  assert.equal(hostHtml.includes('name="save" value="off"'), false,
+    'nobody else\'s bookmarks are drawn on their page');
+
+  const anonReq = h.req({ user: null, originalUrl: '/search', path: '/search' });
+  const anonHtml = await h.search.results(anonReq, anonReq.res, {});
+  assert.equal(anonHtml.includes('cf-save-form'), false, 'and a visitor with no account gets no dead control');
 
   const homeReq = h.req({ user: SEEKER, originalUrl: '/?page=3', path: '/' });
   const homeHtml = await h.home.index(homeReq, homeReq.res);

@@ -33,7 +33,10 @@ class HomeController extends Controller {
     const [cities, browseTypes, composer, myApplications] = await Promise.all([
       this.listings.cities(8),
       this.listings.typeCounts(6),
-      req.user && req.user.isSeeker
+      // The composer reads the member's own tenancies, so the gate is "signed in" rather than "sorted as
+      // a seeker": a member who has since been approved as a host or a provider still rents somewhere,
+      // and still reports the burst geyser from the page they already use.
+      req.user
         ? this.issues.available(req.user)
         : Promise.resolve({ tenancies: [], categories: [], providerOk: true }),
       // The rail's "Your applications" — the same rows /applications lists, newest three.

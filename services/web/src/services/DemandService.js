@@ -5,25 +5,38 @@ const HttpError = require('../core/HttpError');
 /**
  * DemandService — who is allowed to make a mark on a listing, and what that mark means.
  *
- * Brief §6 prices a unit from demand, and demand here is exactly two things: a seeker opened the
- * listing, and a seeker saved it. Everything else a landlord might wish were being measured — minutes
+ * Brief §6 prices a unit from demand, and demand here is exactly two things: a member opened the
+ * listing, and a member saved it. Everything else a landlord might wish were being measured — minutes
  * read, scrolls, how often a page was refreshed — is deliberately absent, because a number that moves
  * when somebody leaves a tab open is a number a landlord would change a rent because of.
  *
  * Two rules shape what the table can therefore claim, and both are printed on the landlord's side
  * rather than being left as a footnote:
  *
- * 1. **Only a signed-in seeker is recorded.** `listing_demand_event.user_id` is NOT NULL for a reason:
+ * 1. **Only a signed-in member is recorded.** `listing_demand_event.user_id` is NOT NULL for a reason:
  *    without an id there is nothing to deduplicate a refresh against, and an anonymous hit is a
- *    pageview wearing the clothes of interest. A visitor who is not logged in, or who is a landlord or
- *    a provider, is simply not counted — a landlord browsing their own market would otherwise read
- *    their own unit back to themselves as demand.
- * 2. **A view counts once per seeker per day, and a save is a state.** Both are the repository's
- *    conflict clauses, so the rule holds however many doors a seeker comes through.
+ *    pageview wearing the clothes of interest.
+ * 2. **A view counts once per member per day, and a save is a state.** Both are the repository's
+ *    conflict clauses, so the rule holds however many doors a member comes through.
  *
- * Saving is the seeker's own bookmark, so it is allowed before verification: a person who has just
- * found three places worth showing a partner should not have to prove who they are first. Applying is
- * the act that needs `user.canApply`, and that gate stays where it is.
+ * Whether a mark may be *stored* and whether it *counts as demand* are two different questions, and
+ * conflating them is what cost a member their shortlist. Since brief §2 one account is allowed to rent
+ * a flat, host a flat and fix a boiler, so a gate written as `role === 'seeker'` does not ask anything
+ * about the person — it asks what column they were last sorted into. It used to: a member approved as a
+ * host lost their saved places and their fault reports with no explanation, because the grant replaced
+ * the word the gate read.
+ *
+ * - **`canTrack()` is about the member's own data.** Any signed-in account that is not suspended may
+ *   save a place, read back what it saved, and see its own hearts filled — the same shape as
+ *   `User.canApply`, for the same reason (brief §2.6).
+ * - **`countsAsDemand()` is about what a landlord may act on.** A reviewer's reading of the market and
+ *   a landlord's own marks on their own unit are not seeker interest, and counting them would let the
+ *   people who set rents inflate the numbers they set them from. Everything else a member does to a
+ *   card counts, whoever else they have been approved as.
+ *
+ * Saving is allowed before verification: a person who has just found three places worth showing a
+ * partner should not have to prove who they are first. Applying is the act that needs `user.canApply`,
+ * and that gate stays where it is.
  */
 class DemandService {
   /** @param {{demandRepo: object, logger?: object}} deps */
@@ -48,26 +61,71 @@ class DemandService {
   static SHORTLIST_READ = 12;
 
   /**
-   * Can this visitor's marks be stored at all? One predicate, so the write and the read of a seeker's
+   * Can this visitor's marks be stored at all? One predicate, so the write and the read of a member's
    * own saves cannot drift: a heart that fills but is never drawn again would be a lie by the second
    * page, and one that is drawn but refuses to be pressed is a broken control.
+   *
+   * The answer is identity, not role: signed in, an id to hang the row on, and not suspended
+   * (CONTRACTS §2). A member who is approved as a host or a provider is still the person who saved
+   * those four flats last week.
    */
   static canTrack(user) {
     if (!user) return false;
-    const seeker = user.isSeeker === true || user.role === 'seeker';
     const suspended = user.isSuspended === true || user.suspended === true;
     const id = Number(user.id);
-    return seeker && !suspended && Number.isInteger(id) && id > 0;
+    return !suspended && Number.isInteger(id) && id > 0;
+  }
+
+  /**
+   * Is this account one of the platform's own, rather than a participant in the market?
+   *
+   * Read column/capability-first and the `role` word only as the last arm, because a reviewer's account
+   * is `role='staff'` today and a desk that has been granted staff is not (§6's revocation leak was the
+   * same mistake seen from the other side).
+   */
+  static isStaff(user) {
+    if (!user) return false;
+    if (typeof user.isStaff === 'boolean') return user.isStaff;
+    const caps = Array.isArray(user.capabilities)
+      ? user.capabilities.map((c) => String(c).toLowerCase()) : [];
+    if (caps.includes('staff')) return true;
+    const role = String(user.role || '').toLowerCase();
+    return role === 'staff' || role === 'admin';
+  }
+
+  /**
+   * Should this mark reach the landlord's demand figure?
+   *
+   * Narrower than `canTrack()` on purpose: a bookmark is the member's own business, a demand number is
+   * somebody else's rent. Two kinds of mark are not interest in the market — a reviewer reading it as
+   * their job, and a landlord reading their own unit, which is the harm §6's quiet-number rule exists to
+   * keep out. A member who hosts *and* rents is a participant when they look at somebody else's listing,
+   * so their marks on other people's units do count.
+   */
+  static countsAsDemand(user, listing = null) {
+    if (!DemandService.canTrack(user)) return false;
+    if (DemandService.isStaff(user)) return false;
+    if (listing) {
+      const owner = Number(listing.landlordId ?? listing.landlord_id ?? listing.ownerId ?? listing.owner_id ?? 0);
+      if (owner && owner === Number(user.id)) return false;
+    }
+    return true;
   }
 
   /** Instance form of the static rule, for a controller that holds the service and not its class. */
   canTrack(user) { return DemandService.canTrack(user); }
 
+  /** Instance form of the demand rule, same reason. */
+  countsAsDemand(user, listing = null) { return DemandService.countsAsDemand(user, listing); }
+
   /** The 403 a route answers when somebody presses a heart that their account cannot use. */
   static assertCanTrack(user) {
     if (DemandService.canTrack(user)) return user;
     if (!user) throw HttpError.unauthenticated('Log in to save a place.');
-    throw HttpError.forbidden('Only a seeker account can save a place.', 'not_a_seeker');
+    throw HttpError.forbidden(
+      'This account is suspended, so it cannot save places. Ask the platform team to reopen it.',
+      'account_suspended',
+    );
   }
 
   /**
@@ -83,15 +141,15 @@ class DemandService {
   }
 
   /**
-   * Count this page open, if it is a seeker opening it and a real listing.
+   * Count this page open, if a market participant is opening it and it is a real listing.
    *
    * Never throws: a page about a room somebody might rent is more important than a statistics row, and
    * `NearbyCache.write()` set the precedent for swallowing a lost write and logging it.
    *
-   * @returns {Promise<boolean>} true when this opened a day of interest for this seeker
+   * @returns {Promise<boolean>} true when this opened a day of interest for this member
    */
   async recordView(listing, user) {
-    if (!listing || !DemandService.canTrack(user) || listing.isFixture) return false;
+    if (!listing || !DemandService.countsAsDemand(user, listing) || listing.isFixture) return false;
     const id = Number(listing.id);
     if (!Number.isInteger(id) || id <= 0) return false;
     try {
@@ -253,7 +311,8 @@ class DemandService {
    * wrote it cannot describe different things.
    */
   static get COVERAGE_NOTE() {
-    return 'Views and saves count only signed-in seekers, once per seeker per day. A quiet number here '
+    return 'Views and saves count signed-in members, once per member per day. What a platform reviewer '
+      + 'reads, and what a landlord marks on their own unit, are not counted. A quiet number here '
       + 'can mean a place people only hear about by word of mouth.';
   }
 }
