@@ -346,6 +346,46 @@ test('the grant read asks once per page and reads the answer as capabilities', a
   assert.deepEqual([...out.asked], ['12', '13']);
 });
 
+test('a revoked provider stays hidden even while the legacy role mirror still names this desk', async () => {
+  const { IdentityClient } = require('../src/core/IdentityClient');
+  // RoleApplicationService.php::revoke() deliberately leaves `role` alone when the member still holds the other
+  // desk, so account can return role:'provider' with can_provider:false. The directory filter is the surface
+  // where that matters (requirement 4), and it must answer from the column.
+  const client = grantsClient([
+    { id: 21, is_suspended: false, can_provider: false, can_host: true, role: 'provider' },
+    { id: 22, is_suspended: false, can_provider: 't', can_host: 'f', role: 'seeker' },
+    { id: 23, is_suspended: false, role: 'provider' },
+  ]);
+
+  const out = await client.grants([21, 22, 23]);
+  assert.equal(out.ok, true);
+  assert.equal(out.records.get('21').provider, false, 'a reported column outranks a stale mirror');
+  assert.equal(out.records.get('21').host, true, 'and says nothing about the desk they kept');
+  assert.equal(out.records.get('22').provider, true, "'t' is how Postgres answers a boolean");
+  assert.equal(out.records.get('22').host, false);
+  assert.equal(out.records.get('23').provider, true, 'with no columns at all the mirror is all there is');
+});
+
+/** An IdentityClient whose internal user read returns fixed rows, for driving `grants()` without a socket. */
+function grantsClient(users, calls) {
+  const { IdentityClient } = require('../src/core/IdentityClient');
+  return new IdentityClient({
+    config: {
+      internalSecret: 'test-secret',
+      accountInternalUrl: 'http://127.0.0.1:1',
+      sessionCacheMs: 0,
+      identityTimeoutMs: 1000,
+      breakerThreshold: 9,
+      breakerMs: 1000,
+    },
+    logger: { info() {}, warn() {}, error() {} },
+    fetchImpl: async (url) => {
+      if (calls) calls.push(String(url));
+      return fakeResponse(200, { users });
+    },
+  });
+}
+
 test('a grant read that cannot be made is reported as unknown, never as a denial', async () => {
   const { IdentityClient } = require('../src/core/IdentityClient');
   const build = (status) => new IdentityClient({

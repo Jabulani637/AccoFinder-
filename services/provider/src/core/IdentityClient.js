@@ -208,6 +208,27 @@ class IdentityClient {
     return [...new Set(list)];
   }
 
+  /**
+   * A desk grant read straight off its column — the only place the current answer lives.
+   *
+   * `capabilities()` is right for a session, where widening from the legacy `role` mirror is the point: an
+   * account service predating brief §3 sends no columns at all, and a member whose role still says `provider`
+   * should get the desk. A directory filter needs the opposite bias, because the mirror goes stale on purpose.
+   * `RoleApplicationService.php::revoke()` leaves `role` alone while the member still holds the other desk, so
+   * a provider revoked after they became a host keeps reading `role = 'provider'`. Filtered through the mirror
+   * that row lists as an available provider forever — requirement 4 failing in exactly the multi-role case the
+   * redesign exists for. So a reported column answers, and the mirror is used only when the column is absent.
+   *
+   * @param {object} raw the user row as account returned it
+   * @param {string} column `can_provider` or `can_host`
+   * @returns {boolean|null} null when the peer did not report the column at all
+   */
+  static grantColumn(raw, column) {
+    const value = raw ? raw[column] : undefined;
+    if (value === undefined || value === null || value === '') return null;
+    return value === true || value === 1 || value === '1' || value === 't' || value === 'true';
+  }
+
   static #normalize(raw) {
     if (!raw || raw.id === undefined || raw.id === null) return null;
     return {
@@ -385,6 +406,9 @@ class IdentityClient {
    * a card carries no grants by design (brief §3), so only its `role` arm would ever fire, and an account
    * approved under a different role word would read as ungranted.
    *
+   * The answer is column-first (see `grantColumn()`): a revoked-but-still-hosting member must drop out of the
+   * directory even though account keeps their legacy `role` mirror pointing at this desk.
+   *
    * @returns {Promise<{ok:boolean, records:Map<string,object>, asked:Set<string>, problem:string|null}>}
    *          `ok:false` means the identity service refused to answer, and the caller must keep its current
    *          behaviour rather than drop rows on a guess (§9.1: an unavailable peer is not a denial). `asked` is
@@ -416,10 +440,12 @@ class IdentityClient {
       for (const raw of rows) {
         if (!raw || raw.id === undefined || raw.id === null) continue;
         const capabilities = IdentityClient.capabilities(raw);
+        const provider = IdentityClient.grantColumn(raw, 'can_provider');
+        const host = IdentityClient.grantColumn(raw, 'can_host');
         records.set(String(raw.id), {
           capabilities,
-          provider: capabilities.includes('provider'),
-          host: capabilities.includes('host'),
+          provider: provider === null ? capabilities.includes('provider') : provider,
+          host: host === null ? capabilities.includes('host') : host,
           suspended: raw.is_suspended === true || raw.is_suspended === 1 || raw.is_suspended === 't',
         });
       }
