@@ -11,7 +11,9 @@
  *
  * So: every registration parses, compiles against `path-to-regexp@0.1` (what Express 4.22 mounts),
  * matches a concrete URL, refuses the wrong one, names a controller the portal actually builds, and
- * renders a view file that exists.
+ * renders a view file that exists. The last two tests check a different thing — which *door* a route sits
+ * behind. Brief §4 names the destructive few and asks the second factor again for them, and that rule lives
+ * in the choice of matcher helper, so the list is restated here and held against the source.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -25,7 +27,7 @@ const CONTROLLERS = path.join(__dirname, '..', 'src', 'controllers');
 const VIEWS = path.join(__dirname, '..', 'src', 'views');
 const source = fs.readFileSync(SRC_FILE, 'utf8');
 
-const DEFAULT_METHOD = { pages: 'get', api: 'get', form: 'post' };
+const DEFAULT_METHOD = { pages: 'get', api: 'get', form: 'post', sensitiveForm: 'post', sensitiveApi: 'delete' };
 
 /**
  * The route literal in its *runtime* form. `\\d` in the file is `\d` in the string, which is the whole
@@ -36,7 +38,7 @@ const unescape = (route) => route.replace(/\\\\/g, '\\');
 function registrations(text) {
   const out = [];
   let m;
-  const helper = /\b(pages|api|form)\(\s*'((?:[^'\\]|\\.)+)'\s*,\s*c\.(\w+)\s*,\s*'(\w+)'(?:\s*,\s*'(get|post|put|delete)')?\s*\)/g;
+  const helper = /\b(pages|api|form|sensitiveForm|sensitiveApi)\(\s*'((?:[^'\\]|\\.)+)'\s*,\s*c\.(\w+)\s*,\s*'(\w+)'(?:\s*,\s*'(get|post|put|delete)')?\s*\)/g;
   while ((m = helper.exec(text)) !== null) {
     out.push({
       kind: m[1], route: unescape(m[2]), controller: m[3], action: m[4],
@@ -120,6 +122,49 @@ test('every registration names a controller the portal builds', () => {
     if (!reg.controller) continue;
     assert.ok(built.has(reg.controller),
       `${reg.method.toUpperCase()} ${reg.route} → c.${reg.controller}, which Portal.js never builds`);
+  }
+});
+
+/**
+ * Brief §4's designated sensitive actions: a record is destroyed or a relationship ends, and nothing on the
+ * screen afterwards puts it back. `Portal.js` names them the same way — one line each, by route — so a new
+ * destructive route has to be added in both places, which is the point.
+ */
+const DESTRUCTIVE = [
+  '/contracts/:id(\\d+)/revoke',
+  '/housing/buildings/:id(\\d+)/delete',
+  '/housing/floors/:id(\\d+)/delete',
+  '/housing/beds/:id(\\d+)/delete',
+  '/housing/allocations/:id(\\d+)/cancel',
+  '/properties/:id/delete',
+  '/api/properties/:id',
+];
+
+/** Deletions the host can simply redo, so §4 does not cover them and the ordinary door is right. */
+const REVERSIBLE_DELETES = ['/api/blocks/:id', '/api/photos/:id', '/api/property-photos/:id'];
+
+const sensitiveRoutes = () => new Set(
+  ROUTES.filter((r) => r.kind === 'sensitiveForm' || r.kind === 'sensitiveApi').map((r) => r.route)
+);
+
+test('the destructive few stand behind a fresh second factor', () => {
+  const gated = sensitiveRoutes();
+  assert.ok(gated.size >= DESTRUCTIVE.length, `only ${gated.size} sensitive registrations parsed`);
+  for (const route of DESTRUCTIVE) {
+    assert.ok(gated.has(route), `${route} destroys something and is not on a sensitive door`);
+  }
+});
+
+test('a destructive route is closed on every door the client can use', () => {
+  const gated = sensitiveRoutes();
+  assert.ok(gated.has('/properties/:id/delete') && gated.has('/api/properties/:id'),
+    'the HTML form and the JSON route are two ways to the same DELETE; one open door reopens it for both');
+  assert.deepEqual([...gated].sort(), [...DESTRUCTIVE].sort(),
+    'the fresh door asks for exactly the named few — a block lifted or a photo handed back is redoable, so asking twice a day is friction, not protection');
+  for (const route of REVERSIBLE_DELETES) {
+    const reg = ROUTES.find((r) => r.route === route && r.method === 'delete');
+    assert.ok(reg, `${route} is still registered`);
+    assert.equal(reg.kind, 'api', `${route} is reversible and belongs on the ordinary API door`);
   }
 });
 

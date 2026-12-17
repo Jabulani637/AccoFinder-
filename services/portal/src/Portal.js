@@ -486,6 +486,10 @@ class Portal {
 
   get apiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi(), this.auth.requireStepUp()]; }
 
+  /** The JSON twin of `sensitivePageGuard`, so a destructive call cannot walk in through the API door that the
+   *  screen itself does not use. */
+  get sensitiveApiGuard() { return [Http.markApi, Http.ajaxGuard, this.auth.requireLandlordApi(), this.auth.requireStepUp({ fresh: true })]; }
+
   /** One breaker per peer, so a dead chat cannot stop provider from being tried (§9.2). */
   #breaker(name) {
     if (!this.peers.has(name)) {
@@ -519,12 +523,18 @@ class Portal {
      * The destructive few, named one line each rather than matched by a rule so the list is the documentation.
      * Brief §4 asks for the factor again on "designated sensitive actions"; what qualifies here is an action that
      * cannot be taken back by editing the screen afterwards — a building and its rooms gone, a bed and the
-     * allocation standing on it gone, a trade's access to the host's properties ended, a tenancy closed early.
-     * Nothing else: deciding an application or saving a price is a day's work, and stopping a host six times a
-     * day to type six digits is not protection, it is a reason to leave the desk.
+     * allocation standing on it gone, a property and its photos and the enquiries standing on it gone, a trade's
+     * access to the host's properties ended, a tenancy closed early. Nothing else: deciding an application or
+     * saving a price is a day's work, and neither is lifting a block or handing back a photo, both of which the
+     * host can simply do again. Stopping a host six times a day to type six digits is not protection, it is a
+     * reason to leave the desk. Each of these is paired with its /api twin where one exists, because the door
+     * is the guard and not the button.
      */
     const sensitiveForm = (route, controller, name, method = 'post') => (
       router[method](route, ...this.sensitivePageGuard, handler(controller, name))
+    );
+    const sensitiveApi = (route, controller, name, method = 'delete') => (
+      router[method](route, ...this.sensitiveApiGuard, handler(controller, name))
     );
 
     // ---- liveness + identity (navbar.js calls /api/me on every page) -------------------------
@@ -710,7 +720,9 @@ class Portal {
     form('/properties/geocode', c.properties, 'geocode');
     form('/properties/:id/geocode', c.properties, 'geocode');
     form('/properties/:id/save', c.properties, 'update');
-    form('/properties/:id/delete', c.properties, 'remove');
+    // §4's list, and the one that was missing from it: unlike a block or a photo, nothing here is undoable
+    // from this screen afterwards.
+    sensitiveForm('/properties/:id/delete', c.properties, 'remove');
     form('/listings/:id/property', c.properties, 'setParent');
     form('/listings/:id/blocks', c.availability, 'saveBlock');
     form('/blocks/:id/remove', c.availability, 'removeBlock');
@@ -728,7 +740,7 @@ class Portal {
     api('/api/addresses/search', c.properties, 'addressSearch');
     api('/api/properties/:id', c.properties, 'apiShow');
     api('/api/properties/:id', c.properties, 'update', 'put');
-    api('/api/properties/:id', c.properties, 'remove', 'delete');
+    sensitiveApi('/api/properties/:id', c.properties, 'remove', 'delete');
     api('/api/properties/:id/availability', c.availability, 'apiProperty');
     api('/api/properties/:id/photos', c.propertyPhotos, 'list');
     api('/api/properties/:id/photos', c.propertyPhotos, 'upload', 'post');
