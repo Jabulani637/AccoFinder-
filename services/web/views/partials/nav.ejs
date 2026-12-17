@@ -1,10 +1,20 @@
+<%
+  /* The sign-in address is a local, not a field of the config object: Template.locals documents that
+     "pages never reach for `config` blindly", and this partial is the one place that did — a render
+     without that local threw here instead of drawing the bar. RequestLocals sets `loginUrl` on every
+     request, and it is the better answer anyway: it carries the `?next=` hop-back for the page being
+     read, where naming the host alone left account to pick a landing page. With neither
+     local the attribute is empty, and navbar.js falls through to its own siblingSigninUrl(). */
+  const signinUrl = (typeof loginUrl === 'string' && loginUrl)
+    || (typeof config !== 'undefined' && config && config.accountUrl ? `${config.accountUrl}/login` : '');
+%>
 <%/* The role and the grants are printed server-side so the first paint is the member's own shell;
     navbar.js only re-paints if /api/me disagrees with it. The data-*-url origins are
     what lets a property owner's bar link out to the portal without guessing a host. */%>
 <div id="cf-nav" data-app="web" data-bell="1"
      data-role="<%= user ? user.role : '' %>"
      data-capabilities="<%= user && user.capabilities ? user.capabilities.join(',') : '' %>"
-     data-signin-url="<%= config.accountUrl %>/login"
+     data-signin-url="<%= signinUrl %>"
      data-portal-url="<%= urls.portalUrl %>"
      data-provider-url="<%= urls.providerUrl %>"
      data-notify-url="<%= urls.notifyUrl %>"

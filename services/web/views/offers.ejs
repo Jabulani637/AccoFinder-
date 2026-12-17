@@ -11,6 +11,12 @@
     withdrawn: 'Withdrawn',
     expired: 'Ran out',
   };
+  /* Whose clock is running, in the same voice as the pill above it. `waiting_on` arrives verbatim from
+     portal, where the counterparty is the landlord; this page calls that person the accommodation
+     provider everywhere else (WORDS just above), so the turn line translates rather than dropping the
+     payload's word straight onto the screen. An unmapped value prints as it arrived: this is a label, not
+     a gate, and a new wording should read as portal's rather than as a blank. */
+  const WAITING_ON = { 'the landlord': 'the accommodation provider', 'you': 'you' };
 %>
 <main class="cf-container cf-narrow cf-offers">
   <header class="cf-page-head">
@@ -75,7 +81,7 @@
                   <% } else if (thread.your_turn) { %>
                     You have <%= thread.hours_left %> hour(s) left.
                   <% } else { %>
-                    <%= thread.waiting_on %> · <%= thread.hours_left %> hour(s)
+                    <%= WAITING_ON[thread.waiting_on] || thread.waiting_on %> · <%= thread.hours_left %> hour(s)
                   <% } %>
                 </div>
               <% } else if (thread.status === 'accepted') { %>
