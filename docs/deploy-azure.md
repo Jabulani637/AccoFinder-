@@ -1,6 +1,36 @@
 # Deploying AccoFinder on Microsoft Azure
 
+**Status as of 2026-12-17 — the role-model release, and what a deploy has to prove.** All ten apps run this
+tree's code and each one is proven by an observable, not by a green run: `acco-account` from its CI image
+(`appCommandLine` cleared with an ARM PATCH — the 2026-12-14 zip overlay in §11H is retired, see §11S), and the
+other nine from `workflow_dispatch` runs on commit `8f47f32` (§11T). At 21:23Z a single sweep read
+`/api/health` = 200 from all ten hostnames at once, which is the state §11J said this plan size could not hold.
+The proof for each is `.scratch/diff-src.cjs <app> <service>` — every file under `src/`, `shared/` and `public/`
+hashed on the app and in the worktree — plus one behavioural marker: `ops.accofinder.com/admin/{review,users,providers,audit}` answer 302
+to the sign-in host, which the pre-release code cannot do because those surfaces did not exist there. Two lessons
+are now encoded in the pipelines rather than remembered:
+
+- **A red run can be a finished deploy, and a green run is not proof of one.** The ops run failed at its last step
+  (`Restart and wait for the desk to hold 200`) while its deploy and symlink steps had succeeded and its served
+  tree already matched the worktree byte for byte. Read `/actions/runs/<id>/jobs` step by step, then measure the
+  desk. Every one of the ten got that pair of checks; §11T carries the numbers.
+- **One settings write per pass, then wait for that desk.** On 2026-12-17 three `az webapp config appsettings set`
+  calls went in one pass plus a start, and eight of the ten desks were unreachable for four minutes: every
+  settings write is a recycle, and ten always-on containers have one vCore between them (§11J). The state cleared
+  by itself, so no `stop`/`start` was needed — re-measure twice over three to five minutes before reaching for
+  §11J's serial-boot cure, because stop/start adds ten more boots to the queue. The same ceiling applies one level
+  up, to the pipeline: three estate-wide `000` windows were measured on this date (18:16Z, 19:47Z, 21:07Z) and two
+  of the three followed two `workflow_dispatch` runs started inside the same minute. Before dispatching the next
+  desk, read `/actions/runs?per_page=5` and confirm nothing is `in_progress`.
+
+The artefact shape that made those deploys possible is §11S: the zip carries its dependencies as `deps/` and the
+pipeline creates `node_modules` as a symlink to it through Kudu, because OneDeploy's NodeProjectOptimizer archives
+a top-level `node_modules` into `node_modules.tar.gz` and never unpacks it when `appCommandLine` skips Oryx's
+start script. `on.push.paths` on the eight per-service workflows is now `services/<name>/**` only, and every one of
+them has a `workflow_dispatch` button — §11A's six-desk stampede is what that narrowing bought.
+
 **Status as of 2026-12-14 — read this first, the paragraphs below are the October and November record.**
+
 `accofinder.com` is live on an Azure DNS zone: apex `A` records, nine subdomains (`www`, `account`, `portal`,
 `staff`, `provider`, `ops`, `chat`, `notify`, `pay`), a free managed certificate on every one of them, SPF and
 DMARC published, and a 301 from the apex to `www`. All ten apps answer over that domain, `cf_session` is a
@@ -2988,3 +3018,163 @@ extensions load, and the app runs the working tree's code today (§11H). If a pi
 message rather than guessing at it: the Azure-side failure shapes in §6.4 and §11J each have a one-line fix
 I can make from here.
 
+
+## 11S. 2026-12-17 — the pipeline became the thing that had to be fixed, then four desks landed
+
+This section is the record of the first four role-model deploys, and of the two pipeline changes they
+required. Everything here was measured on the wire and on the served filesystem, not inferred from a run's
+colour.
+
+**1. The account app was not running the image its own pipeline had built.** Run `account #3`
+(`workflow_dispatch`, commit `4732f0f`) was green end to end: the OIDC login exchanged the runner token,
+`az acr login --name accoacr588` worked, the tag `4732f0fd6b7f…` landed in the registry, `linuxFxVersion`
+named it, the app reported `Running`, `/healthz` answered 200 — and the site still served the 2026-12-14
+tree. The cause was one setting: `appCommandLine = /home/site/startup.sh` with
+`WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`. That script is the 2026-12-14 overlay method (§11K); it runs
+`cp -a /home/site/wwwroot/. /var/www/html/` and then `exec apache2-foreground`, so every boot copies the
+stale zip tree over the freshly pulled image. **A container app with a startup command has delegated its
+own entrypoint**, and every future image deploy is a no-op while that is true.
+
+Two things about clearing it, both measured:
+
+- `az webapp config set --startup-file ""` exits 0 and changes nothing. The value that works is the ARM
+  PATCH: `az rest --method PATCH --uri "…/Microsoft.Web/sites/acco-account-588/config/web?api-version=2022-09-01"
+  --body '{"properties":{"appCommandLine":""}}'`, confirmed by `az webapp config show --query appCommandLine`
+  returning empty. On this setting the CLI's exit code is not evidence.
+- The cold start took about seven minutes, not the one to three the plan assumed. `WEBSITES_CONTAINER_START_TIME_LIMIT`
+  is 900 on the app, so the platform was still willing to wait while the health loop in `account.yml` was not:
+  it polled 40 × 10 s and accepted *any* non-`000` code, which is both too short a budget and too weak a
+  condition — a crash-looping container reports 503. It now polls 90 × 10 s and requires 200.
+
+`restart` is not enough to make an image change take effect either. On 2026-10-26 a run went green with the tag
+correctly pinned and the route that commit added still answered 404 for minutes: `az webapp restart` leaves the
+app in the same process slot, while `stop` → `start` tears the container down and makes the platform pull the tag
+again. So the account workflow does stop/start, then reads `/healthz` from the internet.
+
+The rollback anchor was made first: the registry held only `latest`, and the same build overwrites `latest`, so
+`az acr import --name accoacr588 --source accoacr588.azurecr.io/acco-account-588:latest --image
+acco-account-588:pre-release-20261217` (same digest `sha256:33b6c1d8d9aa…`, verified with
+`az acr repository show --query digest`). Note `az acr update` is registry-level, not per-image, and `acr import`
+has no `--quiet`.
+
+**2. The zip apps could not ship a `node_modules` directory, and a three-file sample could not prove they
+did.** Two findings from the provider deploy:
+
+- OneDeploy's NodeProjectOptimizer archives a top-level `node_modules` into `node_modules.tar.gz` and leaves it
+  packed, because `appCommandLine=node src/server.js` skips the Oryx start script that would unpack it. The
+  container then boots and reports `Cannot find module 'express'`. The artefact therefore carries the tree as
+  **`deps/`**, and the deploy job creates the link the platform will not: a `POST /api/command` to the app's Kudu
+  with `/bin/sh -c "rm -rf node_modules; ln -sfn deps node_modules; test -f node_modules/express/package.json &&
+  echo LINKED"`, retried twelve times at fifteen-second intervals, with a plain GET first to wake a sleeping Kudu
+  (the ARM bearer token is accepted there). The build step proves the artefact before uploading it:
+  `unzip -l … | grep -q 'deps/express/package.json'`.
+- Sampling three files proved provider was behind and proved nothing about portal, where all three happened to
+  match by luck. The replacement is a whole-tree comparison: `find src shared public -type f | sort |
+  xargs sha256sum` on the app and the same walk in the worktree, reporting `identical / differing` and the files
+  present on only one side. Provider: 64 of 64 identical. Portal: 121 of 121. Ops: 108 of 108.
+
+**3. "Holds 200" replaced "answers 200".** Commit `8f47f32` changed every node desk's gate to five consecutive
+200s across up to sixty polls. The reason is the provider deploy: `SiteStartupCancelled` at 17:16:23, the probe
+succeeded at 17:21:14, and between the two the desk answered 503 and then nothing for five minutes — behind a run
+that a weaker gate would have called finished.
+
+**4. What each desk's proof was.** `acco-account` from its image, and `acco-provider` (run 50111183103, green),
+`acco-portal` (50114211834, green) and `acco-ops` (50118440217, **red at its health gate**) from zip runs on
+main. Ops is the case that justifies measuring rather than trusting: its deploy and symlink steps both succeeded,
+the served tree matched the worktree 108/108, and the four surfaces this release moved —
+`ops.accofinder.com/admin/review`, `/admin/users`, `/admin/providers`, `/admin/audit` — answer 302 to the sign-in
+host, which the old code cannot do because they did not exist on ops. The gate went red because of item 5.
+
+**5. Three settings writes in one pass took the estate down for four minutes.** `ops CF_PROVIDER_INTERNAL`,
+`staff CF_OPS` and `web CF_OPS` were written back to back and ops was then started, because they had been
+approved together. At 18:16Z the sweep read `account 200, maps 200` and `000` for the other eight — TCP connected
+in 0.04-0.09 s and then hung, while ARM reported every app `Running`. At 18:19Z it read nine 200s and one 503;
+at 18:20:55 all ten were 200. **Nothing was written in between.** This is §11J's single-core ceiling exactly as it
+is documented, and the rule it broke is the one §11J states: never let two settings passes touch the whole estate
+in one go. The correction for the six remaining desks is one write, then that desk held at 200, then the next.
+It also carries a second lesson for the runbook: when a whole-estate `000` follows a settings write, re-measure
+twice over three to five minutes before issuing `stop`/`start`. The serial-boot cure in §11J is for a state that
+survives that window; applying it to a self-recovering estate adds ten boots to the queue it is meant to drain.
+
+**6. The gates, and what they do not cover.** `on.push.paths` on the eight per-service workflows is now
+`services/<name>/**` only; `pull_request.paths` stays broad so a shared or pipeline change is still reviewed.
+Every service workflow has `workflow_dispatch`, which is how a desk is redeployed after an App Setting changes —
+a settings change has no commit to hang a push on. `MAPS_DEPLOY` and `CHAT_DEPLOY` were written here as
+"deliberately still absent"; both were switched on later the same evening and both desks are in §11T, with the
+reasons kept there rather than dropped: maps must keep `/` at 403, and chat is the one zip app still letting
+`pip install` run on the worker.
+`.github/workflows/oidc-probe.yml` has been deleted; it existed to print one `sub` claim and did.
+
+## 11T. 2026-12-17, evening — the other six desks, and the ceiling that turned out to cover dispatches too
+
+Six `workflow_dispatch` runs later the estate was on this release everywhere. Each one is recorded with the
+number that proves it, because "the run was green" is the claim this section exists to replace.
+
+| desk | run | commit | deploy job | whole-tree hash against the worktree | the observable only the new code produces |
+| --- | --- | --- | --- | --- | --- |
+| staff | 50129105431 | `8f47f32` | completed success | 44 identical / 0 differing | `/review`, `/users`, `/providers`, `/audit` → **301** to `ops.accofinder.com/admin/…` |
+| pay | 50141387568 | `8f47f32` | completed success | 73 / 0 | `/api/health` 200, gateway still offline by design (no Paystack keys, §11J) |
+| notify | 50147516743 | `8f47f32` | completed success | 61 / 0 | `/api/health` 200 on the new tree; the Brevo transport itself predates this release (§11J) |
+| web | 50150784955 | `8f47f32` | completed success | 100 / 0 | `/` 200 — the capability tabs are behind a session, so that walk is still owed |
+| maps | 50155337340 + 50155418823 | `8f47f32` | both completed success | already matched HEAD | `/` stays **403**, `/api/health` 200 |
+| chat | 50159042369 | `8f47f32` | completed success | 28 / 0 | `/api/health` 200 after a fresh boot line in `/home/LogFiles/app-run.log` |
+
+Ops was redeployed once more after its settings pass (run 50141475683, green), which is the desk §11S item 5
+took down. Provider ran on `6f4df0f` and account on `4732f0f`, both older than HEAD, and neither needs a re-run:
+`git diff --name-only 4732f0f..HEAD` returns **thirteen paths, every one of them under `.github/`**. That single
+command is what turns "this desk deployed an older commit" into a decision instead of a worry — the two commits
+after the account deploy changed the pipeline, not the service.
+
+**The ten switches, proved from the side that is readable.** `GET /repos/…/actions/variables` answers 401 without
+a token, and this PC has no `gh` and no `GITHUB_TOKEN`, so the repository variables cannot be listed from here.
+They do not need to be. Each deploy job carries `if: vars.<NAME>_DEPLOY == 'true'`, so a deploy job that *ran and
+succeeded* is a durable record that the variable was true at that moment — `.scratch/deploy-proof.cjs` prints the
+ten side by side with their shas. The end state the owner asked for is reached: a push that touches
+`services/<name>/**` now deploys that desk and only that desk.
+
+**A dispatch is a settings write wearing a different hat.** §11J's ceiling was written about `appsettings set`;
+the same one vCore also refuses two *deploys*. Three estate-wide `000` windows were measured today — 18:16Z
+(eight desks), 19:47Z (ops and pay `000`, staff 503), 21:07Z (maps `000`) — and two of the three followed two
+`workflow_dispatch` clicks inside the same minute. Every one cleared itself within four minutes with nothing
+written in between, which is the re-measure-before-`stop`/`start` rule from §11S item 5 working. The operational
+form is: before dispatching the next desk, `GET /actions/runs?per_page=5` and confirm nothing is `in_progress` or
+`queued`.
+
+The `concurrency` groups are `group: <service>-${{ github.ref }}` with
+`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, so a second dispatch on main is **queued behind
+the first, not cancelled** — maps is the proof, where both runs completed successfully back to back and the desk
+was sent its artefact twice. On web and chat the queued twin shows `cancelled` with no jobs at all, which is what
+a hand-cancelled pending run looks like. Either way the queue is not a guard rail: it turns one stampede into two
+sequential restarts.
+
+**A second overlay trap, found in chat and not yet closed.** Chat is `PYTHON|3.12` with
+`appCommandLine=/home/site/startup.sh`, which is the shape §11S item 1 warns about, and it is harmless here for a
+different reason: the script `cd`s into `/home/site/wwwroot` and runs the app from there — it copies nothing over
+anything, and the deploy landed (files dated 21:13–21:14, `vendor/` kept from 2026-12-14 because OneDeploy does not
+delete directories the zip does not contain). But line 10 of that script is
+`if [ ! -f vendor/fastapi/__init__.py ]; then pip install --target vendor -r requirements.txt; fi`. The install is
+guarded on **one package's presence**, not on `requirements.txt`, and `vendor/` survives every deploy. So the next
+time a dependency is added or bumped, chat will boot the old vendor tree and the change will not take effect — the
+same class of silent no-op as the account overlay, found by reading the script rather than by a failed deploy.
+Two things would close it: a requirements-hash guard (`vendor/.requirements.sha256`, reinstall when it differs),
+and bringing `startup.sh` into `services/chat/` so the pipeline writes it instead of it living only on the volume.
+Both are production writes and neither has been done.
+
+**What this release does not close.** Five things, none of them a deploy:
+
+1. The signed-in walk. Every row above is an unauthenticated observable; the capability-driven tabs, the host
+   application form and the ops approval queue all need a member session and a landlord session in a browser.
+2. Chat's dependency guard (§above) — a `requirements.txt` change will not reach the running desk today.
+3. `acco-account-588` is safe only while `appCommandLine` stays empty. A future zip deploy would set it again and
+   silently defeat every image deploy after it, so `account.yml` should assert the value as a deploy step. Measured
+   empty at 21:24Z: `az webapp config show --query '{cmd:appCommandLine,fx:linuxFxVersion}'` returns
+   `""` and `DOCKER|accoacr588.azurecr.io/acco-account-588:4732f0fd6b7f…`.
+4. The `production` GitHub environment is still unprotected, and nothing routes through it: the deploys are
+   variable-gated, not environment-gated.
+5. Outside Azure, unchanged: Paystack's three keys, Twilio's, and the sender-authentication rows in §10.
+
+Two naming traps worth writing down while they are fresh. The payments service lives in `services/payments/` and
+deploys to `acco-pay-588` — `git diff … -- services/pay` returns an empty list and looks exactly like "nothing
+changed". And `maps.accofinder.com` has no DNS record at all, so a `000` from that name is a lookup failure, not an
+outage; the desk is reached on `acco-maps-588.azurewebsites.net`, where `/` is 403 by design and `/api/health` is
+200.
