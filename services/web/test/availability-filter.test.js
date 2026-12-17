@@ -99,7 +99,7 @@ test('the day survives the round trip through links, the heading, and a recent-s
   assert.equal(query.hasFilters, true);
   assert.deepEqual(query.asParams({ page: 1 }), {
     cat: '', type: '', q: '', city: 'Observatory', min: null, max: 7000, lease: null,
-    capacity: null, rooms: null, available: '2026-11-15', near: '', radius: '', place: '',
+    capacity: null, rooms: null, available: '2026-11-15', taken: '', near: '', radius: '', place: '',
     sort: '', page: 1,
   });
   assert.match(query.heading, /free on 15 Nov 2026/);

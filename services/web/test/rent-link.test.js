@@ -191,11 +191,25 @@ test('a bar with no billing origin printed has no Rent pill rather than a wrong 
   assert.ok(!found.some((p) => p.href.includes('pay.accofinder')), 'and nothing points at the dev origin either');
 });
 
-test('the pill is a guest\'s, not everybody\'s', async () => {
-  for (const role of ['landlord', 'provider', 'staff', '']) {
-    const html = await render('partials/nav', { urls, user: role ? { id: 7, role } : null });
+/**
+ * Rent belongs to every signed-in member and to no guest.
+ *
+ * This test used to read the other way, and it was correct then: web's table had one row per role, so the
+ * seeker's money link was by construction not a landlord's. The bar is a base row plus one arm per grant
+ * now (desk-model brief §1), because an account that was approved to host still browses and applies — a
+ * row chosen by role would throw half of those members' pills away. So the surviving promise is the split
+ * between `member` and `anon` (shared/ui/navbar.js:66-78), not between roles: a landlord, a provider and a
+ * staff member each keep the billing page, and an anonymous visitor does not have one to keep.
+ */
+test('the pill is every member\'s, and no guest\'s', async () => {
+  for (const role of ['seeker', 'landlord', 'provider', 'staff']) {
+    const html = await render('partials/nav', { urls, user: { id: 7, role } });
     const found = pills(paintBar(datasetFrom(html)));
-    assert.ok(!found.some((p) => p.label === 'Rent'),
-      `${role || 'anonymous'} sees ${found.map((p) => p.label).join(', ')} — their money page is not the guest's`);
+    assert.ok(found.some((p) => p.label === 'Rent'),
+      `${role} is signed in, so the billing host is on their bar: ${found.map((p) => p.label).join(', ')}`);
   }
+
+  const guest = pills(paintBar(datasetFrom(await render('partials/nav', { urls, user: null }))));
+  assert.ok(!guest.some((p) => p.label === 'Rent'),
+    `anonymous sees ${guest.map((p) => p.label).join(', ')} — a rent page for a stranger has nothing to show`);
 });

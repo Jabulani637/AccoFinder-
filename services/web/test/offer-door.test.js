@@ -46,6 +46,11 @@ const makeConfig = (overrides = {}) => new Config({
 const listing = (over = {}) => ({
   id: 7, title: 'Bright flat in Woodstock', city: 'Cape Town', landlordId: LANDLORD,
   isFixture: false, rentZar: 6500, minLeaseMonths: 12, hasCoordinates: false,
+  /* A real card is a `Listing`, and `Listing#isOpen` is occupancy read off the row
+     (models/Listing.js:373). These tests hand the controller a plain object, so the one field both
+     the apply button and the offer button now ask for has to be spelled: without it every card reads
+     as fully booked and the gate under test never runs. */
+  isOpen: true,
   description: 'A two-room flat with its own entrance.', ...over,
 });
 
@@ -318,14 +323,19 @@ test('a cap already spent says so on the listing page rather than opening a form
     assert.match(r.flashes[0].message, /caps it at 5/, 'the seeker-facing sentence is the reason, not a shrug');
   });
 
-test('the offer page is a seeker page: a landlord or an unverified account is refused before the peer',
+test('the offer page is a verified-member page: an unconfirmed account is refused before the peer',
   async () => {
     const w = world();
     await assert.rejects(() => w.offerController.page(
       req({ user: { id: 3, role: 'landlord', isSeeker: false, canApply: false } }), res(),
     ), (err) => {
       assert.equal(err.status, 403);
-      assert.equal(err.code, 'role_not_seeker');
+      /* Brief §2.6 retired the seeker-only gate, and with it the `role_not_seeker` code this test
+         used to expect: `OfferController.page:47` calls `RoleGate.requireVerifiedMember`, which
+         answers `account_not_verified` for any account that is not confirmed — a landlord's included,
+         because the question a thread asks is whether this person is who they say they are, not which
+         desk they work. The role is still what makes the *button* absent, one test above. */
+      assert.equal(err.code, 'account_not_verified');
       return true;
     });
     await assert.rejects(() => w.offerController.page(req({ user: GUEST }), res()),

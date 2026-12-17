@@ -832,7 +832,7 @@ test('an agreed number outranks a quote, and a quote outranks today\'s rent', ()
     { listing: listingRow() },
   );
   assert.equal(agreed.appliedRentZar, 5800);
-  assert.equal(agreed.priceSourceLabel, 'a number you and the landlord agreed');
+  assert.equal(agreed.priceSourceLabel, 'a number you and the accommodation provider agreed');
 
   const old = Application.fromRow(USER_ROW(), { listing: listingRow() });
   assert.equal(old.quotedRentZar, null);

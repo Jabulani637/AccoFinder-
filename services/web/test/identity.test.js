@@ -215,8 +215,12 @@ test('a known session that account rejects still gets the ordinary login redirec
 
   assert.equal(err, undefined, 'account is healthy, so this is just a logged-out visitor');
   assert.equal(res.redirects.length, 1);
-  assert.match(res.redirects[0], /\/login\?next=%2Fapplications$/);
-  assert.equal(res.redirects[0], `${config.accountUrl}/login?next=%2Fapplications`);
+  /* Config::hopBack now puts the whole address in `next`, because account answers a bare path with a relative
+     Location: the browser resolves that against account's own host, which is how a signed-out visit to
+     /applications used to land on account.accofinder.com/applications and 404. (brief §2.5) */
+  assert.match(res.redirects[0], /\/login\?next=http%3A%2F%2Faccofinder\.test%2Fapplications$/);
+  assert.equal(res.redirects[0],
+    `${config.accountUrl}/login?next=${encodeURIComponent(`${config.publicUrl}/applications`)}`);
 });
 
 /** Minimal Express `res` for guard tests: only the bits RoleGate touches. */

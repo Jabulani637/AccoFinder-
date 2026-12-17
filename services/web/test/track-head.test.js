@@ -38,7 +38,7 @@ const row = (over = {}) => Application.fromRow({
 
 test('a pending tracker is headed by the step that is live', async () => {
   const html = await render(row());
-  assert.match(html, /<h1>Landlord reviewing<\/h1>/);
+  assert.match(html, /<h1>Accommodation Provider reviewing<\/h1>/);
   assert.match(html, /<span class="cf-status cf-status-pending">Pending<\/span>/,
     'the chip still reads the stored state, so it is not the heading\'s duplicate');
   assert.equal(html.includes('Track application'), false);

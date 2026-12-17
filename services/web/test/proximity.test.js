@@ -127,7 +127,7 @@ test('the repository numbers the pin ahead of every filter', () => {
   assert.match(sql, /lower\(ul\.city\) = lower\(\$4\)/, 'and the city comes next');
   assert.match(sql, /ul\.lat BETWEEN \$5 - \$7::float8 AND \$5 \+ \$7::float8/, 'the box on lat');
   assert.match(sql, /ul\.lng BETWEEN \$6 - \$8::float8 AND \$6 \+ \$8::float8/, 'the box on lng');
-  assert.match(sql, /<= \$9$/, 'the circle is cut out of what the box returned');
+  assert.match(sql, /<= \$9 AND \(CASE/, 'the circle is cut out of what the box returned');
 
   const noPin = ListingRepository.prototype.buildWhere.call({}, new SearchQuery({ city: 'Cape Town' }), { statuses: ['live'] });
   assert.match(noPin.sql, /l\.status = ANY\(\$1::text\[\]\)/, 'without a pin numbering starts again at $1');

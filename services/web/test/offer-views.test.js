@@ -110,11 +110,11 @@ test('a thread the landlord is deciding shows the wait, and offers no answer but
       thread: thread(), listing: listingModel(), values: VALUES,
     });
     assert.match(html, /<h1>Bright flat in Woodstock<\/h1>/);
-    assert.match(html, /With the landlord/);
+    assert.match(html, /With the accommodation provider/);
     assert.match(html, /round 1 of 3/);
     assert.match(html, /R6 000/);
-    assert.match(html, /While the landlord decides/);
-    assert.match(html, /The landlord has\s*23 hour/, 'the clock is theirs to see, not to guess');
+    assert.match(html, /While the accommodation provider decides/);
+    assert.match(html, /The accommodation provider has\s*23 hour/, 'the clock is theirs to see, not to guess');
     assert.match(html, /Withdraw this offer/, 'the way out is never blocked by somebody else\'s turn');
     assert.equal(html.includes('value="accept"'), false, 'they cannot accept their own number');
     assert.equal(html.includes('Send counter'), false, 'and a counter would be answered out of order');
@@ -231,7 +231,7 @@ test('a declined thread keeps its history and keeps the door to apply again open
   assert.match(html, /apply at the listed price, or offer again/);
   assert.match(html, /Round 1/);
   assert.match(html, /Round 2/);
-  assert.match(html, /The landlord · R6 800/);
+  assert.match(html, /The accommodation provider · R6 800/);
   assert.match(html, /countered/);
   assert.match(html, /You opened this thread at R6 500/, '§6: what was quoted stays on the record');
   assertNoPrivateNumbers(html);
@@ -436,7 +436,7 @@ test('a list says whose turn it is, what the number comes to, and how many slots
       ],
     });
     assert.match(html, /4 of 5 open/);
-    assert.match(html, /With the landlord/);
+    assert.match(html, /With the accommodation provider/);
     assert.match(html, /Your turn/);
     assert.match(html, /Agreed/);
     assert.match(html, /R6 400/);

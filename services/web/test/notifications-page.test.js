@@ -52,8 +52,9 @@ const service = (rows, unread = 0) => new NotificationService({
 
 test('every band is a family of kinds the catalogue holds', () => {
   const slugs = NotificationService.GROUPS.map((g) => g.slug);
-  assert.deepEqual(slugs, ['applications', 'offers', 'listings', 'maintenance', 'messages', 'money', 'account']);
+  assert.deepEqual(slugs, ['applications', 'offers', 'listings', 'questions', 'maintenance', 'messages', 'money', 'account']);
   assert.equal(NotificationService.groupOf('application.decision'), 'applications');
+  assert.equal(NotificationService.groupOf('question.reply'), 'questions');
   assert.equal(NotificationService.groupOf('offer.collect_closed'), 'offers');
   assert.equal(NotificationService.groupOf('listing.status'), 'listings');
   assert.equal(NotificationService.groupOf('job.assigned'), 'maintenance');

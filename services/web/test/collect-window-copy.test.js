@@ -57,18 +57,18 @@ function renderFaceBranch(file, face) {
 
 test('the listing page promises the window a collecting landlord actually runs', () => {
   const text = renderFaceBranch('listing.ejs', { collect_hours: 48, turn_hours: 24, max_rounds: 3 });
-  assert.match(text, /This landlord collects offers for 48 hour\(s\) before answering any of them/);
+  assert.match(text, /This accommodation provider collects offers for 48 hour\(s\) before answering any of them/);
   assert.match(text, /the thread runs for 3 offer\(s\)/);
   assert.doesNotMatch(text, /answers within 24 hour/, 'the countdown sentence is the other branch');
 
   const plain = renderFaceBranch('listing.ejs', { collect_hours: 0, turn_hours: 24, max_rounds: 3 });
-  assert.match(plain, /The landlord answers within 24 hour\(s\)/, 'a 0-hour landlord keeps the old promise');
+  assert.match(plain, /The accommodation provider answers within 24 hour\(s\)/, 'a 0-hour landlord keeps the old promise');
   assert.doesNotMatch(plain, /collects/, 'and nobody is told to wait for a queue that will not form');
 });
 
 test('the offer form says the same thing, because it is the page they write the number on', () => {
   const text = renderFaceBranch('offer.ejs', { collect_hours: 48, turn_hours: 24, max_rounds: 3 });
-  assert.match(text, /This landlord collects offers for 48 hours before answering any of them, so yours waits with the rest\./);
+  assert.match(text, /This accommodation provider collects offers for 48 hours before answering any of them, so yours waits with the rest\./);
   assert.match(text, /After that each turn lasts 24 hours\./, 'the countdown is named as what follows the window');
   assert.doesNotMatch(text, /Let one run out/, 'and not as a deadline on this offer');
 
@@ -96,6 +96,6 @@ test('a thread inside its window is drawn from the thread\'s own flag, and print
   assert.match(collecting, /They gather offers for <%= thread\.collect_hours_left %> more hour\(s\)/);
   assert.match(offers, /Collecting offers · <%= thread\.collect_hours_left %> hour\(s\) left/);
 
-  assert.match(thread, /While the landlord collects offers/,
+  assert.match(thread, /While the accommodation provider collects offers/,
     'and the trail is headed with what is actually happening to the number');
 });
