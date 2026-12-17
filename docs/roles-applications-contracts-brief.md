@@ -93,6 +93,45 @@ The shared navbar shows a tab only for a capability the account holds
 (`shared/ui/navbar.js:65,70-73` read `user.role`; they read `user.capabilities`). The sign-in handoff keeps
 honouring `?next=`, which is already the rule for a refused desk.
 
+### 4.1 The host second factor is asked at the desk's door, not at the account's
+
+This was §4's open question (#44), decided and built as #64. The rule, because a desk that guesses it will guess
+differently from the account service:
+
+* **Signing in never asks for a host code.** `/api/login` demands a second factor only where the member turned one on
+  for their own account (`account.user_mfa.is_enabled`), which is a preference, not a desk. An account approved to
+  host between two sign-ins meets nothing at the sign-in — and answering a step-up must not write that column either.
+  `markStepUpVerified()` records `last_verified_at` and the channel the member used, and leaves the switch alone: an
+  earlier draft shared `markVerified()` with the login path, which enrolled every host who answered a desk's code in a
+  code of their own at each sign-in afterwards.
+* **The Host Portal asks, once, at its boundary.** `SessionAuth.requireStepUp()` runs after the desk check on every
+  guarded portal page, form and API route, and asks `GET /api/internal/session/step-up` for
+  `{required, verified_at, fresh}`. `required` is the `host` grant re-read at that instant; a member with no desk is
+  never sent to a code screen.
+* **A successful verification is remembered on the session, and on its family.** It is a column
+  (`account.sessions.mfa_verified_at`) not a per-member flag, because the fact being remembered is "this sign-in
+  proved possession of the factor", which is what a family of rows — the account host's and a desk host's, from one
+  sign-in — shares. A handoff-minted row inherits the stamp. Logout, a password reset and a suspension each take the
+  answer away by deleting the rows.
+* **Sensitive actions ask again within a window.** `?again=1`, and the portal's `sensitiveForm` routes (contract
+  revoke, building/floor/bed delete, allocation cancel), require a verification no older than
+  `CF_STEP_UP_FRESH_MINUTES` (default 15, floor 60 seconds). Reading the register works on any answer; destroying a
+  building does not.
+* **Revocation is immediate where it matters.** Withdrawing the `host` grant makes `required` false on the next read,
+  so the guarded pages close even though the marker survives on the row. Nothing asks a marker without asking the
+  grant first.
+
+The state read is deliberately **not** cached, unlike the identity read beside it: it changes the moment the member
+types a code, and a stale copy would either bounce them off the screen they have just passed or hold a guarded page
+open after a sign-out. The residual timing gap is the identity cache on the *grant*, measured on the running desks
+(§11O): a revoked `host` grant still opened the portal at t+0 s and t+20 s and closed by t+70 s at the shipped
+`CF_SESSION_CACHE_MS` of 60 000, and closed at t+0 s with that set to 0. Same bounded delay every other desk decision
+already carries — shortening it is a setting, closing it properly is a cross-desk invalidation push, which the
+`ops.desk_sync` outbox is already shaped for.
+
+`CF_MFA_REQUIRED_ROLES` is retired by this decision — it was the setting that keyed a code to the legacy word — and
+nothing reads it any more. `services/account/.env.sample` no longer lists it.
+
 ## 5. Applying to host — the form, and why each field is there
 
 Page: `www.accofinder.com/become-host` (the member is already there). Record: one `role_application(kind='host')`.
@@ -229,12 +268,17 @@ strength that `services/staff/src/core/SessionAuth.js:150-164` already implement
 
 Must be fixed while they move, or the merged console is blind:
 
-- `UserAdminService.ROLES` (`services/staff/src/services/UserAdminService.js:33`) is
+- ~~`UserAdminService.ROLES` (`services/staff/src/services/UserAdminService.js:33`) is
   `['landlord','seeker','provider','staff','admin']` — it cannot list or set `manager`, `housekeeper`, `agency`,
   the three roles ops manufactures (`services/ops/src/services/AgencyService.js:120-138`). It becomes the full
-  capability vocabulary.
+  capability vocabulary.~~ **Built:** the service moved to ops and both lists widened —
+  `UserAdminService.ROLES` is the eight-word mirror (`seeker, landlord, provider, staff, admin, manager, housekeeper,
+  agency`) and `UserAdminService.CAPABILITIES` is the grant vocabulary (`host, provider, staff, admin, ops`), so the
+  console sets a desk by grant and shows the mirror beside it rather than choosing a word and hoping a desk follows.
 - ops's `/staff` means *this property's team* (`ops.member`, `views/staff.ejs:5`). In the merged desk that tab is
-  renamed before it collides with the old desk's name a second time.
+  renamed before it collides with the old desk's name a second time. **Built: it is "Team" in the bar**
+  (`shared/ui/navbar.js`, ops `admin` row), and the four administration tabs are `doors.staff` / `doors.admin`, keyed
+  on the grant rather than on a desk word.
 - `support.ticket` is written from both desks today (`services/portal/src/repositories/SupportRepository.js:38` and
   `services/ops/src/repositories/SupportRepo.js`). The admin queue belongs on ops; the landlord's own tickets stay
   on portal; one table stays one table.
@@ -262,13 +306,35 @@ three ticked declarations), a provider detail (trades by name, areas, a referenc
 missing application, `400` for a decline without a reason and for an unknown action (both re-rendered with the typed
 sentence), `302` to sign-in for nobody, and one real decision posted end to end — *ask for what is missing* on
 application #15, which moved it to "waiting on the member", wrote `decided_by`/`decided_at`/`requested_item`, and was
-returned to pending afterwards. Not yet walked in a browser: the `403` page a landlord or agency gets when they type
-the URL (`ApplicationQueueService.assertAdmin` is the only thing between them and the queue, and no non-admin dev
-credential exists to sign in with).
+returned to pending afterwards. The `403` page that paragraph said had never been walked is now answered by the tiered
+guard (#65) and pinned in `services/ops/test/user-admin.test.js`: *a landlord with a host desk cannot open the register
+at all* and *a staff reviewer may read the register but may not relabel an account*, both rendering `forbidden` with
+`httpStatus 403`, plus the API twins answering an error rather than a page.
 
-Later, and separately: `staff.accofinder.com` returns a 301 to `ops.accofinder.com`, and the landlord operations
-now on ops — bookings, folios, housekeeping board, compliance vault, cash-up, reports (`services/ops/src/core/Router.js:77-108`)
-— move onto the host portal, which is where a host looks for them.
+**Built: the four surfaces moved, and the old staff URLs still answer.** On the ops side that is a two-tier door rather
+than ops's flat one — board read (`staff`/`admin`) for the queue, the register, the provider board and the audit trail;
+administrator write (`admin`) for a decision, a suspension, a verification, a role or capability change
+(`services/ops/src/core/{SessionAuth,Router}.js`, `services/ops/src/{repositories,services}/{ReviewRepo,ListingReviewService,AdminLogRepo,UserAdminService,ProviderBoardService,AuditFeedService}.js`).
+On the staff side the routes were not deleted, they were re-answered: `services/staff/src/controllers/MovedController.js`
+turns the six old pages and seven old reads into `301` against `CF_OPS`, query string spliced byte for byte from
+`originalUrl` (`?status=submitted&q=clare` *is* the work list), with `Cache-Control: no-store` because the URL carries a
+staff member's search phrase and a shared browser must not keep it. The seven old **writes** answer `410`
+(`moved_to_operations`, `details.moved_to` naming the ops endpoint) instead of redirecting: most clients quietly turn a
+`301` into a `GET`, so a reviewer's approve click would read as "nothing happened", and a silent re-point would apply
+this desk's rules to a console that no longer takes the action. `services/staff/test/moved-routes.test.js` reads the
+controller's own `PAGES/READS/WRITES` lists against the router and against the views, so a fifth admin surface added
+without a redirect fails a test rather than breaking a bookmark. Verified on a shadow desk: ten reads `301` with the
+query preserved, seven writes `410`, every surviving surface still guarded (`302`/`401`/`403`/`404` as designed), and the
+four remaining pages rendering their moved tabs against `CF_OPS`.
+
+The `staff` outbox stayed. `GET /api/events` is still the tail contract (§3.4) that notify and any exporter poll with
+`X-Internal-Token`, even though Operations writes the rows now — a machine client's base URL is not something a refactor
+changes on its behalf, and the schema is still this service's to own.
+
+Later, and separately: `staff.accofinder.com` returns a 301 to `ops.accofinder.com` at the gateway — that is the host
+move, and it is not the same thing as the per-URL redirects above, which ship with this desk's code either way.
+And the landlord operations now on ops — bookings, folios, housekeeping board, compliance vault, cash-up, reports
+(`services/ops/src/core/Router.js`) — move onto the host portal, which is where a host looks for them.
 
 ## 9. Migrating what is already there
 

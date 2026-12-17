@@ -747,7 +747,15 @@ Two more since hybrid pricing Phase 1 (`docs/hybrid-pricing-phase-1.md`):
 
 #### `acco-staff`
 
-`CF_ACCOUNT=https://account.accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_WEB=https://accofinder.com`, `CF_MEDIA_BASE=` the blob URL, `CF_DB_POOL_MAX=4`. The staff desk is HTML links to neighbours, no server-to-server calls, so it is the simplest one.
+`CF_ACCOUNT=https://account.accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_MARKET`/`CF_PROVIDER`/`CF_MAINT`/`CF_NOTIFY`/`CF_PAY` = the internal peers its gateways dial (portal owns the listing rows, provider the maintenance board, account the people), `CF_WEB=https://accofinder.com`, **`CF_OPS=https://ops.accofinder.com`**, `CF_MEDIA_BASE=` the blob URL, `CF_INTERNAL_SECRET` = a long random value (with `CF_ENV=production` the service **refuses to start** on the published dev default, because `/api/events` is guarded by that token alone), `CF_DB_POOL_MAX=4`.
+
+`CF_OPS` is the one key this desk gained when its admin surfaces moved (§11N / roles brief §8), and it is the only
+place the Operations host is written on this desk: the old `/review`, `/users`, `/providers` and `/audit` bookmarks
+answer `301` to `<CF_OPS>/admin/…` with the query string preserved, and the four external navbar tabs are built from
+the same value. Unset, it falls back to `http://ops.accofinder.test` — on Azure that is not a crash, it is every staff
+member's bookmark landing on a host that does not exist, which is why it belongs in the app settings and not in a
+template. The desk still makes no server-to-server call to ops; the dependency is one-way, and ops reads `acco_staff`
+under its own service role.
 
 Consider a further guard here: `staff.<domain>` is a review desk for your own staff. App Service cannot restrict by IP per app on Basic without a Premium feature, so the practical controls are the account service's role check and the fact that no staff accounts exist until you make them. Tell me if you want a "only these email addresses may sign in as staff" rule in the account service; that is a code change, not a portal setting.
 
@@ -2036,6 +2044,13 @@ The six 200s from one jar are the thing `.test` could never demonstrate: a cooki
 registered domain is accepted by services on different subdomains, which is what makes one login mean one
 session across the platform.
 
+**Superseded for that one row, recorded here so the table is not read as current.** `GET /api/users` on the staff
+desk no longer answers `403`; since the admin surfaces moved (§11N, roles brief §8) it answers `301` to
+`https://ops.accofinder.com/admin/users` without consulting a session at all — a redirect discloses no member data,
+so gating it buys a bounce and protects nothing. The refusal a seeker or an ordinary reviewer meets is now Ops's
+two-tier check (`services/ops/src/core/SessionAuth.js`), and the staff desk's own guarded reads still answer
+`401`/`403` exactly as measured above.
+
 ---
 
 ## 11K. 2026-12-14 — the login handoff said `http`, and every portal link named a host that does not exist
@@ -2422,6 +2437,380 @@ working tree. `origin/main` is one commit behind `HEAD`, with 230 modified and 4
 (`git status --porcelain`, 14:20Z). **A push of anything that does not contain this file restores the bug on the
 seven desks that now serve it.** Commit the tree (or at least `shared/ui/navbar.js`) before pushing, and run
 `node tools/deploy/scan-staged-secrets.mjs --allow-list` first, as §16 asks.
+
+---
+
+## 11N. 2026-12-16 — the administration surfaces moved from staff to Operations, locally
+
+`docs/roles-applications-contracts-brief.md` §8 asked for one management centre instead of two desks that each held
+half the truth. **Built and verified on this machine; nothing here is on Azure yet** — §16's standing instruction holds,
+so this section describes a working tree, not a running estate.
+
+**What moved.** Four surfaces: listing moderation (`/review`, `POST /api/review/:id`), the member register
+(`/users`, `/users/:id`, suspend/unsuspend/verify/unverify/set-role), the service-professional board (`/providers` +
+its verify) and the audit trail (`/audit`). They are now `/admin/review`, `/admin/users`, `/admin/providers`,
+`/admin/audit` on ops, behind a **two-tier** door rather than ops's flat `opsRoles` list: `boardPage`/`boardApi`
+(`staff` or `admin`) for the reads, `adminPage`/`adminApi` (`admin`, plus the form token or the
+`X-Requested-With: fetch` proof) for every write — `services/ops/src/core/{SessionAuth,Router,Config}.js`,
+`services/ops/src/services/{ListingReviewService,UserAdminService,ProviderBoardService,AuditFeedService}.js`. That split
+is the strength the old staff desk already had, and an ordinary reviewer still cannot close somebody's account by
+typing a URL.
+
+**What stayed on staff.** The desk is now intake + oversight + outbox: `/`, `/listings`, `/maintenance`,
+`/accommodations/*` (§8.1/§8.3, written through portal's internal API), `/api/me`, `/api/logout`, the health lines, and
+`GET /api/events`. The outbox did not follow the audit *page*, because notify and any exporter dial that URL with a
+token and a machine client's base address is not something a refactor may change; the rows are written by ops now, and
+the read stayed where the `staff` schema's owner is.
+
+**The old URLs answer, they do not die.** Ten reads `301` to `<CF_OPS>/…` with the query string spliced byte for byte
+from `originalUrl` and `Cache-Control: no-store`; seven writes `410 moved_to_operations` naming `details.moved_to`.
+A write is refused instead of redirected because most clients turn a `301` into a `GET` — a reviewer's approve click
+would read as "nothing happened" — and because re-pointing a decision silently would apply this desk's rules to a
+console that no longer takes it. The redirect handlers carry no session gate on purpose: a redirect discloses no
+member data, so gating one buys a bounce and protects nothing, and Operations' two-tier check is what guards the row.
+`services/staff/src/controllers/MovedController.js` publishes `PAGES/READS/WRITES`, and
+`services/staff/test/moved-routes.test.js` reads those lists against the router *and* against the templates, so an
+admin surface added without a redirect fails a test rather than breaking a bookmark.
+
+**Config delta for the deploy** (nothing else changes, no migration, no restart of an unrelated app):
+
+| app | key | value | why it matters |
+|---|---|---|---|
+| `acco-staff-588` | `CF_OPS` | `https://ops.accofinder.com` | the target of every moved bookmark and the host of the four external navbar tabs. Unset it falls back to `http://ops.accofinder.test`, which on Azure is not a crash but a redirect onto a host that does not exist |
+| `acco-ops-588` | — | no new key | ops reaches the register over the peers it already has. The tiers are already configurable if a deployment ever needs them widened: `CF_OPS_BOARD_CAPABILITIES` (default `staff,admin`) for the reads, `CF_OPS_ADMIN_CAPABILITIES` (default `admin`) for the writes, each with a `*_ROLES` fallback for a payload that carries no capability list |
+| `acco-account-588` | — | no new key | the `staff`/`admin` capability tokens it publishes are what both desks now read |
+
+**Order, if this is ever released:** ops first (it must be able to take the actions before anything points at it), then
+staff (its redirects then land on a console that works), then the desks that serve `shared/ui/navbar.js` — the bar's
+four admin tabs are part of the same change. Staff's app settings must carry `CF_OPS` **before** its code ships, or the
+first thing a reviewer hits after the deploy is a `.test` hostname. Serialise the publishes: §11J measured what ten
+simultaneous zipdeploys do to one shared B1 core.
+
+**Measured, not inferred.** Shadow staff desk on `:3213` with a real session: all ten moved reads `301` with the query
+preserved (`?status=submitted&q=clare` arrives intact), all seven writes `410`, `/healthz 200`, `/api/me 401`
+anonymous, the four guarded pages `302` to the account login, `/api/dashboard 401`, `/api/events 403` without the
+token, unknown URL `404`. On `:3214` (identity stubbed in-process) `/`, `/listings`, `/maintenance` and
+`/accommodations/new` render `200` and each emits `http://ops.accofinder.test/admin/…` for the moved tabs, with
+`data-ops-url` on the navbar mount. Suites: staff `moved-routes / peer-resilience / photo-urls / user-boundary`
+→ **29 pass, 0 fail**; ops `audit-feed / desk-sync / listing-review / provider-board / user-admin`
+→ **166 pass, 0 fail**, `npm run check` clean.
+
+**What this leaves open, stated plainly.** `staff.accofinder.com` → `ops.accofinder.com` as a *host* redirect is a
+gateway/App Service binding change and has not been made; the per-URL redirects above ship with the app's code either
+way. Provider decisions are currently written by two code paths on ops — `ProviderBoardService` inserts
+`staff.user_admin_log` directly while `UserAdminService` goes through `AdminLogRepo` — one writer would be cleaner and
+is not yet done. And `/admin/agencies` plus `/admin/applications*` are registered behind ops's flat `pageGuard`, with
+the admin rule living in the service (`ApplicationQueueService.assertAdmin`) rather than in the router, which is the
+one place the two-tier pattern is not expressed where a reader looks for it.
+
+---
+
+## 11O. 2026-12-16 — every door asks the grant, and the host second factor moved off the sign-in, locally
+
+`docs/roles-applications-contracts-brief.md` §3 and §4. Like §11N, **built and measured on this machine, nothing here is on
+Azure yet**; the working tree carries it and the estate still runs the code §11M shipped.
+
+**#59 — what "are you a host?" is now answered from.** Every desk that opens one used to ask the question of
+`account.users.role`, and that column has been a compatibility mirror since grants stacked. Six Node desks
+(`portal`, `staff`, `provider`, `ops`, `notify`, `payments`) now carry the same `IdentityClient.capabilities()` fold, which
+reads `capabilities[]` and the two grant booleans and falls back to the role word *only* for a payload that says nothing
+about a desk — an identity service older than `2026-12-15-role-grants.sql`. The order inside the fold is the security
+property: a payload that states its grants is answered from its grants, so **an emptied list reads as a revocation and
+not as silence** (brief §11.4). `services/ops/src/core/Grants.js` is the same rule for the two-tier back office, with
+`CF_OPS_BOARD_CAPABILITIES` / `CF_OPS_ADMIN_CAPABILITIES` over `*_ROLES` fallbacks. `web` needed a different fix: it
+never decided a desk, it *searched* one — `searchUserIds()` asked the directory for `role=landlord` and now asks for
+`capability=host`, so a withdrawn landlord stops surfacing in a guest's person search and a member approved after
+sign-up starts appearing in it. `services/portal/src/core/SessionAuth.js::holdsHost` replaced the last portal door, and
+`IdentityClient::actsAsStaff` replaced `actor.role === 'staff'` on the three rules that turn on "is the back office
+working on somebody else's row" (publish queue, rent-reason, Premium verification). What is deliberately still answered
+from the word: `staff`, `admin`, `manager`, `housekeeper`, `agency` — those have no grant column, so the word *is* the
+grant, and inventing a column for them would be a migration that buys nothing.
+
+**#64 — where the factor lives.** Signing in used to demand a code from every account the role word named, which meant a
+member approved to host last month met a code at every ordinary login, and one whose desk was withdrawn met one too.
+`/api/login` now asks only for the member's own 2FA (`account.user_mfa.is_enabled`), and the Host Portal asks for the
+step-up at its own boundary: `GET /mfa/step-up` (+ `POST /api/mfa/step-up/request`, `POST /api/mfa/step-up`), stamped on
+`account.sessions.mfa_verified_at` and read by every guarded portal request through
+`GET /api/internal/session/step-up`. Four properties carry the design: the marker is **session/family-bound**, so a
+member who answers at the account host is answered on the portal host too (`SessionRepository::create()` inherits the
+head's stamp, which is what a handoff-minted row needs); the read is **never cached**, unlike the identity read beside it,
+because it is the one answer that changes the moment the code is typed; `?again=1` is the **sensitive arm**, mounted on
+five destructive portal routes (`contract revoke`, `building/floor/bed delete`, `allocation cancel`) against a
+CF_STEP_UP_FRESH_MINUTES window; and a withdrawn grant closes the guarded pages on the next read even though the marker
+survives on the row, because nothing asks a marker without asking the grant first.
+
+**Migration delta** — one file, additive, no backfill:
+
+| file | what it does | note |
+|---|---|---|
+| `db/migrations/2026-12-16-host-step-up.sql` | `ALTER TABLE account.sessions ADD COLUMN mfa_verified_at TIMESTAMPTZ` | grants nothing to `acco_service`: the state crosses to the desks over HTTP, and the column is unreadable outside this schema on purpose. `db/schema.sql` carries it too, so a fresh install gets the shape without replaying history |
+
+Applied locally to `accofinder` and `accofinder_authtest`. Nothing else in this change needs a migration — #59 is
+enforcement over the grants `2026-12-15-role-grants.sql` already wrote.
+
+**Config delta:**
+
+| app | key | value | why it matters |
+|---|---|---|---|
+| `acco-account-588` | `CF_STEP_UP_FRESH_MINUTES` | unset, or `15` | the sensitive-action window. Unset is the shipped default; a value under 1 is read as 1 minute (`max(60, m*60)`) |
+| `acco-account-588` | `CF_MFA_REQUIRED_ROLES` | **retired** | nothing reads it any more. It can stay in the app settings — it is inert — but it must not be relied on to gate a desk, and it is out of `services/account/.env.sample` so nobody sets it believing it does something |
+| `acco-portal-588` | — | no new key | it reaches the state with the internal secret it already has |
+
+**Order, if this is ever released — and this one has a real dependency.** First the migration, then
+**account before portal**. An account older than this change has no `/api/internal/session/step-up`, so it answers
+`404`; `IdentityClient.stepUpState()` turns that into `503 identity_unavailable` rather than assuming "no step needed",
+which is the right way to fail and the wrong way to sequence a deploy: portal-first takes the Host Portal down until
+account catches up, account-first costs nothing because an older portal never calls the new endpoint. The desk moves in
+§11N's order (ops, then staff, then the navbar-serving desks) and is independent of this pair. Serialise the publishes —
+§11J measured ten zip deploys on one shared B1 core.
+
+**Measured, not inferred.** `services/account` PHP suite **36 passed, 0 failed** — run once before the third fix below
+(102.1 s, database `accofinder_authtest`, 1 643 queries) and again after it with case 35 extended (**59.2 s, 1 651
+queries**), including the two step-up cases: the marker's whole life on the session and its
+family, and
+the screen itself — 200 on a granted-and-unanswered session, 302 to the destination when nothing is owed or the step is
+answered, masked address with no full mailbox and no token in the body, and a mailer count that does not move while the
+page draws. Node suites, each run `node --test --test-concurrency=1` from its own service directory: portal
+**491/491**, ops **186/186**, payments **189/189**, provider **114/114**, notify **42/42**, staff **39/39**. `web` is
+**394 passed, 23 failed**, and those 23 are the pre-existing group #63 (stale expectations at HEAD, listed there) — the
+count is the same as before this change touched the desk, which is the point of writing it down.
+
+**Three bugs the running site and the new cases found in code I had already written**, in the order they matter.
+`SessionRepository::validate()`
+did not select `u.phone`, and `AuthService::issueCode()` sends SMS to `$user->phone`: every step-up requested through a
+session silently downgraded a member who has a number to their mailbox while the screen above it was offering the text.
+Fixed by carrying the column in that projection — `User::toSessionArray()` still omits it, so no desk receives a phone
+number it did not have before. And `AuthService::enableMfa()` called `requiredMfaRoles()`, the method #64 deleted: no
+route reaches it, so the suite stayed green while a fatal sat behind it, and it is now written to leave
+`required_for_roles` alone instead of merging the role word into it — the merge was how a withdrawn desk could have kept
+demanding codes.
+
+The third one was invisible to every case in the suite and is the reason the brief's "verify on the running site" is not
+a courtesy. `AuthService::confirmStepUp()` finished with `UserMfaRepository::markVerified()`, which is the *login
+factor's* bookkeeping: it writes `is_enabled = true`, because answering your own second factor proves you have one. A
+host step-up is asked by the desk, not chosen by the member, so the first time a host answered it they were enrolled in
+a code at every ordinary sign-in afterwards — the exact thing brief §4 forbids, arrived at from the opposite direction.
+No case could see it, because no case signs the same member in twice. `markStepUpVerified()` now writes the evidence
+(`last_verified_at`, and the channel the member actually used) and leaves `is_enabled` out of the UPDATE list entirely: a
+member who turned their own factor on keeps it, one who never did is never enrolled by a step-up. Case 35 signs the
+member in again after the step and asserts both halves — the login ends in a session with `challenge_required` absent,
+and the row still reads `is_enabled = false`, `required_for_roles = {}`.
+
+**Walked on the running site, which is where the third bug was found.** Two shadow desks against the same dev database,
+leaving the four services the owner is running untouched: a portal on `CF_PORT=3199` (default `CF_SESSION_CACHE_MS`) and
+one on `CF_PORT=3198 CF_SESSION_CACHE_MS=0`, plus an account dev server on `127.0.0.1:8009` started with
+`CF_MAIL_TRANSPORT=console CF_SMS_TRANSPORT=console CF_DEV_REVEAL_OTP=true` so the codes are readable without a mailbox
+(`services/account/.env` holds `CF_MAIL_TRANSPORT=brevo` and `CF_DEV_REVEAL_OTP=false`, and process env wins). A throwaway
+member is registered through the real API, verified with the code the response carries, and granted host by SQL with
+`account.users.role` deliberately left at `seeker` — so the desk can only open from the grant, which is #59 on the wire:
+`GET /api/me` then answers `capabilities=["host"]` beside `role="seeker"`. From there, in order: sign-in with a password
+alone (200, `challenge_required` absent); `GET /properties` → `302` to
+`/mfa/step-up?next=http%3A%2F%2Fportal.accofinder.test%2Fproperties`; the same session's `GET /api/properties` → `403
+step_up_required` with `next_step` naming the screen, so the API is closed by the server and not merely by the page; the
+screen → 200 with the heading, the desk named, the entry hidden and no mail sent; code requested and confirmed → the
+marker set on that session row; `GET /properties` → 200 rendering *Properties · AccoFinder portal*. Then the two arms:
+with the same row aged 3 h, `POST /housing/beds/1/delete` → `303` to `/mfa/step-up?next=http://127.0.0.1:3199/housing&again=1`
+(it returns the member where they came from, and `listings.bed` counted 2 rows before and after), while the ordinary
+`GET /properties` on the same aged marker stayed 200 — the freshness window only tightens the destructive few. `POST
+/api/logout` deletes the family's rows, the old cookie then gets `302 /login`, and the next sign-in mints a row whose
+marker is empty so the desk asks again: session-bound, as §4 requires. Nothing here ran against Azure.
+
+**What this leaves open, stated plainly.** The 60 s identity cache is still a cache, and it is now measured rather than
+described: after `can_host` is switched off on a live session, the default-cache desk answered `200 /properties` at t+0 s
+and t+20 s and `403` (both page and API) by t+70 s, while the `CF_SESSION_CACHE_MS=0` desk answered `403` at t+0 s. So a
+revocation reaches a desk within the TTL, not at the instant Operations presses the button — brief §6 asks for
+invalidation on grant change, and the honest answer is that the step-up half is immediate (that read is uncached) and the
+grant half is bounded by `CF_SESSION_CACHE_MS`. The same bound applies to any identity change a desk reads from that
+cache, suspension included, which is the argument for a cross-desk invalidation push (the `ops.desk_sync` outbox #53/#54
+built for the provider desk is the shape of it) rather than a shorter TTL on every request. `POST /api/mfa/step-up/request`
+is reachable by any signed-in member whatever their grants; it can only send to their own address, under the resend
+window and the per-window cap, and it stamps nothing without the code. `enableMfa()` has no caller anywhere in the
+repository — reachable through nothing, and kept because the settings screen is #58's work, not this.
+`AuthService::adminSetSuspended()` takes an `$adminId` for the audit line and performs no actor-role authorisation: the
+desk that calls it owns that check, which is where ops's `adminApi` tier now sits. And the browser journey through the
+moved factor (#43) is not walked yet — the suites prove the rule, not the click.
+
+---
+
+## 11P. 2026-12-16 — the desk work is reconciled and written up for a deploy, still local
+
+Three things closed the release, none of them a new behaviour.
+
+**`docs/release-desk-model.md` is now the deployer's document.** §11N and §11O explain what was built and what it cost
+to find; the new file is the inventory a release needs — the three migrations in execution order with their
+re-run/rollback shapes, the permission rules in one place, every route that moved with its 301 or 410 target, the
+settings added and retired by name and shape, the nine-step one-application-at-a-time order with the health check that
+ends each step, and rollback per application against a schema that stays. It also carries the commit set (§11 of that
+file), which is what an approval is being asked for.
+
+**The development database reconciles clean, and the way to check it is not the obvious one.** Every object the three
+migrations name exists in `accofinder` on `127.0.0.1:5433`, all nine indexes by name, all constraints, and
+`acco_service` holds DML without DDL on both new tables while holding **no** UPDATE on `account.sessions` — which is
+the point of `2026-12-16-host-step-up.sql` having no GRANT block at all. The trap: read as `acco_owner`,
+`information_schema.tables` answers that `ops.desk_sync` does not exist. It does — it is owned by the migrating role
+and granted to `acco_service`, so a role that holds neither is shown nothing. Reconcile as the role that applied the
+migration, or through `pg_class`/`has_*_privilege()`, or just run `node tools/db-apply.js --check`, which connects as
+the migrating role and therefore reports the truth. A hand-written `information_schema` query is the one that is wrong.
+
+**The step-up screen was offering a text this deployment will not send.** `phoneSet` was
+`trim($user->phone) !== ''`, while `requestMfaChallenge()` answers a refused SMS by quietly sending to the mailbox
+rather than by failing. Production has `CF_MFA_SMS_ENABLED=false` and `CF_SMS_TRANSPORT=console` (§11A, test-urls §6),
+so the button would have promised a code to a handset and delivered one to an inbox. `AuthService::smsChannelOpen()`
+now answers the question the sender asks, the page renders from it, and the case asserts both arms plus a mailer/SMS
+count that proves which one moved. Nobody was locked out by the old behaviour, so this changes no position in the deploy
+order.
+
+Re-measured on this tree: account PHP **36 passed, 0 failed**; portal **491, 0 failed**; ops **186**; payments **189**;
+provider **114**; notify **42**; staff **39** — all zero failures; web **417 tests, 394 passed, 23 failed**, the #63 set
+unchanged in count and in names. Still nothing pushed: `main` is six commits ahead of `origin/main` and the release's
+145 paths (92 modified, 38 new, 15 deleted) are uncommitted, awaiting the owner's word in chat. §11R records the eight commits that followed, and the count they actually carry.
+
+---
+
+## 11Q. 2026-12-16 — the desk model walked in a browser, and the revocation clock measured
+
+The suites said the grant model works. This is the same path driven by a person-shaped client: register, sign in with a
+password, be asked for a code once, host a building, have the grant withdrawn, and see exactly which doors close and
+which stay open. **Nothing here ran against the deployed estate.** Three throwaway desks on this machine — the account
+service twice (`127.0.0.1:8014` with `CF_MFA_SMS_ENABLED=false`, `127.0.0.1:8015` with it `true`) and one portal on
+`127.0.0.1:3211` — all stopped and every harness under `.scratch/` deleted afterwards, along with the one member row the
+walk registered.
+
+**Why a port topology and not the `.test` hosts.** The real local topology puts each desk on its own hostname behind the
+shared `:80` router, and that router belongs to the services already running on `3020/3021/3100/3110`. Booting a fourth
+`.test` host would have meant editing that router or stealing a port from a live desk. All three throwaway desks are
+therefore on `127.0.0.1`, differing only by port: `AuthService::cookieDomainFor()` returns an empty string — a host-only
+cookie — when the responding host is not inside `CF_COOKIE_DOMAIN`, and a host-only cookie is shared by every port on
+`127.0.0.1`, which is exactly the property the walk needs. Console mail/SMS transports plus `CF_DEV_REVEAL_OTP=true`
+supply the codes.
+
+**What the browser saw, in order.**
+
+1. `GET /api/me` on the portal for a member whose row reads `role='seeker'` and `can_host=true` answered
+   `{role:"seeker", capabilities:["host"], desk:"web"}` — the wire carries the grant, and the legacy word is only a label
+   (§11O's rule, observed rather than asserted).
+2. Sign out, sign back in with the password alone: no OTP screen. The browser landed on `/mfa/step-up?next=…:3211/` —
+   kicker `EXTRA CHECK`, masked address, and the sentence promising that "you will keep your normal access to the mart
+   and the rest of AccoFinder while this is pending". That is brief §4's order: approval does not interrupt the account,
+   the first protected host page asks.
+3. `Send my code` → email → code → `Dashboard · AccoFinder portal`, and `/properties` on the same session answered 200
+   without a second ask. `account.sessions.mfa_verified_at` was set on the row the session presented, while
+   `account.user_mfa` stayed `is_enabled=false, required_for_roles=[]`: **a step-up verifies, it does not enrol.**
+4. On `:8015`, the same member on the same day got the SMS arm ("Text it to my phone instead"), and clicking it produced
+   one `purpose:"login_2fa"` SMS. On `:8014` the arm is absent and the log holds one SMS line for the whole walk — the
+   registration phone check. §11P's fix gates the offer on the transport the sender will actually use.
+5. `…/mfa/step-up?next=…&again=1` renders the sensitive arm: kicker `SENSITIVE ACTION`, "Your earlier code opened the
+   portal; this one is for the action itself." The five destructive posts stay the only routes behind it
+   (`Portal.js:647,669,671,675,678`).
+
+**The revocation clock, measured rather than assumed.** `can_host=false` written at 20:50:40. `/properties` answered 200
+at +14 s, +19 s and +24 s, then 403 at +100 s, +104 s and +109 s. The flip sits at the expiry of the 60-second identity
+cache (`CF_SESSION_CACHE_MS`), counted from the last read that actually went to the database — the three cached hits did
+not extend it, which is the behaviour worth knowing: **a revocation is not instant, and its bound is one TTL, not one
+request.** Through the same window the member kept everything else: `/api/me` on the portal still answered 200 with
+`capabilities:[]`, and the account desk's own `/api/me` on a second host returned the same row with `is_verified=true,
+is_suspended=false`. The session survived; only the host door closed.
+
+**Existing data survived the grant, in both directions.** A read-only pass over the development database counted, per
+member, the rows the desk model is not allowed to disturb:
+
+| member | legacy role | grants | personal rows still attached |
+| --- | --- | --- | --- |
+| #3 | `landlord` | host | 1 property, 2 host-raised jobs, 1 contract, 4 allocations |
+| #54 | `provider` | host only | 3 saved listings, 2 views, 1 application |
+| #4 | `seeker` | none | 2 views, 1 application, 3 allocations |
+| #19 | `landlord` | host + provider | provider profile, desk application |
+
+Platform totals with both grants present: 21 saved-listing rows, 21 view rows, 3 applications, 1 property, 6 provider
+profiles, 3 jobs raised, 1 contract each way, 4 allocations. `role='landlord'` with `can_host=false` counts **zero**
+rows — §5's backfill in `2026-12-15-role-grants.sql` did reach every existing host — and #54 is the live counterexample
+the brief asked for: the word says provider, the grant says no, the door closes, and the seeker's three saved listings
+are untouched. After the walk's member was deleted, every one of those totals was re-read and unchanged; only
+`users`, `can_host` and the `seeker_with_host` count moved by one.
+
+**Three things this walk found that are not blockers, and one that is worth a decision later.**
+
+- **A deep link survives a sign-in only inside the whitelist.** `GET /session-check?next=http://127.0.0.1:3211/properties`
+  landed on `http://127.0.0.1:3211/`, the desk root rather than the page. `NextUrl::sanitize()` accepts an absolute URL
+  only when its host equals or sits under `allowedHostSuffix()` (the cookie domain minus dots) *and* its port is one of
+  `[80, 443, CF_PORT, CF_PLATFORM_URL port]` (`Core/NextUrl.php`, `Core/App.php:234`); `127.0.0.1:3211` satisfies
+  neither in this configuration, so the value falls back — and because the fallback then equals `CF_PLATFORM_URL`,
+  `nextExplicit` is false and the member lands on the desk's root instead of the requested page. **On the deployed
+  topology this is inert**: every desk is a subdomain of `accofinder.com` on 443. It is a note for anyone who later
+  drives the platform over LAN IPs or non-standard ports, where a bookmarked deep link would quietly lose its path.
+- **The refusal page renders the whole host sidebar.** `views/errors/forbidden.ejs` includes `partials/sidebar`, so a
+  member with no host grant is shown Dashboard, Properties, Allocations, Rent — every door that answers 403. The copy is
+  correct and the guard is server-side, so this is presentation. Cleaning it means passing the grant set into the error
+  render, which is a page-design task, not a security one, and brief §1 says do not disturb working behaviour to polish it.
+- **`sidebar.ejs:28` prints "Accommodation Provider" as desk copy** regardless of which grants a member holds, and it is
+  the only place that string is built. It is a heading, not an access decision: no `role` read is involved, so it is not
+  a §3 leak. Noted for whoever next touches the nav.
+- **A step-up email is titled "Your AccoFinder sign-in code"** because `deliverCode()` reuses purpose `login_2fa` for it
+  (`AuthService.php:678-680`, deliberately: the code table's uniqueness is per purpose). Changing the subject means a new
+  purpose value and a matching `otp_codes` row shape. Cosmetic; left alone here.
+
+---
+
+## 11R. 2026-12-17 — the eight commits are made, locally, and nothing is pushed
+
+The owner answered the ask in §11 of `docs/release-desk-model.md` with "proceed with the eight commits", and named three
+things to do before each one: run that section's tests, run the staged secret scan, and read the staged diff to confirm
+nothing unrelated is in it. All three were done for each commit. Push and deploy were excluded from that approval and stay
+excluded: `main` is now fourteen commits ahead of `origin/main` — the six the owner asked for earlier and these eight — and
+**no Azure application has been touched**.
+
+| # | commit | subject | paths |
+| --- | --- | --- | --- |
+| 1 | `f7ec86a` | Make the host second factor a session fact | 10 |
+| 2 | `68598e8` | Ask the grant, not the word, in the PHP identity layer | 6 |
+| 3 | `fce1fda` | Meet the host step-up at the Host Portal's door | 13 |
+| 4 | `8b1f845` | Give Operations the two back-office tiers and a door vocabulary | 21 |
+| 5 | `875de33` | Move moderation, members, providers and the audit log onto Operations | 26 |
+| 6 | `d097027` | Answer the moved staff URLs permanently | 44 paths, 43 entries |
+| 7 | `401e666` | Let every peer desk read the grant instead of the label | 22 |
+| 8 | this commit | Record the desk work | 4 |
+
+**146 paths, 92 modified, 39 new, 15 deleted.** §11 counted 145, and the difference is a counting artefact rather
+than a change of scope: that figure came from `git status --porcelain`, which folds a whole untracked directory into one
+line. Measured from the history these eight commits made, the release carries 146 paths. The commit 6 row shows 44 paths against 43 entries because git
+pairs the deleted `services/staff/src/controllers/AuditController.js` with the new `EventsController.js` as a 51% rename —
+which, in that one case, is what actually happened: the outbox handler is the part of the audit controller that stayed on
+the staff desk.
+
+Three files did not land where the proposed table put them, each for the same reason — a checkout of the earlier commit
+would not have run:
+
+- `services/account/tests/{cases,harness}.php` → commit 2, because `cases.php` is one `return […]` array and its step-up
+  cases cannot be split from its grant cases. Consequence: commit 1 registers `GET /api/internal/session/step-up` and
+  commit 2 supplies `InternalController::stepUpState`, so those two revert as one unit.
+- `services/ops/src/core/Router.js` and `services/ops/test/grants.test.js` → commit 5. Router mounts
+  `this.c.{users,providers,review,audit}`, which are commit 5's controllers, so commit 4 would fail at boot;
+  grants.test.js `readFileSync`s five commit 5 files, so it would throw.
+- the fifteen `services/staff/**` deletions → commit 6 rather than 5, so no revision between them has the moved console and
+  its old copy live behind two different doors.
+
+Evidence, re-measured on the tree each commit was taken from. Every suite line quoted in the eight messages traces back to
+one of these runs, each of which measured the complete working tree rather than an intermediate checkout:
+
+- account PHP: **36 passed, 0 failed** in 108.5 s (124.1 s at commit 1), database `accofinder_authtest`, 1665 queries
+- portal: **491 tests, 491 passed, 0 failed** in 22.6 s
+- ops: **186 tests, 186 passed, 0 failed** (7.5 s at commit 4, 5.7 s at commit 5)
+- staff: **39 tests, 39 passed, 0 failed** in 3.3 s
+- notify **42/42**, payments **189/189**, provider **114/114** — all zero failures
+- web: **417 tests, 394 passed, 23 failed** — the #63 set, unchanged in count and in names, and untouched by this release
+
+**One repair no earlier write-up recorded.** `services/portal/src/views/pricing.ejs` carries "Resident interest" and
+"signed-in residents only" from `7a9878c`, and two portal tests were never updated with that copy, so `price-insights` and
+`price-suggestion` were red at the parent of commit 3. The portal suite has therefore not been green at any earlier commit
+in this range, and the "portal 491, 0 failed" figure §11P quoted describes this working tree rather than `main`. Two test
+lines, no behaviour change.
+
+**Secret scanning.** `node tools/deploy/scan-staged-secrets.mjs --allow-list` ran against the index before every commit —
+146 paths across the eight, zero matches. The tool names three known-and-allowed values on each run
+(`services/account/.env:CF_DB_PASS`, `services/account/.env:CF_INTERNAL_SECRET`, `services/chat/.env:CF_DB_PASSWORD`):
+those are `.env` files already present in HEAD from before this release, and none of them appears in a path any commit
+above carries. No `.env`, no `.scratch` harness, no `stepup-cred-*.txt`, no `build/` staging tree and no `node_modules`
+entered the history this release created.
 
 ---
 

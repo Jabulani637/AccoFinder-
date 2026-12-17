@@ -30,6 +30,14 @@ on the login page, verified live:
 | staff / admin | https://staff.accofinder.com |
 | manager / housekeeper / agency | https://ops.accofinder.com |
 
+> **This table describes the estate as it runs today, and the unpushed work changes three rows of it.** The desk is
+> chosen from the grants an account holds rather than from its role word, so a member who hosts a flat and fixes
+> boilers is one person with three doors rather than three accounts (`docs/roles-applications-contracts-brief.md` §3,
+> §4 — `deploy-azure.md` §11O). The four admin surfaces listed under `staff.accofinder.com` below live on
+> `ops.accofinder.com/admin/…`, with the old URLs answering `301` (§11N). And the Host Portal asks a second factor at
+> its own boundary rather than at sign-in, so a row that says "lands on portal" may pause on `/mfa/step-up` first.
+> Until those changes are released, none of it is what you will see from the internet.
+
 ## 2. Seeker — the public mart
 
 | URL | What it is |
@@ -115,9 +123,33 @@ internal token.
    keys plus the two dashboard URLs, which are `https://pay.accofinder.com/pay/return` and
    `https://pay.accofinder.com/api/webhooks/paystack` (both routes are live and answer 302 / 400 today).
 3. **No SMS codes.** `CF_SMS_TRANSPORT=console` and `CF_MFA_SMS_ENABLED=false` — a code by text is not a path
-   anyone can take. Email works, which is why registration is testable now.
+   anyone can take. Email works, which is why registration is testable now. The Host Portal's step-up screen reads
+   that switch before it offers a text, so a host with a number on the account sees the mailbox arm only
+   (`docs/release-desk-model.md` §7.4).
 4. **No social sign-in.** `CF_SOCIAL_LOGIN_PROVIDERS` is unset and the provider route refuses every
    (`AuthService.php:707`), so Google/Microsoft buttons are not wired and nothing needs registering with an
    identity provider.
 5. **Sender reputation is still Gmail's.** Mail is authenticated through Brevo's Gmail sender until the three
    Brevo signing values are published for `accofinder.com`, so a code email can land in spam.
+
+## 7. The desk release, as a click-through
+
+Run this **after** the nine steps of `docs/release-desk-model.md` §8, in that order, with one member holding no grant
+and one holding `host`. Nothing here writes production data beyond the two throwaway accounts you register.
+
+| # | URL | What must happen |
+| --- | --- | --- |
+| 1 | https://account.accofinder.com/login | Password only, no code — including for a member whose `host` grant arrived after they signed up |
+| 2 | https://portal.accofinder.com/properties | `302` to `https://account.accofinder.com/mfa/step-up?next=…`: the desk's door, not the account's |
+| 3 | the screen at #2 | Says what it guards, shows the mailbox masked, and offers no text while item 3 above stands |
+| 4 | after the code | `302` back to `/properties`, which renders; a reload does not ask again |
+| 5 | https://portal.accofinder.com/housing → delete a building | `303` to the step-up with `&again=1`, and nothing deleted until a fresh code is typed |
+| 6 | withdraw the grant on https://ops.accofinder.com/admin/applications, retry #2 | closes within `CF_SESSION_CACHE_MS` (60 s by default) while the member's seeker pages stay open |
+| 7 | https://staff.accofinder.com/review?status=submitted | `301` to `https://ops.accofinder.com/admin/review?status=submitted` — **https**, filter still on the end |
+| 8 | https://staff.accofinder.com/users | `301` to `/admin/users`; the bar's admin tabs already name ops |
+| 9 | a `POST` to an old staff write, e.g. `/api/users/1/suspend` | `410` naming the Operations endpoint — not a redirect, and no decision taken |
+| 10 | https://ops.accofinder.com/admin/audit as staff, then as admin | staff reads the log; the write tier answers a server-side 403, not a hidden button |
+| 11 | https://ops.accofinder.com/admin/applications after approving a provider | the row says whether the directory got the decision, and a `failed` one carries the peer's own words plus a retry |
+
+Steps 7–11 are #46's acceptance list; 1–6 are #64's.
+
