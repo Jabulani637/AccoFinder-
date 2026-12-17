@@ -33,5 +33,7 @@ jobs:
             part = sys.stdin.read().strip().split(".")[1]
             part += "=" * (-len(part) % 4)
             claims = json.loads(base64.urlsafe_b64decode(part))
-            print("issuer:", claims["issuer"])
-            print("sub:   ", claims["sub"])'
+            # JWT spells the issuer claim "iss"; print sub first so a missing key
+            # can never again hide the one string this probe exists to print.
+            print("sub:   ", claims.get("sub", "(missing)"))
+            print("issuer:", claims.get("iss", "(missing)"))'
