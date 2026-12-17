@@ -226,11 +226,14 @@ class IdentityClient {
    *
    * `capabilities()` is right for a session, where widening from the legacy `role` mirror is the point: an
    * account service predating brief §3 sends no columns at all, and a member whose role still says `provider`
-   * should get the desk. A directory filter needs the opposite bias, because the mirror goes stale on purpose.
-   * `RoleApplicationService.php::revoke()` leaves `role` alone while the member still holds the other desk, so
-   * a provider revoked after they became a host keeps reading `role = 'provider'`. Filtered through the mirror
-   * that row lists as an available provider forever — requirement 4 failing in exactly the multi-role case the
-   * redesign exists for. So a reported column answers, and the mirror is used only when the column is absent.
+   * should get the desk. A directory filter needs the opposite bias, because the mirror goes stale by design.
+   * `UserRepository::setCapabilities()` never touches `role`, `AuthService::adminSetRole()` writes the word
+   * without the column, and rows written before the columns exist carry whatever the sign-up radio said — the
+   * desk decisions in `RoleApplicationService.php` repoint the word as they go, but nothing forces every writer
+   * to follow. A provider revoked while they still hosted once kept reading `role = 'provider'`, and rows minted
+   * by that era are still in the register: filtered through the mirror such a row lists as an available provider
+   * forever — requirement 4 failing in exactly the multi-role case the redesign exists for. So a reported column
+   * answers, and the mirror is used only when the column is absent.
    *
    * @param {object} raw the user row as account returned it
    * @param {string} column `can_provider` or `can_host`

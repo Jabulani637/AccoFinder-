@@ -348,9 +348,10 @@ test('the grant read asks once per page and reads the answer as capabilities', a
 
 test('a revoked provider stays hidden even while the legacy role mirror still names this desk', async () => {
   const { IdentityClient } = require('../src/core/IdentityClient');
-  // RoleApplicationService.php::revoke() deliberately leaves `role` alone when the member still holds the other
-  // desk, so account can return role:'provider' with can_provider:false. The directory filter is the surface
-  // where that matters (requirement 4), and it must answer from the column.
+  // A row can read role:'provider' with can_provider:false — UserRepository::setCapabilities() never touches the
+  // word, AuthService::adminSetRole() writes the word without the column, and rows minted before revoke() learned
+  // to repoint it still carry the closed desk's word. The directory filter is the surface where that matters
+  // (requirement 4), and it must answer from the column.
   const client = grantsClient([
     { id: 21, is_suspended: false, can_provider: false, can_host: true, role: 'provider' },
     { id: 22, is_suspended: false, can_provider: 't', can_host: 'f', role: 'seeker' },
