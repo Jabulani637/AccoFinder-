@@ -1,0 +1,37 @@
+# One-off diagnostic, dispatch-only on purpose: a file that fires on push would run on every
+# workflow edit, and nothing here is worth a run on its own. It exists because the 2026-12-17
+# repository recreation minted a new numeric repo id, and the OIDC disambiguation this account
+# enabled in October decorates the subject claim with both the account's and the repository's ids —
+# so the federated credentials on the accofinder-deploy app registration, which still name the old
+# repository id 1417730331, refuse every deploy job's token (AADSTS70021) until they are rewritten.
+# The exact new subject cannot be composed by hand; it has to be read from a token GitHub actually
+# mints. This workflow prints exactly that: the issuer and the sub claim, never the token itself.
+# It can be removed once the federated credentials are updated and one deploy job has logged in.
+name: oidc-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  probe:
+    name: print the OIDC subject claim
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint a token and print only its issuer and sub
+        shell: bash
+        run: |
+          set -euo pipefail
+          resp=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange")
+          tok=$(printf '%s' "$resp" | python3 -c 'import sys, json; print(json.load(sys.stdin)["value"])')
+          printf '%s' "$tok" | python3 -c '
+            import sys, json, base64
+            part = sys.stdin.read().strip().split(".")[1]
+            part += "=" * (-len(part) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(part))
+            print("issuer:", claims["issuer"])
+            print("sub:   ", claims["sub"])'
