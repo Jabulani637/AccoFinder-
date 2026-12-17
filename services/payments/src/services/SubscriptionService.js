@@ -3,6 +3,7 @@ const { Subscription } = require('../models/Subscription');
 const { Charge } = require('../models/Charge');
 const { Money } = require('../core/Money');
 const { HttpError } = require('../core/HttpError');
+const { IdentityClient } = require('../core/IdentityClient');
 const { Validators } = require('../core/Validators');
 
 /**
@@ -30,13 +31,14 @@ class SubscriptionService {
     this.charges = charges;
   }
 
+  /** Who moved this plan relationship: the `staff` grant decides the prefix, not the role mirror (#59) — the same
+   *  rule and the same reason as `ChargeService.actorOf`, so one audit row cannot read two ways on two tables. */
   static actorOf(actor) {
     if (!actor) return 'system';
     if (typeof actor === 'string') return actor.slice(0, 60);
     const id = Number(actor.id || actor.user_id);
     if (!Number.isFinite(id)) return 'system';
-    const role = String(actor.role || 'user').toLowerCase();
-    return (role === 'staff' || role === 'admin' ? 'staff:' : 'user:') + id;
+    return (IdentityClient.holds(actor, 'staff', 'admin') ? 'staff:' : 'user:') + id;
   }
 
   shape(row) {
@@ -174,8 +176,12 @@ class SubscriptionService {
     const userId = Validators.positiveId(user.id);
     if (!userId) throw HttpError.unauthenticated('Sign in again to continue');
 
-    const role = String(user.role || '').toLowerCase();
-    if (!['landlord', 'staff', 'admin'].includes(role)) {
+    /* #59: the landlord tiers are for the accounts that hold the host desk, plus platform staff acting for them.
+       The grant is the question because the mirror is not: a building manager approved to host manages their own
+       plan (§3 grants stack without relabelling anybody), and a member whose host desk was withdrawn no longer buys
+       a landlord plan because a stale word still sits on their row (§11.4). `capabilities()` carries the old
+       `role === 'landlord'` answer for a payload that states no grants, so nothing deployed before §3 is locked out. */
+    if (!IdentityClient.holds(user, 'host', 'staff', 'admin')) {
       throw HttpError.forbidden('Landlord plans are managed by landlord accounts (staff may do it on their behalf)');
     }
 

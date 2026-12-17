@@ -155,7 +155,12 @@ class NegotiationService {
     // here. Refusing Premium to staff would be a rule the brief does not state; granting it in
     // silence would be a claim nobody checked. It is answered as the third thing: checked where it
     // can be, and said out loud where it cannot.
-    const isStaff = !!(actor && actor.role === 'staff');
+    //
+    // "staff path" is the grant plus the ownership question (`actsAsStaff`), not the role word (#59): an
+    // administrator whose row says `admin` was on the checked branch and refused on a claim this service could
+    // not read, while a back-office member whose own listing this is was not — the sentence below is only true
+    // of a save made on somebody else's behalf.
+    const isStaff = IdentityClient.actsAsStaff(actor, landlordId);
     const check = PricingTier.eligibility(tier, {
       verified: isStaff ? true : !!(actor && actor.is_verified === true),
       photos: Number(listing.photo_count) || 0,

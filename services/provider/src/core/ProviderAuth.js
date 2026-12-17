@@ -55,16 +55,19 @@ class ProviderAuth {
    * Does this account hold the provider desk?
    *
    * Brief §6 makes this the sentence that matters: a tradesperson reaches this desk through an approved
-   * `role_application(kind='provider')`, not through the role radio they used to tick at sign-up. The grant list is
-   * what is asked; `role` answers only for an identity service that has no list to give, so that a desk deployed
-   * before §3 cannot lock out the providers it was already serving.
+   * `role_application(kind='provider')`, not through the role radio they used to tick at sign-up.
+   *
+   * `core/IdentityClient.capabilities()` is the whole rule, including the compatibility arm: an identity payload
+   * that carries grants is answered from the grants, and one from a service older than §3 falls back to the
+   * `provider` word inside the fold. Comparing `user.role` again here — as a previous draft did when the list
+   * came back empty — would let the label override a withdrawal (§11.4), which is precisely what a revocation
+   * looks like on the wire. `config.role` is a literal in Config with no `CF_` setting behind it, so nothing is
+   * lost by not reading it for authority.
    * @param {object|null} user @returns {boolean}
    */
   holdsProvider(user) {
     if (!user) return false;
-    const caps = IdentityClient.capabilities(user);
-    if (caps.length) return caps.includes('provider');
-    return user.role === this.config.role;
+    return IdentityClient.capabilities(user).includes('provider');
   }
 
   /** Why a signed-in user may not use this portal: null = allowed. */

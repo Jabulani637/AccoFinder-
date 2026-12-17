@@ -51,9 +51,18 @@ class ListingQaService {
     return ListingQaService.isLandlord(user, listing) ? 'The accommodation provider' : 'A resident';
   }
 
+  /**
+   * Which of the three `web.listing_questions.author_role` values this write carries.
+   *
+   * `staff` is an attribution, not a label: the column is what tells a reader that a person speaking with the
+   * platform's own authority wrote these words, and brief §6 wants that statement still true years later. So it
+   * is asked of the grant — `isStaff` on the account model every caller passes here, which is capability-folded —
+   * rather than of the one word the row still carries, which survives a demotion and misses an administrator
+   * whose account reads `manager` (#59). What can be stored does not change; only the question that picks it.
+   */
   static roleOf(user, listing) {
     if (ListingQaService.isLandlord(user, listing)) return 'landlord';
-    return user && user.role === 'staff' ? 'staff' : 'seeker';
+    return user && user.isStaff ? 'staff' : 'seeker';
   }
 
   static cleanBody(raw) {

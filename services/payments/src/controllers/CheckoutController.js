@@ -2,6 +2,7 @@
 const { Money } = require('../core/Money');
 const { Charge } = require('../models/Charge');
 const { HttpError } = require('../core/HttpError');
+const { IdentityClient } = require('../core/IdentityClient');
 
 /**
  * CheckoutController — the money-IN front door of a browser, in its two forms:
@@ -70,7 +71,9 @@ class CheckoutController {
   static outcomesFor(user, charge) {
     if (!charge.can_pay) {
       return charge.status === 'paid' && Charge.machine.allows('paid', 'refunded')
-        ? (user && ['staff', 'admin'].includes(String(user.role)) ? ['refund'] : [])
+        // #59: the same question the POST route asks (`config.isStaffRole`), asked the same way — of the `staff`
+        // grant. A button the server would refuse is not a button to print, and the door is not a role word.
+        ? (IdentityClient.holds(user, 'staff', 'admin') ? ['refund'] : [])
         : [];
     }
     return ['success', 'failed'];

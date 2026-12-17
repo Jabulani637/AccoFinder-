@@ -62,12 +62,27 @@ class User {
       : [];
     if (props.can_host || props.canHost) list.push('host');
     if (props.can_provider || props.canProvider) list.push('provider');
-    if (props.role === 'staff' || props.role === 'admin') list.push('staff');
-    // The same widening account applies in User::capabilities(): a landlord row predates the grant columns,
-    // and an older identity service answering without `capabilities` must not read as a member who lost their
-    // desk. Once every deployment sends the list this arm simply never fires.
-    if (props.role === 'landlord') list.push('host');
-    if (props.role === 'provider') list.push('provider');
+    const word = String(props.role || '').toLowerCase();
+    /* Back office is a role rather than a grant, so the word is the grant here — and an administrator holds a
+       second, stronger tier that account publishes as its own token (User::capabilities() on services/account).
+       Deriving the pair from the word as well keeps a desk that asks "is this an administrator" working against an
+       identity service that predates the `admin` token, instead of locking the back office out until the two
+       services happen to be deployed in one order (brief §3, §8). */
+    if (word === 'admin') list.push('staff', 'admin');
+    if (word === 'staff') list.push('staff');
+    if (word === 'manager' || word === 'housekeeper' || word === 'agency') list.push('ops');
+    /* host and provider are the two desks with a column of their own, so where a payload states one the column
+       decides and the word cannot: brief §3 lets `role` remain for compatibility and forbids it from overriding a
+       grant the register has withdrawn — the §11.4 leak, where a member whose provider desk was revoked still read
+       as a provider because the label survived the decision. The word stands in only for a payload that says
+       nothing about either desk, which is an identity service older than 2026-12-15-role-grants.sql; without that
+       arm every landlord on the platform reads as a plain member for the length of a deploy order. Once every
+       source sends the list or the columns, these two arms simply never fire. */
+    const says = (key, camel) => Array.isArray(props.capabilities)
+      || (props[key] !== undefined && props[key] !== null)
+      || (props[camel] !== undefined && props[camel] !== null);
+    if (!says('can_host', 'canHost') && word === 'landlord') list.push('host');
+    if (!says('can_provider', 'canProvider') && word === 'provider') list.push('provider');
 
     return [...new Set(list)];
   }
@@ -83,7 +98,14 @@ class User {
   get isSeeker() { return !this.canHost && !this.canProvide && !this.isStaff; }
   get isLandlord() { return this.holds('host'); }
   get isProvider() { return this.holds('provider'); }
-  get isStaff() { return this.role === 'staff' || this.role === 'admin' || this.holds('staff'); }
+  /**
+   * The back office, asked of the capability list rather than of `role` (brief §3). `normaliseCapabilities` folds
+   * both words in, so an admin still reads as staff here — the two tiers are stacked, not exclusive, exactly like
+   * host and provider on a member.
+   */
+  get isStaff() { return this.holds('staff'); }
+  /** The write tier of the back office: suspending a member, approving a desk, deciding a listing. */
+  get isAdmin() { return this.holds('admin'); }
   /** Brief §4: what a "Become a host" card and a desk link both test — the grant, not the role word. */
   get canHost() { return this.holds('host'); }
   get canProvide() { return this.holds('provider'); }

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { Charge } = require('../models/Charge');
 const { Money } = require('../core/Money');
 const { HttpError } = require('../core/HttpError');
+const { IdentityClient } = require('../core/IdentityClient');
 const { Validators } = require('../core/Validators');
 const { GatewayAdapter } = require('../gateways/GatewayAdapter');
 
@@ -42,13 +43,20 @@ class ChargeService {
     return `CFRF${id}${salt.slice(0, 8).toUpperCase()}`;
   }
 
+  /**
+   * Who moved this money, in the shape `payments.money_history.actor` and the audit trail carry.
+   *
+   * The prefix is the §6 question — was this a person acting on their own account or platform staff acting on
+   * somebody else's — and it is answered from the `staff` grant, not from the role mirror (#59). An administrator
+   * whose row reads `manager`, or a reviewer promoted to admin by a register write, must not be recorded as an
+   * ordinary user, and a member acting for themselves must not be recorded as staff because an old label says so.
+   */
   static actorOf(actor) {
     if (!actor) return 'system';
     if (typeof actor === 'string') return actor.slice(0, 60);
     const id = Number(actor.id || actor.user_id);
     if (!Number.isFinite(id)) return 'system';
-    const role = String(actor.role || 'user').toLowerCase();
-    return (role === 'staff' || role === 'admin' ? 'staff:' : 'user:') + id;
+    return (IdentityClient.holds(actor, 'staff', 'admin') ? 'staff:' : 'user:') + id;
   }
 
   static toId(value, message = 'Sign in again to continue') {

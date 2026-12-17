@@ -176,17 +176,23 @@ class IdentityClient {
   }
 
   /**
-   * Ids of the landlords whose name matches a search term (CONTRACTS §4 directory search).
+   * Ids of the hosts whose name matches a search term (CONTRACTS §4 directory search).
    *
    * The listing row carries `landlord_id`; only account knows the name, so the search box's
    * "people" half is answered by asking who matches and then filtering listings on the ids.
    * Never throws: an identity outage costs the people half of the search, not the page.
+   *
+   * The filter is the grant (`capability=host`), not the label (`role=landlord`), because the two stopped being
+   * the same question (#59, brief §3): the label still matches a member whose host desk a reviewer withdrew —
+   * whose listings a guest should no longer reach through a person search — and it misses the member approved
+   * after sign-up whose row still reads `seeker`. `GET /api/internal/users` answers both, and the register's
+   * host rule is the one this desk's own gates use.
    * @returns {Promise<number[]>}
    */
-  async searchUserIds(term, { role = 'landlord', limit = 100 } = {}) {
+  async searchUserIds(term, { capability = 'host', limit = 100 } = {}) {
     const q = String(term || '').trim().slice(0, 120);
     if (!q) return [];
-    const key = `search:${role}:${q.toLowerCase()}`;
+    const key = `search:${capability}:${q.toLowerCase()}`;
     const cached = this.searchCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.ids;
 
@@ -194,7 +200,7 @@ class IdentityClient {
       try {
         // eslint-disable-next-line no-await-in-loop
         const res = await host.client.get(
-          `/api/internal/users?q=${encodeURIComponent(q)}&role=${encodeURIComponent(role)}&per_page=${Number(limit) || 100}`,
+          `/api/internal/users?q=${encodeURIComponent(q)}&capability=${encodeURIComponent(capability)}&per_page=${Number(limit) || 100}`,
           { headers: this.internalHeaders },
         );
         if (!res.ok || !res.body || !Array.isArray(res.body.users)) continue;

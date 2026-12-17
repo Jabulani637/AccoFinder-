@@ -304,11 +304,38 @@ class IdentityClient {
     if (raw.can_host) list.push('host');
     if (raw.can_provider) list.push('provider');
     const role = String(raw.role || '').toLowerCase();
-    if (role === 'staff' || role === 'admin') list.push('staff');
-    if (role === 'landlord') list.push('host');
-    if (role === 'provider') list.push('provider');
+    /* An administrator is back office *and* holds the write tier, which is how services/account publishes it
+       (User::capabilities() emits 'staff' and 'admin'). Deriving the pair from the word here too is not a second
+       source of truth: staff and admin have no grant column, so the word IS the grant, and an account service
+       predating the 'admin' token would otherwise lock every administrator out of the admin tier until both
+       services were redeployed in one order (docs/roles-applications-contracts-brief.md §3, §8). */
+    if (role === 'admin') list.push('staff', 'admin');
+    if (role === 'staff') list.push('staff');
     if (role === 'manager' || role === 'housekeeper' || role === 'agency') list.push('ops');
+    /* host and provider are the two desks with a column of their own, so where the payload states one the column
+       decides and the word cannot: brief §3 lets `role` remain for compatibility and forbids it from overriding a
+       grant the register has withdrawn — a member whose provider desk was revoked must not keep reading as a
+       provider because the label survived the decision (§11.4). The word stands in only for a payload that says
+       nothing about either desk, which is an identity service older than 2026-12-15-role-grants.sql; without that
+       arm every landlord on the platform loses the Host Portal for the length of a deploy order. */
+    const says = (key) => Array.isArray(raw.capabilities) || (raw[key] !== undefined && raw[key] !== null);
+    if (!says('can_host') && role === 'landlord') list.push('host');
+    if (!says('can_provider') && role === 'provider') list.push('provider');
     return [...new Set(list)];
+  }
+
+  /**
+   * Does this account hold any of these grants? (#59, roles brief §3 + §11.4)
+   *
+   * The one spelling of the question on this desk, so that a gate never compares `user.role` beside asking the
+   * list. `capabilities` is idempotent — a payload this client already normalised folds to itself — so the answer
+   * is the same whether the caller holds the raw identity card or the normalised user.
+   * @param {object|null} user @param {...string} tokens @returns {boolean}
+   */
+  static holds(user, ...tokens) {
+    if (!user) return false;
+    const caps = IdentityClient.capabilities(user);
+    return tokens.some((token) => caps.includes(token));
   }
 
   static normalize(raw) {

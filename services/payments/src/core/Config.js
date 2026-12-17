@@ -1,6 +1,7 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
+const { IdentityClient } = require('./IdentityClient');
 
 /**
  * Config — reads services/payments/.env (no dotenv dependency, same as every other
@@ -134,7 +135,8 @@ class Config {
 
     // Every role sees its own money here (CONTRACTS §4 "each role sees only its own
     // money"), so the gate is "signed in + not suspended"; refunds/plan config are
-    // additionally limited to staff/admin (Phase 7.1).
+    // additionally limited to staff/admin (Phase 7.1) — and that gate asks the `staff`
+    // capability (see `isStaffRole` below), not this list.
     this.staffRoles = ['staff', 'admin'];
   }
 
@@ -232,8 +234,17 @@ class Config {
     return this.resolveMandateProvider() !== 'none';
   }
 
+  /**
+   * The staff tier: refunds and plan configuration (CONTRACTS §4, ARCHITECTURE role table).
+   *
+   * Asked of the capability list, not of `account.users.role` (#59). The word still names the grant — there is no
+   * `can_staff` column, which is exactly why `core/IdentityClient.capabilities()` folds `staff`/`admin` out of it —
+   * so the fold is the same answer with one author, and it is the answer that also opens the door for the back-office
+   * account whose row reads `manager` because §3 lets a person hold several desks at once. `staffRoles` below stays
+   * the vocabulary this platform has used for its own people; it is no longer the test.
+   */
   isStaffRole(user) {
-    return !!(user && this.staffRoles.includes(user.role));
+    return IdentityClient.holds(user, 'staff', 'admin');
   }
 
   loginUrl(nextUrl) {

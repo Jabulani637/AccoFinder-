@@ -8,7 +8,12 @@
 */%>
 <%- include('partials/head') %>
 
-<% const isStaff = !!(typeof user !== 'undefined' && user && ['staff', 'admin'].includes(String(user.role))); %>
+<%/* #59: the staff controls are printed from `staff_controls`, which BillingService computes with
+   `config.isStaffRole()` — the `staff` grant, the same answer `POST /api/charges/:id/refund` gives. Reading
+   `user.role` here was a second copy of the rule, and the one a browser could not tell was stale. Absent means no
+   controls: the route would refuse the press anyway, so a render that forgot the local is a page missing a button
+   rather than a page offering a 403. */%>
+<% const isStaff = !!(typeof staff_controls !== 'undefined' && staff_controls); %>
 <%/*
   `rent` is the rentBlock from BillingService: payables (this account owes), stays (this account is owed),
   the resident leases with their mandate, and the rail's name. It is optional by design — a deployment

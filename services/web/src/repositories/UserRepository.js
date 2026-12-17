@@ -53,14 +53,18 @@ class UserRepository {
   }
 
   /**
-   * Landlord ids whose name matches a search term. The listing row holds only the id and
+   * Host ids whose name matches a search term. The listing row holds only the id and
    * names belong to account (CONTRACTS §1/§8), so the search page asks the directory first
    * and then filters its SQL on the answer.
+   *
+   * The method's name is the old word for it; the filter is the desk, so a person search finds the accounts that
+   * can actually host — and does not surface a member whose grant a reviewer withdrew, whose listing rows the
+   * marketplace already treats as off the market (#59).
    * @returns {Promise<number[]>}
    */
   async searchLandlordIds(term) {
     if (!this.identity || typeof this.identity.searchUserIds !== 'function') return [];
-    return this.identity.searchUserIds(term, { role: 'landlord' });
+    return this.identity.searchUserIds(term, { capability: 'host' });
   }
 }
 

@@ -40,6 +40,9 @@
     // A grant the member does not hold has no pill; a grant they do hold is the platform's business, which is
     // what the shield says. `i-gear` already means "settings" two pills to the right of it.
     Admin: 'i-shield-check',
+    // The four admin tabs that moved off the staff desk (§8), plus the rename that came with them: on ops,
+    // "Team" is the people who work a property and "Members" is the register of accounts.
+    Members: 'i-person', Team: 'i-profile', 'Service providers': 'i-wrench', 'Audit log': 'i-book',
   };
   const SPRITE = '/static/icons.svg';
   const icon = (label) => `<svg class="cf-ic" aria-hidden="true"><use href="${SPRITE}#${ICONS[label] || 'i-person'}"></use></svg>`;
@@ -94,19 +97,40 @@
       },
     },
     portal: { '*': [['/', 'Dashboard'], ['/listings', 'Listings'], ['/applications', 'Applications'], ['/housing', 'Housing'], ['/maintenance', 'Maintenance'], ['/support', 'Support'], ['/providers', 'Providers']] },
-    staff: { '*': [['/', 'Dashboard'], ['/review', 'Review queue'], ['/listings', 'All listings'], ['/maintenance', 'Maintenance'], ['/users', 'Users']] },
+    // The staff desk kept the intake half of its job and lost the administration half (brief §8). `{ops}` resolves
+    // from the data-ops-url the staff header prints, so a tab names the console that now answers the URL — and an
+    // old staff bookmark still works, because /review here is a 301 to /admin/review there.
+    staff: {
+      '*': [['/', 'Dashboard'], ['/listings', 'All listings'], ['/maintenance', 'Maintenance'],
+        ['{ops}/admin/review', 'Review queue'], ['{ops}/admin/users', 'Members']],
+    },
     provider: { '*': [['/', 'Jobs'], ['/jobs', 'My jobs'], ['/profile', 'My profile'], ['/directory', 'Find work']] },
     // Ops: the owner and manager see the team page; a housekeeper works the board only.
     // These rows are keyed on the *property-team* role the desk's own membership table carries — not on a
     // platform grant — because inside ops the question is which console this person works, not which doors they hold.
     // Only the owner appoints an agency, so Agencies sits on the landlord line; an agency
     // account works its mandated properties and manages its own team under /agencies.
+    //
+    // `doors` is the other half, and it is keyed on the platform grant instead. `/admin/*` is the administration
+    // that moved off the staff desk (brief §8): a manager on ops is refused by `requireBoardPage`, so a tab for it
+    // would be a 403 page with a label on it. The word for the property team's own page became **Team**, because
+    // in the merged console "Staff" is the name of the *grant*, not of the people who work a property (§8's second
+    // bullet — rename it before it collides with the old desk's name a second time).
     ops: {
-      landlord: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff'], ['/agencies', 'Agencies']],
-      manager: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff']],
-      admin: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Staff'], ['/support', 'Support'], ['/admin/applications', 'Applications'], ['/admin/agencies', 'Agencies']],
+      landlord: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/agencies', 'Agencies']],
+      manager: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team']],
+      admin: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/support', 'Support'], ['/admin/applications', 'Applications'], ['/admin/agencies', 'Agencies']],
       agency: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/agencies', 'Agencies'], ['/agencies/leads', 'Recruitment']],
       housekeeper: [['/', 'Dashboard'], ['/housekeeping', 'Housekeeping']],
+      // A member carrying none of the desk words — the plain account + `ops` grant this brief creates, or a platform
+      // reviewer whose mirror says `staff` — used to get an empty bar, because the rows above are keyed on the desk
+      // role and the desk role lives in `ops.members`, not in the identity payload. One page every holder of the ops
+      // door can reach (it renders a "no property yet" panel when the scope is empty) beats a bar of guesses.
+      '*': [['/', 'Dashboard']],
+      doors: {
+        staff: [['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+        admin: [['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+      },
     },
     chat: { '*': [['/', 'Messages']] },
     payments: { '*': [['/', 'Billing']] },
@@ -202,21 +226,26 @@
     const held = caps && caps.length ? caps : [];
     if (table.grants) {
       const rows = (signedIn || held.length ? table.member : table.anon) || [];
-      const out = [];
-      const seen = {};
-      for (const [href, label] of rows.concat(...held.map((cap) => table.grants[cap] || []))) {
-        const url = resolve(href);
-        if (!url || seen[url]) continue;
-        seen[url] = true;
-        out.push({ url, label });
-      }
-      return out;
+      return dedupe(rows.concat(...held.map((cap) => table.grants[cap] || [])));
     }
-    const rows = table[role] || table['*'] || [];
-    return rows.map(([href, label]) => {
+    // A bar inside one desk reads its role row, then adds the doors that a platform *grant* opens (brief §8).
+    // Ops is the desk that needs both: its role row is the console a property team member works, while `/admin/*`
+    // is the staff grant's, and a housekeeper must not be offered a tab that answers 403.
+    const rows = (table[role] || table['*'] || []).concat(...held.map((cap) => (table.doors || {})[cap] || []));
+    return dedupe(rows);
+  }
+
+  /** Resolve every href, drop the ones this deployment has no origin for, and never list a URL twice. */
+  function dedupe(rows) {
+    const out = [];
+    const seen = {};
+    for (const [href, label] of rows) {
       const url = resolve(href);
-      return url ? { url, label } : null;
-    }).filter(Boolean);
+      if (!url || seen[url]) continue;
+      seen[url] = true;
+      out.push({ url, label });
+    }
+    return out;
   }
 
   /** `/messages` on www is a 302 to chat, so highlight it on both hosts. */

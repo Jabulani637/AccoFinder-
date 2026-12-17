@@ -5,6 +5,7 @@ const { Mandate } = require('../models/Mandate');
 const { ChargeService } = require('./ChargeService');
 const { Money } = require('../core/Money');
 const { HttpError } = require('../core/HttpError');
+const { IdentityClient } = require('../core/IdentityClient');
 const { Validators } = require('../core/Validators');
 
 /**
@@ -49,9 +50,22 @@ class BillingService {
     return id;
   }
 
-  /** Role framing for the billing page: same components, different product per role. */
+  /**
+   * Role framing for the billing page: same components, different product per desk.
+   *
+   * Chosen from the grants, not from `account.users.role` (#59, brief §3). The mirror can name one desk on a member
+   * who holds two — the host who was later approved as a tradesperson, the building manager approved to host whose
+   * row still reads `manager` because §3 lets a grant be added without relabelling anybody — and the wrong lens here
+   * hides money that is really theirs. Precedence is staff, then host, then provider: staff is the widest ledger,
+   * and a member who holds both money desks gets the landlord's framing with the payouts switched on beside it
+   * rather than one desk answering for the other.
+   *
+   * `seeker` keeps a word test, and says so: no column backs it, every account is a resident by default, and an
+   * unrecognised word still falls to the plain default exactly as it did before this method asked a grant.
+   */
   static roleLens(user) {
     const role = String((user && user.role) || '').toLowerCase();
+    const caps = IdentityClient.capabilities(user || {});
     const lenses = {
       seeker: {
         app: 'payments',
@@ -104,7 +118,16 @@ class BillingService {
         primary_kinds: [],
       },
     };
-    return lenses[role] || {
+    const lens = caps.includes('staff') || caps.includes('admin')
+      ? lenses.staff
+      : caps.includes('host')
+        ? { ...lenses.landlord, show_payouts: caps.includes('provider') }
+        : caps.includes('provider')
+          ? lenses.provider
+          : role === 'seeker'
+            ? lenses.seeker
+            : null;
+    return lens || {
       app: 'payments',
       title: 'Your payments',
       blurb: 'Charges raised for your account and anything paid out to it.',
@@ -162,6 +185,9 @@ class BillingService {
     const rent = await this.rentBlock(userId);
     return {
       lens,
+      // The page may print a refund control because the server would honour one, and both answers come from the
+      // same place: `config.isStaffRole` asks the `staff` grant (#59), so a button cannot outlive the permission.
+      staff_controls: this.config.isStaffRole(user),
       rent,
       account: {
         id: userId,

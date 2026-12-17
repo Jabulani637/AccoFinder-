@@ -58,21 +58,25 @@ class NotifyAuth {
    * The engine's own rules were written as role lists in Config — `ownerRoles: ['landlord','admin']` — and those
    * two words are now two permissions a member can hold alongside others. Translating the list rather than
    * replacing it means every caller keeps its own vocabulary and the answer comes from the grant.
+   *
+   * A word that is not in this table is passed through lower-cased, so a caller that already speaks in capability
+   * tokens (`['host']`) works, and a word that stands for no grant of theirs (`manager`, which is `ops`) keeps the
+   * answer it always gave: not the premium channel's owner.
    */
   static ROLE_CAPABILITY = { landlord: 'host', provider: 'provider', staff: 'staff', admin: 'staff' };
+
+  static tokensFor(roles) {
+    return [...new Set((roles || [])
+      .map((role) => NotifyAuth.ROLE_CAPABILITY[role] || String(role || '').toLowerCase())
+      .filter(Boolean))];
+  }
 
   /** Why a signed-in user may not do this: null = allowed. */
   denialFor(user, { roles = null } = {}) {
     if (!user) return null;
     if (user.is_suspended) return { status: 403, code: 'suspended', reason: 'suspended' };
     if (!roles) return null;
-    const caps = IdentityClient.capabilities(user);
-    // No list at all means an identity payload predating §3: answer the legacy question rather than reading an
-    // absent array as "this member lost every desk they were approved for".
-    const allowed = caps.length
-      ? roles.some((role) => caps.includes(NotifyAuth.ROLE_CAPABILITY[role] || ''))
-      : roles.includes(user.role);
-    if (!allowed) return { status: 403, code: 'wrong_role', reason: 'role' };
+    if (!this.holdsRole(user, roles)) return { status: 403, code: 'wrong_role', reason: 'role' };
     return null;
   }
 
@@ -83,13 +87,17 @@ class NotifyAuth {
    * rather than gating it. The premium card beside the bell belongs to an owner (brief §2.4 of CONTRACTS), and a
    * `manager` or `agency` account that was approved for the host desk is one, even though `grant()` deliberately
    * leaves its mirrored `role` alone (RoleApplicationService's guard): the role word would answer "no".
+   *
+   * The question is asked of `core/IdentityClient.capabilities()`, which carries both arms of the rule: a payload
+   * from an identity service older than §3 still answers from its role word inside that fold, and a payload that
+   * states grants answers only from them. A second `roles.includes(user.role)` arm here — which an earlier draft
+   * fell back to whenever the list came back empty — looked like that compatibility and was the opposite, since an
+   * empty list is what a revocation looks like on the wire (§11.4).
    */
   holdsRole(user, roles) {
     if (!user || !roles || !roles.length) return false;
     const caps = IdentityClient.capabilities(user);
-    return caps.length
-      ? roles.some((role) => caps.includes(NotifyAuth.ROLE_CAPABILITY[role] || ''))
-      : roles.includes(user.role);
+    return NotifyAuth.tokensFor(roles).some((token) => caps.includes(token));
   }
 
   /** Resolve identity for a request (throws 503 identity_unavailable if account is down). */

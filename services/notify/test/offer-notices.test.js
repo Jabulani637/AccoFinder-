@@ -29,7 +29,9 @@ test('offer.countered gives the applicant both numbers', () => {
     listing_title: '1-bed in Sandton', offer_rent: 'R6 100', counter_rent: 'R6 500',
     round: 2, max_rounds: 3, hours_left: '23 h',
   });
-  assert.equal(copy.title, 'The landlord countered your offer');
+  // The shipped copy names the counterparty the way every other notice on this desk does: an "accommodation
+  // provider" is the host of the listing, and a tradesperson is a "service professional" (`invitation.declined`).
+  assert.equal(copy.title, 'The accommodation provider countered your offer');
   assert.match(copy.body, /came back with R6 500 against your R6 100 offer — round 2 of 3\./);
   assert.match(copy.body, /You have 23 h to respond\./);
 });
@@ -63,7 +65,7 @@ test('offer.rejected reads correctly with an empty reason', () => {
     listing_title: '1-bed in Sandton', offer_rent: 'R6 100', reason: '',
   });
   assert.equal(copy.title, 'Your offer was declined');
-  assert.equal(copy.body, 'The landlord declined your R6 100 offer for 1-bed in Sandton.');
+  assert.equal(copy.body, 'The accommodation provider declined your R6 100 offer for 1-bed in Sandton.');
   const withReason = Templates.render('offer.rejected', { offer_rent: 'R6 100', reason: 'too low' });
   assert.match(withReason.body, /They said: too low$/);
 });

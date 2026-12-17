@@ -217,7 +217,7 @@ class ListingService {
       const now = Number(row.rent_zar);
       if (!existing || was !== now) {
         const reason = price && price.reason ? price.reason
-          : (!existing ? 'listed' : (actor && actor.role === 'staff' ? 'staff' : 'landlord'));
+          : (!existing ? 'listed' : (IdentityClient.actsAsStaff(actor, landlordId) ? 'staff' : 'landlord'));
         await this.listings.recordRent(row.id, {
           fromRent: existing ? was : null,
           rent: now,
@@ -274,7 +274,11 @@ class ListingService {
     if (missing.length) {
       throw HttpError.unprocessable(`Cannot post yet — missing ${missing.join(', ')}`, { missing });
     }
-    const byStaff = actor?.role === 'staff';
+    // Whose listing is this to the person pressing the button? `me` on the host desk is the owner and publishes
+    // (§5's "it is their accommodation and their call"); the §8.3 internal caller is the back office preparing a
+    // member's row and queues it. Asked of the grant plus the id, not of the role word, so a member who both
+    // hosts and works the console still publishes their own flat themselves (#59).
+    const byStaff = IdentityClient.actsAsStaff(actor, landlordId);
     return this.#transition(landlordId, listingId, byStaff ? 'submit' : 'publish', { actor });
   }
 
