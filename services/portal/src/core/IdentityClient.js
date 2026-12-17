@@ -199,9 +199,12 @@ class IdentityClient {
    *
    * The portal used to answer "are you a host?" from `account.users.role`, one column for a question that has
    * several answers since grants stacked (docs/roles-applications-contracts-brief.md §1, §3). The list arrives in
-   * the payload every desk already fetches, so reading it costs nothing; the two booleans are folded in because
-   * `/api/users/:id` publishes the flags without the list, and a missing entry has to mean "not granted" rather
-   * than "unknown, show the door". The `role` arms are the shim for an account service predating §3 — the same
+   * the payload every desk already fetches, so reading it costs nothing. The two booleans are folded in for the
+   * older shape of that same payload: `User::toSessionArray()` carries `can_host` and `can_provider` beside the
+   * list, so a deployment predating the list still answers the grant, and a missing entry has to mean "not
+   * granted" rather than "unknown, show the door". Nothing here arrives as a card: `#normalize` is called only on
+   * `/api/session/validate`, and `GET /api/users/:id` answers `User::toPublicCard()` plus city and about, which
+   * publishes neither the flags nor the list. The `role` arms are the shim for an account service predating §3 — the same
    * widening account applies in `User::capabilities()` — and they never fire once every deployment sends the list.
    *
    * @param {object} raw the session-shaped user

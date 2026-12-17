@@ -55,14 +55,18 @@ class Router {
 
   /* ------------------------------------------------------------- the register
    *
-   * Two tiers, because the four surfaces below do two different things.
+   * Two tiers, split by which decisions outlive the page rather than by read against write.
    *
-   * `board` is the read tier: a staff reviewer can see a queue, a member, a profile, a log line. `admin` is the
-   * write tier for the decisions that change who somebody is — suspend a member, relabel an account, verify a
-   * provider, take down a listing. Staff's desk carried exactly that split (`requireStaffApi` against
-   * `requireAdminApi`, and the brief says preserve existing authorization rather than improve it, so ops carries it
-   * too instead of the single flat door it had. Staff's copy of the admin door went with the writes it used to
-   * guard (services/staff/README.md §4), which leaves this file as the platform's single spelling of it.
+   * `board` is what a reviewer holds: every queue, member, profile and log line, plus the member-register writes
+   * a reviewer already made — suspend and restore a member, confirm and lift their identity check. `admin` is the
+   * step above it, and it guards three routes: relabel an account (`set-role`), approve a provider into the
+   * directory, and moderate a listing in or out. The line is not invention. `set-role` writes the word the older
+   * desks still gate on; a provider approval publishes a profile to members who were not on the page, and the
+   * desk-sync outbox goes with it (§6). Staff's desk drew the same line — `requireStaffApi` on suspend, unsuspend,
+   * verify and unverify, `requireAdminApi` on set-role alone — and brief §2 asks for existing authorization to be
+   * preserved rather than improved, so ops carries it instead of the single flat door it had. Staff's copy of the
+   * admin door went with the writes it used to guard (services/staff/README.md §4), which leaves this file as the
+   * platform's single spelling of it.
    *
    * The write routes also take `formCsrf()`: an Origin/Referer proof, which is what the other ops write routes
    * use, and which a plain `<form method="post">` sends without any token field.
