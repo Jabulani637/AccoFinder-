@@ -120,21 +120,22 @@ jobs:
       #
       # This desk has no public custom domain and that is the design: every route it answers is behind
       # X-Internal-Token, and its callers are other apps. A browser-facing host for it would be the bug.
-      - name: Restart and wait for the desk to answer 200
+
+      - name: Restart and wait for the desk to hold 200
         run: |
           az webapp restart --name acco-maps-588 --resource-group AccoFinder
           url="https://acco-maps-588.azurewebsites.net/api/health"
           code="000"
-          for attempt in $(seq 1 90); do
+          steady=0
+          for attempt in $(seq 1 60); do
             code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
-            if [ "$code" = "200" ]; then
-              break
-            fi
-            sleep 10
+            if [ "$code" = "200" ]; then steady=$((steady + 1)); else steady=0; fi
+            if [ "$steady" -ge 5 ]; then break; fi
+            sleep 20
           done
-          echo "GET $url -> HTTP $code after $attempt poll(s)"
-          if [ "$code" != "200" ]; then
-            echo "acco-maps-588 never answered 200 on /api/health, so this deploy is not proven. Last body:"
+          echo "GET $url -> HTTP $code after $attempt poll(s); $steady consecutive 200s in a row"
+          if [ "$steady" -lt 5 ]; then
+            echo "acco-maps-588 never held /api/health at 200 for five polls in a row after the restart, so this deploy is not proven. Last body:"
             curl -s -m 15 "$url" | head -c 400
             exit 1
           fi

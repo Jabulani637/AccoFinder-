@@ -240,21 +240,30 @@ jobs:
       # and the platform's own `state: Running`, which §11K proved can sit over a 503 loop for nine minutes.
       # The budget is 90 × 10 s rather than the 40 × 10 s the first version of this gate allowed, because
       # ten apps share one B1 core and the cold start measured on 2026-12-17 was about seven minutes.
-      - name: Restart and wait for the desk to answer 200
+      # A single 200 after `restart` is not proof, and provider showed why on 2026-12-17. The restart was
+      # issued about 17:16, this loop's first poll got its 200, the platform then logged `SiteStartupCancelled`
+      # for that container at 17:16:23 ("Site stopped manually or container terminated"), and the replacement
+      # did not pass its warm-up probe until 17:21:14 — five minutes in which a green run described a desk
+      # that was answering 503 and then nothing at all. The 200 had come from the process that was already
+      # being torn down. So the gate now wants five consecutive 200s twenty seconds apart, a hundred seconds
+      # of unbroken service, and any non-200 resets the count: that is what an old process answering cannot
+      # survive. Sixty polls of twenty seconds is a twenty-minute ceiling, which covers both that five-minute
+      # replacement and the 900 s the platform itself allows this container to start.
+      - name: Restart and wait for the desk to hold 200
         run: |
           az webapp restart --name ${{ inputs.app_name }} --resource-group AccoFinder
           url="https://${{ inputs.app_name }}.azurewebsites.net/api/health"
           code="000"
-          for attempt in $(seq 1 90); do
+          steady=0
+          for attempt in $(seq 1 60); do
             code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
-            if [ "$code" = "200" ]; then
-              break
-            fi
-            sleep 10
+            if [ "$code" = "200" ]; then steady=$((steady + 1)); else steady=0; fi
+            if [ "$steady" -ge 5 ]; then break; fi
+            sleep 20
           done
-          echo "GET $url -> HTTP $code after $attempt poll(s)"
-          if [ "$code" != "200" ]; then
-            echo "${{ inputs.app_name }} never answered 200 on /api/health, so this deploy is not proven. Last body:"
+          echo "GET $url -> HTTP $code after $attempt poll(s); $steady consecutive 200s in a row"
+          if [ "$steady" -lt 5 ]; then
+            echo "${{ inputs.app_name }} never held /api/health at 200 for five polls in a row after the restart, so this deploy is not proven. Last body:"
             curl -s -m 15 "$url" | head -c 400
             echo
             echo "Its docroot: $(az webapp show --name ${{ inputs.app_name }} --resource-group AccoFinder --query state -o tsv), and the startup command is \"$(az webapp config show --name ${{ inputs.app_name }} --resource-group AccoFinder --query appCommandLine -o tsv)\""

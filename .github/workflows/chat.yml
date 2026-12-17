@@ -119,21 +119,22 @@ jobs:
       # upload says only that the bytes arrived. So restart and then read the desk from the internet
       # until it answers 200, with a budget long enough for a build on a core shared with nine other
       # apps. See _service-node.yml's gate for why a mere non-zero HTTP code is not accepted as health.
-      - name: Restart and wait for the desk to answer 200
+
+      - name: Restart and wait for the desk to hold 200
         run: |
           az webapp restart --name acco-chat-588 --resource-group AccoFinder
           url="https://acco-chat-588.azurewebsites.net/api/health"
           code="000"
-          for attempt in $(seq 1 90); do
+          steady=0
+          for attempt in $(seq 1 60); do
             code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
-            if [ "$code" = "200" ]; then
-              break
-            fi
-            sleep 10
+            if [ "$code" = "200" ]; then steady=$((steady + 1)); else steady=0; fi
+            if [ "$steady" -ge 5 ]; then break; fi
+            sleep 20
           done
-          echo "GET $url -> HTTP $code after $attempt poll(s)"
-          if [ "$code" != "200" ]; then
-            echo "acco-chat-588 never answered 200 on /api/health, so this deploy is not proven. Last body:"
+          echo "GET $url -> HTTP $code after $attempt poll(s); $steady consecutive 200s in a row"
+          if [ "$steady" -lt 5 ]; then
+            echo "acco-chat-588 never held /api/health at 200 for five polls in a row after the restart, so this deploy is not proven. Last body:"
             curl -s -m 15 "$url" | head -c 400
             echo
             echo "Its startup command is \"$(az webapp config show --name acco-chat-588 --resource-group AccoFinder --query appCommandLine -o tsv)\", which runs inside the app's own container, not in Kudu."
