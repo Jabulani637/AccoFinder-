@@ -1,14 +1,24 @@
 # Azure login for every deploy job in this repository, in one place.
 #
-# Why a file instead of four copies of the same six steps: the credential here is not a value, it is
-# a trust recorded in Azure (app registration `accofinder-deploy`, whose only subject is
-# `repo:Jabulani637/AccoFinder-:environment:production`), and a trust that is pasted around is a trust
-# that drifts. One definition, four callers, and if the federation changes there is one file to edit.
+# Why a file instead of ten copies of the same six steps: the credential here is not a value, it is a
+# trust recorded in Azure — app registration `accofinder-deploy`, whose two subjects are
+# `repo:Jabulani637@261686475/AccoFinder-@1500582554:ref:refs/heads/main` (a push) and the same string
+# with `:environment:production` in place of the ref (a deploy job). Both carry the numeric ids because
+# this account has OIDC disambiguation on, which is also why a subject written from the repository's
+# *name* can never match: the portal's Add-credential blade builds one from unvalidated boxes, and did.
+# Rewritten with `az ad app federated-credential` on 2026-12-17; see memory/reference-github-repo-oidc.
+# A trust that is pasted around is a trust that drifts, so there is one definition and one file to edit.
 #
-# Why not the publish-profile way: Azure will not hand one out for these apps. With SCM basic auth
-# off — the platform default, and the reason no long-lived deployment password exists here — the
-# management API answers `userName="REDACTED"`, so every profile-based deploy 401s at Kudu. See
-# docs/deploy-azure.md stage 7.
+# The identity holds two roles, and the reason is that pushing a container and reconfiguring an app are
+# different permissions: Contributor on resource group AccoFinder, and AcrPush on accoacr588.
+#
+# Why not the publish-profile way: Azure will not hand one out for these apps. With SCM basic auth off —
+# the platform default, and the reason no long-lived deployment password exists here — the management API
+# answers `userName="REDACTED"`, so every profile-based deploy 401s at Kudu. What does work against Kudu is
+# this login's own access token: `POST https://<app>.scm.azurewebsites.net/api/command` with
+# `Authorization: Bearer $(az account get-access-token --query accessToken -o tsv)` runs as the signed-in
+# identity, because Kudu honours the ARM roles rather than a publishing credential. The node pipelines read
+# their docroots back through it for exactly that reason. See docs/deploy-azure.md stage 7.
 #
 # The three inputs are repository *variables*, not secrets: client/tenant/subscription ids are public
 # information about an identity, and they appear in the run log by design. They arrive as inputs
@@ -48,9 +58,17 @@ runs:
         [ -n "$AZURE_SUBSCRIPTION_ID" ] || missing="$missing AZURE_SUBSCRIPTION_ID"
         if [ -n "$missing" ]; then
           echo "Not set in Settings -> Secrets and variables -> Actions -> *Variables*:$missing"
-          echo "Their values are in Desktop/accofinder-azure/oidc-variables.txt. They are not secrets,"
-          echo "so they do not belong in the *Secrets* tab — and nothing here can be rotated, because"
-          echo "the credential is the federation in Azure, not a value in GitHub."
+          echo 'Their values are the deploy identity'"'"'s own public identifiers, not secrets, so they do not'
+          echo 'belong in the *Secrets* tab. AZURE_CLIENT_ID is the appId of app registration accofinder-deploy:'
+          echo '  az ad app list --query "[?displayName=='"'"'accofinder-deploy'"'"'].appId" -o tsv'
+          # Single-quoted on purpose. These lines show the commands that produce each value, and inside a
+          # double-quoted echo a backtick is a command substitution: the step would run the az CLI it is
+          # trying to explain, before any login exists, and print its error where the advice should be.
+          echo '  AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID: az account show --query "{tenant:tenantId,id:id}"'
+          echo '  (with az account set -n "Azure for Students" first, if the CLI is on another subscription)'
+          echo 'Nothing here can be rotated, because the credential is the federation in Azure rather than a'
+          echo 'value in GitHub. If all three are present and login still fails, AADSTS70021 means the two'
+          echo 'federated-credential subjects are wrong: see the header of this file.'
           exit 1
         fi
         echo "Azure identity: configured (client ${AZURE_CLIENT_ID:0:8}…, tenant ${AZURE_TENANT_ID:0:8}…)"

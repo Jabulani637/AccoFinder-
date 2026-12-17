@@ -6,10 +6,21 @@ name: portal
 on:
   push:
     branches: [main]
-    paths: ['services/portal/**', 'shared/**', '.github/workflows/**']
+    # Only this service's own directory. `shared/**` and `.github/workflows/**` used to sit here too,
+    # and that is how six desks came to deploy into one single-core worker on the same push: 2026-10-24,
+    # six simultaneous OneDeploy requests, every one of them timing out on /api/publish after about 26
+    # minutes, and not one app receiving its code. A design-system change or a pipeline change is now
+    # deployed one desk at a time with the manual run below — which is also the only way to redeploy a
+    # desk after an App Setting changes, because a settings change has no commit to hang a push on.
+    paths: ['services/portal/**']
   pull_request:
     branches: [main]
     paths: ['services/portal/**', 'shared/**', '.github/workflows/**']
+  # The button. Needed because the push filter above is deliberately narrow: it is how an operator
+  # redeploys this desk from the current main after a settings change, a shared/ui fix, or a restart that
+  # did not recover the app. The deploy job still demands refs/heads/main and its own repository variable,
+  # so dispatching from a branch cannot deploy anything.
+  workflow_dispatch:
 
 # The Azure credential for the deploy job is a federation, not a secret: azure/login in
 # _service-node.yml exchanges this run's OIDC token for an Azure token, and the only values it reads

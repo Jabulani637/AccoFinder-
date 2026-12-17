@@ -87,7 +87,8 @@ jobs:
           cp -R shared/ui/. services/${{ inputs.service }}/shared/ui
           test -f services/${{ inputs.service }}/shared/ui/accofinder.css
 
-      # node_modules travels INSIDE the zip, which is the opposite of the first plan for this file.
+      # node_modules travels INSIDE the zip, which is the opposite of the first plan for this file (under
+      # the name `deps`, for the reason the artefact step gives).
       # The reason is measured, not theoretical: excluding it left `SCM_DO_BUILD_DURING_DEPLOYMENT=true`
       # to run `npm install` on the App Service worker, and every app on this subscription shares one B1
       # core. Seven services pushed at once on 2026-10-24, the worker sat at 99% CPU, and every one of
@@ -110,11 +111,27 @@ jobs:
       - name: Build the deployment artefact
         run: |
           cd services/${{ inputs.service }}
+          # The tree goes into the zip under the name `deps`, not `node_modules`, and the docroot link is
+          # made after the upload (see the deploy job). That is not tidiness, it is a measured platform
+          # behaviour: a zip that carries a directory literally named `node_modules` is handed to App
+          # Service's NodeProjectOptimizer, whose own log on 2026-12-13 reads
+          # `Zipping node_modules... -> /tmp/zipdeploy/extracted/node_modules.tar.zst` followed by
+          # `Rsync completed to /home/site/wwwroot`. What unpacks that archive is Oryx's start script, and
+          # these apps never run it — `appCommandLine` is `node src/server.js` — so the docroot lands with
+          # no readable dependencies and the process dies on `Cannot find module 'express'`. To the
+          # optimizer `deps` is an ordinary directory, and one symlink gives Node the name it resolves.
+          # Every one of the nine live docroots is in exactly that shape today (`lrwxrwxrwx node_modules ->
+          # deps`), so this is the layout the running estate already proves, put into the pipeline.
+          mv node_modules deps
+          test ! -e node_modules
           zip -qr "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" . -x 'logs/*' '*.log' '*.out' '*.err' '.env' '.env.*' 'storage/*' 'tmp/*'
           # Fail here rather than in Azure: with the dependency tree now being the app's only copy, an
-          # artefact that quietly lacks it deploys as a docroot that cannot boot (`Cannot find module
-          # 'express'`), which looks like a broken app and not like a broken build.
-          unzip -l "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" | grep -q 'node_modules/express/'
+          # artefact that quietly lacks it deploys as a docroot that cannot boot, which looks like a broken
+          # app and not like a broken build. The guarantee is made on the filesystem rather than by grepping
+          # the listing, because `unzip -l` puts the name at the end of a column-padded line and a pattern
+          # for "top-level node_modules" there also matches a dependency's nested one. A directory that is
+          # not on disk cannot be in the zip, and `deps/express/package.json` is the proof it is.
+          unzip -l "$GITHUB_WORKSPACE/${{ inputs.service }}.zip" | grep -q 'deps/express/package.json'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.service }}-dist
@@ -124,8 +141,16 @@ jobs:
   deploy:
     name: ${{ inputs.service }} · deploy
     needs: check
+    # `workflow_dispatch` is accepted because this file's callers only trigger on a push that touches
+    # their own service directory. That narrow filter is what stops a pipeline edit from deploying every
+    # desk at once into one shared B1 core (2026-10-24, measured: six simultaneous OneDeploy requests,
+    # every one of them timing out on /api/publish, nothing landing). The cost of taking the mass trigger
+    # away is that some deploys have no commit to hang on — a desk whose App Settings changed, a design
+    # system fix in shared/ui, a rollback to the current main — and for those the Run workflow button is
+    # the way in. Both events still have to be on refs/heads/main, and a pull request can never be.
     if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+      ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && github.ref == 'refs/heads/main'
         && inputs.app_name != '' && vars[inputs.deploy_flag] == 'true' }}
     runs-on: ubuntu-latest
     environment: production
@@ -168,6 +193,73 @@ jobs:
         with:
           app-name: ${{ inputs.app_name }}
           package: dist/${{ inputs.service }}.zip
+
+      # The artefact carries its modules as `deps` so the optimizer leaves them alone, which means the
+      # name Node resolves has to be created on the app afterwards. Kudu's /api/command is reached with
+      # the same ARM bearer token the login step just obtained — the deploy identity is Contributor on
+      # the resource group, one of the roles Kudu honours — so this needs no publishing credential,
+      # and there are none to use (docs stage 7: `publishingcredentials/list` answers REDACTED while SCM
+      # basic auth is off). The command is passed to `/bin/sh -c` because the endpoint does not run a
+      # shell itself: measured on acco-pay-588, `echo a; echo b` prints `a; echo b` and `test -d x && echo`
+      # fails with "test: extra argument &&", so anything with `;` or `&&` needs the explicit shell.
+      # `rm -rf` first, not `ln -sfn` alone: whatever the previous release left under that name may be a
+      # real directory, and `ln -sfn` into a directory creates the link *inside* it.
+      - name: Point node_modules at the bundled dependencies
+        run: |
+          base="https://${{ inputs.app_name }}.scm.azurewebsites.net"
+          BODY='{"command":"/bin/sh -c \"rm -rf node_modules; ln -sfn deps node_modules; test -f node_modules/express/package.json && echo LINKED\"","dir":"/home/site/wwwroot","params":""}'
+          linked=0
+          for attempt in $(seq 1 12); do
+            # Kudu runs in its own container, and on a core shared with ten apps that container is usually
+            # asleep: measured on 2026-12-17, acco-notify-588, acco-maps-588 and acco-chat-588 each answered
+            # 503 on /api/command in the same minute their app answered 200 on /api/health. A plain GET is
+            # what wakes it, and the token is re-read each time rather than held across a five-minute wait.
+            curl -s -o /dev/null -m 25 "$base/" || true
+            TOKEN="$(az account get-access-token --query accessToken -o tsv)"
+            RESP="$(curl -sS -m 120 -X POST "$base/api/command" \
+              -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY")"
+            if echo "$RESP" | grep -q LINKED; then
+              linked=1
+              echo "node_modules -> deps on ${{ inputs.app_name }} (attempt $attempt)"
+              break
+            fi
+            echo "attempt $attempt answered: $(printf '%s' "$RESP" | head -c 220)"
+            sleep 15
+          done
+          if [ "$linked" != "1" ]; then
+            # Failing here leaves the desk serving: the request never reached the box, so the link the
+            # previous release made is still there and points at the deps this deploy just replaced.
+            echo "node_modules is not a working link to deps on ${{ inputs.app_name }} after 12 attempts, so the app cannot resolve express"
+            exit 1
+          fi
+
+      # A zip deploy replaces bytes; it does not show a process coming back up on them. Restart so the
+      # node process starts with the link in place, then read the desk from the internet until /api/health
+      # answers 200. Two things that look like success are refused here: an answer that is merely present
+      # (a 503 from an app that booted without its database, and the 404 an app that never started shows),
+      # and the platform's own `state: Running`, which §11K proved can sit over a 503 loop for nine minutes.
+      # The budget is 90 × 10 s rather than the 40 × 10 s the first version of this gate allowed, because
+      # ten apps share one B1 core and the cold start measured on 2026-12-17 was about seven minutes.
+      - name: Restart and wait for the desk to answer 200
+        run: |
+          az webapp restart --name ${{ inputs.app_name }} --resource-group AccoFinder
+          url="https://${{ inputs.app_name }}.azurewebsites.net/api/health"
+          code="000"
+          for attempt in $(seq 1 90); do
+            code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 10
+          done
+          echo "GET $url -> HTTP $code after $attempt poll(s)"
+          if [ "$code" != "200" ]; then
+            echo "${{ inputs.app_name }} never answered 200 on /api/health, so this deploy is not proven. Last body:"
+            curl -s -m 15 "$url" | head -c 400
+            echo
+            echo "Its docroot: $(az webapp show --name ${{ inputs.app_name }} --resource-group AccoFinder --query state -o tsv), and the startup command is \"$(az webapp config show --name ${{ inputs.app_name }} --resource-group AccoFinder --query appCommandLine -o tsv)\""
+            exit 1
+          fi
 
       # Read back, do not assume: this prints the runtime the app is configured for and whether it
       # came up. A zip deploy replaces /home/site/wwwroot, and on a Linux Node app the stack setting

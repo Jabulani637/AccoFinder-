@@ -12,7 +12,10 @@ name: maps
 on:
   push:
     branches: [main]
-    paths: ['services/maps/**', '.github/workflows/**']
+    # Only this service's own directory, so that an edit to a workflow file can never arrive as a
+    # simultaneous deploy of ten apps on one shared core (docs §11: 2026-10-24, every OneDeploy request
+    # timed out and nothing landed). The manual run below covers the cases with no commit of their own.
+    paths: ['services/maps/**']
   pull_request:
     branches: [main]
     paths: ['services/maps/**', '.github/workflows/**']
@@ -109,6 +112,32 @@ jobs:
         with:
           app-name: acco-maps-588
           package: dist/maps.zip
+
+      # Uploading the artefact is not the same as the proxy answering. Restart so the process comes up on
+      # the new tree, then read it from outside until /api/health returns 200 — with a budget long enough
+      # for a cold start on a core shared with nine other apps, and without the "any answer will do" test
+      # that let a 503 loop pass as health on 2026-12-14 (§11K).
+      #
+      # This desk has no public custom domain and that is the design: every route it answers is behind
+      # X-Internal-Token, and its callers are other apps. A browser-facing host for it would be the bug.
+      - name: Restart and wait for the desk to answer 200
+        run: |
+          az webapp restart --name acco-maps-588 --resource-group AccoFinder
+          url="https://acco-maps-588.azurewebsites.net/api/health"
+          code="000"
+          for attempt in $(seq 1 90); do
+            code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 10
+          done
+          echo "GET $url -> HTTP $code after $attempt poll(s)"
+          if [ "$code" != "200" ]; then
+            echo "acco-maps-588 never answered 200 on /api/health, so this deploy is not proven. Last body:"
+            curl -s -m 15 "$url" | head -c 400
+            exit 1
+          fi
 
       - name: Confirm the runtime and the app state
         run: |

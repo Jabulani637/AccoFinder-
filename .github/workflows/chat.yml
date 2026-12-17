@@ -3,17 +3,21 @@
 # infra setting, so this file only proves the code and builds the package).
 name: chat
 
-# `shared/**` belongs in both filters even though chat owns no file under it: the build step below
-# copies shared/ui into the artefact, so this desk's copy of accofinder.css and navbar.js is only as
-# fresh as the last run the filter let through. Leaving it out ships a design-system fix to the seven
-# Node desks and silently not here.
+# `shared/ui` travels inside this service's artefact (the build step below copies it in), but a change to it
+# is deliberately not a push trigger: ten apps share one B1 core, and six deploys arriving on one push is what
+# timed out every OneDeploy request on 2026-10-24. A design-system fix ships to this desk with the manual run
+# below, one desk at a time — and the pull_request filter stays broad so the tests still see the change.
 on:
   push:
     branches: [main]
-    paths: ['services/chat/**', 'shared/**', '.github/workflows/**']
+    paths: ['services/chat/**']
   pull_request:
     branches: [main]
     paths: ['services/chat/**', 'shared/**', '.github/workflows/**']
+  # The button, for what a push cannot express: shared/ui changed, an App Setting changed, or the desk has to
+  # be re-sent its artefact from the current main. The deploy gate still requires refs/heads/main and
+  # CHAT_DEPLOY=true, so this cannot deploy anything from a branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -74,7 +78,8 @@ jobs:
     name: chat · deploy
     needs: check
     if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+      ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && github.ref == 'refs/heads/main'
         && vars.CHAT_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     environment: production
@@ -108,6 +113,32 @@ jobs:
         with:
           app-name: acco-chat-588
           package: dist/chat.zip
+
+      # This is the one zip service whose dependencies are installed on the worker (its psycopg and
+      # uvicorn wheels belong to the app's Python image, not to the CI runner), which means a green
+      # upload says only that the bytes arrived. So restart and then read the desk from the internet
+      # until it answers 200, with a budget long enough for a build on a core shared with nine other
+      # apps. See _service-node.yml's gate for why a mere non-zero HTTP code is not accepted as health.
+      - name: Restart and wait for the desk to answer 200
+        run: |
+          az webapp restart --name acco-chat-588 --resource-group AccoFinder
+          url="https://acco-chat-588.azurewebsites.net/api/health"
+          code="000"
+          for attempt in $(seq 1 90); do
+            code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 10
+          done
+          echo "GET $url -> HTTP $code after $attempt poll(s)"
+          if [ "$code" != "200" ]; then
+            echo "acco-chat-588 never answered 200 on /api/health, so this deploy is not proven. Last body:"
+            curl -s -m 15 "$url" | head -c 400
+            echo
+            echo "Its startup command is \"$(az webapp config show --name acco-chat-588 --resource-group AccoFinder --query appCommandLine -o tsv)\", which runs inside the app's own container, not in Kudu."
+            exit 1
+          fi
 
       - name: Confirm the runtime and the app state
         run: |

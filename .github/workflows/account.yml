@@ -23,7 +23,14 @@ name: account
 on:
   push:
     branches: [main]
-    paths: ['services/account/**', 'shared/**', '.dockerignore', 'Dockerfile*', '.github/workflows/**']
+    # The service's own tree and its build inputs, and nothing else. `.github/workflows/**` used to be
+    # here, which meant that any edit to any pipeline file rebuilt this image and took the identity
+    # service down for the length of a cold start — measured at about seven minutes on 2026-12-17, on a
+    # core shared with nine other apps. `shared/**` left for the same reason: the design system travels
+    # into the image (Dockerfile COPY), and a stylesheet fix should not be a forced restart of sign-in.
+    # Both cases are what the manual run below is for. The pull_request filter keeps the broad set,
+    # because a pull request can never satisfy the deploy gate.
+    paths: ['services/account/**', '.dockerignore', 'Dockerfile*']
   pull_request:
     branches: [main]
     paths: ['services/account/**', 'shared/**', '.dockerignore', 'Dockerfile*', '.github/workflows/**']
@@ -277,6 +284,26 @@ jobs:
             ${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
             ${{ steps.acr.outputs.host }}/${{ env.IMAGE_REPO }}:latest
 
+      # Asserted before anything is restarted, because a wrong value here is invisible otherwise: for a
+      # container app, `appCommandLine` is handed to the platform instead of the image's own entrypoint,
+      # and this app's home still carries the December zip-overlay `/home/site/startup.sh` — with
+      # WEBSITES_ENABLE_APP_SERVICE_STORAGE=true that file is on the mounted home, and it copies
+      # /home/site/wwwroot over /var/www/html. With the setting pointing at it, every image deploy is a
+      # no-op that reports success: measured on 2026-12-17, when a green run left the service serving
+      # December code (docs §11K). The repair is named rather than performed, because a workflow that
+      # quietly rewrites a setting nobody asked it to touch is worse than one that stops — and because
+      # `az webapp config set --startup-file ""` exits 0 without changing anything, so the fix has to be
+      # the ARM PATCH quoted below.
+      - name: Assert no startup command overrides the image
+        run: |
+          cmd="$(az webapp config show --name acco-account-588 --resource-group AccoFinder --query appCommandLine -o tsv)"
+          if [ -n "$cmd" ]; then
+            echo "acco-account-588 has appCommandLine \"$cmd\", so the image's entrypoint will not run and this deploy would change nothing."
+            echo "Clear it with: az rest --method PATCH --uri \"https://management.azure.com/subscriptions/\$(az account show --query id -o tsv)/resourceGroups/AccoFinder/providers/Microsoft.Web/sites/acco-account-588/config/web?api-version=2022-09-01\" --body '{\"properties\":{\"appCommandLine\":\"\"}}'"
+            exit 1
+          fi
+          echo "appCommandLine is empty: the image's own apache2-foreground is what will start"
+
       # Deploying an image is telling the app which tag to pull, not uploading bytes. The tag is
       # rewritten with `az webapp config set --linux-fx-version`, which touches only linuxFxVersion:
       # the three DOCKER_REGISTRY_SERVER_* settings Stage 6.1 wrote stay exactly as they are, so a
@@ -297,19 +324,29 @@ jobs:
           az webapp stop --name acco-account-588 --resource-group AccoFinder
           az webapp start --name acco-account-588 --resource-group AccoFinder
 
+          # 200, not "anything that answers", and for fifteen minutes rather than six. Both halves of that
+          # were learned from the same deploy: the first version of this loop accepted a 503 as success,
+          # which is exactly what a container that starts and then crash-loops reports, and the real cold
+          # start on this starved B1 took about seven minutes — so a 400-second budget declared a healthy
+          # app unhealthy and invited a human to intervene in a boot that was still going. The ceiling the
+          # platform itself allows this container is WEBSITES_CONTAINER_START_TIME_LIMIT=900 (measured in
+          # the app's App Settings), which is the fifteen minutes this loop now matches.
           url="https://acco-account-588.azurewebsites.net/healthz"
           code="000"
-          for attempt in $(seq 1 40); do
-            code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url")" || code="000"
-            if [ "$code" != "000" ]; then
+          for attempt in $(seq 1 90); do
+            code="$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url")" || code="000"
+            if [ "$code" = "200" ]; then
                 break
             fi
             sleep 10
           done
           echo "configured to run $IMAGE"
           echo "GET $url -> HTTP $code (after $attempt poll(s))"
-          if [ "$code" = "000" ]; then
-            echo "the app never answered after the stop/start; the deployed image is unproven"
+          if [ "$code" != "200" ]; then
+            echo "the app never answered 200 after the stop/start; the deployed image is unproven. Last body:"
+            curl -s -m 15 "$url" | head -c 400
+            echo
+            echo "Platform's view of the container: $(az webapp show --name acco-account-588 --resource-group AccoFinder --query state -o tsv)"
             exit 1
           fi
 
