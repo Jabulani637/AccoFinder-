@@ -762,9 +762,13 @@ node tools/deploy/make-settings-plan.mjs --write --db-host acco-postgres.postgre
 bash "$USERPROFILE/Desktop/accofinder-azure/apply-settings.sh"
 ```
 
-`--check` validates that every key name the plan writes is a key the code actually reads — 29 keys for
-`acco-account`, verified against source. `--write` emits the `apply-settings.sh` that lives on the
-Desktop. **A fix in a generator fixes nothing until the generated file is regenerated and re-applied:**
+`--check` is a two-way audit, not a spell-checker: every key the map writes is checked against the
+service's source, and every key the source reads with a loopback or `.test` fallback is checked
+against the map — the second direction is what caught `CF_OPS` (staff), `CF_OPS_WEB_URL` (portal)
+and `CF_PROVIDER_INTERNAL` (ops), reads the old check could not see because each carries a code
+default and so never fails a key-name spell-check. Exit 1 with findings means do not write or apply.
+`--write` refuses to emit while findings stand, unless `--force` says the operator has read them.
+`--write` emits the `apply-settings.sh` that lives on the Desktop. **A fix in a generator fixes nothing until the generated file is regenerated and re-applied:**
 today the `MSYS_NO_PATHCONV=1` line went into the generator, and the Desktop copy kept mangling paths
 until it was re-emitted and re-run.
 

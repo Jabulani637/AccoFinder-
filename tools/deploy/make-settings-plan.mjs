@@ -46,6 +46,13 @@
  * anything, unless `--force` says the operator has read the findings and wants the script
  * regardless.
  *
+ * Two hosts for two kinds of peer, per docs §11I. origin() names the browser-facing origin a
+ * member's address bar should show (the domain when --domain is given); internal() names the
+ * Azure host of a machine peer — an HTTP client baseUrl, never a link. Since 2026-12-14 the
+ * estate runs every *_INTERNAL/*_API key on https://acco-<name>-588.azurewebsites.net, so an
+ * inter-service call does not depend on DNS delegation, a certificate renewal, or the apex
+ * redirect being healthy. Regenerating with --domain therefore moves the browser-facing keys
+ * and deliberately leaves the machine peers on their internal hosts.
  *
  *   node tools/deploy/make-settings-plan.mjs --check
  *   node tools/deploy/make-settings-plan.mjs --write --db-host acco-postgres.postgres.database.azure.com
@@ -107,6 +114,16 @@ function origin(sub, domain) {
   return `https://${APPS[app]}.azurewebsites.net`;
 }
 
+/**
+ * A machine peer's Azure host, independent of any custom domain (docs §11I). Machine calls keep
+ * working while DNS or a certificate is unhealthy — the whole point of the internal split. Not
+ * for browser links: a member sent to this host arrives without their session cookie, because
+ * .azurewebsites.net is a public suffix and the shared cookie is set for the domain.
+ */
+function internal(svc) {
+  return `https://${APPS[svc]}.azurewebsites.net`;
+}
+
 /** Keys every service needs, differing only in which database role it logs in with. */
 function common(key, env, domain) {
   const isOwner = key === 'account';
@@ -142,8 +159,12 @@ const MAP = {
     CF_HOST: '0.0.0.0',
     CF_PUBLIC_URL: origin('', domain),
     CF_ACCOUNT: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
     CF_PORTAL: origin('portal', domain),
+    // web's machine door into the desk (IdentityClient fallback + profile fetches). Its code
+    // default is loopback and it has no second spelling to fall back on, so an unset key means
+    // every desk-bound call from web silently targets a machine that does not exist.
+    CF_PORTAL_INTERNAL: internal('portal'),
     // The billing site's browser origin, without which a guest's "Rent" pill and a receipt link
     // point at pay.accofinder.test from production -- the code default, not a host. This is the
     // one name all three services read for that origin (docs/rent-payments-brief.md §7); web used to
@@ -157,10 +178,10 @@ const MAP = {
     // which is a stale name rather than a dead hostname.
     CF_OPS: origin('ops', domain),
     CF_PROVIDER: origin('provider', domain),
-    CF_PROVIDER_INTERNAL: origin('provider', domain),
-    CF_NOTIFY: origin('notify', domain),
+    CF_PROVIDER_INTERNAL: internal('provider'),
+    CF_NOTIFY: internal('notify'),
     CF_NOTIFY_PUBLIC: origin('notify', domain),
-    CF_CHAT: origin('chat', domain),
+    CF_CHAT: internal('chat'),
     CF_CHAT_PUBLIC: origin('chat', domain),
     CF_MAPS_INTERNAL: `https://${MAPS_HOST_ONLY}`,
     CF_MEDIA_BASE: `https://${BLOB_HOST}/accophotos`,
@@ -187,7 +208,6 @@ const MAP = {
     CF_PUBLIC_URL: origin('account', domain),
     CF_PLATFORM_URL: origin('', domain),
     CF_MFA_DEFAULT_CHANNEL: 'email',
-    CF_MFA_REQUIRED_ROLES: 'landlord',
     CF_MFA_SMS_ENABLED: 'false',
     CF_REQUIRE_VERIFIED_LOGIN: 'true',
     CF_AUTO_VERIFY_ON_REGISTER: 'false',
@@ -206,8 +226,8 @@ const MAP = {
     CF_SERVICE: 'portal',
     CF_SELF_URL: origin('portal', domain),
     CF_ACCOUNT_WEB_URL: origin('account', domain),
-    CF_ACCOUNT_API: origin('account', domain),
-    CF_CHAT_URL: origin('chat', domain),
+    CF_ACCOUNT_API: internal('account'),
+    CF_CHAT_URL: internal('chat'),
     CF_CHAT_WEB_URL: origin('chat', domain),
     CF_CHAT_PUBLIC: origin('chat', domain),
     CF_MAPS_INTERNAL_URL: `https://${MAPS_HOST_ONLY}`,
@@ -226,18 +246,39 @@ const MAP = {
     // loopback, so an unset value on Azure means a seeker's accepted offer agrees the price and then
     // quietly charges nobody. Same name notify already uses for this host, so one peer is not
     // addressed two ways.
-    CF_PAY_INTERNAL: origin('pay', domain),
+    CF_PAY_INTERNAL: internal('payments'),
     // ...and the same host as the host's browser sees it. /rent's "Money in your account" link is
     // built from this key, not from the loopback above, and its code default is a dev origin: unset
     // here, every one of those links on a production page points at a host that does not exist.
     CF_PAY_URL: origin('pay', domain),
+    // The desk's remaining peers, one door each way. Machine (HTTP client baseUrls, §11I):
+    CF_PROVIDER_API: internal('provider'),
+    CF_NOTIFY: internal('notify'),
+    // ...and browser (the links and redirects the desk's own pages embed):
+    CF_PROVIDER_WEB_URL: origin('provider', domain),
+    CF_NOTIFY_WEB_URL: origin('notify', domain),
+    CF_OPS_WEB_URL: origin('ops', domain),
+    CF_WEB: origin('', domain),
   }),
 
+  // Every staff peer, both of its doors: the origin() names are what staff's own pages link to
+  // (login redirects, the nav bar, the review-queue buttons, the §8 301s), the internal() names
+  // are what its server-side clients call (IdentityClient, MarketGateway, ProviderGateway).
+  // CF_PROVIDER and CF_WEB are read but unused today; they keep their browser-door values so the
+  // day someone wires them up they point somewhere a member's cookie already works.
   staff: (domain) => ({
     CF_SERVICE: 'staff',
     CF_ACCOUNT: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
     CF_PORTAL: origin('portal', domain),
+    CF_MARKET: internal('portal'),
+    CF_PROVIDER: origin('provider', domain),
+    CF_MAINT: internal('provider'),
+    CF_PAY: internal('payments'),
+    CF_NOTIFY: internal('notify'),
     CF_WEB: origin('', domain),
+    CF_SELF_URL: origin('staff', domain),
+    CF_OPS: origin('ops', domain),
     CF_MEDIA_BASE: `https://${BLOB_HOST}/accophotos`,
     CF_DB_POOL_MAX: '4',
   }),
@@ -250,12 +291,15 @@ const MAP = {
     CF_SERVICE: 'ops',
     CF_SELF_URL: origin('ops', domain),
     CF_ACCOUNT: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
     CF_WEB: origin('', domain),
     CF_PORTAL: origin('portal', domain),
-    CF_PAY_INTERNAL: origin('pay', domain),
+    CF_PAY_INTERNAL: internal('payments'),
     CF_PAY_URL: origin('pay', domain),
-    CF_NOTIFY: origin('notify', domain),
+    // The desk-sync outbox posts here (docs §11N); the code default is loopback, so an unset
+    // key means every approval decision queues forever as "pending".
+    CF_PROVIDER_INTERNAL: internal('provider'),
+    CF_NOTIFY: internal('notify'),
     CF_STORAGE_DIR: '/home/data/ops-storage',
     CF_DB_POOL_MAX: '3',
     CF_SESSION_CACHE_MS: '60000',
@@ -264,13 +308,17 @@ const MAP = {
   provider: (domain) => ({
     CF_SERVICE: 'provider',
     CF_ACCOUNT: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
     CF_MARKET: origin('portal', domain),
     CF_WEB: origin('', domain),
     CF_WEB_INTERNAL: origin('', domain),
     CF_PORTAL: origin('portal', domain),
-    CF_CHAT: origin('chat', domain),
+    CF_CHAT: internal('chat'),
     CF_CHAT_PUBLIC: origin('chat', domain),
+    // Both doors into notify and payments are machine calls (NotifyClient and PayClient
+    // baseUrls), so both take the §11I internal hosts.
+    CF_NOTIFY: internal('notify'),
+    CF_PAY_INTERNAL: internal('payments'),
     CF_STORAGE_DIR: '/home/data/provider-media',
     CF_STAGING_DIR: '/home/data/provider-tmp',
     CF_DB_POOL_MAX: '4',
@@ -279,8 +327,8 @@ const MAP = {
   notify: (domain) => ({
     CF_SERVICE: 'notify',
     CF_ACCOUNT: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
-    CF_PAY_INTERNAL: origin('pay', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
+    CF_PAY_INTERNAL: internal('payments'),
     CF_PAY_SUBSCRIPTION_PATH: '/internal/subscriptions/active',
     CF_REQUIRE_SUBSCRIPTION: '0',
     CF_SELF_URL: origin('notify', domain),
@@ -308,8 +356,8 @@ const MAP = {
   payments: (domain) => ({
     CF_SERVICE: 'payments',
     CF_ACCOUNT: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
-    CF_NOTIFY: origin('notify', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
+    CF_NOTIFY: internal('notify'),
     CF_WEB: origin('', domain),
     CF_PORTAL: origin('portal', domain),
     CF_PROVIDER: origin('provider', domain),
@@ -331,7 +379,7 @@ const MAP = {
     CF_HOST: '0.0.0.0',
     CF_SERVICE_NAME: 'chat',
     CF_ACCOUNT_URL: origin('account', domain),
-    CF_ACCOUNT_INTERNAL: origin('account', domain),
+    CF_ACCOUNT_INTERNAL: internal('account'),
     CF_SESSION_COOKIE: 'cf_session',
     CF_REQUIRE_VERIFIED: '1',
     CF_REQUIRE_CSRF_HEADER: '1',
@@ -621,7 +669,9 @@ function audit(map, srcOverride = null) {
  */
 const REMOVE = {
   web: ['CF_LOG_LEVEL'],
-  account: ['CF_ENV', 'CF_MFA_EMAIL_ENABLED', 'CF_AUTO_MIGRATE'],
+  // CF_MFA_REQUIRED_ROLES retired (docs §11O): step-up moved to the first protected host page,
+  // so the role list is no longer read; REMOVE keeps scrubbing it from old app settings.
+  account: ['CF_ENV', 'CF_MFA_EMAIL_ENABLED', 'CF_AUTO_MIGRATE', 'CF_MFA_REQUIRED_ROLES'],
   portal: ['CF_LOG_LEVEL', 'CF_CHAT_PUBLIC', 'CF_SESSION_COOKIE'],
   staff: ['CF_LOG_LEVEL', 'CF_COOKIE_SECURE'],
   provider: ['CF_LOG_LEVEL', 'CF_COOKIE_SECURE'],

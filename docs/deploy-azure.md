@@ -676,9 +676,9 @@ Only the keys that *differ from the dev file* are listed. Everything else a serv
 
 Values are for `accofinder.com`; substitute your domain. The database host is the FQDN from Stage 3.2 and the port is **5432**.
 
-**All nine, unchanged keys:** `CF_DB_HOST`, `CF_DB_PORT=5432`, `CF_DB_NAME=accofinder`, `CF_INTERNAL_SECRET`, `CF_COOKIE_DOMAIN=.accofinder.com`. `CF_DB_USER`/`CF_DB_PASSWORD` differ per service: `acco_owner` for `acco-account`, `acco_service` for the rest. **Do not set `CF_DB_SSL`** — unset means "decide from the host", and a non-loopback host is reached over TLS with the certificate verified, which is what Azure requires. Setting it to `disable` because "it worked locally" is the single most likely way to break every service at once.
+**All ten, unchanged keys:** `CF_DB_HOST`, `CF_DB_PORT=5432`, `CF_DB_NAME=accofinder`, `CF_INTERNAL_SECRET`, `CF_COOKIE_DOMAIN=.accofinder.com`. `CF_DB_USER`/`CF_DB_PASSWORD` differ per service: `acco_owner` for `acco-account`, `acco_service` for the rest. **Do not set `CF_DB_SSL`** — unset means "decide from the host", and a non-loopback host is reached over TLS with the certificate verified, which is what Azure requires. Setting it to `disable` because "it worked locally" is the single most likely way to break every service at once.
 
-**And until a domain exists (§5.0): leave `CF_COOKIE_DOMAIN` unset on all nine, and set `CF_COOKIE_SECURE=true` only once HTTPS Only is on.** Without a shared registrable domain there is no correct value for the first of those — `.azurewebsites.net` is a public suffix, so browsers refuse it — and the apps will each hold their own cookie on their own host, which is exactly the "sign-in does not carry" state §5.0's table describes.
+**And until a domain exists (§5.0): leave `CF_COOKIE_DOMAIN` unset on all ten, and set `CF_COOKIE_SECURE=true` only once HTTPS Only is on.** Without a shared registrable domain there is no correct value for the first of those — `.azurewebsites.net` is a public suffix, so browsers refuse it — and the apps will each hold their own cookie on their own host, which is exactly the "sign-in does not carry" state §5.0's table describes.
 
 #### `acco-web` (public marketplace, the apex host)
 
@@ -686,14 +686,19 @@ Values are for `accofinder.com`; substitute your domain. The database host is th
 |---|---|
 | `CF_PUBLIC_URL` | `https://accofinder.com` |
 | `CF_ACCOUNT` | `https://account.accofinder.com` |
-| `CF_ACCOUNT_INTERNAL` | `https://account.accofinder.com` |
+| `CF_ACCOUNT_INTERNAL` | `https://acco-account-588.azurewebsites.net` (§11I internal host — the identity check is a machine call) |
 | `CF_PORTAL` | `https://portal.accofinder.com` |
 | `CF_STAFF` | `https://staff.accofinder.com` |
-| `CF_PROVIDER` / `CF_PROVIDER_INTERNAL` | `https://provider.accofinder.com` (both) |
-| `CF_NOTIFY` / `CF_NOTIFY_PUBLIC` | `https://notify.accofinder.com` (both) |
-| `CF_CHAT` / `CF_CHAT_PUBLIC` | `https://chat.accofinder.com` (both) |
+| `CF_OPS` | `https://ops.accofinder.com` — the tab bar's administration pill (roles brief §8). web has no built-in default on purpose: an unset value keeps the pill on the desk the estate already serves (`shared/ui/navbar.js` resolves the alternate), a stale name rather than a dead hostname |
+| `CF_PROVIDER` | `https://provider.accofinder.com` (browser door) |
+| `CF_PROVIDER_INTERNAL` | `https://acco-provider-588.azurewebsites.net` (§11I internal host — the machine door) |
+| `CF_NOTIFY` | `https://acco-notify-588.azurewebsites.net` (§11I internal host — NotifyClient's baseUrl) |
+| `CF_NOTIFY_PUBLIC` | `https://notify.accofinder.com` (browser door) |
+| `CF_CHAT` | `https://acco-chat-588.azurewebsites.net` (§11I internal host — the chat client's baseUrl) |
+| `CF_CHAT_PUBLIC` | `https://chat.accofinder.com` (browser door) |
 | `CF_MAPS_INTERNAL` | `https://acco-maps.azurewebsites.net` |
-| `CF_PORTAL_INTERNAL` / `CF_PORTAL_TIMEOUT_MS` | the portal host / `1500` — or leave both unset: this key falls back to `CF_PORTAL`, and 1500 ms is the code default. Hybrid pricing is the first thing this service calls portal for (`docs/hybrid-pricing-phase-1.md`) |
+| `CF_PORTAL_INTERNAL` | `https://acco-portal-588.azurewebsites.net` (§11I internal host). The code default is loopback and there is **no fallback**: `Config.DEFAULTS` pins this key at `http://127.0.0.1:3100`, so the "fall back to `CF_PORTAL`" the getter is written for never engages — an unset key means every desk-bound call from web targets a machine that does not exist. Hybrid pricing is the first thing this service calls portal for (`docs/hybrid-pricing-phase-1.md`) |
+| `CF_PORTAL_TIMEOUT_MS` | optional — `1500` is the code default |
 | `CF_HYBRID_PRICING` / `CF_HYBRID_LANDLORD_IDS` | unset = the feature is off. They decide which cards show "Make an offer", and they must match `acco-portal`'s values exactly — a button on a unit the machine refuses is a seeker told their own number is broken |
 | `CF_DB_POOL_MAX` | `4` (see Stage 3.3) |
 | `CF_MEDIA_BASE` | `https://accofinderstore.blob.core.windows.net/accophotos` |
@@ -706,6 +711,7 @@ The `_INTERNAL` keys are server-side origins used for `GET /api/session/validate
 either value works; the free host name was kept so an inter-service call never depends on DNS delegation,
 a certificate renewal, or the apex redirect being healthy. The browser-facing keys in the tables above
 (`CF_ACCOUNT`, `CF_PORTAL`, `CF_CHAT`, …) are the domain, because those are URLs a member is sent to.
+`tools/deploy/make-settings-plan.mjs` now writes the map this way itself: machine peers take the internal host from its `internal()` helper and browser-facing keys the domain from `origin()`, so regenerating the script with `--domain` keeps the split without hand-editing.
 
 #### `acco-account` (PHP identity — the most different one)
 
@@ -724,8 +730,7 @@ a certificate renewal, or the apex redirect being healthy. The browser-facing ke
 | `CF_MAIL_TRANSPORT` | `brevo` + `CF_BREVO_API_KEY`, `CF_BREVO_FROM_EMAIL` (a verified sender address), `CF_BREVO_FROM_NAME=AccoFinder` |
 | `CF_SMS_TRANSPORT` | `console` for launch, `twilio` + `CF_TWILIO_*` when a number is bought |
 | `CF_MFA_DEFAULT_CHANNEL` | `email` |
-| `CF_MFA_REQUIRED_ROLES` | `landlord` |
-| `CF_MFA_EMAIL_ENABLED` / `CF_MFA_SMS_ENABLED` | `true` / `false` until Twilio is real |
+| `CF_MFA_EMAIL_ENABLED` / `CF_MFA_SMS_ENABLED` | `true` / `false` until Twilio is real. `CF_MFA_REQUIRED_ROLES` is **retired** (§11O): step-up moved to the first protected host page, the role list is no longer read, and the generated script now scrubs it from the app settings |
 | `CF_SOCIAL_LOGIN_PROVIDERS` | empty — Google/Microsoft/Apple stay off, as you decided |
 | `CF_REQUIRE_VERIFIED_LOGIN` | `true` |
 | `CF_AUTO_VERIFY_ON_REGISTER` | `false` |
@@ -738,16 +743,18 @@ a certificate renewal, or the apex redirect being healthy. The browser-facing ke
 
 #### `acco-portal` (landlord portal — the one that owns the photos)
 
-Everything from its `.env.sample` plus: `CF_SELF_URL=https://portal.accofinder.com`, `CF_ACCOUNT_API=https://account.accofinder.com`, `CF_ACCOUNT_WEB_URL=https://account.accofinder.com`, `CF_CHAT_URL`/`CF_CHAT_WEB_URL`/`CF_CHAT_PUBLIC=https://chat.accofinder.com`, `CF_MAPS_INTERNAL_URL=https://acco-maps.azurewebsites.net` (this service's own name for the map key — `services/web` calls it `CF_MAPS_INTERNAL`; same target, two spellings, and setting the wrong one leaves the property form's address search dead), plus the Stage 4.3 blob block and the Stage 4.4 `CF_STORAGE_DIR`/`CF_STAGING_DIR`.
+Everything from its `.env.sample` plus: `CF_SELF_URL=https://portal.accofinder.com`, `CF_ACCOUNT_API=https://acco-account-588.azurewebsites.net` (§11I machine door), `CF_ACCOUNT_WEB_URL=https://account.accofinder.com`, `CF_CHAT_URL=https://acco-chat-588.azurewebsites.net` (§11I machine door) / `CF_CHAT_WEB_URL`/`CF_CHAT_PUBLIC=https://chat.accofinder.com`, `CF_MAPS_INTERNAL_URL=https://acco-maps.azurewebsites.net` (this service's own name for the map key — `services/web` calls it `CF_MAPS_INTERNAL`; same target, two spellings, and setting the wrong one leaves the property form's address search dead), plus the Stage 4.3 blob block and the Stage 4.4 `CF_STORAGE_DIR`/`CF_STAGING_DIR`.
+
+Six more peers since the settings audit, one door each way. Machine: `CF_PROVIDER_API=https://acco-provider-588.azurewebsites.net`, `CF_NOTIFY=https://acco-notify-588.azurewebsites.net` (§11I hosts — IdentityClient, the chat broker and NotifyClient dial them server-side). Browser: `CF_PROVIDER_WEB_URL=https://provider.accofinder.com`, `CF_NOTIFY_WEB_URL=https://notify.accofinder.com`, `CF_OPS_WEB_URL=https://ops.accofinder.com`, `CF_WEB=https://accofinder.com` — the links the desk's pages embed. Every one of the six has a loopback or `.test` code default, so on Azure an unset machine door is a dead fetch and an unset browser door is a dead link in a page.
 
 Two more since hybrid pricing Phase 1 (`docs/hybrid-pricing-phase-1.md`):
 
-- `CF_PAY_INTERNAL` — the money peer portal asks for a holding-fee charge when a price is agreed. `notify` already uses this key name for the same host; note that portal does **not** fall back to another key, its code default is `http://127.0.0.1:3500`, so leaving it unset on Azure means a seeker's accepted offer locks the price and then quietly charges nobody. `CF_PAY_TIMEOUT_MS` is optional (5000, deliberately above ARCHITECTURE §9.1.2's 2 s budget: the call may time out but never repeat, so it must not give up early either).
+- `CF_PAY_INTERNAL` — the money peer portal asks for a holding-fee charge when a price is agreed (`https://acco-pay-588.azurewebsites.net` on Azure, §11I). `notify` already uses this key name for the same host; note that portal does **not** fall back to another key, its code default is `http://127.0.0.1:3500`, so leaving it unset on Azure means a seeker's accepted offer locks the price and then quietly charges nobody. `CF_PAY_TIMEOUT_MS` is optional (5000, deliberately above ARCHITECTURE §9.1.2's 2 s budget: the call may time out but never repeat, so it must not give up early either).
 - `CF_HYBRID_PRICING` and `CF_HYBRID_LANDLORD_IDS` — the same two names `acco-web` carries, and the flag has to be spelled **`true`**: portal parses a boolean as the literal string `true`, while web also accepts `1`/`yes`/`on`. `1` is therefore an offer machine that is off while the buttons are on. Empty allowlist with the flag on is nobody, which is the point.
 
 #### `acco-staff`
 
-`CF_ACCOUNT=https://account.accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_MARKET`/`CF_PROVIDER`/`CF_MAINT`/`CF_NOTIFY`/`CF_PAY` = the internal peers its gateways dial (portal owns the listing rows, provider the maintenance board, account the people), `CF_WEB=https://accofinder.com`, **`CF_OPS=https://ops.accofinder.com`**, `CF_MEDIA_BASE=` the blob URL, `CF_INTERNAL_SECRET` = a long random value (with `CF_ENV=production` the service **refuses to start** on the published dev default, because `/api/events` is guarded by that token alone), `CF_DB_POOL_MAX=4`.
+`CF_ACCOUNT=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://acco-account-588.azurewebsites.net` (the identity check is a machine call, §11I), `CF_PORTAL=https://portal.accofinder.com`, `CF_MARKET=https://acco-portal-588.azurewebsites.net` / `CF_MAINT=https://acco-provider-588.azurewebsites.net` / `CF_NOTIFY=https://acco-notify-588.azurewebsites.net` / `CF_PAY=https://acco-pay-588.azurewebsites.net` = the internal peers its gateways dial (portal owns the listing rows, provider the maintenance board), `CF_PROVIDER=https://provider.accofinder.com` and `CF_WEB=https://accofinder.com` are read but unused today and keep their browser-door values, **`CF_OPS=https://ops.accofinder.com`**, `CF_SELF_URL=https://staff.accofinder.com` (the origin staff writes into its own login redirects), `CF_MEDIA_BASE=` the blob URL, `CF_INTERNAL_SECRET` = a long random value (with `CF_ENV=production` the service **refuses to start** on the published dev default, because `/api/events` is guarded by that token alone), `CF_DB_POOL_MAX=4`.
 
 `CF_OPS` is the one key this desk gained when its admin surfaces moved (§11N / roles brief §8), and it is the only
 place the Operations host is written on this desk: the old `/review`, `/users`, `/providers` and `/audit` bookmarks
@@ -759,15 +766,19 @@ under its own service role.
 
 Consider a further guard here: `staff.<domain>` is a review desk for your own staff. App Service cannot restrict by IP per app on Basic without a Premium feature, so the practical controls are the account service's role check and the fact that no staff accounts exist until you make them. Tell me if you want a "only these email addresses may sign in as staff" rule in the account service; that is a code change, not a portal setting.
 
+#### `acco-ops` (Operations console)
+
+`CF_ACCOUNT=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://acco-account-588.azurewebsites.net` (machine, §11I), `CF_WEB=https://accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_SELF_URL=https://ops.accofinder.com`, `CF_PAY_INTERNAL=https://acco-pay-588.azurewebsites.net` (machine — ops still honours web's old `CF_PAYMENTS` spelling as a fallback) / `CF_PAY_URL=https://pay.accofinder.com`, `CF_NOTIFY=https://acco-notify-588.azurewebsites.net` (machine), **`CF_PROVIDER_INTERNAL=https://acco-provider-588.azurewebsites.net`** — the key the settings audit found missing: the desk-sync outbox (§11N) posts every approval decision to it, its code default is loopback, and an unset key means every decision queues forever as "pending". `CF_DB_POOL_MAX=3`, `CF_SESSION_CACHE_MS=60000`, `CF_STORAGE_DIR=/home/data/ops-storage` for the compliance documents, and the `CF_INTERNAL_SECRET` rule every other Node service follows.
+
 #### `acco-provider`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = `https://account.accofinder.com`, `CF_MARKET=https://portal.accofinder.com`, `CF_WEB_INTERNAL=https://accofinder.com`, `CF_CHAT`/`CF_CHAT_PUBLIC` = chat, `CF_WEB=https://accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_DB_POOL_MAX=4`, plus Stage 4.4's two storage paths.
+`CF_ACCOUNT=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://acco-account-588.azurewebsites.net` (machine, §11I), `CF_MARKET=https://portal.accofinder.com`, `CF_WEB_INTERNAL=https://accofinder.com`, `CF_CHAT=https://acco-chat-588.azurewebsites.net` (machine) / `CF_CHAT_PUBLIC=https://chat.accofinder.com`, `CF_WEB=https://accofinder.com`, `CF_PORTAL=https://portal.accofinder.com`, `CF_NOTIFY=https://acco-notify-588.azurewebsites.net` (NotifyClient) and `CF_PAY_INTERNAL=https://acco-pay-588.azurewebsites.net` / `CF_PAY_URL=https://pay.accofinder.com` (PayClient dials the internal host; the "Invoice" link a host's job page opens is built from `CF_PAY_URL`), `CF_DB_POOL_MAX=4`, plus Stage 4.4's two storage paths.
 
 Leave `CF_MEDIA_BACKEND` unset here. Setting it to `blob` on this service is a boot error by design (its evidence photos are on disk and the retention rules depend on that).
 
 #### `acco-notify`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_PAY_INTERNAL=https://pay.accofinder.com`, `CF_PAY_SUBSCRIPTION_PATH=/internal/subscriptions/active`, `CF_REQUIRE_SUBSCRIPTION=0` for launch, `CF_SELF_URL=https://notify.accofinder.com`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF`/`CF_CHAT_PUBLIC` as the https hosts, `CF_DB_POOL_MAX=4`.
+`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_PAY_INTERNAL=https://acco-pay-588.azurewebsites.net` (§11I internal host), `CF_PAY_SUBSCRIPTION_PATH=/internal/subscriptions/active`, `CF_REQUIRE_SUBSCRIPTION=0` for launch, `CF_SELF_URL=https://notify.accofinder.com`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF`/`CF_CHAT_PUBLIC` as the https hosts, `CF_DB_POOL_MAX=4`.
 
 Two keys unique to this service:
 - `CF_LOG_FILE` — set it to **`none`**. The console transports append to a log file; on App Service the app directory is not a place you want a growing file, and the platform collects stdout anyway.
@@ -775,13 +786,13 @@ Two keys unique to this service:
 
 #### `acco-pay`
 
-`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_NOTIFY=https://notify.accofinder.com`, `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF` = the https hosts, `CF_PUBLIC_URL=https://pay.accofinder.com`, `CF_PAYSTACK_BASE=https://pay.accofinder.com`, `CF_CURRENCY=ZAR`, `CF_GATEWAY=paystack` once the keys are in (`auto` silently picks the stub when the secret key is missing, and a stub gateway on a production payment host is the kind of success that looks fine and does nothing), `CF_PAYSTACK_SECRET_KEY`/`CF_PAYSTACK_PUBLIC_KEY`/`CF_PAYSTACK_WEBHOOK_SECRET` from the Paystack dashboard, `CF_DB_POOL_MAX=3`.
+`CF_ACCOUNT` + `CF_ACCOUNT_INTERNAL` = account, `CF_NOTIFY=https://acco-notify-588.azurewebsites.net` (§11I internal host), `CF_WEB`/`CF_PORTAL`/`CF_PROVIDER`/`CF_STAFF` = the https hosts, `CF_PUBLIC_URL=https://pay.accofinder.com`, `CF_PAYSTACK_BASE=https://pay.accofinder.com`, `CF_CURRENCY=ZAR`, `CF_GATEWAY=paystack` once the keys are in (`auto` silently picks the stub when the secret key is missing, and a stub gateway on a production payment host is the kind of success that looks fine and does nothing), `CF_PAYSTACK_SECRET_KEY`/`CF_PAYSTACK_PUBLIC_KEY`/`CF_PAYSTACK_WEBHOOK_SECRET` from the Paystack dashboard, `CF_DB_POOL_MAX=3`.
 
 Paystack itself needs configuring: a live webhook URL `https://pay.accofinder.com/api/webhooks/paystack` — that route is in `services/payments/src/core/Router.js:83` and it is deliberately outside the internal-token guard, because its authenticity comes from the HMAC signature instead. Put the dashboard's "Webhook secret" value in `CF_PAYSTACK_WEBHOOK_SECRET`.
 
 #### `acco-chat`
 
-`CF_ACCOUNT_URL=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://account.accofinder.com`, `CF_COOKIE_DOMAIN=.accofinder.com`, `CF_SESSION_COOKIE=cf_session`, `CF_REQUIRE_VERIFIED=1`, `CF_REQUIRE_CSRF_HEADER=1` (the dev sample ships `0`; a deployed chat that accepts a state-changing POST without `X-Requested-With` is a CSRF hole), `CF_DB_POOL_MAX=4`, and
+`CF_ACCOUNT_URL=https://account.accofinder.com`, `CF_ACCOUNT_INTERNAL=https://acco-account-588.azurewebsites.net` (§11I internal host), `CF_COOKIE_DOMAIN=.accofinder.com`, `CF_SESSION_COOKIE=cf_session`, `CF_REQUIRE_VERIFIED=1`, `CF_REQUIRE_CSRF_HEADER=1` (the dev sample ships `0`; a deployed chat that accepts a state-changing POST without `X-Requested-With` is a CSRF hole), `CF_DB_POOL_MAX=4`, and
 
 ```
 CF_ALLOWED_ORIGIN_REGEX=https://([a-z0-9-]+\.)*accofinder\.co\.za
@@ -2477,7 +2488,7 @@ admin surface added without a redirect fails a test rather than breaking a bookm
 | app | key | value | why it matters |
 |---|---|---|---|
 | `acco-staff-588` | `CF_OPS` | `https://ops.accofinder.com` | the target of every moved bookmark and the host of the four external navbar tabs. Unset it falls back to `http://ops.accofinder.test`, which on Azure is not a crash but a redirect onto a host that does not exist |
-| `acco-ops-588` | — | no new key | ops reaches the register over the peers it already has. The tiers are already configurable if a deployment ever needs them widened: `CF_OPS_BOARD_CAPABILITIES` (default `staff,admin`) for the reads, `CF_OPS_ADMIN_CAPABILITIES` (default `admin`) for the writes, each with a `*_ROLES` fallback for a payload that carries no capability list |
+| `acco-ops-588` | `CF_PROVIDER_INTERNAL` | `https://acco-provider-588.azurewebsites.net` | the desk-sync outbox posts every approval decision to the provider register over this key; its code default is loopback, so an unset key means every decision queues forever as "pending". The tiers stay configurable the same as before: `CF_OPS_BOARD_CAPABILITIES` (default `staff,admin`) for the reads, `CF_OPS_ADMIN_CAPABILITIES` (default `admin`) for the writes, each with a `*_ROLES` fallback for a payload that carries no capability list |
 | `acco-account-588` | — | no new key | the `staff`/`admin` capability tokens it publishes are what both desks now read |
 
 **Order, if this is ever released:** ops first (it must be able to take the actions before anything points at it), then
