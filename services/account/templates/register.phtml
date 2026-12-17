@@ -93,13 +93,10 @@
 
                     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Send me a code</button>
 
-                    <?php /* Said rather than asked: the two desks the platform has used to make people choose
-                             between at sign-up are now things you apply for once you are in, and each needs
-                             paperwork a form on this page could not carry. */ ?>
-                    <p class="cf-help">
-                        One account opens everything. Renting needs nothing further; listing a property or
-                        offering maintenance is applied for from your account, and we review it.
-                    </p>
+                    <?php /* Asks no role at all. Hosting and service work are grants applied for from the
+                             account once their paperwork exists (docs/roles-applications-contracts-brief.md §1),
+                             which is why there is nothing to choose here rather than something to explain. The
+                             sentence that used to say that under the button was removed on 2026-12-17. */ ?>
 
                     <p class="cf-auth-foot">Already have an account?
                         <a class="cf-auth-link" href="/login<?= e($nextParam ?? '') ?>">Log in</a>
