@@ -3178,3 +3178,14 @@ deploys to `acco-pay-588` — `git diff … -- services/pay` returns an empty li
 changed". And `maps.accofinder.com` has no DNS record at all, so a `000` from that name is a lookup failure, not an
 outage; the desk is reached on `acco-maps-588.azurewebsites.net`, where `/` is 403 by design and `/api/health` is
 200.
+
+**The closing sweep, run twice (21:23Z and 21:33Z) with no writes in between.** `.scratch/gate-sweep.cjs` walks
+the release's security surfaces from the open internet: `/register` renders **0** `name="role"` inputs, account's
+three internal reads (`/api/internal/users`, `/session/step-up`, `/applications`) and portal's two
+(`/internal/listings`, `/internal/taxonomy`) answer **403**, staff's four old surfaces answer **301** to
+`ops.accofinder.com`, ops's four `/admin/…` answer **302** to the sign-in host, maps stays **403**, web answers
+**200**, and all ten `/api/health` come back **200 in the same sweep**. Two desks answer **401** where the pattern
+above says 403 — provider's JSON API and chat's `/internal/messages` — and that is deliberate, not a defect to
+"fix": `services/chat/app/api/internal.py` documents *"missing or wrong token → 401 (never 403: the caller is
+written against 401)"*. What a guard has to prove is that it refuses; the number it refuses with is each desk's own
+convention. The reading that matters is 403/401 versus **404**, because 404 is what an old router says.
