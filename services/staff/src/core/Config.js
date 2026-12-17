@@ -104,6 +104,14 @@ class Config {
     this.notifyApi = this.str('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, '');
     this.webUrl = this.str('CF_WEB', 'http://accofinder.test');
     this.selfUrl = this.str('CF_SELF_URL', 'http://staff.accofinder.test');
+    /**
+     * Operations — the console the moderation, member, provider and audit surfaces moved to (roles brief §8).
+     *
+     * This is a *public* URL, not an API peer: staff never calls ops. It exists so the pages that stay here can
+     * point at the pages that left, and so MovedController can answer the old URLs with a permanent redirect to
+     * a host an operator controls (CF_OPS) instead of a hostname written into a template.
+     */
+    this.opsUrl = this.str('CF_OPS', 'http://ops.accofinder.test').replace(/\/+$/, '');
 
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     this.peerTimeoutMs = this.int('CF_PEER_TIMEOUT_MS', 2000);
@@ -130,7 +138,13 @@ class Config {
     /** Dev-only: use the identity service's OTP path to verify an account. */
     this.allowDevVerify = this.bool('CF_ALLOW_DEV_VERIFY_PATH', true);
 
-    // Role gate for this portal (docs/CONTRACTS.md §2)
+    /**
+     * The two role words this platform has ever used for its own people — the vocabulary the seed rows and
+     * account's `set-role` write use. Nothing gates on it (#59): `SessionAuth.isStaff` asks the `staff` capability,
+     * and the word→grant derivation lives in `core/IdentityClient.capabilities()` for a payload older than
+     * 2026-12-15-role-grants.sql. A desk that compares its own list of words would be a second answer to that one
+     * question, and the two drift (docs/roles-applications-contracts-brief.md §3).
+     */
     this.staffRoles = ['staff', 'admin'];
   }
 

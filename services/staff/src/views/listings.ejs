@@ -9,8 +9,8 @@
       <span class="cf-chip">rows from <%= result.source %></span></p>
   </div>
   <div class="row">
-    <a class="cf-btn cf-btn-sm" href="/review">Review queue</a>
-    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/review">Review queue ↗</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/audit">Audit log ↗</a>
   </div>
 </div>
 
@@ -46,7 +46,7 @@
           <tr><td colspan="9" class="cf-empty">No listings match this filter.</td></tr>
         <% } %>
         <% for (const row of result.rows) { %>
-          <tr class="is-clickable" data-href="/review/<%= row.id %>">
+          <tr class="is-clickable" data-href="<%= config.opsUrl %>/admin/review/<%= row.id %>">
             <td class="muted"><%= row.id %></td>
             <td>
               <div class="cf-row-title"><%= fmt.truncate(row.title, 60) %></div>
@@ -60,9 +60,9 @@
             <td class="muted small" title="<%= fmt.dateTime(row.updated_at) %>"><%= fmt.ago(row.updated_at) %></td>
             <td>
               <% if (row.status === 'submitted') { %>
-                <a class="cf-btn cf-btn-sm cf-btn-primary" href="/review/<%= row.id %>">Review</a>
+                <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= config.opsUrl %>/admin/review/<%= row.id %>">Review ↗</a>
               <% } else { %>
-                <a class="cf-btn cf-btn-sm" href="/review/<%= row.id %>">Open</a>
+                <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/review/<%= row.id %>">Open ↗</a>
               <% } %>
             </td>
           </tr>

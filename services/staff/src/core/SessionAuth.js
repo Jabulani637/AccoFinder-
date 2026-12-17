@@ -40,19 +40,26 @@ class SessionAuth {
   }
 
   /**
-   * The two role words this platform has ever used for its own people (brief §3). Kept as the fallback arm, and
-   * named so the list above has one place to disagree with.
+   * The two role words this platform has ever used for its own people (brief §3).
+   *
+   * Named rather than inlined because it is the vocabulary the seed rows and the account service's `set-role`
+   * write use; it is not what `isStaff` asks any more. There is no `can_staff` column — an account service predating
+   * §3 announced its people only through this word, which is why core/IdentityClient.capabilities() still derives
+   * `staff`/`admin` from it. That derivation lives in the fold, once, instead of in a second copy here that could
+   * disagree with it.
    */
   static STAFF_ROLES = ['staff', 'admin'];
 
   static isStaff(user) {
     if (!user) return false;
-    // Asked of the grant first. Brief §8 moves these surfaces onto ops, which makes "are you platform staff" a
+    // Asked of the grant. Brief §8 moves these surfaces onto ops, which makes "are you platform staff" a
     // permission a reviewer grants rather than a column a seed row set — and the identity service already answers
     // `staff` for both role words, so this is the same rule with the load-bearing part named.
-    const caps = IdentityClient.capabilities(user);
-    if (caps.length) return caps.includes('staff');
-    return SessionAuth.STAFF_ROLES.includes(user.role);
+    //
+    // The empty-list case is the one that changed. An earlier draft fell back to STAFF_ROLES when the list came
+    // back empty, which read as backwards compatibility and was a hole: demoting a staff account is a write of
+    // `capabilities: []`, so the stale mirror word would have kept the desk open (§11.4, brief §3).
+    return IdentityClient.capabilities(user).includes('staff');
   }
 
   /** Forward this request's own sign-out to account (§4) and drop the local cache. */
@@ -159,22 +166,13 @@ class SessionAuth {
     };
   }
 
-  /** The caller must be an admin (role gate for the destructive user actions). */
-  requireAdminApi() {
-    return async (req, res, next) => {
-      try {
-        const user = this.#resolve(req) || await this.userFromRequest(req);
-        if (!user) throw HttpError.unauthorized('Sign in with an AccoFinder staff account');
-        if (user.role !== 'admin') {
-          throw HttpError.forbidden('Only admin accounts may change roles or verification state');
-        }
-        req.user = user;
-        return next();
-      } catch (err) {
-        return next(err);
-      }
-    };
-  }
+  /*
+   * `requireAdminApi` was removed rather than converted (brief §3, §8). It gated the destructive user actions —
+   * suspend, verify, set-role — and those writes now answer 410 here and live behind ops's own admin tier, so no
+   * route mounted it after the move. Leaving it in place meant keeping the desk's only raw `user.role !== 'admin'`
+   * comparison alive as an authority nobody used, which is how a desk ends up answering one permission question
+   * two different ways. services/ops/src/core/SessionAuth.js:251 is now the single spelling of that door.
+   */
 }
 
 module.exports = { SessionAuth };

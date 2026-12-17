@@ -48,7 +48,9 @@ class DashboardService {
         () => this.adminLog.todaySplit()),
       this.#panel('providers', { providers: 0, pending: 0, verified: 0, suspended: 0, unverified: 0 },
         () => this.providers.totals()),
-      this.#panel('signups', [], () => this.directory.recent({ role: 'landlord', limit: 5 })),
+      // "New hosts", not "rows that say landlord": the panel is a queue of people to look at, and since §3 the
+      // two sets differ in both directions (#59).
+      this.#panel('signups', [], () => this.directory.recent({ capability: 'host', limit: 5 })),
       this.#panel('queue', { listings: [], source: 'unavailable' }, async () => this.market.list({ status: 'submitted', page: 1, limit: 5 })),
     ]);
 

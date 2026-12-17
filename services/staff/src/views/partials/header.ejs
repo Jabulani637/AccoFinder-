@@ -8,5 +8,7 @@
   <link rel="stylesheet" href="/assets/staff.css">
 </head>
 <body>
-  <div id="cf-nav" data-app="staff" data-signin-url="<%= config.accountUrl %>/login"></div>
+  <%# data-ops-url: the admin surfaces moved to Operations (§8), so the shared bar and the page tabs both need that
+      host from the setting rather than from a subdomain written into this file. %>
+  <div id="cf-nav" data-app="staff" data-signin-url="<%= config.accountUrl %>/login" data-ops-url="<%= config.opsUrl %>"></div>
   <main class="cf-container">

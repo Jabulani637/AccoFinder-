@@ -3,51 +3,30 @@ const crypto = require('crypto');
 const { HttpError } = require('../core/HttpError');
 
 /**
- * AuditController — GET /audit : everything this portal's staff did, in one place.
+ * EventsController — GET /api/events, the §3.4 outbox tail.
  *
- *   staff.review_log        listing decisions (+ the pre-change snapshot)
- *   staff.user_admin_log    suspensions, reinstatements, role/verification changes
- *                           and provider approvals, including the ones that failed
+ * This is the only part of the old AuditController that stayed on the staff desk. The audit *feed* — the page and
+ * the JSON a reviewer reads — moved to Operations with the actions that write it (roles brief §8), because a log
+ * of moderation belongs next to the console that moderates.
  *
- * It also serves the §3.4 outbox (GET /api/events) so a consumer (notify, an
- * exporter) can tail staff's decisions without reading this database.
+ * The outbox did not move because its callers did not ask for it to: notify and any exporter poll this URL with
+ * `X-Internal-Token`, and a machine client's base URL is not something a refactor may change on its behalf. The
+ * rows themselves are written by Operations since §8 — every decision that lands in `staff.events` now comes from
+ * that desk — which is why the read stayed where the schema lives rather than following the audit page.
+ *
+ * Read-only, no session, no state change: the token is the whole gate, and it is compared in constant time.
  */
-class AuditController {
-  constructor({ review, userAdmin, reviews, config }) {
-    this.review = review;
-    this.userAdmin = userAdmin;
+class EventsController {
+  constructor({ reviews, config }) {
     this.reviews = reviews;
     this.config = config;
   }
-
-  index = async (req, res) => {
-    const page = req.query.page;
-    const [decisions, actions] = await Promise.all([
-      this.review.auditFeed({ page, limit: 25 }),
-      this.userAdmin.adminFeed({ page, limit: 25 }),
-    ]);
-    res.render('audit', {
-      title: 'Audit log',
-      feed: decisions,
-      actions,
-      user: req.user,
-    });
-  };
-
-  /** GET /api/audit — both feeds as JSON. */
-  api = async (req, res) => {
-    const [decisions, actions] = await Promise.all([
-      this.review.auditFeed({ page: req.query.page, limit: req.query.limit }),
-      this.userAdmin.adminFeed({ page: req.query.page, limit: req.query.limit }),
-    ]);
-    res.json({ ok: true, decisions, actions });
-  };
 
   /**
    * GET /api/events?after_id=&type=&limit= — the staff outbox (CONTRACTS §3.4).
    * Machine endpoint: X-Internal-Token only, no session, and it never mutates state.
    */
-  events = async (req, res) => {
+  outbox = async (req, res) => {
     const presented = String(req.get('x-internal-token') || '');
     const expected = this.config.internalSecret;
     // Two empty buffers compare equal, so without this an unset secret would
@@ -70,4 +49,4 @@ class AuditController {
   };
 }
 
-module.exports = { AuditController };
+module.exports = { EventsController };

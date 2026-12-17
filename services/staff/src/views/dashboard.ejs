@@ -5,12 +5,13 @@
   <div>
     <h1>Platform health</h1>
     <p class="muted small">Signed in as <strong><%= user.full_name %></strong> (<%= user.role %>).
-      Moderation queue, service professional approvals and account management in one place.</p>
+      Listing intake, maintenance oversight and the accommodation form. Moderation, member management, the
+      service-professional board and the audit trail moved to Operations (roles brief §8).</p>
   </div>
   <div class="row">
-    <a class="cf-btn cf-btn-sm cf-btn-primary" href="/review">Open review queue</a>
-    <a class="cf-btn cf-btn-sm" href="/providers">Service Professional approvals</a>
-    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+    <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= config.opsUrl %>/admin/review">Open review queue ↗</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/providers">Service Professional approvals ↗</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/audit">Audit log ↗</a>
   </div>
 </div>
 
@@ -63,7 +64,7 @@
             <tr><td colspan="6" class="cf-empty">Queue is empty — every submitted listing has been decided.</td></tr>
           <% } %>
           <% for (const row of stats.queue_preview) { %>
-            <tr class="is-clickable" data-href="/review/<%= row.id %>">
+            <tr class="is-clickable" data-href="<%= config.opsUrl %>/admin/review/<%= row.id %>">
               <td class="muted"><%= row.id %></td>
               <td class="cf-row-title"><%= fmt.truncate(row.title, 44) %></td>
               <td><%= row.landlord_name %></td>
@@ -75,7 +76,7 @@
         </tbody>
       </table>
     </div>
-    <div class="cf-card-foot"><a class="cf-btn cf-btn-sm cf-btn-primary" href="/review">All <%= fmt.count(stats.listings.submitted) %> submissions</a></div>
+    <div class="cf-card-foot"><a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= config.opsUrl %>/admin/review">All <%= fmt.count(stats.listings.submitted) %> submissions ↗</a></div>
   </div>
 
   <div>
@@ -106,7 +107,7 @@
               <tr><td colspan="4" class="cf-empty">No sign-ups read yet.</td></tr>
             <% } %>
             <% for (const l of stats.users.recent_landlords) { %>
-              <tr class="is-clickable" data-href="/users/<%= l.id %>">
+              <tr class="is-clickable" data-href="<%= config.opsUrl %>/admin/users/<%= l.id %>">
                 <td class="cf-row-title"><%= l.full_name %></td>
                 <td class="muted small"><%= l.email || '—' %></td>
                 <td>
@@ -128,9 +129,10 @@
   <div class="cf-card-head"><h2>Where each number comes from</h2></div>
   <div class="cf-card-body">
     <p class="small muted">Staff owns no listing, user or service professional rows (docs/ARCHITECTURE.md §3,
-      CONTRACTS §8): each panel calls the service that owns the data, and only
-      <code>staff.review_log</code>, <code>staff.user_admin_log</code> and <code>staff.events</code>
-      are written here.</p>
+      CONTRACTS §8): each panel calls the service that owns the data. <code>staff.review_log</code>,
+      <code>staff.user_admin_log</code> and <code>staff.events</code> live in this desk's database, but since
+      roles brief §8 they are written by Operations — the moderation and account actions that produce them are no
+      longer taken here.</p>
     <div class="row wrap">
       <span class="cf-chip">listings · <%= stats.sources.listings %></span>
       <span class="cf-chip">queue · <%= stats.sources.queue %></span>

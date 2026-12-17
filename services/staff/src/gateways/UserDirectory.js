@@ -23,8 +23,8 @@ class UserDirectory {
   get mode() { return 'api'; }
 
   /** @returns {Promise<{users:Array,total:number,source:'account-api'}>} */
-  async search({ q = '', role = '', verified = '', suspended = '', page = 1, perPage = 25 } = {}) {
-    const viaApi = await this.identity.search({ q, role, verified, suspended, page, perPage });
+  async search({ q = '', role = '', capability = '', verified = '', suspended = '', page = 1, perPage = 25 } = {}) {
+    const viaApi = await this.identity.search({ q, role, capability, verified, suspended, page, perPage });
     if (!viaApi) {
       throw HttpError.unavailable(
         'The account service exposes no user directory (CONTRACTS §4 GET /api/internal/users), '
@@ -45,9 +45,15 @@ class UserDirectory {
     return card;
   }
 
-  /** Newest accounts of one role — the dashboard's recent-sign-ups panel. */
-  async recent({ role = 'landlord', limit = 5 } = {}) {
-    const out = await this.search({ role, page: 1, perPage: limit });
+  /**
+   * Newest accounts of one desk, or of one label — the dashboard's recent-sign-ups panel.
+   *
+   * `capability` is the desk question ("who may host"), `role` is the label question ("whose row says
+   * landlord"). Neither is a default here: the two are ANDed at the register, so a panel that wanted the word
+   * would silently be filtered by a desk it never asked for. Callers name which one they mean (#59).
+   */
+  async recent({ role = '', capability = '', limit = 5 } = {}) {
+    const out = await this.search({ role, capability, page: 1, perPage: limit });
     return out.users.slice(0, limit);
   }
 

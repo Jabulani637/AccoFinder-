@@ -1,15 +1,28 @@
 <nav class="cf-tabs cf-staff-tabs">
-  <% const tabs = [
-    ['dashboard', '/', 'Dashboard'],
-    ['review', '/review', 'Review queue'],
-    ['listings', '/listings', 'All listings'],
-    ['accommodations', '/accommodations/new', 'Add accommodation'],
-    ['users', '/users', 'Users'],
-    ['providers', '/providers', 'Service Professionals'],
-    ['maintenance', '/maintenance', 'Maintenance'],
-    ['audit', '/audit', 'Audit log'],
-  ]; %>
-  <% for (const [key, href, label] of tabs) { %>
-    <a class="<%= active === key ? 'active' : '' %>" href="<%= href %>"><%= label %></a>
+  <%
+  /**
+   * Two kinds of tab, and the bar says which is which (roles brief §8).
+   *
+   * The first four are this desk's own pages. The four after them are the surfaces that moved to Operations —
+   * moderation, the member register, the service-professional board, the audit trail. They stay on the bar because
+   * the person who used to reach them still starts their shift here, and a tab that silently disappeared is worse
+   * than a tab that crosses a host. `data-ops` is what draws the outgoing arrow, so nobody clicks one expecting the
+   * page they left.
+   */
+  const tabs = [
+    ['dashboard', '/', 'Dashboard', false],
+    ['listings', '/listings', 'All listings', false],
+    ['accommodations', '/accommodations/new', 'Add accommodation', false],
+    ['maintenance', '/maintenance', 'Maintenance', false],
+    ['review', `${config.opsUrl}/admin/review`, 'Review queue', true],
+    ['users', `${config.opsUrl}/admin/users`, 'Members', true],
+    ['providers', `${config.opsUrl}/admin/providers`, 'Service Professionals', true],
+    ['audit', `${config.opsUrl}/admin/audit`, 'Audit log', true],
+  ];
+  %>
+  <% for (const [key, href, label, external] of tabs) { %>
+    <a class="<%= active === key ? 'active' : '' %>" href="<%= href %>"<%= external ? ' data-ops="1"' : '' %>>
+      <%- label %><% if (external) { %><span class="cf-sr"> (Operations console)</span><% } %>
+    </a>
   <% } %>
 </nav>

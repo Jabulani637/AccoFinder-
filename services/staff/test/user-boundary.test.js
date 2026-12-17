@@ -37,6 +37,9 @@ function staffJson(id = 7) {
     full_name: 'Nomsa Dlamini',
     email: `user${id}@accofinder.test`,
     role: 'landlord',
+    // toStaffRecord() merges toSessionArray(), and the session array carries the grant list since roles brief §3.
+    // Keeping it here is what makes the next test meaningful: the word and the grant are free to disagree.
+    capabilities: ['host'],
     is_verified: true,
     is_suspended: false,
     phone: null,
@@ -86,8 +89,39 @@ test('a directory page is stamped account-api and its filters reach the identity
     .search({ q: 'nomsa', role: 'landlord', verified: 'yes', suspended: '', page: 2, perPage: 10 });
   assert.equal(out.source, 'account-api');
   assert.deepEqual(out.users.map((row) => row.source), ['account-api']);
+  // `capability` travels with the six filters this gateway knows (#59). It is present and blank here because the
+  // caller asked for a label, not a desk; the register skips a blank exactly as it skips a blank `role`.
   assert.deepEqual(identity.calls[0].opts,
-    { q: 'nomsa', role: 'landlord', verified: 'yes', suspended: '', page: 2, perPage: 10 });
+    { q: 'nomsa', role: 'landlord', capability: '', verified: 'yes', suspended: '', page: 2, perPage: 10 });
+});
+
+test('a desk filter is forwarded rather than applied to the rows that happen to arrive', async () => {
+  // The directory has to answer "who may host" for the whole register, not for one page of it — which is why the
+  // staff add-form and the sign-up panel ask with `capability` and this gateway does not touch the rows.
+  let asked = null;
+  const identity = stubIdentity({
+    search: async (opts) => {
+      asked = opts;
+      return {
+        users: [{ id: 9, full_name: 'Nomsa', role: 'seeker', capabilities: ['host'] }],
+        total: 41,
+        source: 'api',
+      };
+    },
+  });
+  const directory = new UserDirectory({ identity });
+  const out = await directory.search({ capability: 'host', perPage: 100 });
+  assert.equal(asked.capability, 'host');
+  assert.equal(out.total, 41, 'the count is the register\'s, so a filtered page cannot shrink it');
+  assert.equal(out.users.length, 1, 'and the rows are passed through untouched');
+});
+
+test('the recent-signups panel asks for a desk or a label, never both by default', async () => {
+  const identity = stubIdentity();
+  await new UserDirectory({ identity }).recent({ capability: 'host', limit: 5 });
+  assert.deepEqual(identity.calls[0].opts,
+    { q: '', role: '', capability: 'host', verified: '', suspended: '', page: 1, perPage: 5 },
+    'the callers in AccommodationService and DashboardService pass capability, so `role` stays blank');
 });
 
 test('an account that has no directory answers 503 — it never answers "no users"', async () => {
@@ -125,13 +159,15 @@ test('CF_USER_SOURCE cannot put a database back on the identity path', () => {
 test('the staff record carries exactly the §4 field list', () => {
   const record = IdentityClient.staffRecord({ ...staffJson(), password_hash: 'nope', city: 'Cape Town' });
   assert.deepEqual(Object.keys(record).sort(), [
-    'avatar_seed', 'created_at', 'email', 'full_name', 'id', 'is_suspended', 'is_verified',
+    'avatar_seed', 'capabilities', 'created_at', 'email', 'full_name', 'id', 'is_suspended', 'is_verified',
     'last_login_at', 'phone', 'role', 'source',
   ]);
   assert.equal(record.id, '7');
   assert.equal(record.phone, '', 'account answers null for "never supplied"');
   assert.equal(record.is_verified, true);
   assert.equal(record.source, 'account-api');
+  assert.deepEqual(record.capabilities, ['host'], 'the grants travel with the row, they are not inferred from `role`');
+  assert.equal(record.role, 'landlord', 'the mirror is kept for compatibility, and it does not overwrite the grants');
   assert.equal(record.city, undefined, 'a field the identity service does not publish stays absent');
   assert.equal(record.password_hash, undefined);
   assert.equal(IdentityClient.staffRecord(null), null);

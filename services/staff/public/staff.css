@@ -36,6 +36,10 @@
 .cf-tabs a:hover { text-decoration: none; filter: brightness(.97); }
 .cf-tabs a.active { background: var(--cf-tile); color: var(--cf-primary); }
 .cf-tabs a span { color: var(--cf-text-2); font-weight: 400; }
+/* A tab that leaves this desk. The moderation, member, provider and audit surfaces moved to Operations
+   (roles brief §8); an arrow is the cheapest way to say "this click changes host" on a pill that otherwise looks
+   exactly like its neighbours. */
+.cf-tabs a[data-ops]::after { content: '↗'; margin-left: 5px; font-size: 11px; opacity: .65; }
 
 /* ---------- validation ---------- */
 .cf-input-error { border-color: var(--cf-red) !important; }

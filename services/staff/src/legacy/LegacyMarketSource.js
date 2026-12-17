@@ -1,5 +1,4 @@
 'use strict';
-const { HttpError } = require('../core/HttpError');
 
 /**
  * LegacyMarketSource — TRANSITIONAL read-through of the listing rows.
@@ -15,14 +14,16 @@ const { HttpError } = require('../core/HttpError');
  * What this file is NOT:
  *   it holds no identity. account.* is never read or written here — that grant is
  *   being revoked (task #8) and IdentityClient already serves every name. Landlord
- *   and reviewer names on staff pages come from /api/users/:id.
+ *   and reviewer names on staff pages come from the account service's §4 directory.
  *
  * Delete this class (and set CF_MARKET_SOURCE=api) the moment portal answers
  * GET /internal/listings; MarketGateway already prefers the HTTP path.
  *
- * Reads and writes use only the columns the moderation flow needs, and the write is
- * the same guarded transition the old portal did: UPDATE ... AND status='submitted'
- * inside a transaction, so two reviewers cannot both decide.
+ * READS ONLY, and only the columns the oversight screens need. It used to carry a guarded
+ * `transition()` — the same `UPDATE … AND status='submitted'` the moderation desk ran — and
+ * that went with the moderation routes (roles brief §8). Nothing called it: `MarketGateway.transition()`
+ * has no fallback, because a second implementation of the lifecycle is how two consoles come to move
+ * the same row. Deciding a listing is Operations' work now.
  */
 class LegacyMarketSource {
   constructor({ db, logger }) {
@@ -150,52 +151,6 @@ class LegacyMarketSource {
 
   async oldestSubmittedAt() {
     return this.db.value(`SELECT min(updated_at) FROM listings.listing WHERE status = 'submitted'`);
-  }
-
-  /**
-   * The guarded transition (§5), owned here so the pool stays private: status write
-   * + listings.status_history + the outbox append commit or roll back together.
-   * @returns {Promise<{changed:number, from:string, to:string, history:object, event:object, snapshot:object}>}
-   * @throws {HttpError} 404 unknown listing, 409 status is not 'submitted'
-   */
-  async transition({ id, to, reason, by }) {
-    return this.db.withTransaction(async (tx) => {
-      const before = await tx.one('SELECT l.* FROM listings.listing l WHERE l.id = $1 FOR UPDATE', [id]);
-      if (!before) throw HttpError.notFound('listing');
-      if (before.status !== 'submitted') {
-        throw HttpError.conflict(
-          'invalid_status',
-          `Listing ${id} is '${before.status}'. This transitional SQL path only decides the submitted `
-          + 'queue; a take-down or a restore is portal\'s rule (§8.3), so portal\'s internal API must be reachable for it.'
-        );
-      }
-
-      const changed = await tx.exec(
-        `UPDATE listings.listing
-            SET status = $2, reject_reason = $3, updated_at = now()
-          WHERE id = $1 AND status = 'submitted'`,
-        [id, to, to === 'rejected' ? reason : null]
-      );
-      if (changed !== 1) {
-        throw HttpError.conflict('invalid_status', 'Listing status changed while you were reviewing — reload the queue');
-      }
-
-      const history = await tx.one(
-        `INSERT INTO listings.status_history (listing_id, from_status, to_status, reason, by_user_id, at)
-         VALUES ($1, $2, $3, $4, $5, now())
-         RETURNING id, at`,
-        [id, before.status, to, reason, by]
-      );
-      // The shared outbox predates the per-service events tables (§3.4); web and
-      // portal still tail platform.events, so the transition publishes there too.
-      const event = await tx.one(
-        `INSERT INTO platform.events (type, actor, payload, at)
-         VALUES ('listing.status.changed', $1, $2::jsonb, now())
-         RETURNING id, at`,
-        [`staff:${by}`, JSON.stringify({ listing_id: Number(id), from: before.status, to, by: Number(by), reason })]
-      );
-      return { changed, from: before.status, to, history, event, snapshot: before };
-    });
   }
 
   /** Same field names MarketGateway returns from portal's HTTP payload. */

@@ -5,7 +5,6 @@ const { Db } = require('./core/Db');
 const { IdentityClient } = require('./core/IdentityClient');
 const { SessionAuth } = require('./core/SessionAuth');
 const { MediaUrl } = require('./core/MediaUrl');
-const { NotifyClient } = require('./core/NotifyClient');
 const { App } = require('./core/App');
 const { Router } = require('./core/Router');
 
@@ -17,23 +16,18 @@ const { UserDirectory } = require('./gateways/UserDirectory');
 const { ReviewRepo } = require('./repositories/ReviewRepo');
 const { UserAdminRepo } = require('./repositories/UserAdminRepo');
 
-const { ReviewService } = require('./services/ReviewService');
 const { ListingService } = require('./services/ListingService');
 const { AccommodationService } = require('./services/AccommodationService');
-const { UserAdminService } = require('./services/UserAdminService');
-const { ProviderService } = require('./services/ProviderService');
 const { MaintenanceService } = require('./services/MaintenanceService');
 const { DashboardService } = require('./services/DashboardService');
 
 const { AuthController } = require('./controllers/AuthController');
 const { DashboardController } = require('./controllers/DashboardController');
-const { ReviewController } = require('./controllers/ReviewController');
 const { ListingController } = require('./controllers/ListingController');
 const { AccommodationController } = require('./controllers/AccommodationController');
-const { UserController } = require('./controllers/UserController');
-const { ProviderController } = require('./controllers/ProviderController');
 const { MaintenanceController } = require('./controllers/MaintenanceController');
-const { AuditController } = require('./controllers/AuditController');
+const { EventsController } = require('./controllers/EventsController');
+const { MovedController } = require('./controllers/MovedController');
 
 /**
  * StaffPortal — composition root for services/staff (staff.accofinder.test).
@@ -76,30 +70,23 @@ class StaffPortal {
     this.market = new MarketGateway({ config: this.config, logger: this.logger, legacy: legacyMarket });
     this.providers = new ProviderGateway({ config: this.config, logger: this.logger });
     this.directory = new UserDirectory({ identity: this.identity });
-    /** §6: staff never notifies a user directly — the engine owns every bell and email. */
-    this.notify = new NotifyClient({ config: this.config, logger: this.logger });
 
     // --- repositories (acco_staff only) -------------------------------------
+    // These three tables are still this desk's schema, and they are still what the moderation trail is written
+    // to — but since roles brief §8 the writer is Operations, not this process. What is left here reads: the
+    // dashboard's counts, and the §3.4 outbox tail that /api/events serves for notify and any exporter.
     this.repos = {
       reviews: new ReviewRepo({ db: this.db }),
       adminLog: new UserAdminRepo({ db: this.db }),
     };
 
     // --- services ------------------------------------------------------------
+    // Moderation, the member register and the provider board are gone from this list: their rules moved with
+    // their routes to `services/ops/src/services/{ListingReview,UserAdmin,ProviderBoard}Service.js`. Keeping a
+    // second implementation reachable-by-nobody here is how two consoles start disagreeing.
     this.services = {
-      review: new ReviewService({
-        market: this.market, reviews: this.repos.reviews, identity: this.identity, media: this.media, logger: this.logger,
-        notify: this.notify, config: this.config,
-      }),
       listings: new ListingService({ market: this.market, media: this.media, identity: this.identity }),
       accommodation: new AccommodationService({ market: this.market, directory: this.directory, logger: this.logger, media: this.media }),
-      users: new UserAdminService({
-        directory: this.directory, identity: this.identity, adminLog: this.repos.adminLog, config: this.config, logger: this.logger,
-      }),
-      providers: new ProviderService({
-        providers: this.providers, identity: this.identity, adminLog: this.repos.adminLog, logger: this.logger,
-        notify: this.notify, config: this.config,
-      }),
       maintenance: new MaintenanceService({ providers: this.providers, identity: this.identity, logger: this.logger }),
       dashboard: new DashboardService({
         market: this.market,
@@ -116,15 +103,11 @@ class StaffPortal {
     this.controllers = {
       auth: new AuthController({ config: this.config, auth: this.auth, dashboard: this.services.dashboard, db: this.db, logger: this.logger }),
       dashboard: new DashboardController({ dashboard: this.services.dashboard }),
-      review: new ReviewController({ review: this.services.review }),
       listings: new ListingController({ listings: this.services.listings }),
       accommodation: new AccommodationController({ accommodation: this.services.accommodation }),
-      users: new UserController({ users: this.services.users }),
-      providers: new ProviderController({ providers: this.services.providers }),
       maintenance: new MaintenanceController({ maintenance: this.services.maintenance }),
-      audit: new AuditController({
-        review: this.services.review, userAdmin: this.services.users, reviews: this.repos.reviews, config: this.config,
-      }),
+      events: new EventsController({ reviews: this.repos.reviews, config: this.config }),
+      moved: new MovedController({ config: this.config }),
     };
 
     this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });

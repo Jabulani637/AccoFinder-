@@ -7,12 +7,21 @@
  * Gates (docs/CONTRACTS.md §2, docs/CONVENTIONS.md "CSRF"):
  *   public      /healthz, /api/ready, /api/me, /api/logout, /static, /assets
  *   pageGuard   staff/admin session — anonymous 302 to account login, wrong role 403 page
- *   apiGuard    X-Requested-With: fetch on writes + staff/admin session → 401/403 JSON
- *   adminGuard  role 'admin' only (role changes)
- *   internalGuard  X-Internal-Token only (machine-to-machine outbox pull, §3.4)
+ *   apiReadGuard staff/admin session → 401/403 JSON, no CSRF header needed for a read
+ *   machine     /api/events carries no session gate: EventsController.outbox compares the request's
+ *               X-Internal-Token against CF_INTERNAL_SECRET itself, because a consumer has no cookie to send
+ *   moved       the six pages and thirteen API lines listed at the bottom of register() answer 301/410
  *
  * Every page has a JSON twin under /api/ because the brief's proofs and the browser
  * client both speak JSON.
+ *
+ * Two tiers of line were removed on the day the admin surfaces moved to Operations (roles brief §8): the
+ * `apiGuard` writes (suspend, verify, set-role, a listing decision, a provider approval) and the `adminGuard`
+ * role change. They are not dead code wearing new names — each one is answered where it was, by a permanent
+ * redirect for a read and a 410 for a write, so the desk cannot take an action whose authority now lives
+ * somewhere else. `requireAdminApi` was deleted with the `adminGuard` line: after the move nothing mounted it, and
+ * it held this desk's last raw `user.role !== 'admin'` comparison — a second answer to a question ops now asks of
+ * the `admin` capability (services/ops/src/core/SessionAuth.js:251).
  */
 class Router {
   constructor({ app, auth, config, controllers }) {
@@ -36,10 +45,6 @@ class Router {
     };
   }
 
-  apiGuard() {
-    return [this.app.xhrOnly(), Router.wrap(this.auth.requireStaffApi())];
-  }
-
   /** Reads need a staff session but no CSRF header, so curl works with a cookie. */
   apiReadGuard() {
     return [Router.wrap(this.auth.requireStaffApi())];
@@ -54,12 +59,10 @@ class Router {
     return [this.app.formCsrf(), ...this.pageGuard()];
   }
 
-  adminGuard() {
-    return [this.app.xhrOnly(), Router.wrap(this.auth.requireAdminApi())];
-  }
-
   register() {
-    const { auth, dashboard, review, listings, users, providers, maintenance, audit, accommodation } = this.c;
+    const {
+      auth, dashboard, listings, maintenance, accommodation, events, moved,
+    } = this.c;
     const h = Router.wrap;
 
     // --- ops + navbar endpoints every AccoFinder service exposes -------------
@@ -69,21 +72,12 @@ class Router {
     this.http.get('/api/me', h(auth.me));
     this.http.post('/api/logout', h(auth.logout));
 
-    // --- staff/admin HTML pages ---------------------------------------------
+    // --- what this desk still is: the review portal's own work ---------------
+    // `/` (dashboard), `/listings`, `/maintenance` and the §8.1 intake forms stayed here; the moderation,
+    // member, provider and audit surfaces moved to Operations and are answered by redirects instead (brief §8).
     this.http.get('/', this.pageGuard(), h(dashboard.index));
-    this.http.get('/review', this.pageGuard(), h(review.queue));
-    this.http.get('/review/:id(\\d+)', this.pageGuard(), h(review.detail));
     this.http.get('/listings', this.pageGuard(), h(listings.index));
-    this.http.get('/users', this.pageGuard(), h(users.index));
-    this.http.get('/users/:id(\\d+)', this.pageGuard(), h(users.show));
-    this.http.get('/providers', this.pageGuard(), h(providers.index));
     this.http.get('/maintenance', this.pageGuard(), h(maintenance.index));
-    this.http.get('/audit', this.pageGuard(), h(audit.index));
-
-    // --- moderation (CONTRACTS §4 "review queue, approve/reject") -----------
-    this.http.get('/api/review-queue', this.apiReadGuard(), h(review.apiQueue));
-    this.http.get('/api/review/:id(\\d+)', this.apiReadGuard(), h(review.apiDetail));
-    this.http.post('/api/review/:listing_id(\\d+)', this.apiGuard(), h(review.decide));
 
     // --- add an accommodation on a member's behalf (§8.1 + §8.3 writes) -----
     this.http.get('/accommodations/new', this.pageGuard(), h(accommodation.page));
@@ -95,25 +89,39 @@ class Router {
     // --- oversight reads ----------------------------------------------------
     this.http.get('/api/dashboard', this.apiReadGuard(), h(dashboard.api));
     this.http.get('/api/listings', this.apiReadGuard(), h(listings.api));
-    this.http.get('/api/audit', this.apiReadGuard(), h(audit.api));
     this.http.get('/api/maintenance', this.apiReadGuard(), h(maintenance.api));
 
-    // --- user management (§4) ----------------------------------------------
-    this.http.get('/api/users', this.apiReadGuard(), h(users.apiSearch));
-    this.http.get('/api/users/:id(\\d+)', this.apiReadGuard(), h(users.apiShow));
-    this.http.post('/api/users/:id(\\d+)/suspend', this.apiGuard(), h(users.suspend));
-    this.http.post('/api/users/:id(\\d+)/unsuspend', this.apiGuard(), h(users.unsuspend));
-    this.http.post('/api/users/:id(\\d+)/verify', this.apiGuard(), h(users.verify));
-    this.http.post('/api/users/:id(\\d+)/unverify', this.apiGuard(), h(users.unverify));
-    this.http.post('/api/users/:id(\\d+)/set-role', this.adminGuard(), h(users.setRole));
-
-    // --- provider approvals (§8.2 through the owner) -----------------------
-    this.http.get('/api/provider-queue', this.apiReadGuard(), h(providers.apiQueue));
-    this.http.get('/api/providers/:user_id(\\d+)', this.apiReadGuard(), h(providers.apiDetail));
-    this.http.post('/api/providers/:user_id(\\d+)/verify', this.apiGuard(), h(providers.decide));
-
     // --- staff outbox (§3.4), machine-to-machine ---------------------------
-    this.http.get('/api/events', h(audit.events));
+    // Not moved: notify and any exporter tail this table over an internal token, and a consumer's URL is not
+    // ours to change. The audit *feed* that used to render next to it is now Operations'.
+    this.http.get('/api/events', h(events.outbox));
+
+    // --- moved to Operations: /users, /providers, /review, /audit (brief §8) -
+    // Reads answer 301 with the query string preserved, so an old bookmark lands on the same work list it always
+    // showed; writes answer 410 naming the Operations endpoint, because a silent re-point of a decision would
+    // apply this desk's rules to a console that no longer takes it. See MovedController.
+    this.http.get('/review', h(moved.reviewQueue));
+    this.http.get('/review/:id(\\d+)', h(moved.reviewDetail));
+    this.http.get('/users', h(moved.users));
+    this.http.get('/users/:id(\\d+)', h(moved.user));
+    this.http.get('/providers', h(moved.providers));
+    this.http.get('/audit', h(moved.audit));
+
+    this.http.get('/api/review-queue', h(moved.apiReviewQueue));
+    this.http.get('/api/review/:id(\\d+)', h(moved.apiReview));
+    this.http.get('/api/audit', h(moved.apiAudit));
+    this.http.get('/api/users', h(moved.apiUsers));
+    this.http.get('/api/users/:id(\\d+)', h(moved.apiUser));
+    this.http.get('/api/provider-queue', h(moved.apiProviderQueue));
+    this.http.get('/api/providers/:user_id(\\d+)', h(moved.apiProvider));
+
+    this.http.post('/api/review/:listing_id(\\d+)', h(moved.apiDecide));
+    this.http.post('/api/users/:id(\\d+)/suspend', h(moved.apiSuspend));
+    this.http.post('/api/users/:id(\\d+)/unsuspend', h(moved.apiUnsuspend));
+    this.http.post('/api/users/:id(\\d+)/verify', h(moved.apiVerify));
+    this.http.post('/api/users/:id(\\d+)/unverify', h(moved.apiUnverify));
+    this.http.post('/api/users/:id(\\d+)/set-role', h(moved.apiSetRole));
+    this.http.post('/api/providers/:user_id(\\d+)/verify', h(moved.apiVerifyProvider));
 
     this.http.use(this.app.notFound());
     this.http.use(this.app.errorHandler());

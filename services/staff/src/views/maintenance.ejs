@@ -6,12 +6,12 @@
     <h1>Maintenance oversight</h1>
     <p class="muted small">Read-only: the request row belongs to the maintenance service, and the accommodation provider runs the
       approve → assign → confirm loop from their portal. Staff steps in on a job by suspending a service professional or an
-      account from <a href="/providers">Service Professionals</a> or <a href="/users">Users</a> — never by editing the job here.
+      account on the Operations console, from <a href="<%= config.opsUrl %>/admin/providers">Service Professionals</a> or <a href="<%= config.opsUrl %>/admin/users">Members</a> — never by editing the job here.
       <span class="cf-chip">rows from <%= result.source %></span></p>
   </div>
   <div class="row">
-    <a class="cf-btn cf-btn-sm" href="/providers">Service Professionals</a>
-    <a class="cf-btn cf-btn-sm" href="/audit">Audit log</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/providers">Service Professionals ↗</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.opsUrl %>/admin/audit">Audit log ↗</a>
   </div>
 </div>
 

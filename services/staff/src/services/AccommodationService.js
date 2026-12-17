@@ -30,7 +30,11 @@ class AccommodationService {
   async formOptions() {
     const [taxonomy, landlords] = await Promise.all([
       this.market.taxonomy(),
-      this.directory.search({ role: 'landlord', perPage: 100 }),
+      /* The accounts a listing can belong to, asked as a desk rather than as a word (#59): `role='landlord'`
+         returns a member whose host grant a reviewer withdrew — and a listing written for them would be a
+         listing the Host Portal then refuses to show them — while the member approved after sign-up, whose row
+         still reads `seeker`, is missing from the list entirely. */
+      this.directory.search({ capability: 'host', perPage: 100 }),
     ]);
     return { categories: taxonomy.categories, amenities: taxonomy.amenities, landlords: landlords.users };
   }
