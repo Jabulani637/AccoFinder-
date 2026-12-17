@@ -5,6 +5,8 @@ const { Db } = require('./core/Db');
 const { IdentityClient } = require('./core/IdentityClient');
 const { PaymentsClient } = require('./core/PaymentsClient');
 const { ProviderClient } = require('./core/ProviderClient');
+const { PortalClient } = require('./core/PortalClient');
+const { NotifyClient } = require('./core/NotifyClient');
 const { SessionAuth } = require('./core/SessionAuth');
 const { Scoped } = require('./core/Scoped');
 const { Documents } = require('./core/Documents');
@@ -23,6 +25,11 @@ const { LeadRepo } = require('./repositories/LeadRepo');
 const { SupportRepo } = require('./repositories/SupportRepo');
 const { CategoryRepo } = require('./repositories/CategoryRepo');
 const { DeskSyncRepo } = require('./repositories/DeskSyncRepo');
+/** The register's audit trail (`staff.user_admin_log`) and the moderation log (`staff.review_log`), both moved
+ *  here with the surfaces that write them. The schema prefixes stay: renaming either table would be a migration
+ *  on a live database for a word, and would split the platform's history the moment one desk used the new name. */
+const { AdminLogRepo } = require('./repositories/AdminLogRepo');
+const { ReviewRepo } = require('./repositories/ReviewRepo');
 
 const { MembershipService } = require('./services/MembershipService');
 const { DashboardService } = require('./services/DashboardService');
@@ -36,6 +43,13 @@ const { LeadService } = require('./services/LeadService');
 const { SupportService } = require('./services/SupportService');
 const { ApplicationQueueService } = require('./services/ApplicationQueueService');
 const { DeskSyncService } = require('./services/DeskSyncService');
+/* The three administration surfaces that came over from the staff desk (roles brief §8): the member register, the
+   provider board, listing moderation. Each is one service plus one controller, and each keeps the staff desk's
+   split between what a reviewer may read and what only an administrator may change. */
+const { UserAdminService } = require('./services/UserAdminService');
+const { ProviderBoardService } = require('./services/ProviderBoardService');
+const { ListingReviewService } = require('./services/ListingReviewService');
+const { AuditFeedService } = require('./services/AuditFeedService');
 
 const { AuthController } = require('./controllers/AuthController');
 const { DashboardController } = require('./controllers/DashboardController');
@@ -50,6 +64,10 @@ const { StatementController } = require('./controllers/StatementController');
 const { LeadController } = require('./controllers/LeadController');
 const { SupportController } = require('./controllers/SupportController');
 const { ApplicationQueueController } = require('./controllers/ApplicationQueueController');
+const { UserAdminController } = require('./controllers/UserAdminController');
+const { ProviderController } = require('./controllers/ProviderController');
+const { ReviewController } = require('./controllers/ReviewController');
+const { AuditController } = require('./controllers/AuditController');
 
 /**
  * OpsPortal — composition root for services/ops (ops.accofinder.test).
@@ -71,8 +89,15 @@ class OpsPortal {
 
     this.identity = overrides.identity || new IdentityClient({ config: this.config, logger: this.logger });
     this.payments = overrides.payments || new PaymentsClient({ config: this.config, logger: this.logger });
-    /** The provider desk, for the publication a desk approval owes it (brief §6, CONTRACTS §8.2). */
+    /** The provider desk, for the publication a desk approval owes it (CONTRACTS §8.2, brief §6). */
     this.provider = overrides.provider || new ProviderClient({ config: this.config, logger: this.logger });
+    /**
+     * The host desk, for the listing a moderation decision is made about (CONTRACTS §8.1). `PortalClient` dials
+     * `CF_PORTAL`, which is how the staff desk reached it before the surface moved here.
+     */
+    this.portal = overrides.portal || new PortalClient({ config: this.config, logger: this.logger });
+    /** notify, for the sentence a decision owes the person on the other side of it (CONTRACTS §6). */
+    this.notify = overrides.notify || new NotifyClient({ config: this.config, logger: this.logger });
     this.auth = new SessionAuth({ identity: this.identity, config: this.config, logger: this.logger });
 
     this.repos = {
@@ -89,6 +114,9 @@ class OpsPortal {
       categories: new CategoryRepo({ db: this.db }),
       /** The outbox behind a desk decision (`ops.desk_sync`), this schema's only table for it. */
       deskSync: new DeskSyncRepo({ db: this.db }),
+      /** The two administration logs, kept in the schema that created them — see repositories/AdminLogRepo.js. */
+      adminLog: new AdminLogRepo({ db: this.db }),
+      reviews: new ReviewRepo({ db: this.db }),
     };
     this.files = new Documents({ config: this.config, logger: this.logger });
 
@@ -128,11 +156,12 @@ class OpsPortal {
       /**
        * The platform's own help desk (§15). Not a premises feature: a customer of AccoFinder
        * asking AccoFinder, so it sits on this site next to the platform-staff pages and is
-       * admin-only — the queue holds every customer's tickets.
+       * administrator-only — the queue holds every customer's tickets. `config` goes in because the
+       * tier it enforces is a configured vocabulary (brief §3, #59), not a word compare.
        */
       support: new SupportService({
         support: this.repos.support, identity: this.identity,
-        payments: this.payments, logger: this.logger,
+        payments: this.payments, config: this.config, logger: this.logger,
       }),
       /**
        * The desk-approval queue (brief §8). No repository of its own: the rows, the decision and the grant that
@@ -143,6 +172,32 @@ class OpsPortal {
       applications: new ApplicationQueueService({
         identity: this.identity, categories: this.repos.categories,
         logger: this.logger, config: this.config, deskSync,
+      }),
+      /**
+       * The member register (roles brief §8). It has no table of its own either — every change to a member is an
+       * HTTP call to account, and `staff.user_admin_log` only records what came back, including the refusals.
+       */
+      userAdmin: new UserAdminService({
+        identity: this.identity, adminLog: this.repos.adminLog,
+        config: this.config, logger: this.logger,
+      }),
+      /** The provider board: the directory's profile plus the grant that lets it be listed. */
+      providerBoard: new ProviderBoardService({
+        provider: this.provider, identity: this.identity, db: this.db,
+        logger: this.logger, config: this.config, notify: this.notify,
+      }),
+      /** Listing moderation: the host's submission, the decision, and the log that proves who made it. */
+      listingReview: new ListingReviewService({
+        reviews: this.repos.reviews, portal: this.portal, identity: this.identity,
+        notify: this.notify, config: this.config, logger: this.logger,
+      }),
+      /**
+       * The audit log: the moderation decisions and the register writes, side by side. Read-only by design — the
+       * two tables are written by the surfaces above, and this service only ever selects from them.
+       */
+      audit: new AuditFeedService({
+        adminLog: this.repos.adminLog, reviews: this.repos.reviews,
+        identity: this.identity, logger: this.logger,
       }),
     };
 
@@ -170,6 +225,10 @@ class OpsPortal {
       leads: new LeadController({ leads: this.services.leads }),
       support: new SupportController({ support: this.services.support }),
       applications: new ApplicationQueueController({ applications: this.services.applications }),
+      users: new UserAdminController({ users: this.services.userAdmin }),
+      providers: new ProviderController({ providerBoard: this.services.providerBoard }),
+      review: new ReviewController({ review: this.services.listingReview }),
+      audit: new AuditController({ audit: this.services.audit }),
     };
 
     this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });

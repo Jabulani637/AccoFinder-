@@ -1,0 +1,107 @@
+<%- include('partials/header') %>
+
+<%
+  // The queue opens on submitted rows, oldest change first — the same view staff's desk showed, because portal
+  // orders status=submitted fifo. Every filter is a URL, so a filtered queue can be linked, reloaded and shared.
+  const keep = fmt.queryWithout(['page'], query);
+  const pageLink = (next) => `/admin/review${fmt.qs({ ...keep, page: next > 1 ? next : '' })}`;
+  const openLink = (id) => `/admin/review/${id}${fmt.qs(fmt.queryWithout(['page'], query))}`;
+  const statuses = ['submitted', 'draft', 'live', 'rejected', 'deactivated'];
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Review queue</h1>
+    <p class="muted small">
+      <%= fmt.count(rows.length) %> listing<%= rows.length === 1 ? '' : 's' %> here, oldest change first.
+      Approving publishes a listing to the marketplace; rejecting sends the reason back to the accommodation
+      provider, who reads it in their own portal.
+      <span class="cf-chip">rows from <%= result.source %></span>
+    </p>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Filter</div>
+  <div class="cf-card-sub">
+    <% statuses.forEach((s) => { %>
+      <a class="cf-btn cf-btn-sm <%= result.status === s ? 'cf-btn-primary' : '' %>"
+         href="/admin/review<%= fmt.qs({ status: s, q: result.q }) %>"><%= s %></a>
+    <% }); %>
+  </div>
+  <form method="get" action="/admin/review" class="cf-search" style="margin-top:.75rem">
+    <input type="hidden" name="status" value="<%= result.status %>">
+    <input class="cf-input" type="search" name="q" value="<%= result.q %>"
+           placeholder="Search title, city, address or accommodation provider">
+    <button class="cf-btn cf-btn-primary" type="submit">Search</button>
+    <% if (result.q) { %><a class="cf-btn" href="/admin/review<%= fmt.qs({ status: result.status }) %>">Clear</a><% } %>
+  </form>
+</section>
+
+<div class="cf-card">
+  <div class="cf-card-sub">
+    <%= fmt.count(result.total) %> result(s) · page <%= result.page %> of <%= result.pages %> ·
+    <%= fmt.count(result.limit) %> per page
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Listing</th>
+          <th>Type</th>
+          <th>Accommodation Provider</th>
+          <th>City</th>
+          <th class="cf-num">Rent</th>
+          <th>Status</th>
+          <th>Submitted</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!rows.length) { %>
+          <tr><td colspan="9" class="cf-empty">
+            Nothing here. Accommodation Providers submit from their portal, and a submitted listing waits on a
+            decision from this page.
+          </td></tr>
+        <% } %>
+        <% for (const row of rows) { %>
+          <tr class="is-clickable" data-href="<%= openLink(row.id) %>">
+            <td class="muted"><%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= fmt.truncate(row.title, 60) %></div>
+              <div class="small muted"><%= fmt.count(row.photo_count) %> photo<%= row.photo_count === 1 ? '' : 's' %> · <%= fmt.count(row.capacity) %> sleep(s) · <%= fmt.count(row.rooms) %> room(s)</div>
+            </td>
+            <td>
+              <div><%= row.type_name || '—' %></div>
+              <div class="small muted"><%= row.category_name %></div>
+            </td>
+            <td>
+              <div><%= row.landlord_name || '—' %></div>
+              <div class="small muted"><%= row.landlord_email %></div>
+            </td>
+            <td><%= row.city || '—' %></td>
+            <td class="cf-num"><%= fmt.money(row.rent_zar) %><div class="small muted">per <%= row.period %></div></td>
+            <td><span class="<%= fmt.statusClass(row.status) %>"><%= row.status %></span></td>
+            <td class="muted small" title="<%= fmt.dateTime(row.submitted_at) %>"><%= fmt.ago(row.submitted_at) %></td>
+            <td><a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= openLink(row.id) %>">Review</a></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (result.pages > 1) { %>
+    <div class="cf-card-foot">
+      <div class="row wrap">
+        <% if (result.page > 1) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(result.page - 1) %>">&larr; Previous</a><% } %>
+        <% if (result.page < result.pages) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(result.page + 1) %>">Next &rarr;</a><% } %>
+      </div>
+    </div>
+  <% } %>
+</div>
+
+<%- include('partials/footer') %>

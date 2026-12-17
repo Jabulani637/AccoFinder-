@@ -1,0 +1,177 @@
+<%- include('partials/header') %>
+<% const u = profile.user; %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= u.full_name %></h1>
+    <p class="muted small">Account #<%= u.id %> · role word <strong><%= u.role %></strong> ·
+      <span class="cf-status cf-status-<%= u.is_suspended ? 'rejected' : (u.is_verified === false ? 'submitted' : 'live') %>"><%= u.state_label %></span>
+      <% if (u.created_at) { %> · joined <%= fmt.date(u.created_at) %><% } %></p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/admin/users">All members</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/applications">Desk applications</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/audit">Register log</a>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">What this account may do</div>
+  <div class="cf-card-sub">The grants are the truth; the role word is a label kept for the accounts that predate them</div>
+  <div style="padding: 0 16px 16px">
+    <dl class="cf-kv">
+      <div><dt>Grants</dt><dd>
+        <% if (!u.capabilities.length) { %>
+          <span class="muted">Member — no desk approved yet</span>
+        <% } %>
+        <% for (const cap of u.capabilities) { %>
+          <span class="cf-chip"><%= cap %></span>
+        <% } %>
+      </dd></div>
+      <div><dt>Host desk</dt><dd><%= u.holds_host ? 'approved — the Host Portal opens for this account' : 'not approved' %></dd></div>
+      <div><dt>Provider desk</dt><dd><%= u.holds_provider ? 'approved — the provider desk opens for this account' : 'not approved' %></dd></div>
+      <div><dt>Back office</dt><dd><%= u.is_back_office ? 'yes — this account works the AccoFinder register' : 'no' %></dd></div>
+      <% if (roleCapability[u.role] && !u.capabilities.includes(roleCapability[u.role]) && roleCapability[u.role] !== 'ops') { %>
+        <div><dt>Worth checking</dt><dd class="cf-hint">
+          The role word <code><%= u.role %></code> historically implied the <code><%= roleCapability[u.role] %></code>
+          grant, which this account does not hold. Nothing opens on the word alone.
+        </dd></div>
+      <% } %>
+    </dl>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">The identity service's own record</div>
+  <div style="padding: 0 16px 16px">
+    <dl class="cf-kv">
+      <div><dt>Email</dt><dd><%= u.email || '—' %></dd></div>
+      <div><dt>Phone</dt><dd><%= u.phone || 'not supplied' %></dd></div>
+      <div><dt>Role word</dt><dd><%= u.role %></dd></div>
+      <div><dt>Email/phone verified</dt><dd><%= u.is_verified === null ? 'unknown' : (u.is_verified ? 'yes' : 'no') %></dd></div>
+      <div><dt>Suspended</dt><dd><%= u.is_suspended === null ? 'unknown' : (u.is_suspended ? 'yes' : 'no') %></dd></div>
+      <% if (u.city) { %><div><dt>City</dt><dd><%= u.city %></dd></div><% } %>
+      <% if (u.last_login_at) { %><div><dt>Last sign-in</dt><dd><%= fmt.dateTime(u.last_login_at) %></dd></div><% } %>
+    </dl>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Desk applications on file</div>
+  <div class="cf-card-sub">A grant should have a decision behind it. If the word says one thing and this list says another, the list is the one to act on.</div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>Desk</th><th>State</th><th>Submitted</th><th>Decided</th><th>Proof attached</th><th></th></tr></thead>
+      <tbody>
+        <% if (!profile.applications.length) { %>
+          <tr><td colspan="6" class="cf-empty">This account has never applied for a desk.</td></tr>
+        <% } %>
+        <% for (const app of profile.applications) { %>
+          <tr>
+            <td class="cf-row-title"><%= app.kind %></td>
+            <td><span class="cf-status cf-status-<%= app.status === 'approved' ? 'live' : (app.status === 'declined' || app.status === 'revoked' ? 'rejected' : 'submitted') %>"><%= app.status %></span></td>
+            <td class="muted small"><%= app.submitted_at ? fmt.dateTime(app.submitted_at) : '—' %></td>
+            <td class="muted small"><%= app.decided_at ? fmt.dateTime(app.decided_at) : '—' %></td>
+            <td class="small"><%= app.has_document ? 'yes' : 'no' %><% if (app.requested_item) { %><div class="muted">asked for: <%= app.requested_item %></div><% } %></td>
+            <td class="cf-num">
+              <% if (app.id) { %><a class="cf-btn cf-btn-sm" href="/admin/applications/<%= app.id %>">Open</a><% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Actions</div>
+  <div class="cf-card-sub">Each one is an HTTP call to services/account, never a write from this desk. Suspension also revokes the member's sessions there, which is what closes every desk to them.</div>
+  <div style="padding: 0 16px 16px; display: grid; gap: 1rem">
+    <% if (u.is_suspended) { %>
+      <form method="post" action="/admin/users/<%= u.id %>/unsuspend" class="cf-form cf-form-inline"
+            onsubmit="return confirm('Reinstate <%= u.full_name %>? Their sessions stay revoked until they sign in again.')">
+        <label>Reason the member will be told
+          <input class="cf-input" type="text" name="reason" required maxlength="300"
+                 placeholder="Reinstated after the payment dispute was settled">
+        </label>
+        <button class="cf-btn cf-btn-success" type="submit">Reinstate</button>
+      </form>
+    <% } else { %>
+      <form method="post" action="/admin/users/<%= u.id %>/suspend" class="cf-form cf-form-inline"
+            onsubmit="return confirm('Suspend <%= u.full_name %>? Their sessions are revoked immediately on every desk.')">
+        <label>Reason the member will be told
+          <input class="cf-input" type="text" name="reason" required maxlength="300"
+                 placeholder="Title deed did not match the property">
+        </label>
+        <button class="cf-btn cf-btn-danger" type="submit">Suspend</button>
+      </form>
+    <% } %>
+
+    <% if (u.is_verified) { %>
+      <form method="post" action="/admin/users/<%= u.id %>/unverify" class="cf-form cf-form-inline"
+            onsubmit="return confirm('Mark this member’s contact details unverified? They will have to verify again before applying for a desk.')">
+        <button class="cf-btn" type="submit">Revoke verification</button>
+      </form>
+    <% } else { %>
+      <form method="post" action="/admin/users/<%= u.id %>/verify" class="cf-form cf-form-inline"
+            onsubmit="return confirm('Verify <%= u.full_name %>’s contact details by hand?')">
+        <button class="cf-btn cf-btn-primary" type="submit">Verify details</button>
+      </form>
+    <% } %>
+  </div>
+
+  <div style="padding: 0 16px 16px; display: grid; gap: 1rem">
+    <div class="cf-card-sub">The role word is a label. Changing it does not open or close a desk — applications do, on
+      <a href="/admin/applications">Desk applications</a>.</div>
+    <% if (canAdmin) { %>
+      <form method="post" action="/admin/users/<%= u.id %>/set-role" class="cf-form cf-form-grid"
+            onsubmit="return confirm('Relabel this account? Its grants stay exactly as they are.')">
+        <label>Role word
+          <select class="cf-input" name="role">
+            <% for (const r of roles) { %>
+              <option value="<%= r %>" <%= u.role === r ? 'selected' : '' %>><%= r %></option>
+            <% } %>
+          </select>
+        </label>
+        <label>Reason
+          <input class="cf-input" type="text" name="reason" required maxlength="300">
+        </label>
+        <div class="cf-form-actions">
+          <button class="cf-btn" type="submit">Change role word</button>
+        </div>
+      </form>
+    <% } else { %>
+      <p class="cf-hint">Only an AccoFinder administrator can relabel an account. Suspension and verification are
+        available to you; this is not.</p>
+    <% } %>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Register history on this account</div>
+  <div class="cf-card-sub">Newest first, and the refused attempts are here too</div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Outcome</th><th>Detail</th></tr></thead>
+      <tbody>
+        <% if (!profile.history.length) { %>
+          <tr><td colspan="5" class="cf-empty">Nothing has been done to this account from the register.</td></tr>
+        <% } %>
+        <% for (const row of profile.history) { %>
+          <tr>
+            <td class="muted small" title="<%= fmt.dateTime(row.at) %>"><%= fmt.ago(row.at) %></td>
+            <td><%= row.admin_name || ('#' + row.admin_id) %></td>
+            <td><%= row.action %></td>
+            <td><span class="cf-status cf-status-<%= row.ok === false ? 'rejected' : 'live' %>"><%= row.ok === false ? 'refused' : 'done' %></span></td>
+            <td class="small"><%= row.detail || '—' %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<%- include('partials/footer') %>

@@ -53,8 +53,39 @@ class Router {
     return [this.app.xhrOnly(), ...this.apiReadGuard()];
   }
 
+  /* ------------------------------------------------------------- the register
+   *
+   * Two tiers, because the four surfaces below do two different things.
+   *
+   * `board` is the read tier: a staff reviewer can see a queue, a member, a profile, a log line. `admin` is the
+   * write tier for the decisions that change who somebody is — suspend a member, relabel an account, verify a
+   * provider, take down a listing. Staff's desk carried exactly that split (`requireStaffApi` against
+   * `requireAdminApi`, and the brief says preserve existing authorization rather than improve it, so ops carries it
+   * too instead of the single flat door it had. Staff's copy of the admin door went with the writes it used to
+   * guard (services/staff/README.md §4), which leaves this file as the platform's single spelling of it.
+   *
+   * The write routes also take `formCsrf()`: an Origin/Referer proof, which is what the other ops write routes
+   * use, and which a plain `<form method="post">` sends without any token field.
+   */
+  boardPage() {
+    return [Router.wrap(this.auth.requireBoardPage())];
+  }
+
+  boardApi() {
+    return [Router.wrap(this.auth.requireBoardApi())];
+  }
+
+  adminPage() {
+    return [this.app.formCsrf(), Router.wrap(this.auth.requireAdminPage())];
+  }
+
+  adminApi() {
+    return [this.app.xhrOnly(), Router.wrap(this.auth.requireAdminApi())];
+  }
+
   register() {
     const { auth, dashboard, staff, invite, frontDesk, housekeeping, documents, finance, agencies, statements, leads, support, applications } = this.c;
+    const { users, providers, review, audit } = this.c;
     const h = Router.wrap;
 
     // --- platform endpoints every AccoFinder service exposes -----------------
@@ -150,6 +181,51 @@ class Router {
      * while they are still looking at the page rather than waiting for the timer.
      */
     this.http.post('/admin/applications/:id([0-9]+)/sync', [this.app.formCsrf(), ...this.pageGuard()], h(applications.sync));
+
+    // --- the member register (moved from staff `/users`, roles brief §2) ------
+    // Every read is the board tier and every identity change is the administrator tier. `set-role` is the one
+    // write a plain staff member must never have: it relabels an account, and the label is what the older desks
+    // still gate on. The identity itself is never written here — `UserAdminService` only ever calls account.
+    this.http.get('/admin/users', this.boardPage(), h(users.index));
+    this.http.get('/admin/users/:id([0-9]+)', this.boardPage(), h(users.show));
+    this.http.post('/admin/users/:id([0-9]+)/suspend', [this.app.formCsrf(), ...this.boardPage()], h(users.suspend));
+    this.http.post('/admin/users/:id([0-9]+)/unsuspend', [this.app.formCsrf(), ...this.boardPage()], h(users.unsuspend));
+    this.http.post('/admin/users/:id([0-9]+)/verify', [this.app.formCsrf(), ...this.boardPage()], h(users.verify));
+    this.http.post('/admin/users/:id([0-9]+)/unverify', [this.app.formCsrf(), ...this.boardPage()], h(users.unverify));
+    this.http.post('/admin/users/:id([0-9]+)/set-role', this.adminPage(), h(users.setRole));
+    this.http.get('/api/admin/users', this.boardApi(), h(users.apiSearch));
+    this.http.get('/api/admin/users/:id([0-9]+)', this.boardApi(), h(users.apiShow));
+    this.http.post('/api/admin/users/:id([0-9]+)/suspend', this.boardApi(), h(users.apiSuspend));
+    this.http.post('/api/admin/users/:id([0-9]+)/unsuspend', this.boardApi(), h(users.apiUnsuspend));
+    this.http.post('/api/admin/users/:id([0-9]+)/verify', this.boardApi(), h(users.apiVerify));
+    this.http.post('/api/admin/users/:id([0-9]+)/unverify', this.boardApi(), h(users.apiUnverify));
+    this.http.post('/api/admin/users/:id([0-9]+)/set-role', this.adminApi(), h(users.apiSetRole));
+
+    // --- the provider board (moved from staff `/providers`) ------------------
+    // The board reads the provider desk's directory through X-Internal-Token; only an administrator may move a
+    // profile between verified and not, because the state is what hosts see next to a name.
+    this.http.get('/admin/providers', this.boardPage(), h(providers.board));
+    this.http.get('/admin/providers/:user_id([0-9]+)', this.boardPage(), h(providers.detail));
+    this.http.post('/admin/providers/:user_id([0-9]+)/verify', this.adminPage(), h(providers.decide));
+    this.http.get('/api/admin/providers', this.boardApi(), h(providers.apiQueue));
+    this.http.get('/api/admin/providers/:user_id([0-9]+)', this.boardApi(), h(providers.apiDetail));
+    this.http.post('/api/admin/providers/:user_id([0-9]+)/verify', this.adminApi(), h(providers.apiDecide));
+
+    // --- listing moderation (moved from staff `/review`) --------------------
+    // A decision changes what the marketplace serves and sends a sentence to the host, so it is the write tier;
+    // reading the queue is what a reviewer needs in order to answer a support ticket, so that is the read tier.
+    this.http.get('/admin/review', this.boardPage(), h(review.board));
+    this.http.get('/admin/review/:id([0-9]+)', this.boardPage(), h(review.detail));
+    this.http.post('/admin/review/:id([0-9]+)', this.adminPage(), h(review.decide));
+    this.http.get('/api/admin/review', this.boardApi(), h(review.apiQueue));
+    this.http.get('/api/admin/review/:id([0-9]+)', this.boardApi(), h(review.apiDetail));
+    this.http.post('/api/admin/review/:listing_id([0-9]+)', this.adminApi(), h(review.apiDecide));
+
+    // --- the audit log (moved from staff `/audit`) --------------------------
+    // Read-only, and on the read tier: this page exists so a reviewer can answer "who changed this, and when" —
+    // including the attempts that were refused. Nothing here mutates, so nothing here needs the write tier.
+    this.http.get('/admin/audit', this.boardPage(), h(audit.index));
+    this.http.get('/api/admin/audit', this.boardApi(), h(audit.api));
 
     // --- public agency invite accept page ----------------------------------
     this.http.get('/agency-invite/:token([0-9a-fA-F]{48})', h(agencies.invitePage));

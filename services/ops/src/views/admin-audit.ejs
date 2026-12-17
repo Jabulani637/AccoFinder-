@@ -1,0 +1,212 @@
+<%- include('partials/header', { title, user, active: 'audit' }) %>
+
+<%
+  // Mirrors AuditFeedService.DECISIONS / .ACTIONS, which are the words the two tables can actually hold. A filter
+  // is a list here rather than a text box: any other word is dropped before it reaches SQL, so offering one would
+  // only produce an empty table that looks like a quiet day.
+  const decisionWords = ['approve', 'reject', 'takedown', 'restore'];
+  const actionWords = ['suspend', 'unsuspend', 'set_role', 'verify', 'unverify', 'set_verified'];
+  const decisionLabel = {
+    approve: 'Approved → live',
+    restore: 'Put back live',
+    reject: 'Rejected',
+    takedown: 'Taken down',
+  };
+  // Every link keeps the filters that are open, so a page of refusals stays a page of refusals when it is turned.
+  const kept = { decision: filter.decision, action: filter.action, who: filter.who, limit: filter.perPage };
+  const pageLink = (next) => `/admin/audit${fmt.qs({ ...kept, page: next > 1 ? next : '' })}`;
+  const whoLink = (value) => `/admin/audit${fmt.qs({ ...kept, who: value, page: '' })}`;
+  const decisionsDown = filter.problems.some((p) => p.indexOf('listing decisions') === 0);
+  const actionsDown = filter.problems.some((p) => p.indexOf('register actions') === 0);
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Audit log</h1>
+    <p class="muted small">Everything this back office did, newest first, from the two tables the platform keeps it in:
+      <code>staff.review_log</code> (listing decisions, with the snapshot taken before the change) and
+      <code>staff.user_admin_log</code> (member and desk actions — including the ones the account service refused,
+      which stay here with <code>ok = false</code>). This page only reads: it writes nothing, and the tables keep the
+      names they were created under.
+      <span class="cf-chip">read-only</span>
+    </p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/admin/review">Listing queue</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/users">Members</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/providers">Provider board</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/applications">Desk applications</a>
+  </div>
+</div>
+
+<% if (filter.problems.length) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert">
+    Part of the log could not be read, so the tables below are not the whole answer:
+    <% for (const problem of filter.problems) { %><div class="small"><%= problem %></div><% } %>
+  </div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Filter</div>
+  <div class="cf-card-sub">
+    One page number turns both feeds together, <%= fmt.count(filter.perPage) %> rows at a time. A row always carries
+    the account that acted, whether or not its name could be fetched.
+  </div>
+  <div class="cf-card-sub" style="margin-top:.5rem">
+    <a class="cf-btn cf-btn-sm <%= filter.who ? '' : 'cf-btn-primary' %>" href="<%= whoLink('') %>">Everyone</a>
+    <% if (adminId) { %>
+      <a class="cf-btn cf-btn-sm <%= String(filter.who) === String(adminId) ? 'cf-btn-primary' : '' %>"
+         href="<%= whoLink(adminId) %>">Only my entries</a>
+    <% } %>
+    <% if (filter.decision || filter.action || filter.who || filter.perPage !== 25) { %>
+      <a class="cf-btn cf-btn-sm" href="/admin/audit">Clear</a>
+    <% } %>
+  </div>
+  <form method="get" action="/admin/audit" class="cf-form cf-form-grid" style="margin-top:.75rem">
+    <label>Listing decision
+      <select class="cf-input" name="decision">
+        <option value="">Any decision</option>
+        <% for (const d of decisionWords) { %>
+          <option value="<%= d %>" <%= filter.decision === d ? 'selected' : '' %>><%= decisionLabel[d] %></option>
+        <% } %>
+      </select>
+    </label>
+    <label>Register action
+      <select class="cf-input" name="action">
+        <option value="">Any action</option>
+        <% for (const a of actionWords) { %>
+          <option value="<%= a %>" <%= filter.action === a ? 'selected' : '' %>><%= a %></option>
+        <% } %>
+      </select>
+    </label>
+    <label>Account who acted
+      <input class="cf-input" type="text" inputmode="numeric" name="who" value="<%= filter.who %>"
+             placeholder="Account number" maxlength="12">
+    </label>
+    <label>Rows per feed
+      <select class="cf-input" name="limit">
+        <% for (const size of [25, 50, 100, 200]) { %>
+          <option value="<%= size %>" <%= filter.perPage === size ? 'selected' : '' %>><%= size %></option>
+        <% } %>
+      </select>
+    </label>
+    <div class="cf-form-actions">
+      <button class="cf-btn cf-btn-primary" type="submit">Apply</button>
+    </div>
+  </form>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">
+    <%= fmt.count(filter.counts.decisions) %> listing decision(s)<% if (decisionsDown) { %> — unreadable<% } %>
+  </div>
+  <div class="cf-card-sub">page <%= page %> of <%= pages %> · <code>staff.review_log</code>, with the listing's state
+    before the decision</div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>When</th><th>Decision</th><th>Listing</th><th>Accommodation Provider</th>
+          <th>Snapshot (city · rent)</th><th>Reviewer</th><th>Reason</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!decisions.length) { %>
+          <tr><td colspan="8" class="cf-empty">
+            <% if (decisionsDown) { %>
+              The decision feed could not be read — that is a fault on this page, not an empty log.
+            <% } else if (filter.decision || filter.who) { %>
+              No listing decision matches this filter.
+            <% } else { %>
+              No listing decisions logged yet — approve or reject something from the listing queue.
+            <% } %>
+          </td></tr>
+        <% } %>
+        <% for (const row of decisions) { %>
+          <tr>
+            <td class="muted small" title="<%= fmt.dateTime(row.at) %>"><%= fmt.dateTime(row.at) %></td>
+            <td>
+              <span class="cf-status cf-status-<%= row.decision === 'reject' || row.decision === 'takedown' ? 'rejected' : 'live' %>">
+                <%= decisionLabel[row.decision] || row.decision || '—' %>
+              </span>
+            </td>
+            <td>
+              <div class="cf-row-title"><%= fmt.truncate(row.snapshot_title || '(no snapshot)', 50) %></div>
+              <div class="small muted">#<%= row.listing_id %> · was <%= row.snapshot_status || 'unknown' %></div>
+            </td>
+            <td><%= row.landlord_name || '—' %></td>
+            <td class="small muted"><%= row.snapshot_city || '—' %> · <%= fmt.money(row.snapshot_rent) %></td>
+            <td><%= row.reviewer_name || (row.reviewer_id ? '#' + row.reviewer_id : 'unresolved id') %></td>
+            <td class="small"><%= fmt.truncate(row.reason || '—', 90) %></td>
+            <td class="cf-num">
+              <% if (row.listing_id) { %><a class="cf-btn cf-btn-sm" href="/admin/review/<%= row.listing_id %>">Open</a><% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">
+    <%= fmt.count(filter.counts.actions) %> member / desk action(s)<% if (actionsDown) { %> — unreadable<% } %>
+  </div>
+  <div class="cf-card-sub">page <%= page %> of <%= pages %> · <code>staff.user_admin_log</code>, including the writes
+    the account service refused</div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>When</th><th>Action</th><th>Target</th><th>Outcome</th><th>Admin</th><th>Detail</th><th></th></tr>
+      </thead>
+      <tbody>
+        <% if (!actions.length) { %>
+          <tr><td colspan="7" class="cf-empty">
+            <% if (actionsDown) { %>
+              The register feed could not be read — that is a fault on this page, not an empty log.
+            <% } else if (filter.action || filter.who) { %>
+              No register action matches this filter.
+            <% } else { %>
+              Nothing has been done to an account from the register yet.
+            <% } %>
+          </td></tr>
+        <% } %>
+        <% for (const row of actions) { %>
+          <tr>
+            <td class="muted small" title="<%= fmt.dateTime(row.at) %>"><%= fmt.dateTime(row.at) %></td>
+            <td><span class="cf-chip"><%= row.action %></span></td>
+            <td>
+              <%= row.target_name || (row.target_id ? '#' + row.target_id : '—') %>
+              <% if (row.target_id) { %><span class="small muted">#<%= row.target_id %></span><% } %>
+            </td>
+            <td>
+              <% if (row.ok === false) { %>
+                <span class="cf-status cf-status-rejected">refused</span>
+              <% } else { %>
+                <span class="cf-status cf-status-live">accepted by the owning service</span>
+              <% } %>
+            </td>
+            <td><%= row.admin_name || (row.admin_id ? '#' + row.admin_id : '—') %></td>
+            <td class="small muted"><%= fmt.truncate(row.detail || '—', 110) %></td>
+            <td class="cf-num">
+              <% if (row.target_id) { %><a class="cf-btn cf-btn-sm" href="/admin/users/<%= row.target_id %>">Open</a><% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (pages > 1) { %>
+    <% /* One pager for the page number both feeds share, at the foot of the last table — the way review_queue.ejs does it. */ %>
+    <div class="cf-card-foot">
+      <div class="row wrap">
+        <% if (page > 1) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(page - 1) %>">&larr; Previous</a><% } %>
+        <span class="muted small"><%= fmt.count(total) %> entr<%= total === 1 ? 'y' : 'ies' %> across both feeds · page <%= page %> of <%= pages %></span>
+        <% if (page < pages) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(page + 1) %>">Next &rarr;</a><% } %>
+      </div>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

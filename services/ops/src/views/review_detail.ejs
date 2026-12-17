@@ -1,0 +1,223 @@
+<%- include('partials/header') %>
+<% const l = snapshot.listing; %>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= l.title %></h1>
+    <p class="muted small">
+      Listing #<%= l.id %> · <span class="<%= fmt.statusClass(l.status) %>"><%= l.status %></span>
+      · submitted <%= fmt.ago(l.updated_at) %> (<%= fmt.dateTime(l.updated_at) %>)
+      · created <%= fmt.dateTime(l.created_at) %>
+      <span class="cf-chip">row from <%= snapshot.source %></span>
+    </p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/admin/review">Back to queue</a>
+    <a class="cf-btn cf-btn-sm" href="<%= config.portalUrl %>/listings" target="_blank" rel="noopener">Open in the provider's portal</a>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<div class="cf-columns-2">
+  <div>
+    <% if (!snapshot.moderable) { %>
+      <div class="cf-card">
+        <div class="cf-warning">
+          This listing is <strong><%= l.status %></strong>, and there is nothing to decide while it is.
+          <% if (l.status === 'rejected') { %>The accommodation provider must edit it and post it again from the portal.<% } %>
+          <% if (l.status === 'draft') { %>It has not been posted yet, so it is not on the marketplace.<% } %>
+        </div>
+      </div>
+    <% } %>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Photos (<%= snapshot.photos.length %>)</h2>
+        <span class="small muted">served by the portal: <%= fmt.truncate(config.portalUrl, 40) %>/media/photos/…</span>
+      </div>
+      <% if (!snapshot.photos.length) { %>
+        <div class="cf-card-body"><div class="cf-empty">The accommodation provider uploaded no photos.</div></div>
+      <% } else { %>
+        <div class="cf-photo-grid">
+          <% for (const p of snapshot.photos) { %>
+            <img class="cf-photo" src="<%= p.url %>" alt="Listing photo <%= p.position + 1 %>" loading="lazy" data-fallback>
+          <% } %>
+        </div>
+      <% } %>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Description</h2></div>
+      <div class="cf-block-text"><%= l.description || 'No description supplied.' %></div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Location &amp; size</h2></div>
+      <dl class="cf-kv">
+        <div><dt>Address</dt><dd><%= l.address || '—' %></dd></div>
+        <div><dt>City</dt><dd><%= l.city || '—' %></dd></div>
+        <div><dt>Coordinates</dt><dd><%= l.lat === null ? '—' : `${l.lat}, ${l.lng}` %></dd></div>
+        <div><dt>Capacity</dt><dd><%= l.capacity %> occupant(s)</dd></div>
+        <div><dt>Rooms</dt><dd><%= l.rooms %></dd></div>
+        <div><dt>Bathrooms</dt><dd><%= l.bathrooms %></dd></div>
+        <div><dt>Area</dt><dd><%= l.area_sqm === null ? '—' : fmt.decimal(l.area_sqm) + ' m²' %></dd></div>
+      </dl>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Pricing &amp; availability</h2></div>
+      <dl class="cf-kv">
+        <div><dt>Rent</dt><dd><%= fmt.money(l.rent_zar) %> per <%= l.period %></dd></div>
+        <div><dt>Deposit</dt><dd><%= fmt.money(l.deposit_zar) %></dd></div>
+        <div><dt>Minimum lease</dt><dd><%= l.min_lease_months %> months</dd></div>
+        <div><dt>Available from</dt><dd><%= fmt.date(l.available_from) %></dd></div>
+        <div><dt>Available to</dt><dd><%= l.available_to ? fmt.date(l.available_to) : 'no end date' %></dd></div>
+      </dl>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Category &amp; amenities</h2></div>
+      <div class="cf-block-text">
+        <div class="row wrap">
+          <span class="cf-chip selected"><%= l.category_name || 'No category' %></span>
+          <span class="cf-chip"><%= l.type_name || 'No type' %></span>
+        </div>
+        <% if (l.type_description) { %><p class="small muted"><%= l.type_description %></p><% } %>
+        <% if (!snapshot.amenities.length) { %>
+          <p class="small muted">No amenities ticked.</p>
+        <% } else { %>
+          <div class="row wrap">
+            <% for (const a of snapshot.amenities) { %><span class="cf-chip"><%= a.name %></span><% } %>
+          </div>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Lifecycle history</h2>
+        <span class="small muted">listings.status_history, written by the portal desk</span>
+      </div>
+      <% if (!snapshot.history.length) { %>
+        <div class="cf-card-body"><div class="cf-empty">No transitions recorded yet.</div></div>
+      <% } else { %>
+        <ul class="cf-timeline">
+          <% for (const h of snapshot.history) { %>
+            <li class="<%= h.to_status === 'rejected' ? 'is-reject' : (h.to_status === 'live' ? 'is-live' : '') %>">
+              <div class="cf-tl-head"><%= h.from_status %> → <%= h.to_status %></div>
+              <div class="cf-tl-meta"><%= fmt.dateTime(h.at) %> · <%= fmt.ago(h.at) %>
+                · by <%= h.by_user_name || 'system/owner' %><%= h.by_user_role ? ` (${h.by_user_role})` : '' %></div>
+              <% if (h.reason) { %><div class="cf-tl-reason">Reason: <%= h.reason %></div><% } %>
+            </li>
+          <% } %>
+        </ul>
+      <% } %>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Past decisions</h2>
+        <span class="small muted">staff.review_log</span>
+      </div>
+      <% if (!snapshot.decisions.length) { %>
+        <div class="cf-card-body"><div class="cf-empty">Never reviewed before.</div></div>
+      <% } else { %>
+        <div class="cf-table-wrap">
+          <table class="cf-table">
+            <thead><tr><th>When</th><th>Decision</th><th>Decided by</th><th>Reason given to accommodation provider</th></tr></thead>
+            <tbody>
+              <% for (const d of snapshot.decisions) { %>
+                <tr>
+                  <td class="small muted"><%= fmt.dateTime(d.at) %></td>
+                  <td><span class="cf-chip <%= d.decision === 'approve' || d.decision === 'restore' ? 'selected' : '' %>"><%= d.decision %></span></td>
+                  <td><%= d.reviewer_name || '—' %><div class="small muted">account #<%= d.reviewer_id %></div></td>
+                  <td class="small"><%= d.reason || '—' %></td>
+                </tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </div>
+  </div>
+
+  <aside class="cf-side">
+    <div class="cf-card cf-sticky">
+      <div class="cf-card-head">
+        <div class="cf-avatar"><%= fmt.initials(l.landlord_name) %></div>
+        <div>
+          <div><strong><%= l.landlord_name || 'Unknown accommodation provider' %></strong></div>
+          <div class="small muted"><%= l.landlord_role || '—' %><%= snapshot.landlord.is_verified ? ' · verified' : ' · unverified' %></div>
+        </div>
+      </div>
+      <dl class="cf-kv">
+        <div><dt>Email</dt><dd><%= snapshot.landlord.email || l.landlord_email || '—' %></dd></div>
+        <div><dt>Registered</dt><dd><%= snapshot.landlord.created_at ? fmt.date(snapshot.landlord.created_at) : '—' %></dd></div>
+        <div><dt>Listing owner</dt><dd>account #<%= snapshot.landlord.id %></dd></div>
+      </dl>
+
+      <% if (l.status === 'rejected' && l.reject_reason) { %>
+        <div class="cf-warning">Current reject reason: <%= l.reject_reason %></div>
+      <% } %>
+      <% if (l.status === 'deactivated' && snapshot.taken_down_by) { %>
+        <div class="cf-warning">
+          Taken down by <%= snapshot.taken_down_by_name %><%= l.reject_reason ? `: ${l.reject_reason}` : '' %>.
+          The accommodation provider cannot post it again until an administrator does.
+        </div>
+      <% } %>
+
+      <% if (snapshot.actions.length && canDecide) { %>
+        <div class="cf-card-body">
+          <% snapshot.actions.forEach(function (action, index) { %>
+            <% if (index) { %><hr class="cf-divider"><% } %>
+            <form method="post" action="/admin/review/<%= l.id %>" class="cf-form"
+                  onsubmit="return confirm('Confirm <%= action.decision %> of listing #<%= l.id %>?')">
+              <input type="hidden" name="decision" value="<%= action.decision %>">
+              <label class="cf-label" for="reason-<%= action.decision %>">
+                <%= action.reason === 'required' ? 'Reason' : 'Note' %>
+                (<%= action.reason %><%= action.reason === 'required' ? `, min ${action.min_reason} chars` : '' %>)
+              </label>
+              <% if (action.reason === 'required') { %>
+                <textarea class="cf-textarea" id="reason-<%= action.decision %>" name="reason"
+                          minlength="<%= action.min_reason %>" maxlength="2000" rows="3" required
+                          placeholder="Why? The accommodation provider sees this text in their portal."></textarea>
+              <% } else { %>
+                <input class="cf-input" id="reason-<%= action.decision %>" name="reason" maxlength="2000"
+                       placeholder="e.g. photos and pricing look complete">
+              <% } %>
+              <div class="cf-form-actions">
+                <button class="cf-btn <%= action.style %> grow" type="submit"><%= action.label %></button>
+              </div>
+              <% if (action.decision === 'takedown') { %>
+                <div class="cf-hint">Removes it from the marketplace at once and tells the accommodation provider why. Only an administrator can put it back.</div>
+              <% } else if (action.decision === 'restore') { %>
+                <div class="cf-hint">Puts the listing back on the marketplace and clears the take-down.</div>
+              <% } else if (action.decision === 'approve') { %>
+                <div class="cf-hint">Publishes to the marketplace and notifies the accommodation provider via the event outbox.</div>
+              <% } %>
+            </form>
+          <% }); %>
+        </div>
+      <% } else if (snapshot.actions.length) { %>
+        <div class="cf-card-body">
+          <div class="cf-warning">
+            You can read this queue, but deciding a listing changes what another member may do: it needs the
+            administrator tier. The decision buttons are hidden, not disabled.
+          </div>
+        </div>
+      <% } else { %>
+        <div class="cf-card-body">
+          <div class="cf-empty">No decision possible while this listing is <strong><%= l.status %></strong>.</div>
+        </div>
+      <% } %>
+
+      <div class="cf-card-body">
+        <p class="small muted">
+          Deciding here signs the audit row as <strong><%= user ? (user.full_name || `account #${user.id}`) : 'no session' %></strong>
+          — never the listing's owner. Portal records the same account on listings.status_history.
+        </p>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<%- include('partials/footer') %>
