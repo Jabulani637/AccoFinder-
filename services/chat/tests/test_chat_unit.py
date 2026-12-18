@@ -29,6 +29,7 @@ from app.models.chat import Message, Presence, User
 from app.models.events import ClientFrame, Envelope
 from app.services.auth import AuthService
 from app.services.chat_hub import ChatHub
+from app.services.chat_service import ChatService
 
 TOKEN = "a" * 64
 TOKEN_B = "b" * 64
@@ -101,11 +102,15 @@ class FakeSocket:
 class FakeConversations:
     def __init__(self, members: dict[int, list[int]] | None = None) -> None:
         self.members = members or {CONVERSATION_ID: [ALICE.id, BOB.id]}
+        #: How often the hub asked "is this person a member?" — a flood guard should keep this
+        #: at the number of messages that were actually allowed.
+        self.reads = 0
 
     def member_ids(self, conversation_id: int) -> list[int]:
         return self.members.get(conversation_id, [])
 
     def is_member(self, conversation_id: int, user_id: int) -> bool:
+        self.reads += 1
         return user_id in self.members.get(conversation_id, [])
 
     def peers_of(self, user_id: int) -> list[int]:
@@ -307,7 +312,8 @@ class FakeChat:
                                  "avatar_seed": "x", "online": True},
                  "participants": [], "listing": None, "last_message": None}]
 
-    def presence_for(self, user_id: int) -> dict[str, Any]:
+    def presence_for(self, caller: User, user_id: int) -> dict[str, Any]:
+        """Stand-in for the gated service method — the caller travels with the id now."""
         return {"user_id": user_id, "online": True, "conn_count": 1, "updated_at": None, "user": {}}
 
     def history(self, caller: User, conversation_id: int, after_seq: int = 0, limit: int = 100,
@@ -494,6 +500,107 @@ def test_card_and_prose_share_one_seq_ladder(hub: ChatHub) -> None:
     asyncio.run(scenario())
 
 
+# ------------------------------------------------------------------------ flood guard
+def limited_hub(limit: int = 3, window: int = 30) -> tuple[ChatHub, FakeConversations]:
+    """A hub whose window is small enough for a test to fill, with the reads counted.
+
+    ``window`` is wide rather than short on purpose: a test that raced a one-second window would
+    pass or fail on scheduling, and the thing being proved is the count, not the clock.
+    """
+    conversations = FakeConversations()
+    config = Config({"CF_SEND_LIMIT": str(limit), "CF_SEND_WINDOW_SECONDS": str(window)},
+                    Config.load().service_root)
+    auth = AuthService(FakeIdentity({TOKEN: ALICE, TOKEN_B: BOB}), config)  # type: ignore[arg-type]
+    return ChatHub(config, auth, conversations, FakeMessages(), FakePresence()), conversations  # type: ignore[arg-type]
+
+
+def test_a_flood_is_refused_without_touching_the_database() -> None:
+    async def scenario() -> None:
+        hub, conversations = limited_hub(limit=3)
+        socket = FakeSocket()
+        conn = await hub.add(socket, ALICE, [CONVERSATION_ID])
+        reads_at_door = conversations.reads  # the subscribe handshake asked once; that is not a send
+
+        for attempt in range(1, 6):
+            await hub.handle_frame(conn, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                               body=f"ping {attempt}", client_ref=f"r{attempt}"))
+
+        assert len(socket.by_type("chat.message.ack")) == 3, "the first three of the window are delivered"
+        errors = socket.by_type("error")
+        assert len(errors) == 2, "and the last two are refused"
+        assert {e["payload"]["code"] for e in errors} == {"rate_limited"}
+        assert errors[0]["payload"]["client_ref"] == "r4", "a refusal names the message it refused, so " \
+                                                           "the page can settle the bubble it drew"
+        assert "try again in" in errors[0]["payload"]["message"], "and tells the member how long, in prose"
+        assert len(hub.messages.rows) == 3, "a refused message is never stored"
+        assert conversations.reads - reads_at_door == 3, \
+            "a refused message is never even looked up: the guard runs before the membership read, " \
+            "which is the whole point of putting it first"
+        assert hub.stats()["send_windows"] == 1, "one member, one window — the guard is observable on /api/status"
+
+    asyncio.run(scenario())
+
+
+def test_the_send_window_follows_the_member_and_not_the_socket() -> None:
+    async def scenario() -> None:
+        hub, _ = limited_hub(limit=2)
+        laptop, phone = FakeSocket(), FakeSocket()
+        first = await hub.add(laptop, ALICE, [CONVERSATION_ID])
+        second = await hub.add(phone, ALICE, [CONVERSATION_ID])
+
+        await hub.handle_frame(first, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                            body="one", client_ref="a1"))
+        await hub.handle_frame(second, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                             body="two", client_ref="b1"))
+        await hub.handle_frame(second, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                             body="three", client_ref="b2"))
+
+        assert len(laptop.by_type("chat.message.ack")) == 1
+        assert len(phone.by_type("chat.message.ack")) == 1, "each tab got its message through"
+        refused = phone.last("error")
+        assert refused and refused["payload"]["code"] == "rate_limited", \
+            "and opening a second tab did not buy this member a second allowance"
+        assert len(hub.messages.rows) == 2
+
+    asyncio.run(scenario())
+
+
+def test_a_quiet_member_is_not_locked_out_by_a_noisy_one() -> None:
+    async def scenario() -> None:
+        hub, _ = limited_hub(limit=2)
+        flood, other = FakeSocket(), FakeSocket()
+        alice = await hub.add(flood, ALICE, [CONVERSATION_ID])
+        bob = await hub.add(other, BOB, [CONVERSATION_ID])
+
+        for attempt in range(1, 5):
+            await hub.handle_frame(alice, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                                body=f"flood {attempt}", client_ref=f"f{attempt}"))
+        await hub.handle_frame(bob, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                          body="did any of that reach me?", client_ref="q1"))
+
+        assert len(flood.by_type("error")) == 2, "Alice spent her window and nothing more"
+        assert other.last("chat.message.ack"), "Bob's message went through his own allowance"
+
+    asyncio.run(scenario())
+
+
+def test_the_window_is_a_setting_that_cannot_be_turned_off() -> None:
+    root = Config.load().service_root
+    assert Config({}, root).send_limit == 12, "twelve messages per ten seconds is the audited default"
+    assert Config({}, root).send_window_seconds == 10.0
+    assert Config({"CF_SEND_LIMIT": "40"}, root).send_limit == 40
+    assert Config({"CF_SEND_LIMIT": "0"}, root).send_limit == 1, "a zero is read as the tightest possible " \
+                                                                "window, never as no window — that is the " \
+                                                                "mistake a deployment makes under load and " \
+                                                                "notices only afterwards"
+    assert Config({"CF_SEND_LIMIT": "not a number"}, root).send_limit == 12, "a bad value falls back to the " \
+                                                                            "default instead of raising " \
+                                                                            "during boot"
+    assert Config({"CF_SEND_WINDOW_SECONDS": "0"}, root).send_window_seconds == 1.0, "a zero-second window " \
+                                                                                     "would refund itself on " \
+                                                                                     "every message"
+
+
 # --------------------------------------------------------------- model/frame tests
 def test_client_frame_parses_flat_and_nested() -> None:
     flat = ClientFrame.parse(json.dumps({"type": "chat.message.send", "conversation_id": 5,
@@ -619,3 +726,62 @@ def test_user_cards_are_cached_and_expire() -> None:
     assert transport.count("/api/users/999999") == 1
     assert client.find_user(999999) is None
     assert transport.count("/api/users/999999") == 1, "unknown users are cached too"
+
+
+# ------------------------------------------------------------------- presence gate
+class PresenceRows:
+    """The two reads ``/api/presence`` makes against ``chat.presence``: one row, and a page."""
+
+    def __init__(self, online: Iterable[int] = ()) -> None:
+        self.online = {int(uid) for uid in online}
+
+    def get(self, user_id: int) -> Presence:
+        return Presence(user_id=user_id, online=user_id in self.online,
+                        conn_count=1 if user_id in self.online else 0)
+
+    def many(self, user_ids: Iterable[int]) -> dict[int, Presence]:
+        return {int(uid): self.get(uid) for uid in user_ids}
+
+
+def gated_service(members: dict[int, list[int]], online: Iterable[int] = ()) -> ChatService:
+    """A real ChatService over fakes, with no hub so the presence table is the online source."""
+    return ChatService(
+        conversations=FakeConversations(members),        # type: ignore[arg-type]
+        messages=FakeMessages(),                         # type: ignore[arg-type]
+        presence=PresenceRows(online),                   # type: ignore[arg-type]
+        identity=FakeIdentity({"a": ALICE, "b": BOB}),    # type: ignore[arg-type]
+        hub=None,
+    )
+
+
+STRANGER = User(id=77, email="stranger@accofinder.local", full_name="No One",
+                role="seeker", is_verified=False, avatar_seed="ffffffff")
+
+
+def test_presence_is_answered_only_for_somebody_you_share_a_thread_with() -> None:
+    svc = gated_service({CONVERSATION_ID: [ALICE.id, BOB.id]}, online=[BOB.id])
+    assert svc.presence_for(ALICE, BOB.id)["online"] is True
+    assert svc.presence_for(ALICE, ALICE.id)["user_id"] == ALICE.id, "your own dot is yours to read"
+
+
+def test_presence_of_a_stranger_is_refused_before_identity_is_asked() -> None:
+    """
+    The hole this closes: 77 is not in FakeIdentity, so an ungated lookup would raise 404
+    ``user_not_found``. A 403 ``not_a_peer`` instead proves the relationship check runs first, which
+    is what stops ``GET /api/presence/1..n`` from being a way to list who has signed up.
+    """
+    svc = gated_service({CONVERSATION_ID: [ALICE.id, BOB.id]})
+    with pytest.raises(ApiError) as raised:
+        svc.presence_for(ALICE, STRANGER.id)
+    assert raised.value.status == 403
+    assert raised.value.code == "not_a_peer"
+
+
+def test_a_batch_ask_answers_offline_for_a_stranger_rather_than_failing_the_page() -> None:
+    """
+    A thread list paints one dot per row and one of them may be a departed account or somebody the
+    caller never messaged. The documented shape is ``false``, not an exception, and not the truth.
+    """
+    svc = gated_service({CONVERSATION_ID: [ALICE.id, BOB.id]}, online=[BOB.id])
+    out = svc.presence_many(ALICE, [BOB.id, STRANGER.id])
+    assert out["online"] == {str(BOB.id): True, str(STRANGER.id): False}

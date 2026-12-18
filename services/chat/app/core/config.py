@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 UNQUOTE_RE = re.compile(r"^(\"(.*)\"|'(.*)')$")
@@ -138,6 +139,21 @@ class Config:
         return self.get("CF_ACCOUNT_INTERNAL", "http://127.0.0.1:8000").rstrip("/")
 
     @property
+    def is_production(self) -> bool:
+        """Whether this process may assume production rules.
+
+        A declared ``CF_ENV`` wins; with none declared the shared cookie domain is the honest
+        reading, since ``*.accofinder.test`` is a suffix only the dev stack runs on. Reading an
+        unset ``CF_ENV`` as ``development`` made the forgotten-App-Setting case the unsafe one:
+        the desk then authenticated its internal calls with the token printed in this
+        repository, which is the thing ``internal_secret`` below exists to refuse.
+        """
+        declared = self.get("CF_ENV", "").strip().lower()
+        if declared:
+            return declared == "production"
+        return not self.cookie_domain.lstrip(".").lower().endswith(".test")
+
+    @property
     def internal_secret(self) -> str:
         """``X-Internal-Token`` value shared with the account service (CONTRACTS §1/§8).
 
@@ -146,7 +162,7 @@ class Config:
         would authenticate us with a secret anyone who reads GitHub also knows.
         """
         secret = self.get("CF_INTERNAL_SECRET", "acco-dev-secret-2026")
-        if self.get("CF_ENV", "development") == "production" and secret == "acco-dev-secret-2026":
+        if self.is_production and secret == "acco-dev-secret-2026":
             return ""
         return secret
 
@@ -166,16 +182,72 @@ class Config:
 
     @property
     def require_csrf_header(self) -> bool:
-        """CONVENTIONS.md asks for ``X-Requested-With: fetch`` on state-changing calls.
+        """CONVENTIONS.md asks for ``X-Requested-With: fetch`` on state-changing calls — on by default.
 
-        Off by default: ``POST /api/conversations`` is also called server-to-server by
-        services/web, and SameSite=Lax already blocks cross-site cookie posting.
+        It used to be off, because ``POST /api/conversations`` is also called server-to-server and
+        SameSite=Lax already blocks a cross-site cookie post. Both halves of that reasoning failed an
+        audit: every caller does send the header (services/web ConversationService and services/portal
+        ChatService, plus scripts/ws_test.py), so the exemption bought nothing; and Lax is a browser
+        default that a future session cookie, a same-site attacker page or a browser change can undo,
+        whereas a header a cross-origin <form> cannot set is a check this service controls. The one
+        route it guards is a browser route — the machine surface lives in ``app/api/internal.py`` and
+        is gated by ``CF_INTERNAL_SECRET`` instead.
         """
-        return self.get_bool("CF_REQUIRE_CSRF_HEADER", False)
+        return self.get_bool("CF_REQUIRE_CSRF_HEADER", True)
+
+    @property
+    def send_limit(self) -> int:
+        """Messages one member may send per ``send_window_seconds`` (brief §7, flood guard).
+
+        A chat service with no rate is a spam tool that happens to deliver. The number is a
+        typing rate rather than a reading rate: twelve messages in ten seconds is somebody
+        excited about a move-in date, and a hundred is a script. It is deliberately not per
+        socket — three tabs are still one person.
+        """
+        return max(1, self.get_int("CF_SEND_LIMIT", 12))
+
+    @property
+    def send_window_seconds(self) -> float:
+        """The window ``send_limit`` is counted over. ``CF_SEND_WINDOW_SECONDS``."""
+        return max(1.0, float(self.get_int("CF_SEND_WINDOW_SECONDS", 10)))
 
     @property
     def account_url(self) -> str:
         return self.get("CF_ACCOUNT_URL", "http://account.accofinder.test")
+
+    @property
+    def web_url(self) -> str:
+        """Where a listing page lives, for the chip in a conversation header.
+
+        The chat service has no idea what a listing looks like; it only knows the id the
+        conversation was opened on, so it hands the browser an origin to build against.
+        ``CF_WEB_URL`` is the honest answer when it is set. When it is not, the apex the
+        account desk sits under is a good one: the estate puts web at ``accofinder.com``
+        and account at ``account.accofinder.com``, so dropping the ``account.`` label lands
+        on the right host in development and in Azure alike. Anything that does not match
+        that shape yields "" rather than a guessed host — the page then renders the chip
+        with no link, which is worse than a correct one and far better than pointing a
+        member at somebody else's domain.
+        """
+        explicit = self.get("CF_WEB_URL", "").strip().rstrip("/")
+        if explicit:
+            return explicit
+        account = self.account_url.strip().rstrip("/")
+        if not account:
+            return ""
+        try:
+            parsed = urlsplit(account)
+        except ValueError:
+            return ""
+        host = (parsed.hostname or "").lower()
+        if not host.startswith("account."):
+            return ""
+        if not parsed.scheme or not parsed.netloc:
+            return ""
+        netloc = host[len("account."):]
+        if parsed.port:
+            netloc = f"{netloc}:{parsed.port}"
+        return urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
 
     # ------------------------------------------------------------------ database
     SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
