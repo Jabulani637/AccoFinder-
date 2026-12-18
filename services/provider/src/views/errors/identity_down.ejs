@@ -1,10 +1,9 @@
 <%- include('../partials/plain-head') %>
 <div class="cf-card">
-  <h1>Identity service unavailable</h1>
-  <p class="muted">This portal asks the AccoFinder account service who you are over HTTP
-    (<code>GET /api/session/validate</code>, falling back to <code>GET /api/me</code>) — it never reads
-    the <code>account</code> schema. Right now that service is not answering, so we cannot show you
-    anything safely.</p>
+  <h1>Sign-in service unavailable</h1>
+  <p class="muted">This desk has to ask the AccoFinder account service who you are before it shows you
+    any job, contract or profile. That service is not answering right now, so there is nothing we can
+    safely display.</p>
   <div class="cf-warning">
     <%= fmt.label(error && error.message, 'The account service could not be reached.') %>
   </div>
@@ -12,8 +11,7 @@
     <a class="cf-btn cf-btn-primary" href="<%= accountUrl %>/">Open account service</a>
     <a class="cf-btn" href="/">Try again</a>
   </div>
-  <p class="cf-hint">Developers: start it with <code>scripts/dev-up.ps1</code>, or check
-    <code>CF_ACCOUNT_INTERNAL</code> (default <code>http://127.0.0.1:8000</code>) in
-    <code>services/provider/.env</code>.</p>
+  <p class="cf-hint">Nothing about your jobs changed while this is up. The board reads live, so it comes
+    back on its own as soon as sign-in answers again.</p>
 </div>
 <%- include('../partials/plain-foot') %>

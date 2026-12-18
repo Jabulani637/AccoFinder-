@@ -23,8 +23,8 @@ class HttpError extends Error {
     return new HttpError(401, 'unauthenticated', message);
   }
 
-  static forbidden(message = 'Not allowed') {
-    return new HttpError(403, 'forbidden', message);
+  static forbidden(message = 'Not allowed', code = 'forbidden') {
+    return new HttpError(403, code, message);
   }
 
   static badRequest(code = 'bad_request', message = 'Malformed request') {
