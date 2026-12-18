@@ -193,7 +193,7 @@ class MarketGateway {
   async taxonomy() {
     const path = '/internal/taxonomy';
     const data = this.#unwrap(await this.http.get(path, this.headers()), path);
-    if (!data) throw HttpError.unavailable('Portal serves no /internal/taxonomy (CONTRACTS §8.1)');
+    if (!data) throw HttpError.unavailable('Portal serves no /internal/taxonomy');
     return { categories: data.categories || [], amenities: data.amenities || [] };
   }
 
@@ -205,7 +205,7 @@ class MarketGateway {
   async create(fields, actorId = null) {
     const path = '/internal/listings';
     const data = this.#unwrap(await this.http.post(path, fields, this.headers(actorId)), path);
-    if (!data) throw HttpError.unavailable('Portal serves no POST /internal/listings (CONTRACTS §8.3)');
+    if (!data) throw HttpError.unavailable('Portal serves no POST /internal/listings');
     return data;
   }
 
@@ -238,7 +238,7 @@ class MarketGateway {
   async transition(id, { to, reason, by }) {
     const path = `/internal/listings/${encodeURIComponent(String(id))}/transition`;
     const data = this.#unwrap(await this.http.post(path, { to, reason, by: Number(by) }, this.headers(by)), path);
-    if (!data) throw HttpError.unavailable(`Portal serves no ${path} (CONTRACTS §8.3)`);
+    if (!data) throw HttpError.unavailable(`Portal serves no ${path}`);
     this.counts.api += 1;
     const listing = data.listing || data;
     return {

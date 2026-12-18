@@ -95,10 +95,24 @@ class App {
       const started = Date.now();
       res.on('finish', () => {
         if (req.path === '/healthz' || req.path.startsWith('/static')) return;
-        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+        this.logger.info(`${req.method} ${App.safeUrl(req)} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();
     };
+  }
+
+  /**
+   * The request line as an access log may hold it: the path, with a long opaque run cut to six
+   * characters, plus the *names* of the query parameters and none of their values.
+   *
+   * Most of what arrives here is a redirect from a retired URL, and the URLs this desk used to serve
+   * were the back-office ones — a member searched by email, a listing reviewed by token. The rule is
+   * the one every sibling desk now applies, so a log line means the same thing on all ten.
+   */
+  static safeUrl(req) {
+    const path = String(req.path || '/').replace(/\b[A-Za-z0-9]{32,}\b/g, (run) => `${run.slice(0, 6)}...`);
+    const keys = Object.keys(req.query || {});
+    return keys.length ? `${path}?${keys.join(',')}` : path;
   }
 
   /**
@@ -160,7 +174,7 @@ class App {
       const error = err instanceof HttpError
         ? err
         : new HttpError(err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500, 'internal_error', (err && err.message) || 'Unexpected server error');
-      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
       if (res.headersSent) return;
       // Unexpected faults keep their detail in the log; the degradation codes this
       // portal raises itself (peer_error, service_unavailable,

@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const { HttpError } = require('../core/HttpError');
 
 /**
@@ -6,7 +7,8 @@ const { HttpError } = require('../core/HttpError');
  * shared navbar and the dev scripts work on any subdomain (docs/CONTRACTS.md §1 + §4,
  * ARCHITECTURE §9 "health endpoints").
  *
- *   GET  /healthz     this service + own database + each peer, no auth
+ *   GET  /healthz     this service is up (and, to staff or a token holder, its own
+ *                     database and each peer)
  *   GET  /api/ready   same dependencies, in the platform's readiness shape: only our own
  *                     database can make it 503, a peer down is "degraded" (§6)
  *   GET  /api/me      who am I (proxied to account /api/session/validate)
@@ -67,16 +69,27 @@ class AuthController {
 
   /**
    * GET /healthz — ARCHITECTURE §9.1: reports degraded dependencies instead of
-   * pretending to be fine. No auth, no writes; only the internal token is echoed as
-   * a boolean, never its value.
+   * pretending to be fine. No writes, and the secret is only ever echoed as a boolean.
+   *
+   * The route is open because a load balancer has no session, which is exactly why the open
+   * answer is limited to red-or-green. The database's user name, the listen port, where the
+   * peers live and how many rows each desk holds describe this deployment to anyone who
+   * guesses the URL, so they go out only to a caller that is already allowed in: a signed-in
+   * staff member, or a machine presenting CONTRACTS §8's `X-Internal-Token`.
    */
   health = async (req, res) => {
     const dbOk = this.db ? await this.db.health(700) : false;
     const body = {
       ok: dbOk,
       service: this.config.serviceName,
-      port: this.config.port,
       uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+    };
+    if (!this.isOperator(req)) {
+      res.status(dbOk ? 200 : 503).json(body);
+      return;
+    }
+    Object.assign(body, {
+      port: this.config.port,
       db: { database: this.config.db.database, user: this.config.db.user, reachable: dbOk },
       sources: {
         market: this.config.marketSource,
@@ -86,9 +99,28 @@ class AuthController {
       peers: this.dashboard ? this.dashboard.health() : undefined,
       internal_token: { configured: !!this.config.internalSecret },
       login_url: this.config.loginUrl(this.selfUrl(req, '/')),
-    };
+    });
     res.status(dbOk ? 200 : 503).json(body);
   };
+
+  /**
+   * May this caller see how the service is wired? Two answers are yes: someone already signed
+   * in with the staff grant (`identify()` runs before the routes, so `req.isStaff` is settled),
+   * and a machine that presents CONTRACTS §8's shared secret — the operator's own `curl`, the
+   * health poll in the deploy workflow, a peer desk. Compared in constant time and never echoed.
+   * @param {{headers?:object, isStaff?:boolean}} req
+   * @returns {boolean}
+   */
+  isOperator(req) {
+    if (req.isStaff || (req.user && this.auth.isStaff(req.user))) return true;
+    const expected = this.config.internalSecret;
+    if (!expected) return false;
+    const given = String((req.headers && req.headers['x-internal-token']) || '');
+    if (!given) return false;
+    const a = Buffer.from(given, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 
   /**
    * GET /api/ready — dependency detail, per DEPLOYMENT §6. Only staff's own database

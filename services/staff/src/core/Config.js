@@ -71,6 +71,20 @@ class Config {
     // ---- SSO cookie (set only by services/account; we read + validate) ------
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
+    /**
+     * "Is this a host that serves members?" — asked once, because three rules below depend on it
+     * and they must not disagree about the answer: refusing the published development token,
+     * offering the dev verification path, and how much the unauthenticated probe reveals.
+     *
+     * A declared CF_ENV (or NODE_ENV) wins. When neither is declared the cookie domain answers:
+     * a session scoped to anything that is not a `.test` host is being carried by real browsers on
+     * the public internet, so one forgotten App Setting must not quietly select the dev behaviour.
+     */
+    this.isProduction = (() => {
+      const declared = this.str('CF_ENV', '').toLowerCase() || this.str('NODE_ENV', '').toLowerCase();
+      if (declared) return declared === 'production';
+      return !/\.test$/i.test(this.cookieDomain.replace(/^\.+/, ''));
+    })();
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
     this.sessionCacheMax = this.int('CF_SESSION_CACHE_MAX', 512);
 
@@ -79,10 +93,12 @@ class Config {
     // A value published in this repository is not a secret. Outside development the default
     // means nobody set CF_INTERNAL_SECRET, so the service refuses to start rather than boot an
     // internal API that anyone who read the source can call (CONTRACTS §8).
-    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
       throw new Error(
-        'CF_INTERNAL_SECRET is still the published development default. '
-        + 'Set it to a long random value before running with CF_ENV=production.'
+        'Refusing to start: CF_INTERNAL_SECRET is the value published in this repository, '
+        + `and this host is not a development one (CF_COOKIE_DOMAIN=${this.cookieDomain}, `
+        + 'so production was derived without CF_ENV being set). '
+        + 'Set CF_INTERNAL_SECRET to the long random value the rest of the platform uses.'
       );
     }
 
@@ -122,7 +138,8 @@ class Config {
     this.marketSource = this.sourceMode('CF_MARKET_SOURCE');
     /**
      * Not a knob: staff reads people only through the account service's §4 internal API.
-     * Reported by /healthz and the diagnostics page so an operator can see the rule held.
+     * Reported by the diagnostics page and by /healthz to an operator, so whoever asks can see
+     * that the rule held rather than having to trust this file.
      */
     this.userSource = 'api';
     /** Legacy shared database the transitional sources read. */
@@ -135,8 +152,17 @@ class Config {
       max: this.int('CF_LEGACY_DB_POOL_MAX', 3),
       application_name: 'accofinder-staff-bridge',
     };
-    /** Dev-only: use the identity service's OTP path to verify an account. */
-    this.allowDevVerify = this.bool('CF_ALLOW_DEV_VERIFY_PATH', true);
+    /**
+     * Dev-only: use the identity service's OTP path to verify an account, for the local stack where
+     * no mailbox is wired. The production path is the §4 admin action `set_verified`, which the account
+     * service implements today.
+     *
+     * An unset environment must mean it is switched off. It used to default to `true`, which left a
+     * second way to raise `is_verified` enabled on the live desk wherever the admin action ever returns
+     * `bad_action` again — the same "a forgotten setting falls through to the dev behaviour" shape that
+     * the gateway rail on `payments` was closed for.
+     */
+    this.allowDevVerify = this.bool('CF_ALLOW_DEV_VERIFY_PATH', !this.isProduction);
 
     /**
      * The two role words this platform has ever used for its own people — the vocabulary the seed rows and

@@ -27,8 +27,8 @@ class UserDirectory {
     const viaApi = await this.identity.search({ q, role, capability, verified, suspended, page, perPage });
     if (!viaApi) {
       throw HttpError.unavailable(
-        'The account service exposes no user directory (CONTRACTS §4 GET /api/internal/users), '
-        + 'and staff reads identities over HTTP only.'
+        'The account service exposes no user directory, '
+        + 'and this desk reads identities over HTTP only.'
       );
     }
     this.counts.api += 1;
