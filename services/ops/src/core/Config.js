@@ -40,15 +40,32 @@ class Config {
     // ---- SSO cookie (set only by services/account; we read + validate) ------
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
+    /**
+     * "Is this a host that serves members?" — asked once so the two rules that depend on it
+     * cannot disagree: refusing the published development token, and how much the
+     * unauthenticated probe reveals.
+     *
+     * A declared CF_ENV (or NODE_ENV) wins. When neither is declared the cookie domain answers,
+     * because a session scoped to a host that is not a `.test` domain is being carried by real
+     * browsers on the public internet. Left to an unset CF_ENV alone, one forgotten App Setting
+     * would put this console back on its development behaviour.
+     */
+    this.isProduction = (() => {
+      const declared = this.str('CF_ENV', '').toLowerCase() || this.str('NODE_ENV', '').toLowerCase();
+      if (declared) return declared === 'production';
+      return !/\.test$/i.test(this.cookieDomain.replace(/^\.+/, ''));
+    })();
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
     this.sessionCacheMax = this.int('CF_SESSION_CACHE_MAX', 512);
 
     // ---- shared internal token (CONTRACTS §8) --------------------------------
     this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
       throw new Error(
-        'CF_INTERNAL_SECRET is still the published development default. '
-        + 'Set it to a long random value before running with CF_ENV=production.'
+        'Refusing to start: CF_INTERNAL_SECRET is the value published in this repository, '
+        + `and this host is not a development one (CF_COOKIE_DOMAIN=${this.cookieDomain}, `
+        + 'so production was derived without CF_ENV being set). '
+        + 'Set CF_INTERNAL_SECRET to the long random value the rest of the platform uses.'
       );
     }
 

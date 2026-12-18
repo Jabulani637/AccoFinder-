@@ -65,7 +65,7 @@ class PortalClient {
       // A portal that answers with its not_found code has the endpoint and lacks the row; a bare 404/405 means
       // the desk in front of us serves no /internal API, which is a configuration fault, not a missing listing.
       if (code === 'not_found') return null;
-      throw HttpError.unavailable(`The portal desk serves no ${path} (CONTRACTS §8.1)`, { peer: 'portal', status });
+      throw HttpError.unavailable(`The portal desk serves no ${path}`, { peer: 'portal', status });
     }
     if (status >= 400) {
       const message = (data && data.error && data.error.message) || `portal replied ${status}`;
@@ -97,7 +97,7 @@ class PortalClient {
       throw this.#unreachable(path, err);
     });
     const data = this.#unwrap(reply, path);
-    if (!data) throw HttpError.unavailable(`The portal desk serves no ${path} (CONTRACTS §8.1)`, { peer: 'portal' });
+    if (!data) throw HttpError.unavailable(`The portal desk serves no ${path}`, { peer: 'portal' });
     this.counts.api += 1;
     const rows = (data.listings || data.results || []).map((row) => this.normalise(row));
     return {
@@ -135,7 +135,7 @@ class PortalClient {
     const reply = await this.http.post(path, { to, reason, by: Number(by) }, this.headers(by))
       .catch((err) => { throw this.#unreachable(path, err); });
     const data = this.#unwrap(reply, path);
-    if (!data) throw HttpError.unavailable(`Portal serves no ${path} (CONTRACTS §8.3)`, { peer: 'portal' });
+    if (!data) throw HttpError.unavailable(`Portal serves no ${path}`, { peer: 'portal' });
     this.counts.api += 1;
     const listing = data.listing || data;
     return {

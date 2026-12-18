@@ -89,10 +89,29 @@ class App {
       const started = Date.now();
       res.on('finish', () => {
         if (req.path === '/healthz' || req.path.startsWith('/static')) return;
-        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+        this.logger.info(`${req.method} ${App.safeUrl(req)} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();
     };
+  }
+
+  /**
+   * The request line, in the form that is allowed into an access log.
+   *
+   * `req.originalUrl` is the obvious thing to write here and, on this desk, the wrong one. The
+   * operations user register is searched with `?q=<name, email or phone>`: a reviewer looking up one
+   * member would otherwise copy that member's address or number into a file that outlives the request
+   * and is readable by anyone holding the deployment slot. A couple of routes also carry a live
+   * credential in the path itself — an invitation is `/invite/<48 hex>` — so a long opaque run is
+   * cut to six characters, which is still enough to tie two lines about the same link together.
+   *
+   * What survives is the path and the *names* of the query parameters, which is everything the log is
+   * actually read for: which screen answered, to whom, with what status, and how slowly.
+   */
+  static safeUrl(req) {
+    const path = String(req.path || '/').replace(/\b[A-Za-z0-9]{32,}\b/g, (run) => `${run.slice(0, 6)}...`);
+    const keys = Object.keys(req.query || {});
+    return keys.length ? `${path}?${keys.join(',')}` : path;
   }
 
   /** State-changing API calls must carry X-Requested-With: fetch (docs/CONVENTIONS.md). */
@@ -142,7 +161,7 @@ class App {
       const error = err instanceof HttpError
         ? err
         : new HttpError(err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500, 'internal_error', (err && err.message) || 'Unexpected server error');
-      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
       if (res.headersSent) return;
       const publicError = error.code === 'internal_error'
         ? new HttpError(500, 'internal_error', 'Something went wrong on our side. Try again.')

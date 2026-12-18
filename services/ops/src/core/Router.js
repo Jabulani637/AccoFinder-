@@ -75,8 +75,18 @@ class Router {
     return [Router.wrap(this.auth.requireBoardPage())];
   }
 
+  /**
+   * The JSON surface a reviewer's page reads and writes.
+   *
+   * `xhrOnly` is not decoration here: six of these routes change a member's state (suspend, unsuspend,
+   * verify, unverify), and a `<form method="post">` on any other site can carry this desk's cookie with
+   * it. SameSite=Lax stops a cross-site <img> or POST from sending the cookie on most browsers today,
+   * which is a browser default rather than a decision — and `adminApi()`, `apiReadGuard()` and every
+   * other desk's write path already require the header. `xhrOnly` passes GET through untouched, so the
+   * reads on this list behave exactly as they did.
+   */
   boardApi() {
-    return [Router.wrap(this.auth.requireBoardApi())];
+    return [this.app.xhrOnly(), Router.wrap(this.auth.requireBoardApi())];
   }
 
   adminPage() {

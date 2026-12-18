@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const { HttpError } = require('../core/HttpError');
 
 /**
@@ -58,20 +59,52 @@ class AuthController {
     res.json({ ok: true, invalidated, role: user.role, redirect: this.config.accountUrl });
   };
 
+  /**
+   * GET /healthz + /api/health — red-or-green for the platform probe, and the wiring behind
+   * that colour for whoever operates this console.
+   *
+   * The route cannot require a session: Azure's probe and the deploy workflow's poll have no
+   * cookie, and the workflow decides whether a deploy landed from this answer. That is also why
+   * the open answer stops at "the service is up and its database answers". The database's user
+   * name, the listen port, the identity peer's internal base URL and whether a secret is set at
+   * all answer a different question — "what is here worth attacking?" — and a person browsing
+   * subdomains is not the one who asked it.
+   */
   health = async (req, res) => {
     const dbOk = this.db ? await this.db.health(700) : false;
     const transport = this.identity && this.identity.stats ? this.identity.stats.transport : null;
-    res.status(dbOk ? 200 : 503).json({
+    const body = {
       ok: dbOk,
       service: this.config.serviceName,
-      port: this.config.port,
       uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
-      db: { database: this.config.db.database, user: this.config.db.user, reachable: dbOk },
-      identity: transport,
-      internal_token: { configured: !!this.config.internalSecret },
-      login_url: this.config.loginUrl(this.selfUrl(req, '/')),
-    });
+    };
+    if (this.isOperator(req)) {
+      body.port = this.config.port;
+      body.db = { database: this.config.db.database, user: this.config.db.user, reachable: dbOk };
+      body.identity = transport;
+      body.internal_token = { configured: !!this.config.internalSecret };
+      body.login_url = this.config.loginUrl(this.selfUrl(req, '/'));
+    }
+    res.status(dbOk ? 200 : 503).json(body);
   };
+
+  /**
+   * A signed-in operator, or a machine that presents CONTRACTS §8's shared secret — compared in
+   * constant time, never echoed, and useless as a probe: a wrong token and a missing one get the
+   * same short answer.
+   * @param {{headers?:object, isOps?:boolean, user?:object}} req
+   * @returns {boolean}
+   */
+  isOperator(req) {
+    if (req.isOps || (req.user && this.auth.isOps(req.user))) return true;
+    const expected = this.config.internalSecret;
+    if (!expected) return false;
+    const given = String((req.headers && req.headers['x-internal-token']) || '');
+    if (!given) return false;
+    const a = Buffer.from(given, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 
   ready = async (req, res) => {
     const dbOk = this.db ? await this.db.health(700) : false;
