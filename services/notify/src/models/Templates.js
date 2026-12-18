@@ -285,6 +285,28 @@ class Templates {
         + ` for ${v.property_label || 'those properties'} has ended`
         + `${v.decision_note ? `: ${v.decision_note}` : '.'} Jobs already raised are not affected.`,
     },
+    /*
+     * The issue thread (db/migrations/2026-12-18-issue-thread.sql). Same lesson as the contract family above:
+     * `services/provider`'s IssueThreadService sends an event and its variables, so a kind that is not
+     * catalogued here would be refused by NotifyRequest.build for want of a title, and a resident's report
+     * would reach the host's queue with no bell rung for it. Two kinds, because the two moments need different
+     * answers from the reader — a report is "decide whether to send someone", a post is "someone answered".
+     */
+    'issue.reported': {
+      premium: ['email'],
+      title: (v) => v.place_label
+        ? `Issue reported at ${v.place_label}`
+        : `New maintenance report${v.request_title ? `: ${v.request_title}` : ''}`,
+      body: (v) => `${v.tenant_name || 'A resident'} reported "${v.request_title || 'a problem'}"`
+        + `${v.urgency && v.urgency !== 'standard' ? ` (${v.urgency})` : ''}`
+        + `${Templates.mediaNote(v)}. Open it on your desk to approve it and answer`,
+    },
+    'issue.post': {
+      premium: ['email'],
+      title: (v) => `${v.sender_name || 'Someone'} replied${v.request_title ? ` to “${v.request_title}”` : ''}`,
+      body: (v) => `${v.author_role === 'landlord' ? 'Your accommodation provider'
+        : v.author_role === 'provider' ? 'The service professional' : 'The resident'} says: ${Templates.clip(v.body || 'They added files.', 160)}${Templates.mediaNote(v)}`,
+    },
     generic: {
       premium: ['email'],
       title: () => 'AccoFinder notification',
@@ -329,6 +351,8 @@ class Templates {
     'contract.accepted': 'i-check',
     'contract.declined': 'i-close',
     'contract.revoked': 'i-close',
+    'issue.reported': 'i-wrench',
+    'issue.post': 'i-messages',
     generic: 'i-bell',
   };
 
@@ -363,6 +387,20 @@ class Templates {
     const raw = String(value === undefined || value === null ? '' : value).trim();
     if (!raw) return fallback;
     return /^R[\s\d]/i.test(raw) ? raw : `R ${raw}`;
+  }
+
+  /**
+   * " · 2 photos, 1 clip" for the two thread kinds, and nothing at all when no file came.
+   * A notice about a report is worth more with the evidence named: the host who reads "3 photos"
+   * opens the report, the one who reads "a problem" puts it off.
+   */
+  static mediaNote(vars = {}) {
+    const photos = Number(vars.photos || 0);
+    const videos = Number(vars.videos || 0);
+    const parts = [];
+    if (photos > 0) parts.push(`${photos} ${photos === 1 ? 'photo' : 'photos'}`);
+    if (videos > 0) parts.push(`${videos} ${videos === 1 ? 'clip' : 'clips'}`);
+    return parts.length ? ` · ${parts.join(' and ')}` : '';
   }
 
   /**

@@ -39,9 +39,8 @@
       <p><strong>Nothing here yet.</strong></p>
       <p class="muted">When an accommodation provider answers your application, a job gets assigned or a payment lands,
         the notification shows up here within seconds.</p>
-      <p class="cf-hint">Other services trigger this engine with
-        <code>POST /api/notify</code> — try the curl example in
-        <code>services/notify/README.md</code>.</p>
+      <p class="cf-hint">Anything AccoFinder needs you to know arrives here first — application answers,
+        job assignments, billing and account changes.</p>
     </div>
   <% } else { %>
     <ul class="nf-feed" id="nf-feed">
@@ -78,8 +77,7 @@
   <% } %>
 </div>
 
-<p class="cf-hint">IDs are internal to this service: <code>notification</code> and
-  <code>delivery</code> rows live in <code>acco_notify</code>, and the user behind them is resolved
-  over HTTP through the account service — never by reading its database.</p>
+<p class="cf-hint">The reference numbers on this page belong to AccoFinder's own records. Quote one to our
+  support team and they can find the message; it identifies nothing about anyone else.</p>
 
 <%- include('partials/foot') %>

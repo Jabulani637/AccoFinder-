@@ -71,14 +71,25 @@ class Config {
     // SSO cookie (set only by services/account; we read it, we never mint it)
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
+     * Whether this process may assume production rules. A declared CF_ENV (or NODE_ENV) wins;
+     * with none declared, a cookie domain outside the dev stack's `*.test` suffix can only mean
+     * a real deployment. notify is the desk that holds the mail and SMS credentials, so the
+     * fallback decided more than a log line: defaulting to `development` meant a forgotten
+     * CF_ENV left the internal token printed in this repository able to send messages.
+     */
+    this.isProduction = (() => {
+      const declared = this.str('CF_ENV', '').toLowerCase() || this.str('NODE_ENV', '').toLowerCase();
+      if (declared) return declared === 'production';
+      return !/\.test$/i.test(this.cookieDomain.replace(/^\.+/, ''));
+    })();
+    /**
      * The scheme a derived browser link gets, and the reason it is not always http: a production
      * deployment terminates TLS (App Service redirects plain http to https), so a link built as
      * `http://portal.<domain>` opens a redirect and carries no Secure session cookie. An operator
      * who names every sibling origin in the environment is unaffected — this only decides what an
      * unset key falls back to.
      */
-    this.publicScheme = this.str('CF_PUBLIC_SCHEME',
-      this.str('CF_ENV', 'development') === 'production' ? 'https' : 'http').toLowerCase();
+    this.publicScheme = this.str('CF_PUBLIC_SCHEME', this.isProduction ? 'https' : 'http').toLowerCase();
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
@@ -90,7 +101,7 @@ class Config {
     // A value published in this repository is not a secret. On a production host the
     // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
     // answering anyone who read the source (CONTRACTS §8).
-    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
       this.internalSecret = '';
     }
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);

@@ -8,9 +8,8 @@
 <div class="cf-page-head">
   <div>
     <h1>Notification usage</h1>
-    <p class="muted">What this account's premium channels have cost. The engine meters; it never charges —
-      <code>services/payments</code> pulls these rows with
-      <code>GET /internal/usage</code> and marks them billed afterwards.</p>
+    <p class="muted">What this account's premium channels have cost. This page only counts; billing is
+      raised separately against your AccoFinder account, and a send is marked billed once it is on a bill.</p>
   </div>
   <div class="row">
     <a class="cf-btn" href="/settings">Channels</a>
@@ -27,12 +26,12 @@
   <div class="cf-stat-card cf-stat-warn">
     <div class="cf-stat-label">Not yet billed</div>
     <div class="cf-stat-value"><%= fmt.cents(spend ? spend.unbilled_cost_minor : 0) %></div>
-    <div class="cf-stat-note"><%= fmt.count(spend ? spend.unbilled_sends : 0) %> rows with <code>billed = false</code></div>
+    <div class="cf-stat-note"><%= fmt.count(spend ? spend.unbilled_sends : 0) %> send<%= spend && spend.unbilled_sends === 1 ? '' : 's' %> not on a bill yet</div>
   </div>
   <div class="cf-stat-card">
     <div class="cf-stat-label">Unit prices</div>
     <div class="cf-stat-value"><%= fmt.cents(price.email) %> / <%= fmt.cents(price.sms) %></div>
-    <div class="cf-stat-note">from <code>CF_EMAIL_COST_MINOR</code> / <code>CF_SMS_COST_MINOR</code></div>
+    <div class="cf-stat-note">email / SMS, per send</div>
   </div>
 </div>
 

@@ -2,9 +2,8 @@
 <div class="cf-card">
   <h1>Nothing here</h1>
   <p class="muted"><%= fmt.label(error && error.message, 'That page or notification is not on your account.') %></p>
-  <p class="cf-hint">A notification addressed to somebody else is deliberately invisible: the inbox query,
-    the read endpoint and the detail route all filter on
-    <code>recipient_id = your account id</code>.</p>
+  <p class="cf-hint">A notification addressed to somebody else is invisible here on purpose. Every page of this
+    inbox shows only what was sent to your own account.</p>
   <div class="cf-form-actions">
     <a class="cf-btn cf-btn-primary" href="/">My notifications</a>
     <a class="cf-btn" href="/usage">Usage</a>

@@ -92,10 +92,25 @@ class App {
       const started = Date.now();
       res.on('finish', () => {
         if (req.path.startsWith('/static') || req.path.startsWith('/assets')) return;
-        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+        this.logger.info(`${req.method} ${App.safeUrl(req)} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();
     };
+  }
+
+  /**
+   * The request line as the access log may hold it: the path, with a long opaque run cut to six
+   * characters, plus the *names* of the query parameters and none of their values.
+   *
+   * This desk exists to address messages at people, so it is the service where a log line most easily
+   * becomes a list of members' email addresses and phone numbers — a `?to=` or a `?q=` typed once would
+   * sit in the file long after the send it described was answered. The transports already redact the
+   * recipient for the same reason (`transports/Transport.js`); this closes the other door.
+   */
+  static safeUrl(req) {
+    const path = String(req.path || '/').replace(/\b[A-Za-z0-9]{32,}\b/g, (run) => `${run.slice(0, 6)}...`);
+    const keys = Object.keys(req.query || {});
+    return keys.length ? `${path}?${keys.join(',')}` : path;
   }
 
   /**
@@ -146,7 +161,7 @@ class App {
           (err && err.message) || 'Unexpected server error',
           err && err.details
         );
-      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
       if (res.headersSent) return;
 
       const explained = error.status === 503 && ['identity_unavailable', 'database_unavailable'].includes(error.code);

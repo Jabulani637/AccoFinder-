@@ -66,8 +66,11 @@
 <div class="cf-card">
   <div class="nf-side-title">Where this comes from</div>
   <div class="nf-pad">
+    <% /* The label is the host the deployment actually points at, never a literal: a hardcoded
+         dev domain here would ride along to production on every inbox page. */ %>
+    <% const siteName = String(config.webUrl || '').replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/.*$/, '') || 'AccoFinder'; %>
     <div class="small muted">Every AccoFinder service hands its notifications to this one engine —
       nothing else sends mail or SMS. The bell on
-      <a href="<%= config.webUrl %>">accofinder.test</a> reads the same feed.</div>
+      <a href="<%= config.webUrl %>"><%= siteName %></a> reads the same feed.</div>
   </div>
 </div>

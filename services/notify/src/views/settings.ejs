@@ -27,7 +27,7 @@
   <div class="cf-card"><div class="cf-card-body">
     <strong>No premium access on this account yet.</strong>
     <p class="muted"><%= requireSubscription
-      ? 'Email and SMS need an active landlord Pro or Agency subscription, confirmed with services/payments.'
+      ? 'Email and SMS need an active Pro or Agency plan on this account.'
       : 'Switch a channel on below — the engine records it against your owner account.' %></p>
   </div></div>
 <% } %>
@@ -69,8 +69,8 @@
   <div class="cf-card-head">
     <div>
       <div class="cf-card-title">Usage so far</div>
-      <div class="cf-card-sub">Every accepted premium send writes a <code>notify.usage_log</code> row
-        with <code>billed = false</code>; services/payments invoices those rows later.</div>
+      <div class="cf-card-sub">Every premium email or SMS that goes out is counted against this account,
+        and appears on your next AccoFinder bill.</div>
     </div>
   </div>
   <% if (!spend || !spend.sends) { %>
