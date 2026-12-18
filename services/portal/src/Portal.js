@@ -1,5 +1,6 @@
 'use strict';
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 
 const { Config } = require('./core/Config');
@@ -538,62 +539,102 @@ class Portal {
     );
 
     // ---- liveness + identity (navbar.js calls /api/me on every page) -------------------------
+    /**
+     * These probes run without a session — a load balancer has no cookie — so what they answer
+     * is scoped to the question a probe asks. The identity cache's hit rate, how many uploaded
+     * files exist, which storage backend holds the photos and the sentence a failed connection
+     * produced are the operator's view of the same service, and they go out only to a caller
+     * carrying CONTRACTS §8's secret, compared in constant time.
+     * @param {{headers?:object}} req
+     * @returns {boolean}
+     */
+    const isOperator = (req) => {
+      const expected = this.config.internalSecret;
+      if (!expected) return false;
+      const given = String((req.headers && req.headers['x-internal-token']) || '');
+      if (!given || given.length !== expected.length) return false;
+      return crypto.timingSafeEqual(Buffer.from(given, 'utf8'), Buffer.from(expected, 'utf8'));
+    };
     /** CONTRACTS §4: no auth, no DB — the platform health probe. */
     router.get('/api/health', (req, res) => res.json({ status: 'ok', service: this.config.service }));
     router.get('/health', Http.wrap(async (req, res) => {
       const dbUp = await this.db.health().catch(() => false);
-      res.status(dbUp ? 200 : 503).json({
+      const body = {
         service: this.config.service,
         status: dbUp ? 'ok' : 'degraded',
         db: dbUp,
-        session_cache: this.auth.stats,
-        uploads: await this.photosCore.storedCount(),
-      });
+      };
+      if (isOperator(req)) {
+        body.session_cache = this.auth.stats;
+        body.uploads = await this.photosCore.storedCount();
+      }
+      res.status(dbUp ? 200 : 503).json(body);
     }));
     /**
      * GET /api/ready — dependency detail, per DEPLOYMENT §6. Only portal's own database
      * answers 503: an unreachable account service degrades the pages that need a live
      * session while the rest still render, so a load balancer must not drop this
      * instance for a peer outage — that would take working capacity with it (§9.2).
+     *
+     * Every public check is one of a few state words; `problems` carries what produced them and
+     * is operator-only, because a driver message quotes the host, the port and the role.
      */
     router.get('/api/ready', Http.wrap(async (req, res) => {
+      const operator = isOperator(req);
       const checks = { database: 'unknown', identity: 'unknown' };
+      const problems = {};
       let detail = 'ready';
       try {
         await this.db.health();
         checks.database = 'ok';
       } catch (err) {
-        checks.database = (err && err.message) || 'unreachable';
+        problems.database = (err && err.message) || 'unreachable';
+        checks.database = 'unreachable';
         detail = 'not_ready';
       }
       // The account probe rides the identity breaker, so an open circuit says so here in
       // the same words the other peers use rather than as a timeout to be interpreted.
       try {
         const { status } = await this.identity.http.get('/healthz');
-        checks.identity = status < 500 ? 'ok' : `account answered ${status}`;
+        checks.identity = status < 500 ? 'ok' : 'unreachable';
+        if (status >= 500) problems.identity = `account answered ${status}`;
       } catch (err) {
         const breaker = this.identity.http.breaker;
-        checks.identity = breaker && breaker.isBroken()
-          ? `circuit_open (${breaker.lastProblem})`
-          : ((err && err.message) || 'unreachable');
+        if (breaker && breaker.isBroken()) {
+          checks.identity = 'circuit_open';
+          problems.identity = `circuit_open (${breaker.lastProblem})`;
+        } else {
+          checks.identity = 'unreachable';
+          problems.identity = (err && err.message) || 'unreachable';
+        }
       }
       // A tripped breaker is a degradation, never a reason to leave the load balancer:
       // the feature around that peer is serving its fallback (§9.2).
       for (const [peer, state] of Object.entries(this.peerStatus())) {
-        checks[peer] = state;
-        if (detail === 'ready' && state !== 'ok') detail = 'degraded';
+        if (state === 'ok') {
+          checks[peer] = 'ok';
+          continue;
+        }
+        const [word, ...rest] = String(state).split(' (');
+        checks[peer] = word === 'closed' ? 'ok' : word;
+        if (rest.length) problems[peer] = String(state);
+        if (detail === 'ready') detail = 'degraded';
       }
       if (detail === 'ready' && checks.identity !== 'ok') detail = 'degraded';
 
-      res.status(detail === 'not_ready' ? 503 : 200).json({
+      const body = {
         status: detail,
         service: this.config.service,
         checks,
+        uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
+      };
+      if (operator) {
         // Not a probe: which backend holds the photos, and the origin a browser must be
         // able to reach for them. Wrong here means an unreachable <img src> everywhere.
-        media: this.media.describe(),
-        uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
-      });
+        body.media = this.media.describe();
+        if (Object.keys(problems).length) body.problems = problems;
+      }
+      res.status(detail === 'not_ready' ? 503 : 200).json(body);
     }));
     router.get('/api/me', handler(c.session, 'me'));
     router.post('/api/logout', handler(c.session, 'logout'));
@@ -646,6 +687,20 @@ class Portal {
     // Idempotent in payments (a job with an invoice reports that invoice), so the retry door a host
     // sees when a close-out could not reach the billing service is safe to press twice.
     form('/maintenance/:id(\\d+)/invoice', c.maintenance, 'invoice');
+    /*
+     * One job on its own page, because a resident's report arrives with photographs and a clip, and a card
+     * in a queue is not a screen anybody can triage from (db/migrations/2026-12-18-issue-thread.sql).
+     * Numeric ids, so `/maintenance/new` posted from the desk above can never land here.
+     *
+     * The reply route deliberately carries no upload middleware: portal's photo routes parse a body, this one
+     * forwards a stream. Buffering a host's 25 MB clip on the core that renders the desk is the same mistake
+     * twice, and provider owns the file rules anyway — so an error the host sees is provider's sentence, and
+     * the form must therefore be `multipart/form-data` with its target fixed to this page rather than a `next`
+     * field carried inside a body nothing on this side reads.
+     */
+    pages('/maintenance/:id(\\d+)', c.maintenance, 'show');
+    form('/maintenance/:id(\\d+)/reply', c.maintenance, 'reply');
+    form('/maintenance/:id(\\d+)/files/:attachment(\\d+)/delete', c.maintenance, 'deleteFile');
 
     // ---- §7: the host's own providers, and the work they raise for themselves ----------------
     // `/providers` finds somebody, `/contracts` is the record of who agreed. The two are separate pages
@@ -797,6 +852,16 @@ class Portal {
      * the answer that turns the statement into a check.
      */
     internal('/internal/properties/:id(\\d+)', 'property');
+
+    /**
+     * Who holds which unit (§8.1). `services/provider` asks this before it lets a maintenance report
+     * through as "a tenant reporting their own home" (src/core/MarketClient.js:16, and
+     * MaintenanceService §5's `tenancy_verified`), and until this line existed the probe only ever got
+     * portal's framework 404 back — so every report was filed unverified and the acceptance rule stayed
+     * a comment in a file instead of a check. The read is a pair (listing + applicant), never a list of
+     * a building's applicants: the caller is asking one question about one person.
+     */
+    internal('/internal/applications', 'internalApplications', 'get', c.applications);
 
     /**
      * Hybrid pricing's seeker-facing door (brief §4): `services/web` renders the cards and the

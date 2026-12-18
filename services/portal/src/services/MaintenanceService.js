@@ -76,6 +76,34 @@ class MaintenanceService {
   }
 
   /**
+   * `#call` for a request whose body is still arriving: the same two headers, the same envelope-to-HttpError
+   * translation, and no reading of the body. Refusals keep provider's sentence — "six photographs is the
+   * most one post holds" is the only advice that helps a host holding a phone full of pictures, and a
+   * generic "upload failed" would hide it.
+   */
+  async #pipe(route, { req, actor }) {
+    const headers = {
+      'X-Internal-Token': this.config.internalSecret,
+    };
+    if (actor) headers['X-Acting-User'] = String(actor);
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    if (req.headers['content-length']) headers['Content-Length'] = req.headers['content-length'];
+    let out;
+    try {
+      out = await this.http.request(route, { method: 'POST', headers, stream: req });
+    } catch (err) {
+      if (err instanceof HttpError) throw HttpError.upstream(`Maintenance service: ${err.message}`);
+      throw err;
+    }
+    if (!out.ok) {
+      const message = (out.data && out.data.error && out.data.error.message) || `maintenance service replied ${out.status}`;
+      Logger.warn(`provider POST ${route} → ${out.status}: ${message}`);
+      throw new HttpError(out.status >= 500 ? 502 : out.status, 'maintenance_service', message);
+    }
+    return out.data || {};
+  }
+
+  /**
    * GET /internal/requests?landlord_id= — this landlord's work orders, newest first.
    * Each row that has a job invoice gets one under `invoice`, read from payments in a single
    * call for the whole desk (§see PayClient.hostInvoices).
@@ -307,6 +335,65 @@ class MaintenanceService {
     };
     const data = await this.#call('POST', '/internal/requests', { body, actor: hostId });
     return data.request || {};
+  }
+
+  /**
+   * GET /internal/requests/:id/messages — one job, its report and its conversation, in the host's own
+   * reading. provider answers the thread and the `service_request` row together so a page cannot show a
+   * status beside a reply that the machine has already closed, and it refuses anyone who is not a party on
+   * the row before it answers — so this call being allowed at all is the authorisation check, not a
+   * courtesy. The invoice is portal's own read (payments, not provider), and only a closed job has one.
+   *
+   * @returns {Promise<object>} the thread payload with `request` shaped and `request.invoice` on it
+   */
+  async job(landlordId, requestId) {
+    const id = MaintenanceService.positive(requestId);
+    if (!id) throw HttpError.badRequest('A job id is required');
+    const params = new URLSearchParams({ by_user: String(landlordId) });
+    const data = await this.#call('GET', `/internal/requests/${id}/messages?${params}`, { actor: landlordId });
+    if (data.request && data.request.status === 'confirmed') await this.#readInvoices(landlordId, [data.request]);
+    return data;
+  }
+
+  /**
+   * The host's reply, with the browser's files still in the stream.
+   *
+   * portal parses no multipart body and stores no bytes of a tenant's report: the request that arrived from
+   * the tab is handed to provider untouched, which is the service that owns the size rules, the caps, and
+   * the disk (§8.1's "no other service reads your schema", applied to files as much as to SQL). `next`
+   * therefore rides the query string, because the body cannot be edited on the way through.
+   */
+  async reply(hostId, requestId, req) {
+    const id = MaintenanceService.positive(requestId);
+    if (!id) throw HttpError.badRequest('A job id is required');
+    const route = `/internal/requests/${id}/messages`;
+    const multipart = /multipart\/form-data/i.test(String(req.headers['content-type'] || ''));
+    if (multipart) return this.#pipe(route, { req, actor: hostId });
+    /*
+     * A body portal's own parser already read cannot be piped — those bytes are in memory, not on the
+     * socket, and a second read would wait forever. provider's route answers plain JSON for exactly this
+     * case (its multer returns early when the request is not multipart), so the text goes as JSON and no
+     * rule is invented here: only the transport differs. The field name is `body`, because that is what the
+     * form posts and what provider reads.
+     */
+    const data = await this.#call('POST', route, {
+      body: { body: MaintenanceService.words((req.body || {}).body) },
+      actor: hostId,
+    });
+    return data || {};
+  }
+
+  /**
+   * DELETE /internal/requests/:id/attachments/:attachment_id — take back a file the host posted (R6).
+   * No `by_user` from the form: the actor is the session, and provider decides from the row whose file it is.
+   */
+  async removeFile(hostId, requestId, attachmentId) {
+    const id = MaintenanceService.positive(requestId);
+    const file = MaintenanceService.positive(attachmentId);
+    if (!id || !file) throw HttpError.badRequest('A job id and a file id are required');
+    const params = new URLSearchParams({ by_user: String(hostId) });
+    return this.#call('DELETE',
+      `/internal/requests/${id}/attachments/${file}?${params}`, { actor: hostId });
   }
 
   /** @returns {number|null} a positive integer id, or null for "not given" — empty selects included. */

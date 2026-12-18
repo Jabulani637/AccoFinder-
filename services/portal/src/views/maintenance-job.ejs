@@ -1,0 +1,162 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+/*
+ * One maintenance job, worked from the top: what the resident reported, the photographs and the clip that came
+ * with it, everything said since, and the move that is yours to make.
+ *
+ * The payload is provider's and already side-aware (`IssueThreadService.read()` ran for THIS host):
+ * `can_reply`, `mine` and `can_delete` were computed for the person reading the page, so this view holds no
+ * access logic — being allowed to read it at all is the permission. The report's own columns arrive as
+ * `request` inside the same answer, which is why the status pill and the replies below it cannot disagree.
+ *
+ * The reply form is `multipart/form-data` and portal does not parse it: the bytes are piped to the service
+ * that owns the file rules, so the caps printed here are provider's caps and the refusal a host gets is
+ * provider's sentence about their own photograph.
+ */
+const t = thread || {};
+const rep = job || {};
+const status = rep.status || t.status || '';
+const posts = t.posts || [];
+const reportMedia = t.report_media || [];
+const caps = t.caps || {};
+/* Only these statuses have a design-system pill; the rest of the machine's states show as a plain chip. */
+const PILL = ['pending', 'accepted', 'declined', 'live', 'draft', 'submitted', 'rejected'];
+const STATUS = {
+  pending: 'Waiting for your decision',
+  approved: 'Approved — choose who to send',
+  assigned: 'Assigned to a service professional',
+  in_progress: 'Work under way',
+  completed: 'Finished — confirm to close it',
+  confirmed: 'Closed',
+  declined: 'Declined',
+  cancelled: 'Cancelled',
+};
+const ROLE = { tenant: 'The resident', landlord: 'You', provider: 'Service professional', other: 'A member' };
+const providerFor = (id) => (providers || []).filter((p) => String(p.user_id) === String(id))[0] || null;
+const assigned = rep.provider_id ? providerFor(rep.provider_id) : null;
+const room = t.remaining ? Number(t.remaining.media) : null;
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>
+    <%- include('partials/flash') %>
+
+    <div class="cf-card cf-job">
+      <div class="cf-card-head row spread">
+        <div class="grow">
+          <h1><%= rep.title || `Job #${t.request_id}` %></h1>
+          <div class="small muted">
+            <% if (rep.place_label) { %><%= rep.place_label %> · <% } %>
+            <%= rep.category_name || 'unspecified trade' %>
+            · raised <%= fmt.ago(rep.created_at) %>
+            <% if (rep.is_host_raised) { %> · you raised this<% } %>
+          </div>
+        </div>
+        <% if (PILL.includes(status)) { %>
+          <span class="cf-status cf-status-<%= status %>"><%= STATUS[status] || status %></span>
+        <% } else { %>
+          <span class="cf-chip"><%= STATUS[status] || status %></span>
+        <% } %>
+      </div>
+      <div class="cf-card-body">
+        <div class="row wrap">
+          <span class="cf-chip"><%= rep.urgency || 'standard' %></span>
+          <% if (rep.listing_label) { %><span class="cf-chip"><%= rep.listing_label %></span><% } %>
+          <% if (assigned) { %><span class="cf-chip">service professional <%= assigned.display_name %></span><% } else if (rep.provider_id) { %>
+            <span class="cf-chip">service professional #<%= rep.provider_id %></span>
+          <% } %>
+          <% if (rep.quote_zar) { %><span class="cf-chip"><%= fmt.money(rep.quote_zar) %> quoted</span><% } %>
+          <% if (rep.scheduled_for) { %><span class="cf-chip">visit <%= fmt.date(rep.scheduled_for) %></span><% } %>
+          <% if (rep.rating) { %><span class="cf-chip"><%= rep.rating %>/5 rated</span><% } %>
+          <% if (rep.contract_id) { %>
+            <span class="cf-chip"><%= rep.scope_note === 'single job' ? 'terms for this job only' : 'under an agreement' %></span>
+          <% } %>
+        </div>
+
+        <% if (rep.description) { %>
+          <p class="cf-job-desc"><%= rep.description %></p>
+        <% } else { %>
+          <p class="small muted">No further details were written when this was raised.</p>
+        <% } %>
+
+        <% if (reportMedia.length) { %>
+          <h2 class="cf-job-sub">Evidence with the report</h2>
+          <%- include('partials/job-media', { items: reportMedia, jobId: t.request_id }) %>
+        <% } %>
+
+        <% if (rep.landlord_note) { %>
+          <div class="small muted">Your note: <%= rep.landlord_note %></div>
+        <% } %>
+        <% if (rep.completion_notes) { %>
+          <div class="small muted">Service Professional's completion notes: <%= rep.completion_notes %></div>
+        <% } %>
+
+        <hr class="cf-divider">
+        <%- include('partials/job-moves', { request: rep, providers: providers }) %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head row spread">
+        <h2>Conversation</h2>
+        <span class="small muted"><%= posts.length %> <%= posts.length === 1 ? 'reply' : 'replies' %> · <%= t.media_count || 0 %> files</span>
+      </div>
+      <div class="cf-card-body">
+        <% if (!posts.length) { %>
+          <p class="muted">Nothing has been said since the report was filed. An answer here reaches the resident
+            and anyone assigned to the job.</p>
+        <% } %>
+        <% posts.forEach(function (post) { %>
+          <article class="cf-job-post<%= post.mine ? ' is-mine' : '' %>">
+            <header class="row wrap">
+              <span class="cf-chip"><%= ROLE[post.author_role] || post.author_name %></span>
+              <% if (post.author_role !== 'landlord') { %><span class="small muted"><%= post.author_name %></span><% } %>
+              <span class="small muted"><%= fmt.datetime(post.at) %></span>
+            </header>
+            <% if (post.body) { %><p class="cf-job-text"><%= post.body %></p><% } %>
+            <% if (post.attachments && post.attachments.length) { %>
+              <%- include('partials/job-media', { items: post.attachments, jobId: t.request_id }) %>
+            <% } %>
+          </article>
+        <% }); %>
+      </div>
+    </div>
+
+    <div class="cf-card">
+      <div class="cf-card-head"><h2>Answer</h2></div>
+      <div class="cf-card-body">
+        <% if (!t.can_reply) { %>
+          <p class="muted"><%= t.note || 'Replies are closed on this job.' %></p>
+        <% } else { %>
+          <form method="post" action="/maintenance/<%= t.request_id %>/reply"
+                enctype="multipart/form-data" class="cf-grid">
+            <div class="cf-field">
+              <label class="cf-label" for="job-reply">Your message</label>
+              <textarea class="cf-input" id="job-reply" name="body" rows="4" maxlength="4000"
+                        placeholder="e.g. Plumber is booked for Thursday morning; please leave the gate unlocked."></textarea>
+            </div>
+            <% if (room === 0) { %>
+              <p class="small muted">This job has used the files it can hold, so an answer here is text only.
+                Removing one of the photos above frees a slot.</p>
+            <% } else { %>
+              <div class="cf-field">
+                <label class="cf-label" for="job-reply-files">Photos or a clip <span class="muted">(optional — show what you found)</span></label>
+                <input class="cf-input cf-input-file" id="job-reply-files" type="file"
+                       name="<%= caps.field || 'media' %>" multiple accept="image/*,video/*">
+              </div>
+              <p class="small muted">
+                <%= caps.label || 'photos 6 × 5 MB, video 2 × 25 MB' %><% if (room !== null) { %> · <%= room %> file slot<%= room === 1 ? '' : 's' %> left on this job<% } %>.
+              </p>
+            <% } %>
+            <div class="row wrap">
+              <button type="submit" class="cf-btn cf-btn-primary">Send answer</button>
+              <a class="cf-btn" href="/maintenance">← Back to the desk</a>
+            </div>
+          </form>
+        <% } %>
+      </div>
+    </div>
+  </main>
+</div>
+<%- include('partials/foot') %>

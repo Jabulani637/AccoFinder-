@@ -1,6 +1,13 @@
 'use strict';
 const { Controller } = require('./Controller');
 const { Http } = require('../core/Http');
+/*
+ * Imported here because the file was missing it: two refusals in `decide()` — the full-room 409 and the
+ * no-bed-chosen 422 — raised `ReferenceError: HttpError is not defined` instead, and the catch below turned a
+ * deliberate refusal into a generic failure flash. A host who accepted an applicant into a room with no free
+ * bed was told something went wrong rather than being told to free a bed.
+ */
+const { HttpError } = require('../core/HttpError');
 const { Logger } = require('../core/Logger');
 const { AvailabilityService } = require('../services/AvailabilityService');
 
@@ -169,6 +176,39 @@ class ApplicationController extends Controller {
   static wantsAccept(body = {}) {
     const raw = String(body.decision ?? body.accept ?? '').trim().toLowerCase();
     return raw === 'accept' || raw === 'true';
+  }
+
+  /**
+   * GET /internal/applications?listing_id=&applicant_id=&status= — CONTRACTS §8.1, for `services/provider`.
+   *
+   * A thin answer on purpose: the caller is deciding whether a maintenance report is coming from somebody who
+   * lives at the address, so it needs the state, the date the landlord decided, and the date the member said
+   * yes. `status` is echoed back so a reader that asked for 'accepted' can see it got what it asked for rather
+   * than guessing from an empty array, which is the difference between "this person is not a tenant" and
+   * "this service could not tell".
+   *
+   * Both ids are required (see ApplicationService.pair): the route answers one question about one person, and
+   * refuses to be a listing-wide applicant dump.
+   */
+  async internalApplications(req, res) {
+    const listingId = Controller.id(req.query.listing_id);
+    const applicantId = Controller.id(req.query.applicant_id);
+    if (!listingId || !applicantId) {
+      throw HttpError.badRequest('listing_id and applicant_id are both required');
+    }
+    const status = String(req.query.status || '').trim() || null;
+    const row = await this.applicationService.pair({ listingId, applicantId, status });
+    return Http.ok(res, {
+      applications: row ? [{
+        id: String(row.id),
+        listing_id: String(row.listing_id),
+        applicant_id: String(row.applicant_id),
+        status: row.status,
+        move_in_date: row.move_in_date || null,
+        decided_at: row.decided_at || null,
+        confirmed_at: row.confirmed_at || null,
+      }] : [],
+    });
   }
 
   /**

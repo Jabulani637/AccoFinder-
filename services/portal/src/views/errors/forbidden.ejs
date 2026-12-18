@@ -13,7 +13,7 @@
         <% if (typeof me !== 'undefined' && me) { %>
           <p>You are signed in as <strong><%= me.full_name %></strong> (<%= me.email %>).</p>
         <% } else { %>
-          <p>We could not find a valid <code>cf_session</code> cookie for this browser.</p>
+          <p>This browser is not signed in, so there is nothing for this page to show you.</p>
         <% } %>
         <% if (typeof reason !== 'undefined' && reason === 'suspended') { %>
           <p>This account is suspended, so no desk on it is open — including this portal. Speak to the AccoFinder
