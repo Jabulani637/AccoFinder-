@@ -92,22 +92,16 @@ class HttpClient {
     throw last;
   }
 
-  /**
-   * One socket, one timeout. Rejects only when the peer could not be reached.
-   *
-   * Three body shapes, deliberately. `json` is the common one; `raw` exists for the role-application
-   * form, whose multipart bytes must reach the account service exactly as the browser sent them —
-   * the boundary is generated client-side, and re-encoding it here would mean owning a multipart
-   * parser in a service that has no business being a file store. `stream` is the same promise without
-   * holding the bytes: an issue report carries up to two video clips, and a buffered copy of 80 MB per
-   * upload on a B1 core is how a page that should work turns into an out-of-memory restart.
-   */
+  /** One socket, one timeout. Rejects only when the peer could not be reached. */
   #once(method, path, opts) {
     const target = this.buildUrl(path, opts.query);
-    const streaming = opts.stream !== undefined && opts.stream !== null;
-    const payload = streaming ? null : (opts.raw !== undefined && opts.raw !== null
+    // Two body shapes, deliberately. `json` is the common one; `raw` exists for the role-application
+    // form, whose multipart bytes must reach the account service exactly as the browser sent them —
+    // the boundary is generated client-side, and re-encoding it here would mean owning a multipart
+    // parser in a service that has no business being a file store.
+    const payload = opts.raw !== undefined && opts.raw !== null
       ? (Buffer.isBuffer(opts.raw) ? opts.raw : Buffer.from(opts.raw))
-      : (opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json), 'utf8')));
+      : (opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json), 'utf8'));
 
     const headers = { ...this.defaultHeaders, ...(opts.headers || {}) };
     if (opts.cookie) headers.cookie = opts.cookie;
@@ -115,17 +109,10 @@ class HttpClient {
       if (opts.json !== undefined) headers['content-type'] = 'application/json';
       headers['content-length'] = String(payload.length);
     }
-    // A caller that pipes a browser body forwards the browser's own content-type (boundary included)
-    // and content-length, so the peer sees the request it would have seen from the tab.
-    if (streaming && !headers['content-type'] && opts.contentType) headers['content-type'] = opts.contentType;
 
     const wantsBytes = !!opts.binary;
-    // A video upload is minutes of socket time on a phone connection, so the page's 2 s cap cannot apply
-    // to it; the caller names the budget it needs and this client keeps its own default for everything else.
-    const timeoutMs = Math.max(200, Number(opts.timeoutMs) || this.timeoutMs);
     const started = Date.now();
     let deadline = false;
-    let answered = false;
     return new Promise((resolve, reject) => {
       const req = this.transport.request(
         {
@@ -137,8 +124,6 @@ class HttpClient {
           headers,
         },
         (res) => {
-          // From here on the peer has given its answer; anything the upload socket does next is noise.
-          answered = true;
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => {
@@ -161,36 +146,18 @@ class HttpClient {
         },
       );
 
-      req.setTimeout(timeoutMs, () => {
+      req.setTimeout(this.timeoutMs, () => {
         deadline = true;
-        req.destroy(new Error(`${this.name} timed out after ${timeoutMs}ms`));
+        req.destroy(new Error(`${this.name} timed out after ${this.timeoutMs}ms`));
       });
-      /**
-       * A refusal that arrives while the body is still going up is the normal ending of a rejected
-       * upload: multer stops reading at the 7th file or the wrong header, provider answers 422/415, and
-       * the browser's pipe then dies on a socket nobody is reading. That broken pipe is NOT "the provider
-       * is down", and reporting it that way would hide the one sentence the person needs to fix their
-       * upload. So an error after `answered` is dropped, and the response we already have stands.
-       */
       req.on('error', (err) => {
-        if (answered) return;
         if (this.logger) this.logger.warn(`${this.name} request failed`, { path: target.pathname, message: err.message });
         const failure = new ServiceUnavailableError(this.name, err.message);
         failure.deadline = deadline;
         reject(failure);
       });
-      if (streaming) {
-        opts.stream.on('error', (err) => {
-          if (answered) return;
-          const failure = new ServiceUnavailableError(this.name, err.message);
-          failure.deadline = deadline;
-          reject(failure);
-        });
-        opts.stream.pipe(req);
-      } else {
-        if (payload) req.write(payload);
-        req.end();
-      }
+      if (payload) req.write(payload);
+      req.end();
     });
   }
 

@@ -40,8 +40,8 @@ class ApplicationService {
    */
   static DEMO_APP_ID_BASE = 9000000;
 
-  /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService?, community?}} deps */
-  constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService = null, community = null }) {
+  /** @param {{applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService?}} deps */
+  constructor({ applicationRepo, listingService, eventRepo, profileService, notify, logger, config, promotionService = null }) {
     this.applications = applicationRepo;
     this.listings = listingService;
     this.events = eventRepo;
@@ -53,8 +53,6 @@ class ApplicationService {
     // from every other place on the platform. Optional: no service, no discount, and a plain Apply at the
     // asking rent is a true price rather than a broken one.
     this.promotions = promotionService || null;
-    /** Optional: no community service wired means confirmation stays a receipt and opens no room. */
-    this.communities = community || null;
     this.logger = logger ? logger.child('applications') : null;
     /** @type {Map<string, Application>} key `${listingId}:${applicantId}` */
     this.fixtureStore = new Map();
@@ -489,58 +487,6 @@ class ApplicationService {
       reason: 'seeker withdrew',
     });
     return application;
-  }
-
-  /**
-   * The member answers the acceptance: "yes, I am moving in".
-   *
-   * The status is deliberately untouched. Portal's `decide()` wrote `accepted`, and that row is the host's
-   * record of what they decided — overwriting it with a fifth value would destroy the one fact the host's own
-   * desk still shows, and would make a declined-then-appealed thread unreadable. `confirmed_at` is the
-   * member's half of the same handshake, sitting beside it, which is why the guard is a status test plus a
-   * null test rather than a state machine.
-   *
-   * Confirming is also the door into the building's community room, so it is the one place the join is
-   * *pushed* rather than waited for. The join is soft: chat being down must not undo an acceptance the member
-   * already has, and `CommunityService.ensure()` re-drives it from `/community` on the next read.
-   *
-   * @returns {Promise<{application: Application, confirmed: boolean}>} `confirmed: false` is the idempotent
-   *   answer — the row was already confirmed, so nothing was written and the page says so.
-   */
-  async confirm(id, user) {
-    const application = await this.getOwned(id, user);
-    if (application.status !== 'accepted') {
-      throw new HttpError(409, 'not_confirmable',
-        `Only an approved application can be confirmed — this one is ${application.status}.`);
-    }
-    if (application.confirmedAt) return { application, confirmed: false };
-
-    if (application.isFixture) {
-      application.confirmedAt = new Date().toISOString();
-      this.fixtureStore.set(ApplicationService.key(application.listingId, application.applicantId), application);
-    } else {
-      const row = await this.applications.confirm(application.id, user.id);
-      // The row moved under us (withdrawn, or a second tab confirmed it) — report the truth, not a lie.
-      if (!row) throw new HttpError(409, 'not_confirmable',
-        'This application is no longer awaiting your confirmation — refresh to see where it stands.');
-      application.confirmedAt = row.confirmed_at;
-    }
-
-    await this.events.record(EventRepository.TYPES.APPLICATION_CONFIRMED, String(user.id), {
-      application_id: application.id,
-      listing_id: application.listingId,
-      applicant_user_id: user.id,
-      landlord_user_id: application.listing ? application.listing.landlordId : null,
-      confirmed_at: application.confirmedAt,
-    });
-
-    if (this.communities) {
-      const joined = await this.communities.joinOnConfirmation({ user, application });
-      if (joined && joined.error && this.logger) {
-        this.logger.warn('community join deferred', { listingId: application.listingId, message: joined.error });
-      }
-    }
-    return { application, confirmed: true };
   }
 }
 

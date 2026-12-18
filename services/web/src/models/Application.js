@@ -40,13 +40,6 @@ class Application {
     this.createdAt = props.createdAt ?? props.created_at ?? null;
     this.decidedAt = props.decidedAt ?? props.decided_at ?? null;
     /**
-     * When the member answered their own acceptance ("yes, I am moving in"). Null is not a refusal — it
-     * means they have not answered yet, which is the state the tracker page exists to nudge. Portal writes
-     * `decided_at` when a host decides; this column is the other half of that handshake, and it is what
-     * makes a member a resident of the building's community group.
-     */
-    this.confirmedAt = props.confirmedAt ?? props.confirmed_at ?? null;
-    /**
      * §6's frozen price. `quoted_rent_zar` is the figure the seeker was shown when they pressed Apply,
      * `agreed_rent_zar` the one a negotiation ended on, and `price_source` which of the two the words
      * "the rent" means here — the listing's asking rent, an offer both sides agreed, or a §3 discount that
@@ -132,18 +125,6 @@ class Application {
    * which is why the two views offer the money link here and nowhere else on these pages.
    */
   get isAccepted() { return this.status === 'accepted'; }
-  /**
-   * The member has answered the acceptance, so the platform may treat them as living there. This is the
-   * fact the community group is opened on, and the one a page prints as "confirmed for move-in".
-   */
-  get isConfirmed() { return Boolean(this.confirmedAt); }
-  /**
-   * The confirm button's condition, and the server-side rule in `ApplicationService.confirm` in one place:
-   * only an accepted row can be confirmed, and only once. A fixture row answers it in memory, so the demo
-   * host shows the same flow as a real one.
-   */
-  get canConfirm() { return this.status === 'accepted' && !this.confirmedAt; }
-  get confirmedAtLabel() { return this.confirmedAt ? new Date(this.confirmedAt).toISOString().slice(0, 10) : ''; }
   get incomeLabel() { return this.monthlyIncome === null ? '—' : Money.format(this.monthlyIncome); }
 
   /**
@@ -191,10 +172,6 @@ class Application {
       disclosure_shared: this.disclosureToken !== '',
       created_at: this.createdAt,
       decided_at: this.decidedAt,
-      // The member's own half of the handshake, and the button's condition, so a phone client can offer the
-      // confirmation without re-deriving it from two fields.
-      confirmed_at: this.confirmedAt,
-      can_confirm: this.canConfirm,
       /** §6's frozen price beside the source that explains it; `listing.rent_zar` below is today's asking. */
       quoted_rent_zar: this.quotedRentZar,
       agreed_rent_zar: this.agreedRentZar,

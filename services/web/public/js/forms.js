@@ -91,28 +91,6 @@
       });
   });
 
-  // ---- confirm an acceptance ----------------------------------------------
-  /* Two pages carry this button — the list and the tracker — so the redirect comes from the answer rather
-     than being guessed here: /api/applications/:id/confirm says which application it wrote, and the tracker
-     is where the fourth rail step lights up. The no-JS face posts to the same service call. */
-  CF.on('[data-cf-confirm]', 'submit', function (e, form) {
-    e.preventDefault();
-    const button = form.querySelector('[type=submit]');
-    const label = button ? button.textContent : '';
-    if (button) { button.disabled = true; button.textContent = 'Confirming…'; }
-    CF.post(form.getAttribute('action').replace('/applications/', '/api/applications/'), {})
-      .then(function (data) {
-        CF.toast(data && data.confirmed === false
-          ? 'That acceptance was already confirmed.'
-          : 'Confirmed — you are on the residents list.');
-        window.location.assign((data && data.redirect_url) || '/applications');
-      })
-      .catch(function (err) {
-        if (button) { button.disabled = false; button.textContent = label; }
-        CF.toast(err.message || 'Could not confirm that acceptance.');
-      });
-  });
-
   // ---- make an offer (hybrid pricing, brief §2) ---------------------------
   /* The same two faces as applying: this handler posts JSON to /api/listings/:id/offer, and the
      form's own `action` still works with scripting off. Both go to the same service call, so a

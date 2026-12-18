@@ -220,9 +220,6 @@ class WebApp {
     app.post('/api/listings/:id/report', loggedIn, reportBudget, this.h(api.report));
     app.get('/api/applications', loggedIn, this.h(application.listApi));
     app.post('/api/applications/:id/withdraw', loggedIn, this.h(application.withdrawApi));
-    // The member's half of the acceptance. `/applications/:id/confirm` below is the no-JS face of this same
-    // write, registered against the same controller method so the two cannot drift.
-    app.post('/api/applications/:id/confirm', loggedIn, this.h(application.confirmApi));
     app.post('/api/issues', loggedIn, this.h(issues.createApi));
     app.get('/api/notifications', this.h(notifications.bell));
     app.post('/api/notifications/read', this.h(notifications.read));
@@ -268,34 +265,12 @@ class WebApp {
     app.post('/offers/:id/respond', loggedIn, this.h(offers.respondForm));
     app.post('/bulk-apply', verified, this.h(listing.bulkApplyForm));
     app.post('/issues', loggedIn, this.h(issues.createForm));
-    /*
-     * The report's own page and the conversation on it (db/migrations/2026-12-18-issue-thread.sql).
-     * No `upload` middleware here, unlike the desk-application routes above: a report carries photographs and
-     * clips, and buffering 80 MB per upload on the same core that renders the feed is how a busy evening turns
-     * into a restart. The controller sees the still-unread stream and pipes it to provider, which owns the file
-     * rules, the caps and the storage. `next` therefore travels in the query string, because this service never
-     * looks at the body it is forwarding.
-     *
-     * Plain `:id`, like every other route on this app: Express 5's path-to-regexp refuses a `(\d+)` parameter
-     * pattern outright, and the id is validated in the controller (`Controller.idParam` → 404) anyway, which is
-     * one rule for `/issues/:id` and `/applications/:id` rather than a syntax only one of them happens to use.
-     */
-    app.get('/issues', loggedIn, this.h(issues.index));
-    app.get('/issues/:id', loggedIn, this.h(issues.show));
-    app.post('/issues/:id/reply', loggedIn, this.h(issues.replyForm));
-    app.post('/issues/:id/files/:attachment/delete', loggedIn, this.h(issues.deleteFileForm));
     app.get('/listing/:id/report', loggedIn, this.h(listing.report));
     app.get('/listing/:id/message', verified, this.h(listing.message));
     app.get('/applications', loggedIn, this.h(application.index));
     app.get('/applications/:id/conversation', loggedIn, this.h(application.conversation));
     app.get('/applications/:id', loggedIn, this.h(application.show));
     app.post('/applications/:id/withdraw', loggedIn, this.h(application.withdrawForm));
-    /**
-     * "Yes, I am moving in", as a form post. This is the write that turns an approved application into a
-     * resident, so it is also the moment the building's community room is opened — see
-     * ApplicationService.confirm for why the status itself is left alone.
-     */
-    app.post('/applications/:id/confirm', loggedIn, this.h(application.confirmForm));
     // §5's comparison of the seeker's own saved places. Logged-in rather than verified: a bookmark list
     // belongs to whoever made it, and the page writes nothing.
     app.get('/compare', loggedIn, this.h(compare.index));

@@ -25,9 +25,9 @@
           </div>
         <% } %>
         <% if (l.isDiscounted) { %>
-          <%# A discount window and an open negotiation on the same page have to be said apart, or a seeker
-              does arithmetic the platform will not do: the number they type is the number the landlord either
-              accepts or counters, and a discount running alongside it is not applied underneath it. %>
+          <!-- §3's window and §2's negotiation on the same page have to be said apart, or a seeker does
+               arithmetic the platform will not do: the number they type is the number the landlord either
+               accepts or counters, and a discount running alongside it is not applied underneath it. -->
           <div class="cf-info-tile">
             <strong>This place is on <%= l.promoLabel || 'a discount' %><% if (l.promoWindow) { %>, <%= l.promoWindow %><% } %>.</strong>
             The rent shown on the listing is the discounted one, and your asking rent is in the summary

@@ -68,31 +68,9 @@
     }
   }
 
-  /**
-   * Is anything actually chosen? A file input that still holds files is the whole reason this handler exists
-   * to be skipped: fetch() with a JSON body drops a <input type=file> without a trace, so the member would
-   * press "Post report", see a toast say it worked, and the photographs would never have left the phone. Letting
-   * the browser submit the real form sends the same multipart body a no-JavaScript browser sends.
-   */
-  function hasFiles(node) {
-    return Array.prototype.some.call(node.querySelectorAll('input[type=file]'), function (box) {
-      return Boolean(box.files && box.files.length);
-    });
-  }
-
   function send(e) {
-    const node = e.target;
-    if (hasFiles(node)) {
-      // The native submit carries the bytes; the button is disabled so a second press cannot queue a second
-      // report while a 25 MB clip is still going up, and the label says why the page has not moved.
-      const submit = node.querySelector('[type=submit]');
-      if (submit) {
-        submit.disabled = true;
-        submit.textContent = 'Uploading…';
-      }
-      return;
-    }
     e.preventDefault();
+    const node = e.target;
     const button = node.querySelector('[type=submit]');
     const errorBox = node.querySelector('[data-cf-composer-error]');
     const body = CF.formData(node);
@@ -129,58 +107,6 @@
     e.preventDefault();
     open(trigger);
   });
-
-  /*
-   * The chosen files, named before they are sent. A member who picked four photographs and a 60 MB clip is
-   * looking at a form that will refuse them, and the cheapest moment to say so is the one before the upload
-   * rather than the answer after it. The caps come off the input as rendered server-side from provider's own
-   * config, so this hint cannot disagree with the service that enforces it; when the page has no caps — the
-   * maintenance service was not answering when the feed rendered — only the tally is printed and nothing is
-   * claimed about the limit.
-   */
-  function megabytes(bytes) {
-    return (Math.max(0, Number(bytes) || 0) / 1048576).toFixed(1) + ' MB';
-  }
-
-  function describe(node, box) {
-    const out = node.querySelector('[data-cf-file-list]');
-    if (!out) return;
-    const files = box.files ? Array.prototype.slice.call(box.files) : [];
-    if (!files.length) {
-      out.textContent = '';
-      out.classList.remove('cf-file-hint-bad');
-      return;
-    }
-    const photoCap = Number(box.dataset.photoBytes) || 0;
-    const videoCap = Number(box.dataset.videoBytes) || 0;
-    const maxPhotos = Number(box.dataset.maxPhotos) || 0;
-    const maxVideos = Number(box.dataset.maxVideos) || 0;
-    const complaints = [];
-    let photos = 0;
-    let videos = 0;
-    files.forEach(function (file) {
-      const clip = /^video\//.test(file.type || '');
-      if (clip) videos += 1; else photos += 1;
-      const cap = clip ? videoCap : photoCap;
-      if (cap && file.size > cap) {
-        complaints.push(file.name + ' is ' + megabytes(file.size) + ', the limit for '
-          + (clip ? 'a clip' : 'a photo') + ' is ' + megabytes(cap));
-      }
-    });
-    if (maxPhotos && photos > maxPhotos) complaints.push(photos + ' photos chosen, ' + maxPhotos + ' is the most');
-    if (maxVideos && videos > maxVideos) complaints.push(videos + ' clips chosen, ' + maxVideos + ' is the most');
-    const total = files.reduce(function (n, f) { return n + f.size; }, 0);
-    out.textContent = files.length + (files.length === 1 ? ' file' : ' files') + ' · ' + megabytes(total)
-      + (complaints.length ? ' — ' + complaints.join('; ') : '');
-    out.classList.toggle('cf-file-hint-bad', complaints.length > 0);
-  }
-
-  document.addEventListener('change', function (e) {
-    const box = e.target;
-    if (!box || box.type !== 'file' || !box.hasAttribute('data-cf-files')) return;
-    const node = box.closest('form');
-    if (node) describe(node, box);
-  }, false);
 
   // Only the cards that really have a form collapse; the "log in first", "no
   // accepted application yet" and "provider is paused" states keep their markup.

@@ -33,22 +33,6 @@
       when: decided ? when(app.decidedAt) : (app.status === 'withdrawn' ? 'no date recorded' : 'when the accommodation provider answers'),
     },
   ];
-  /*
-   * The fourth dot is the member's own answer, and it exists because the column does:
-   * `applications.application.confirmed_at` (db/migrations/2026-12-18-acceptance-confirmed.sql). Until this
-   * row could be true the rail stopped at the decision — E7's comment about a dot that can never light up.
-   * Only an accepted application can reach it, which is why the step is pushed rather than always drawn.
-   */
-  if (app.status === 'accepted') {
-    steps.push({
-      label: app.isConfirmed ? 'Move-in confirmed' : 'Confirm you are moving in',
-      desc: app.isConfirmed
-        ? 'You are on this building\'s residents list'
-        : 'The residents\' questions and answers open once you say yes',
-      state: app.isConfirmed ? 'done' : 'now',
-      when: app.isConfirmed ? when(app.confirmedAt) : 'now',
-    });
-  }
   /* 13-track's heading is not the page's name — it is the step you are on, printed as a
      sentence ("Application received"). The rail below repeats the same words in smaller
      type; the heading is the one line a seeker reads first. Once the landlord has answered
@@ -179,15 +163,6 @@
     <% } %>
     <% if (!sent) { %>
       <a class="cf-btn" href="/applications/<%= app.id %>/conversation">Message accommodation provider</a>
-    <% } %>
-    <% if (app.canConfirm) { %>
-      <% /* The one write on this page that opens something else: confirming is what adds the member to the
-             building's community room, so the sentence says what the button does beyond the row. */ %>
-      <form method="post" action="/applications/<%= app.id %>/confirm" data-cf-confirm class="cf-inline-form">
-        <button class="cf-btn cf-btn-primary" type="submit">Confirm I am moving in</button>
-      </form>
-    <% } else if (app.isAccepted && app.isConfirmed) { %>
-      <span class="small muted">Confirmed <%= app.confirmedAtLabel %> · <a href="/community">Open the residents' questions</a></span>
     <% } %>
     <% if (app.canWithdraw) { %>
       <form method="post" action="/applications/<%= app.id %>/withdraw" data-cf-withdraw class="cf-inline-form">

@@ -5,11 +5,10 @@
  *
  * The mock prints the step the seeker is on as the `h1` ("Application received") with the
  * reference and the status chip on a line above it. `apply-success.ejs` builds that heading
- * out of the same three steps it draws the rail from, so the two can never disagree — and the
- * chip is printed only when it adds a word the heading does not already have. A declined row is
- * where that suppression bites; an accepted one has a fourth step ("Confirm you are moving in",
- * then "Move-in confirmed") that is the member's own, so the heading and the chip say different
- * true things and both are drawn.
+ * out of the same three steps it draws the rail from, so the two can never disagree — but the
+ * derivation has one edge the view has to answer: once the landlord has decided, the last step
+ * *is* the status word, and a heading of "Approved" under a chip reading "Approved" says the
+ * same thing twice. So the chip is printed only when it adds a word the heading does not have.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -45,35 +44,10 @@ test('a pending tracker is headed by the step that is live', async () => {
   assert.equal(html.includes('Track application'), false);
 });
 
-test('a declined tracker does not print the decision word twice', async () => {
-  const html = await render(row({ status: 'declined', decided_at: '2026-10-20T09:00:00Z' }));
-  assert.match(html, /<h1>Declined<\/h1>/);
-  assert.equal(html.includes('cf-status-declined'), false, 'no chip beside a heading that already says it');
-});
-
-test('an accepted tracker heads with the member\'s own step, so the chip still earns its place', async () => {
-  /*
-   * `applications.application.confirmed_at` gave an accepted application a step that is the member's to
-   * answer, so the live step is no longer the landlord's word. The rule the view holds — print the chip only
-   * when the heading does not already say it — now puts the chip back rather than dropping it, and that is the
-   * point of the test: a seeker whose heading reads "Confirm you are moving in" would otherwise lose the fact
-   * that the application was approved.
-   */
+test('a decided tracker does not print the decision word twice', async () => {
   const html = await render(row({ status: 'accepted', decided_at: '2026-10-20T09:00:00Z' }));
-  assert.match(html, /<h1>Confirm you are moving in<\/h1>/);
-  assert.match(html, /<span class="cf-status cf-status-accepted">Approved<\/span>/,
-    'the decision is a fact the heading no longer carries, so the chip carries it');
-  assert.match(html, /class="cf-tl-step is-now"[\s\S]*?Confirm you are moving in/,
-    'the live dot is the fourth step, not the decision');
-});
-
-test('a confirmed tracker stops at the member\'s own step', async () => {
-  const html = await render(row({
-    status: 'accepted', decided_at: '2026-10-20T09:00:00Z', confirmed_at: '2026-12-18T09:00:00Z',
-  }));
-  assert.match(html, /<h1>Move-in confirmed<\/h1>/);
-  assert.equal(html.includes('is-now'), false, 'nothing is waiting on anybody, so no dot is live');
-  assert.equal((html.match(/class="cf-tl-step/g) || []).length, 4);
+  assert.match(html, /<h1>Approved<\/h1>/);
+  assert.equal(html.includes('cf-status-accepted'), false, 'no chip beside a heading that already says it');
 });
 
 test('the rail stops at the three steps the applications row can prove', async () => {

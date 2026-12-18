@@ -12,10 +12,6 @@ class ApplicationRepository {
   static FIELDS = ['id', 'listing_id', 'applicant_id', 'status', 'message', 'move_in_date', 'occupants',
     'monthly_income', 'employment', 'decision_note', 'decision_letter', 'disclosure_token',
     'created_at', 'decided_at',
-    // The member's own "I accept" (§ the acceptance handshake). Nullable on purpose: an accepted row whose
-    // member has not answered yet is a real state the pages have to be able to show, and a `false` column
-    // would make every older row look like somebody had refused.
-    'confirmed_at',
     // §6's frozen price, read with the row every time: an application that quotes the listing's *current*
     // rent is the dispute the brief was written to prevent.
     'quoted_rent_zar', 'agreed_rent_zar', 'price_source', 'price_locked_at'];
@@ -98,23 +94,6 @@ class ApplicationRepository {
       `SELECT ${ApplicationRepository.COLUMNS}
        FROM applications.application WHERE listing_id = $1 AND applicant_id = $2`,
       [listingId, applicantId],
-    );
-  }
-
-  /**
-   * The member says "yes, I am moving in" to an acceptance. `status` is not touched: the landlord's
-   * decision is their record, and this is the member's answer beside it — which is why the guard is
-   * `status = 'accepted'` rather than a fifth value in the enum, and why a second press writes nothing.
-   *
-   * @returns {Promise<object|null>} the row, or null when it was not this member's accepted application
-   *   (or had already been confirmed) — the caller turns that into the page's "nothing changed" answer.
-   */
-  async confirm(id, applicantId) {
-    return this.db.one(
-      `UPDATE applications.application SET confirmed_at = now()
-       WHERE id = $1 AND applicant_id = $2 AND status = 'accepted' AND confirmed_at IS NULL
-       RETURNING ${ApplicationRepository.COLUMNS}`,
-      [id, applicantId],
     );
   }
 
