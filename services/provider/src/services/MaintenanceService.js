@@ -30,7 +30,7 @@ const { REQUEST_SOURCES } = require('../repositories/MaintenanceRepo');
  * Every state move is one transaction: row lock → guarded UPDATE → history → outbox.
  */
 class MaintenanceService {
-  constructor({ db, requests, contracts = null, profiles, directory, events, identity, market, logger, thread = null }) {
+  constructor({ db, requests, contracts = null, profiles, directory, events, identity, market, logger }) {
     this.db = db;
     this.requests = requests;
     /** §7: assigning a job is the second way an agreement comes into existence, and it is the same row. */
@@ -41,14 +41,6 @@ class MaintenanceService {
     this.identity = identity;
     this.market = market || null;
     this.logger = logger;
-    /**
-     * The issue thread (db/migrations/2026-12-18-issue-thread.sql): a tenant's report may arrive with
-     * photographs and a clip, and those rows live in `maintenance` like everything else written here. It is a
-     * collaborator rather than more methods on this class because a reply moves no state — see
-     * IssueThreadService's header. When no files are sent, `createRequest` never calls it, so a JSON caller
-     * sees the behaviour that shipped before.
-     */
-    this.thread = thread;
   }
 
   static requestId(raw) {
@@ -194,22 +186,8 @@ class MaintenanceService {
       this.requests.count(filters),
     ]);
     const rows = await this.#withPlaceContext(rawRows);
-    const shaped = rows.map((r) => MaintenanceService.shape(r));
-    /**
-     * What each row's thread holds, for the whole page in one statement. A host's queue wants to be sorted by
-     * "is anybody waiting on me", which `created_at` cannot answer: a job raised three weeks ago and answered
-     * an hour ago is not the stale one it looks like. A composition without a thread (or a caller that only
-     * wants ids) keeps the payload exactly as it was.
-     */
-    if (this.thread && shaped.length) {
-      const sums = await this.thread.summaries(shaped.map((r) => r.id));
-      for (const row of shaped) {
-        row.thread = sums.get(String(row.id))
-          || { photos: 0, videos: 0, posts: 0, last_activity_at: null, last_activity_label: '' };
-      }
-    }
     return {
-      requests: shaped,
+      requests: rows.map((r) => MaintenanceService.shape(r)),
       total,
       page,
       per_page: limit,
@@ -248,27 +226,14 @@ class MaintenanceService {
     const errors = {};
     const listingId = Validators.positiveId(input.listing_id);
     const propertyId = Validators.positiveId(input.property_id);
-    const namedTenant = Validators.positiveId(input.tenant_id);
+    const tenantId = Validators.positiveId(input.tenant_id);
     const byUser = Validators.positiveId(input.by_user !== undefined ? input.by_user : input.created_by);
 
     if (!listingId && !propertyId) {
       errors.listing_id = 'listing_id (the occupied home) or property_id (a building you own) is required';
     }
-    /*
-     * A report from inside a unit names its occupant — and the occupant is whoever the calling service says is
-     * acting, not whatever the form happens to carry. web pipes the member's raw multipart stream straight to
-     * this route without ever reading the body (that is how an 80 MB clip stays off the rendering core), so the
-     * field cannot come from the form. Deriving it from the actor is also the stronger of the two rules: a
-     * hidden `tenant_id` input would let one member file a report in another member's name and the §5 tenancy
-     * check below would pass it, because that other member does hold the accepted application. A body that
-     * names somebody else is therefore refused rather than obeyed.
-     */
-    const tenantId = namedTenant || byUser;
     if (listingId && !tenantId) {
-      errors.tenant_id = 'a report on a listing names its occupant — send tenant_id, or act as the member who lives there';
-    }
-    if (listingId && namedTenant && byUser && namedTenant !== byUser) {
-      errors.tenant_id = `tenant_id ${namedTenant} is not the acting user ${byUser}: a member reports only their own home`;
+      errors.tenant_id = 'tenant_id is required with a listing_id — a report from inside a unit names its occupant';
     }
 
     const title = Validators.text(input.title, { min: 3, max: 200, required: true, name: 'title' });
@@ -384,82 +349,56 @@ class MaintenanceService {
     }
 
     const raiser = byUser || (listingId && tenantId ? tenantId : landlordId);
-
-    /**
-     * A report's files are proved from their own headers and published BEFORE the row exists, so a member who
-     * picked nine photos is told "six is the maximum" without a half-written job appearing in the host's
-     * queue. `input.files` is multer's staging output, handed over by `InternalController` after it ran the
-     * thread's uploader: web forwards a multipart body byte-for-byte (§8.1), so the file the member picked is
-     * the file sniffed here. With no files this returns [] and the rest of the method is what it always was.
-     */
-    const staged = this.thread ? await this.thread.stageReportMedia(input.files || []) : [];
-    let created;
-    try {
-      created = await this.db.withTransaction(async (tx) => {
-        const row = await this.requests.insert(tx, {
-          listingId: listingId || null,
-          tenantId: tenantId || null,
-          landlordId,
-          categoryId,
-          title: title.value,
-          description: description.value,
-          urgency: urgency.value,
-          propertyId: propertyId || null,
-          source: source.value,
-          raisedBy: raiser,
-        });
-        // Same transaction as the job: an attachment row that survives without its request is a file no page
-        // can list, and one written without its bytes is a broken image on a host's screen.
-        if (staged.length) await this.thread.storeReportMedia(tx, row.id, raiser, staged);
-        await this.requests.insertHistory(tx, {
-          requestId: row.id, fromStatus: 'created', toStatus: 'pending',
-          note: ownershipVerified
-            ? (source.value === 'host_request' ? 'Job raised by the host' : 'Maintenance request raised')
-            : 'Job raised on the calling service’s assertion of ownership',
-          byUserId: raiser,
-        });
-        await this.#emit(tx, {
-          type: 'service_request.status.changed',
-          actor: String(raiser),
-          payload: {
-            request_id: Number(row.id), from: 'created', to: 'pending',
-            listing_id: listingId ? Number(listingId) : null,
-            property_id: propertyId ? Number(propertyId) : null,
-            landlord_id: Number(landlordId),
-            tenant_id: tenantId ? Number(tenantId) : null,
-            urgency: urgency.value,
-            source: source.value,
-            ownership_verified: ownershipVerified,
-            media: staged.length,
-          },
-        });
-        return row;
+    const created = await this.db.withTransaction(async (tx) => {
+      const row = await this.requests.insert(tx, {
+        listingId: listingId || null,
+        tenantId: tenantId || null,
+        landlordId,
+        categoryId,
+        title: title.value,
+        description: description.value,
+        urgency: urgency.value,
+        propertyId: propertyId || null,
+        source: source.value,
+        raisedBy: raiser,
       });
-    } catch (err) {
-      // The transaction wrote nothing, so the published bytes name no row. Take them back before the caller
-      // sees the refusal: a job that fails twice would otherwise leave a file on disk for every attempt.
-      if (staged.length) await this.thread.abandonReportMedia(staged);
+      await this.requests.insertHistory(tx, {
+        requestId: row.id, fromStatus: 'created', toStatus: 'pending',
+        note: ownershipVerified
+          ? (source.value === 'host_request' ? 'Job raised by the host' : 'Maintenance request raised')
+          : 'Job raised on the calling service’s assertion of ownership',
+        byUserId: raiser,
+      });
+      await this.#emit(tx, {
+        type: 'service_request.status.changed',
+        actor: String(raiser),
+        payload: {
+          request_id: Number(row.id), from: 'created', to: 'pending',
+          listing_id: listingId ? Number(listingId) : null,
+          property_id: propertyId ? Number(propertyId) : null,
+          landlord_id: Number(landlordId),
+          tenant_id: tenantId ? Number(tenantId) : null,
+          urgency: urgency.value,
+          source: source.value,
+          ownership_verified: ownershipVerified,
+        },
+      });
+      return row;
+    }).catch((err) => {
       // The foreign keys are the last true statement about an id when the listings service was not answering
       // (§9.3 lets the caller's assertion through), so a database error here is a fact about the request, not
       // a fault in this service. Left as it is, it surfaces as a 500 and the host's desk says "Something went
       // wrong on our side. Try again." — which invites them to retry the impossible building.
       throw MaintenanceService.referenceError(err, { propertyId, listingId, tenantId, landlordId });
-    }
+    });
 
     this.logger.info(`request #${created.id} ${source.value} `
       + `${listingId ? `listing=${listingId} tenant=${tenantId}` : `property=${propertyId}`} `
-      + `landlord=${landlordId} verified=${ownershipVerified ? 'yes' : 'caller-asserted'} media=${staged.length}`);
+      + `landlord=${landlordId} verified=${ownershipVerified ? 'yes' : 'caller-asserted'}`);
     const full = await this.requests.find(created.id);
     const [decorated] = await this.#withPlaceContext([full || created]);
     const shaped = MaintenanceService.shape(decorated);
     shaped.context = { ...context, verified: ownershipVerified };
-    shaped.media_count = staged.length;
-    /** The host is told a job arrived and how much evidence came with it. Nothing here depends on the
-     * notice going out: `NotifyClient.send` swallows its own failures, so a notify service that is down
-     * costs the bell, never the report the member just filed. */
-    if (this.thread) {
-      shaped.told = await this.thread.announceReport(shaped, { authorId: raiser, media: staged });
-    }
     return shaped;
   }
 
@@ -470,13 +409,6 @@ class MaintenanceService {
     const rows = await this.profiles.categories();
     return {
       categories: rows.map((c) => ({ id: Number(c.id), slug: c.slug, name: c.name })),
-      /*
-       * The upload caps ride along with the trade list because that is the one call every composer already
-       * makes. A form that guesses them says "25 MB each" on a desk configured for 100, and the member learns
-       * the real number from a refusal — which is the worst place to read a limit. Additive, so the consumers
-       * that only ever read `categories` (portal's picker) are unaffected.
-       */
-      uploads: this.thread ? this.thread.caps() : null,
     };
   }
 

@@ -583,21 +583,8 @@ test('R8: only the media root is mounted, so a document directory cannot be read
   assert.match(config, /this\.storageDir = path\.resolve\(this\.rootDir, this\.str\('CF_STORAGE_DIR', path\.join\('storage', 'media'\)\)\)/,
     'the default is still storage/media, now with an override for a deployment whose docroot is replaced on release');
   assert.match(config, /this\.uploads = \{[\s\S]*?storeRoot: this\.storageDir/, 'the store root is that directory');
-  assert.match(app, /express\.static\(config\.storageDir/,
+  assert.match(app, /config\.uploads\.publicPrefix,\s*\n?\s*express\.static\(config\.storageDir/,
     'App serves exactly storage/media, under /media, and nothing else');
-  /**
-   * …with one deliberate exception, asserted rather than trusted. A static mount cannot ask who is
-   * calling, and `issue-media` holds the inside of a tenant's home, so the mount is now a wrapper that
-   * declines that prefix. Both halves are pinned: a handler must still be attached (otherwise the
-   * whole /media root silently stops serving job photos), and the decline must reach a route that
-   * resolves the session (otherwise a fall-through is just a 404 with better manners).
-   */
-  assert.match(app, /config\.uploads\.publicPrefix,\s*\(req, res, next\) =>/,
-    'the mount wraps the static handler rather than handing it the prefix directly');
-  assert.match(app, /startsWith\(threadPrefix\)\)\s*return next\(\)/,
-    'a thread file falls through instead of being served anonymously');
-  assert.match(src('core/Router.js'), /uploads\.publicPrefix\}\/\$\{this\.config\.uploads\.issuePrefix\}\/:file[\s\S]{0,160}requireAnyUser/,
-    'the fall-through lands on a route that reads the cookie before it opens the file');
   const mounted = [...app.matchAll(/express\.static\(([^,)]+),/g)].map((m) => m[1].trim());
   assert.deepEqual(mounted.sort(), ['config.publicDir', 'config.sharedUiDir', 'config.storageDir'],
     'three roots, all of them deliberate — the service directory and the storage parent are not among them');

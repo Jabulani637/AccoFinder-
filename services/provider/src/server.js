@@ -18,7 +18,6 @@ const { DirectoryRepo } = require('./repositories/DirectoryRepo');
 const { MaintenanceRepo } = require('./repositories/MaintenanceRepo');
 const { ContractRepo } = require('./repositories/ContractRepo');
 const { EventRepo } = require('./repositories/EventRepo');
-const { IssueThreadRepo } = require('./repositories/IssueThreadRepo');
 
 const { MediaStore } = require('./core/MediaStore');
 const { Photos } = require('./core/Photos');
@@ -28,7 +27,6 @@ const { JobService } = require('./services/JobService');
 const { JobPhotoService } = require('./services/JobPhotoService');
 const { MaintenanceService } = require('./services/MaintenanceService');
 const { ContractService } = require('./services/ContractService');
-const { IssueThreadService } = require('./services/IssueThreadService');
 
 const { SessionController } = require('./controllers/SessionController');
 const { DashboardController } = require('./controllers/DashboardController');
@@ -39,7 +37,6 @@ const { ProfileController } = require('./controllers/ProfileController');
 const { DirectoryController } = require('./controllers/DirectoryController');
 const { RatingsController } = require('./controllers/RatingsController');
 const { NotificationController } = require('./controllers/NotificationController');
-const { MediaController } = require('./controllers/MediaController');
 const { InternalController } = require('./controllers/InternalController');
 
 /**
@@ -73,7 +70,6 @@ class ProviderPortal {
       maintenance: new MaintenanceRepo(this.db),
       contracts: new ContractRepo(this.db),
       events: new EventRepo(this.db),
-      thread: new IssueThreadRepo(this.db),
     };
 
     /** Completion-photo bytes: staged outside the published tree, then written under storage/media. */
@@ -134,19 +130,6 @@ class ProviderPortal {
       jobPhotos: this.services.jobPhotos,
       pay: this.pay,
     });
-    /**
-     * The issue thread (db/migrations/2026-12-18-issue-thread.sql) — built after `photos`, because a post's
-     * files go through the same prove-then-publish pipeline a provider's completion photos do, and after
-     * `contracts`, because the same people the agreement is between are the people allowed to write here.
-     */
-    this.services.thread = new IssueThreadService({
-      config: this.config,
-      photos: this.photos,
-      thread: this.repos.thread,
-      identity: this.identity,
-      notify: this.notify,
-      logger: this.logger,
-    });
     this.services.maintenance = new MaintenanceService({
       db: this.db,
       requests: this.repos.maintenance,
@@ -157,7 +140,6 @@ class ProviderPortal {
       identity: this.identity,
       market: this.market,
       logger: this.logger,
-      thread: this.services.thread,
     });
 
     this.controllers = {
@@ -171,15 +153,12 @@ class ProviderPortal {
       photos: new JobPhotoController({
         jobPhotos: this.services.jobPhotos, photos: this.photos, config: this.config,
       }),
-      /** Thread media, which is no longer a static file — see controllers/MediaController. */
-      media: new MediaController({ thread: this.services.thread, config: this.config, logger: this.logger }),
       profile: new ProfileController({ profile: this.services.profile, jobs: this.services.jobs }),
       directory: new DirectoryController({ profile: this.services.profile }),
       ratings: new RatingsController({ jobs: this.services.jobs }),
       notifications: new NotificationController({ notify: this.notify, config: this.config }),
       internal: new InternalController({
-        maintenance: this.services.maintenance, contracts: this.services.contracts,
-        thread: this.services.thread, logger: this.logger,
+        maintenance: this.services.maintenance, contracts: this.services.contracts, logger: this.logger,
       }),
     };
 

@@ -69,19 +69,9 @@ class App {
      * `storage/media` and nothing else — a provider's paperwork goes to a directory outside it,
      * so "we never publish the documents" is a fact about the layout rather than a rule to
      * remember. Names are uuids, so the bytes never change once a browser has them.
-     *
-     * One prefix is deliberately not served here: `issue-media` is the inside of somebody's home,
-     * photographed by the person living there and shared with three people. A static mount cannot
-     * ask who is calling, so those files fall through to the authorised route in Router, which
-     * reads the attachment row and applies the same party rule the thread itself uses.
      */
-    const serveMedia = express.static(config.storageDir, { maxAge: '7d', index: false, dotfiles: 'deny' });
-    /** Inside a mount, `req.url` is relative to it: `/issue-media/<uuid>.jpg`. */
-    const threadPrefix = `/${String(config.uploads.issuePrefix || 'issue-media').replace(/^\/+|\/+$/g, '')}/`;
-    this.http.use(config.uploads.publicPrefix, (req, res, next) => {
-      if (String(req.url).startsWith(threadPrefix)) return next();
-      return serveMedia(req, res, next);
-    });
+    this.http.use(config.uploads.publicPrefix,
+      express.static(config.storageDir, { maxAge: '7d', index: false, dotfiles: 'deny' }));
 
     this.http.use(this.auth.readToken());
     this.http.use(this.viewLocals());
@@ -109,25 +99,10 @@ class App {
       res.on('finish', () => {
         const media = this.config.uploads.publicPrefix;
         if (req.path.startsWith('/static') || req.path.startsWith('/assets') || req.path.startsWith(media)) return;
-        this.logger.info(`${req.method} ${App.safeUrl(req)} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();
     };
-  }
-
-  /**
-   * The request line in the form an access log may hold: the path, with a long opaque run cut to six
-   * characters, plus the *names* of the query parameters and none of their values.
-   *
-   * This desk filters its job list by suburb, status and free text, and a vendor pasting a client's
-   * reference or address into that box would otherwise have it written into a file that outlives the
-   * request. The path and the parameter names still answer what the log is kept for: which screen,
-   * which member, what status, how slowly.
-   */
-  static safeUrl(req) {
-    const path = String(req.path || '/').replace(/\b[A-Za-z0-9]{32,}\b/g, (run) => `${run.slice(0, 6)}...`);
-    const keys = Object.keys(req.query || {});
-    return keys.length ? `${path}?${keys.join(',')}` : path;
   }
 
   /**
@@ -175,7 +150,7 @@ class App {
           (err && err.message) || 'Unexpected server error',
           err && err.details
         );
-      if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
+      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
       if (res.headersSent) return;
 
       const identityDown = error.status === 503 && error.code === 'identity_unavailable';
