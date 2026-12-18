@@ -26,12 +26,7 @@ class ChatService {
       landlord_user_id: Number(landlordUserId) || landlordUserId,
       first_message: firstMessage || ChatService.FIRST_MESSAGE,
     };
-    /**
-     * `X-Requested-With: fetch` because chat's POST /api/conversations enforces the estate's write
-     * header (CONVENTIONS.md), and this is a server-to-server call that forwards the landlord's cookie
-     * rather than a browser's own request — services/web sends the same header for the same route.
-     */
-    const headers = { 'X-Acco-Service': this.config.service, 'X-Requested-With': 'fetch' };
+    const headers = { 'X-Acco-Service': this.config.service };
     if (cookie) headers.Cookie = cookie;
 
     const { status, ok, data } = await this.http.post('/api/conversations', body, headers);

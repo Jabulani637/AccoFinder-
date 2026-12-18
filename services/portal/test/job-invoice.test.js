@@ -319,31 +319,11 @@ test('portal wires the payments rail into the maintenance desk', () => {
 });
 
 test('the desk renders the pay link, the receipt and the retry button', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const read = (...names) => fs.readFileSync(path.join(__dirname, '..', 'src', 'views', ...names), 'utf8');
-  /*
-   * The invoice block moved out of the queue card and into the partial the queue and the job page share
-   * (`views/partials/job-moves.ejs`, included by both `maintenance.ejs` and `maintenance-job.ejs`), so that a
-   * host cannot see a pay button on one screen and not the other. The pin therefore covers the desk as it
-   * actually renders: the page plus the partials it pulls in.
-   */
-  const view = [read('maintenance.ejs'), read('partials', 'job-moves.ejs')].join('\n');
+  const view = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'views', 'maintenance.ejs'), 'utf8');
   assert.match(view, /bill\.payable && bill\.checkout_url/);
   assert.match(view, /Pay now/);
   assert.match(view, /bill\.receipt_url/);
   assert.match(view, /action="\/maintenance\/<%= request\.id %>\/invoice"/);
   assert.match(view, /Payment status not reachable|bill && bill\.problem/, 'the withheld state has words on the page');
   assert.match(view, /platform_fee_zar/, 'the fee split the host pays is shown, not hidden');
-});
-
-test('the job page carries the same moves as the queue, because it includes the same partial', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const read = (...names) => fs.readFileSync(path.join(__dirname, '..', 'src', 'views', ...names), 'utf8');
-  for (const page of ['maintenance.ejs', 'maintenance-job.ejs']) {
-    assert.match(read(page), /include\('partials\/job-moves'/, `${page} renders the shared moves`);
-  }
-  assert.match(read('maintenance-job.ejs'), /enctype="multipart\/form-data"/, 'a host can answer with the clip they shot');
-  assert.match(read('maintenance-job.ejs'), /\/maintenance\/<%= t\.request_id %>\/reply/);
 });

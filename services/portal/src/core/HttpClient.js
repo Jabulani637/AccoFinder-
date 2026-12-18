@@ -1,6 +1,4 @@
 'use strict';
-const http = require('node:http');
-const https = require('node:https');
 const { HttpError } = require('./HttpError');
 const { Logger } = require('./Logger');
 
@@ -25,15 +23,8 @@ const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
  *
  * An HTTP status answers both ways: a 500 proves the peer is alive, so it is returned to
  * the caller as a normal result and never retried and never counted as a breaker failure.
- *
- * Two body shapes, not one. `body` is JSON, which is almost every call here; `stream` pipes a browser
- * request straight through to the peer without holding its bytes, which is how a host's reply reaches
- * provider with a clip attached (§ thread). See `request()`.
  */
 class HttpClient {
-  /** The budget a piped upload gets: minutes of socket on a phone connection, not the desk's 2 s page cap. */
-  static UPLOAD_TIMEOUT_MS = 120000;
-
   /**
    * @param {{baseUrl: string, timeoutMs?: number, name?: string,
    *          breaker?: CircuitBreaker, retries?: number}} [options]
@@ -49,14 +40,10 @@ class HttpClient {
 
   /**
    * @param {string} route path starting with '/'
-   * @param {{method?: string, body?: object, headers?: object, stream?: object, timeoutMs?: number}} [options]
-   *   `stream` is a Node readable (an incoming browser request) whose bytes are piped to the peer as the
-   *   request body, with the caller's own `content-type`/`content-length` headers. It exists for the issue
-   *   thread's replies: a host attaches a clip, and a service that buffers 25 MB per upload on the core that
-   *   renders its desk is one busy evening away from a restart. Pass it instead of `body`.
+   * @param {{method?: string, body?: object, headers?: object}} [options]
    * @returns {Promise<{status: number, ok: boolean, data: object}>}
    */
-  async request(route, { method = 'GET', body, headers = {}, stream = null, timeoutMs = 0 } = {}) {
+  async request(route, { method = 'GET', body, headers = {} } = {}) {
     const verb = String(method).toUpperCase();
     if (this.breaker && !this.breaker.allow()) {
       this.stats.refused += 1;
@@ -74,9 +61,7 @@ class HttpClient {
       }
       try {
         // eslint-disable-next-line no-await-in-loop
-        const result = stream
-          ? await this.#pipe(route, verb, headers, stream, Number(timeoutMs) || 0)
-          : await this.#once(route, verb, body, headers);
+        const result = await this.#once(route, verb, body, headers);
         if (this.breaker) this.breaker.onSuccess();
         return result;
       } catch (err) {
@@ -90,66 +75,6 @@ class HttpClient {
     if (this.breaker) this.breaker.onFailure(last.message);
     throw last;
   }
-
-  /**
-   * The streaming face: `node:http` rather than fetch, because fetch cannot hand back a response that
-   * arrived while the body was still going up. That case is the ordinary ending of a refused upload —
-   * provider stops reading at the 7th file, answers 422, and the browser's pipe then dies on a socket
-   * nobody is draining. Reported as a connection failure it reads "the maintenance service is not
-   * responding", which is the sentence that sends a host reloading instead of cropping a photo.
-   */
-  async #pipe(route, method, headers, stream, timeoutMs) {
-    const target = new URL(`${this.baseUrl}${route}`);
-    const transport = target.protocol === 'https:' ? https : http;
-    const budget = Math.max(1000, timeoutMs || HttpClient.UPLOAD_TIMEOUT_MS);
-    return new Promise((resolve, reject) => {
-      let answered = false;
-      let deadline = false;
-      const req = transport.request(
-        {
-          protocol: target.protocol,
-          hostname: target.hostname,
-          port: target.port || (target.protocol === 'https:' ? 443 : 80),
-          path: `${target.pathname}${target.search}`,
-          method,
-          headers: { Accept: 'application/json', ...headers },
-        },
-        (res) => {
-          answered = true;
-          const chunks = [];
-          res.on('data', (c) => chunks.push(c));
-          res.on('end', () => {
-            const status = res.statusCode || 0;
-            const text = Buffer.concat(chunks).toString('utf8');
-            let data = {};
-            if (text) {
-              try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 500) }; }
-            }
-            resolve({ status, ok: status >= 200 && status < 300, data });
-          });
-        }
-      );
-      req.setTimeout(budget, () => {
-        deadline = true;
-        req.destroy(new Error(`${this.name} upload timed out after ${budget}ms`));
-      });
-      req.on('error', (err) => {
-        if (answered) return;
-        Logger.warn(`${this.name} stream failed ${method} ${route}: ${err.message}`);
-        const failure = HttpError.upstream(`${this.name} service is not responding`);
-        failure.deadline = deadline;
-        reject(failure);
-      });
-      stream.on('error', (err) => {
-        if (answered) return;
-        const failure = HttpError.upstream(`${this.name} upload could not be read: ${err.message}`);
-        failure.deadline = deadline;
-        reject(failure);
-      });
-      stream.pipe(req);
-    });
-  }
-
 
   /** One socket, one timeout. Rejects only when the peer could not be reached. */
   async #once(route, method, body, headers) {
