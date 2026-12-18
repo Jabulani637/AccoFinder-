@@ -22,7 +22,6 @@ No new moderation system is introduced; oversized payloads are rejected outright
 
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 from typing import Any
@@ -32,6 +31,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.core.errors import AuthError, NotFoundError, UnprocessableError
+from app.core.internal import is_internal_caller
 from app.models.chat import unique_ints
 from app.services.chat_hub import ChatHub
 
@@ -83,13 +83,14 @@ async def _read_capped(request: Request, limit: int = MAX_REQUEST_BYTES) -> byte
 def require_internal_token(request: Request) -> None:
     """401 unless ``X-Internal-Token`` matches the shared secret (constant time)."""
     expected = request.app.state.config.internal_secret
-    given = request.headers.get("x-internal-token", "")
     # Refusing when the secret is unset beats accepting anything — in production the config
     # value is forced empty, which locks this endpoint rather than leaving it open.
     if not expected:
         log.error("CF_INTERNAL_SECRET is empty — internal API locked")
         raise AuthError("Internal API is not configured", code="internal_token_unconfigured")
-    if not given or not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+    # The same comparison the probes use to decide how much to reveal (app/core/internal.py), so
+    # the two can never disagree about what a valid caller is.
+    if not is_internal_caller(request):
         log.warning("rejected internal call %s %s (bad or missing X-Internal-Token)",
                     request.method, request.url.path)
         raise AuthError("Internal API: send a valid X-Internal-Token header")
@@ -193,6 +194,105 @@ async def post_internal_message(request: Request) -> JSONResponse:
         content={"message": {"id": message.id, "conversation_id": message.conversation_id,
                              "seq": message.seq, "kind": message.kind}},
     )
+
+
+# --------------------------------------------------------------------- a building's room
+@router.post("/internal/community")
+async def join_community(request: Request) -> JSONResponse:
+    """Create-or-find one accommodation's residents' room and put a member in it.
+
+    Called by ``services/web`` when a member confirms an acceptance: web holds the fact (an accepted
+    application whose member has answered), this service holds the rows, and the pair never crosses. The
+    write is idempotent — `ensure_community` is an upsert against the partial unique index — because the
+    page that shows the room re-drives the join on every read until chat answers, and a member must not end
+    up in two rooms or in a room twice.
+
+    Body ``{listing_id, user_id}``; both must name a real row here, because a room for a listing that does
+    not exist is a dead end and a participant who does not exist is a hole in the member list.
+    """
+    require_internal_token(request)
+
+    try:
+        raw = await _read_capped(request)
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise UnprocessableError("body must be valid JSON", code="invalid_message") from None
+    if not isinstance(data, dict):
+        raise UnprocessableError("body must be a JSON object", code="invalid_message")
+
+    listing_id = _require_positive_int(data, "listing_id")
+    user_id = _require_positive_int(data, "user_id")
+
+    conversations = request.app.state.conversations
+    listing = await run_in_threadpool(conversations.listing, listing_id)
+    if listing is None:
+        raise NotFoundError(f"Listing {listing_id} does not exist", code="listing_not_found")
+    identity = request.app.state.identity
+    if identity is not None and identity.find_user(user_id) is None:
+        raise NotFoundError(f"User {user_id} does not exist", code="user_not_found")
+
+    # The landlord joins the room at its opening, not on their own confirmation: they have no application to
+    # accept, and a residents' room whose only member is the one resident who just moved in answers nothing.
+    # `ensure_community` upserts, so this costs one no-op per repeat visit rather than a second row.
+    owner = listing.get("landlord_id")
+    conversation, added = await run_in_threadpool(
+        conversations.ensure_community, listing_id, user_id,
+        [int(owner)] if owner else (),
+    )
+    conversation.listing = listing
+    log.info("user %s joined community room %s (listing=%s, added=%s)",
+             user_id, conversation.id, listing_id, added)
+    return JSONResponse(status_code=201 if added else 200, content={
+        "conversation": {
+            "id": conversation.id,
+            "kind": conversation.kind,
+            "listing_id": conversation.listing_id,
+            "member_count": len(conversation.participants),
+            "added": added,
+        },
+    })
+
+
+@router.get("/internal/community")
+async def list_community(request: Request) -> JSONResponse:
+    """The residents' rooms one member belongs to — the reader `/community` needs.
+
+    Deliberately not the messages: a page of posts is chat's own screen to render (it has the live socket,
+    the read marks and the sender names), so web gets the room ids and hands the reader over. Listing the
+    rooms here rather than reading `chat.*` from web is the point of the route — one service writes those
+    tables, and this is the only door.
+    """
+    require_internal_token(request)
+    raw = request.query_params.get("user_id", "")
+    try:
+        user_id = int(raw)
+    except (TypeError, ValueError):
+        raise UnprocessableError("user_id must be an integer", code="invalid_query") from None
+    if user_id <= 0:
+        raise UnprocessableError("user_id must be a positive integer", code="invalid_query")
+
+    conversations = request.app.state.conversations
+    mine = await run_in_threadpool(conversations.conversations_of, user_id)
+    rooms = [c for c in mine if c.kind == "community"]
+    listings = await run_in_threadpool(conversations.listings, (c.listing_id for c in rooms))
+    for room in rooms:
+        room.listing = listings.get(room.listing_id) if room.listing_id else None
+    return JSONResponse(status_code=200, content={
+        "conversations": [
+            {
+                "id": room.id,
+                "listing_id": room.listing_id,
+                "kind": room.kind,
+                "last_seq": room.last_seq,
+                "created_at": room.created_at,
+                "member_count": len(room.participants),
+                "display_name": room.display_name(user_id),
+                "listing": room.listing,
+            }
+            for room in rooms
+        ],
+        "count": len(rooms),
+    })
 
 
 __all__ = ["router", "require_internal_token", "CARD_KINDS", "MAX_BODY_CHARS", "MAX_PAYLOAD_BYTES"]

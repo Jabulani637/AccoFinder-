@@ -23,7 +23,7 @@ PAGE = """<!doctype html>
 <link rel="stylesheet" href="/assets/chat.css">
 <link rel="icon" href="data:,">
 </head>
-<body class="cf-chat-body" data-account-url="{account_url}" data-ws-close-unauthorized="{ws_unauthorized}" data-conversation="{conversation}">
+<body class="cf-chat-body" data-account-url="{account_url}" data-web-url="{web_url}" data-ws-close-unauthorized="{ws_unauthorized}" data-conversation="{conversation}">
 <div id="cf-nav" data-app="chat"></div>
 
 <div id="cf-conn" class="cf-conn" hidden><span class="cf-conn-dot"></span><span id="cf-conn-text">Connecting…</span></div>
@@ -54,7 +54,7 @@ PAGE = """<!doctype html>
     <ul id="cf-thread-list" class="cf-threadlist" role="listbox" aria-label="Conversations"></ul>
     <div id="cf-thread-empty" class="cf-empty" hidden>
       <p>No conversations yet.</p>
-      <p class="small muted">Open a listing on accofinder.test and message the landlord about it.</p>
+      <p class="small muted">Open a listing on AccoFinder and message the accommodation provider about it.</p>
     </div>
   </aside>
 
@@ -98,13 +98,15 @@ PAGE = """<!doctype html>
 class MessengerPage:
     """Renders the messenger shell with service-specific links injected."""
 
-    def __init__(self, account_url: str, ws_unauthorized: int = 4401) -> None:
+    def __init__(self, account_url: str, ws_unauthorized: int = 4401, web_url: str = "") -> None:
         self.account_url = account_url.rstrip("/")
+        self.web_url = (web_url or "").rstrip("/")
         self.ws_unauthorized = ws_unauthorized
 
     def render(self, conversation: str = "") -> str:
         return PAGE.format(
             account_url=self.account_url,
+            web_url=self.web_url,
             ws_unauthorized=self.ws_unauthorized,
             conversation=conversation,
         )
@@ -112,7 +114,8 @@ class MessengerPage:
 
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 def messenger(request: Request) -> HTMLResponse:
-    return HTMLResponse(MessengerPage(request.app.state.config.account_url).render())
+    config = request.app.state.config
+    return HTMLResponse(MessengerPage(config.account_url, web_url=config.web_url).render())
 
 
 @router.get("/conversation/{conversation_id}", response_class=HTMLResponse, include_in_schema=False)
@@ -120,7 +123,8 @@ def conversation_page(request: Request, conversation_id: str) -> HTMLResponse:
     """The deep link portal and web send their users to; the shell opens that thread."""
     if not conversation_id.isdigit():
         raise HTTPException(status_code=404, detail="No such conversation")
-    page = MessengerPage(request.app.state.config.account_url)
+    config = request.app.state.config
+    page = MessengerPage(config.account_url, web_url=config.web_url)
     return HTMLResponse(page.render(conversation=conversation_id))
 
 

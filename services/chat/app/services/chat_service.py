@@ -127,6 +127,12 @@ class ChatService:
                 "listing_id": conv.listing_id,
                 "created_at": conv.created_at,
                 "last_seq": conv.last_seq,
+                # A community room has no single "other person", so the list and the header name it from the
+                # building. `counterpart` stays for a direct thread — one of the two shapes is always empty,
+                # and the page decides which one it is printing.
+                "kind": conv.kind,
+                "member_count": len(conv.participants),
+                "display_name": conv.display_name(caller.id),
                 "last_read_seq": next((p.last_read_seq for p in conv.participants
                                        if p.user_id == caller.id), 0),
                 "unread_count": unread.get(conv.id, 0),
@@ -183,9 +189,27 @@ class ChatService:
         return self._conversation_dict(conv, caller, unread=unread, last_message=last)
 
     # ------------------------------------------------------------------- presence
-    def presence_for(self, user_id: int) -> dict[str, Any]:
-        """Live registry answer, backed by the ``chat.presence`` row."""
+    def acquainted_with(self, caller: User) -> set[int]:
+        """The ids whose presence this member may ask about — themselves, plus every peer.
+
+        ``chat.participant`` is the only relationship this service owns, so it is the only one its
+        presence API may answer for. Before this, ``GET /api/presence/{id}`` answered for any id a
+        signed-in account dialled: whether that user existed, their full name and avatar from the
+        identity service, and whether their phone was connected at that second. A chat service had
+        quietly become a member directory and an alibi-checking tool, and neither desk asked.
+        One join answers a whole page, so the gate costs nothing the enumeration was already paying.
+        """
+        return {int(caller.id), *(self.conversations.peers_of(caller.id) or ())}
+
+    def presence_for(self, caller: User, user_id: int) -> dict[str, Any]:
+        """Live registry answer, backed by the ``chat.presence`` row — for somebody you chat with."""
         user_id = int(user_id)
+        if user_id not in self.acquainted_with(caller):
+            # 403 rather than 404 on purpose, and it says nothing about whether the id is real: a
+            # stranger and a deleted account get the same answer, so this route cannot be walked to
+            # list who has signed up.
+            raise ForbiddenError("You can only see the presence of someone you share a conversation with",
+                                 code="not_a_peer")
         row: Presence = self.presence.get(user_id)
         online = row.online
         conn_count = row.conn_count
@@ -203,18 +227,24 @@ class ChatService:
             "user": user.to_dict(include_email=False),
         }
 
-    def presence_many(self, user_ids: Sequence[int]) -> dict[str, Any]:
+    def presence_many(self, caller: User, user_ids: Sequence[int]) -> dict[str, Any]:
         """Online flags for a page of ids in ONE presence read and no identity fan-out.
 
         Ids that name nobody are not an error: a caller asking about a deleted account gets
         ``false`` for it, and the other 499 answers still arrive. The old loop called
         ``presence_for`` per id, which did one blocking identity lookup each and raised 404
         for the first unknown id — one stale client id could fail the whole page.
+
+        Ids outside this member's conversations answer ``false`` for the same reason: a batch call is
+        how a page of threads paints its dots, a client already treats a missing key as offline, and
+        refusing the batch over one stale id would break the nine legitimate rows beside it.
         """
         ids = unique_ints(user_ids)
         if not ids:
             return {"online": {}}
-        rows = self.presence.many(ids)
+        peers = self.acquainted_with(caller)
+        asked = [user_id for user_id in ids if user_id in peers]
+        rows = self.presence.many(asked)
         hub = self._hub
         online = {
             str(user_id): bool(hub.is_online(user_id)) if hub is not None
@@ -240,6 +270,11 @@ class ChatService:
             "last_seq": conv.last_seq,
             "last_read_seq": me.last_read_seq if me else 0,
             "unread_count": unread,
+            # Same three keys the list row carries, so the thread pane and the list never disagree about
+            # what a room is called or how many people are in it.
+            "kind": conv.kind,
+            "member_count": len(conv.participants),
+            "display_name": conv.display_name(caller.id),
             "participants": [p.to_dict() for p in conv.participants],
             "counterpart": (
                 {
