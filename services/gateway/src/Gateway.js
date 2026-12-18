@@ -52,6 +52,20 @@ class Gateway {
   }
 
   /**
+   * Paths that belong between services rather than to a browser: the §8 machine surface, and the
+   * outbox pull that only a consumer with a cursor and a token ever calls.
+   *
+   * Matched on the raw request line the way Node gives it, so `/internal` and `/internal/` are both
+   * caught while `/api/internal-notes` is not. A request whose path was written with encoded slashes
+   * (`%2Finternal`) is answered by the services themselves and not routed here at all — this is an
+   * edge rule, and every path below it is already token-guarded behind it.
+   */
+  static isMachinePath(url) {
+    const path = String(url || '').split('?')[0];
+    return path === '/internal' || path.startsWith('/internal/') || path === '/api/events' || path.startsWith('/api/events/');
+  }
+
+  /**
    * The headers a service receives. The original Host is kept: the connection
    * target is `opts.host`/`opts.port`, so rewriting Host to 127.0.0.1:<port> is
    * not needed to route — and it is actively harmful, because account, web and
@@ -155,6 +169,21 @@ class Gateway {
         res.end('Unknown host.');
         return;
       }
+      /**
+       * Service-to-service paths never cross this edge.
+       *
+       * `/internal/…` is CONTRACTS §8: the caller is another AccoFinder service holding
+       * `CF_INTERNAL_SECRET`, and every one of those routes is token-guarded in its own service. This
+       * line is not the authorisation — it is the refusal to route the request at all, so that a
+       * browser, a scanner, or a desk that one day forgets its guard cannot reach a state machine whose
+       * actor header (`X-Acting-User`) is a peer's assertion rather than a session. Answering 404 here
+       * also keeps the routes undiscoverable from the public hostnames instead of merely denied.
+       */
+      if (Gateway.isMachinePath(req.url)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Not found.');
+        return;
+      }
       if (req.url.startsWith('/static/')) { this.serveStatic(req, res); return; }
       this.proxy(req, res);
     });
@@ -163,7 +192,13 @@ class Gateway {
     // appending a second X-Forwarded-Host produced two conflicting values.
     this.server.on('upgrade', (req, clientSocket, head) => {
       const target = this.resolveTarget(req.headers.host);
-      if (!target || target.name !== 'chat') {
+      /**
+       * The same edge rule as the request line, stated again because `upgrade` does not pass through
+       * it: a socket that tunnels is not a page asking for a file. Chat's own `/ws` is the only
+       * upgrade this gateway serves, and `/internal` on that host is a machine route — the reason the
+       * check sits before the connection is made rather than inside it.
+       */
+      if (!target || target.name !== 'chat' || Gateway.isMachinePath(req.url)) {
         clientSocket.destroy();
         return;
       }
