@@ -1015,6 +1015,18 @@ ALTER TABLE applications.application DROP CONSTRAINT IF EXISTS application_price
 ALTER TABLE applications.application ADD CONSTRAINT application_price_source_check
   CHECK (price_source IN ('listed','offer','promotion'));
 
+-- "The member said yes, and when." An acceptance a seeker never answered is not a household: a landlord's
+-- approval can sit for a week before the flat is taken elsewhere, and every surface that reads
+-- `status='accepted'` as "this person lives here" is guessing. `confirmed_at` is the second half of the
+-- handshake, kept on its own axis rather than as a fifth `status` value, because the landlord's decision and
+-- the member's answer are two facts that both survive the other changing. NULL means not answered.
+-- Full reasoning: db/migrations/2026-12-18-acceptance-confirmed.sql.
+ALTER TABLE applications.application ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ;
+-- "The homes I am confirmed into", one member at a time — the community page and the report composer both ask
+-- it, and /applications reads the same member's whole list, so the index is not partial on the NULL half.
+CREATE INDEX IF NOT EXISTS application_applicant_confirmed_idx
+  ON application (applicant_id, confirmed_at);
+
 -- ============ negotiation (hybrid pricing Phase 1) ============
 -- One thread per (listing, applicant), holding the counters. The application is NOT duplicated
 -- here: a negotiation always hangs off a real application row, created at the same moment the
@@ -1425,6 +1437,20 @@ CREATE TABLE IF NOT EXISTS presence (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- A room, or a building. Every conversation this service has ever made is a listing-scoped pair — one seeker,
+-- one landlord, with the offer machine attached — and a community group is the same table with more than two
+-- readers in it. `kind` is the one column that says which, so the thread list, the read state, the seq
+-- numbering and the WebSocket fan-out serve both without a parallel table reimplementing all four. Default
+-- 'direct' describes what the existing rows already were. Full reasoning and the two indexes:
+-- db/migrations/2026-12-18-community-group.sql.
+ALTER TABLE chat.conversation ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'direct'
+  CHECK (kind IN ('direct','community'));
+-- One community room per accommodation. Partial, because a listing must still hold many pair threads.
+CREATE UNIQUE INDEX IF NOT EXISTS conversation_community_listing_idx
+  ON chat.conversation (listing_id) WHERE kind = 'community';
+-- "Which rooms am I in" — `participant`'s primary key answers the opposite question only.
+CREATE INDEX IF NOT EXISTS participant_user_idx ON chat.participant (user_id, conversation_id);
+
 -- ============ maintenance (providers; requests by tenants; approved/assigned by landlords) ============
 CREATE SCHEMA IF NOT EXISTS maintenance;
 SET search_path TO maintenance;
@@ -1574,6 +1600,44 @@ CREATE TABLE IF NOT EXISTS request_status_history (
 -- on a table that so far was only ever written to.
 CREATE INDEX IF NOT EXISTS rsh_by_user_idx ON request_status_history (by_user_id, at DESC, request_id);
 CREATE INDEX IF NOT EXISTS rsh_request_idx ON request_status_history (request_id, at DESC);
+
+-- 2026-12-18 (migrations/2026-12-18-issue-thread.sql): a report gets evidence and the two parties get a thread.
+-- `request_message` is the thread — every word written on a job after it exists, by whichever party. It is NOT
+-- chat's `conversation` (services/chat): that table is listing-scoped, its kind CHECK is an offer machine, and
+-- a work order whose reply thread lives in another service's rows is a desk that stops when a container does.
+-- `request_attachment` is the bytes, and it is NOT more columns on `request_photo`, because that table's two
+-- rules — the evidence window (R5) and uploader-only delete (R6) — are written into its SQL for a PROVIDER's
+-- completion photos. A tenant's report media is added while the job is `pending` by somebody who is not the
+-- provider; one table would need `AND source = …` in every statement, and that is how a rule proven by the
+-- database becomes a rule the next query forgot.
+-- `message_id` NULL means "attached to the report itself": the words of a report are `service_request.description`,
+-- so a mandatory first message would duplicate them into a second copy that drifts on the first edit.
+-- `author_id` is NOT NULL with no cascade for the same reason `request_photo.added_by` is: erasing a member must
+-- not silently delete the other party's evidence. A deletion runbook removes the requests first.
+CREATE TABLE IF NOT EXISTS request_message (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id  BIGINT NOT NULL REFERENCES service_request(id) ON DELETE CASCADE,
+  author_id   BIGINT NOT NULL REFERENCES account.users(id),
+  body        TEXT   NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS request_message_request_idx ON request_message (request_id, id);
+CREATE INDEX IF NOT EXISTS request_message_author_idx ON request_message (author_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS request_attachment (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id  BIGINT NOT NULL REFERENCES service_request(id) ON DELETE CASCADE,
+  message_id  BIGINT REFERENCES request_message(id) ON DELETE CASCADE,
+  author_id   BIGINT NOT NULL REFERENCES account.users(id),
+  kind        TEXT   NOT NULL CHECK (kind IN ('photo','video')),
+  path        TEXT   NOT NULL,
+  mime        TEXT   NOT NULL,
+  bytes       BIGINT NOT NULL CHECK (bytes > 0),
+  position    INT    NOT NULL DEFAULT 0,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS request_attachment_request_idx ON request_attachment (request_id, message_id, position, id);
+CREATE INDEX IF NOT EXISTS request_attachment_author_idx ON request_attachment (author_id, id DESC);
 
 INSERT INTO service_category (slug,name) VALUES
  ('plumbing','Plumbing'),('electrical','Electrical'),('roofing','Roofing'),
