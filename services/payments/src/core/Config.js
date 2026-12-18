@@ -59,14 +59,28 @@ class Config {
     // SSO cookie (set only by services/account; we read it, we never mint it)
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
-     * The scheme a derived browser link gets, and the reason it is not always http: a production
-     * deployment terminates TLS (App Service redirects plain http to https), so a link built as
-     * `http://portal.<domain>` opens a redirect and carries no Secure session cookie. An operator
-     * who names every sibling origin in the environment is unaffected — this only decides what an
-     * unset key falls back to.
+     * One place to ask "is this a host that serves members?". Three decisions below depend on it —
+     * the derived public scheme, the published internal secret and the gateway adapter — so they must
+     * not disagree about what "production" means.
+     *
+     * A declared CF_ENV (or NODE_ENV, which the platform's own fixture rail already accepts) wins.
+     * When neither is declared the cookie domain answers: a session scoped to anything that is not a
+     * `.test` host is being carried by real browsers on the public internet. Without that second
+     * signal, one forgotten App Setting would turn a deployed payment desk into the dev stub that
+     * lets a payer mark a bill paid — the failure this whole block exists to prevent.
      */
-    this.publicScheme = this.str('CF_PUBLIC_SCHEME',
-      this.str('CF_ENV', 'development') === 'production' ? 'https' : 'http').toLowerCase();
+    this.isProduction = (() => {
+      const declared = this.str('CF_ENV', '').toLowerCase() || this.str('NODE_ENV', '').toLowerCase();
+      if (declared) return declared === 'production';
+      return !/\.test$/i.test(this.cookieDomain.replace(/^\.+/, ''));
+    })();
+    /**
+     * The scheme a deployed browser link gets. TLS is terminated in front of every production app,
+     * so a link built as `http://portal.<domain>` opens a redirect and carries no Secure session cookie.
+     * An operator who names every sibling origin in the environment is unaffected — this only decides
+     * what an unset key falls back to.
+     */
+    this.publicScheme = this.str('CF_PUBLIC_SCHEME', this.isProduction ? 'https' : 'http').toLowerCase();
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
@@ -77,7 +91,7 @@ class Config {
     // A value published in this repository is not a secret. On a production host the
     // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
     // answering anyone who read the source (CONTRACTS §8).
-    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
       this.internalSecret = '';
     }
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
@@ -202,11 +216,22 @@ class Config {
     return Number.isFinite(v) ? v : fallback;
   }
 
-  /** 'paystack' when real keys exist, 'stub' otherwise. CF_GATEWAY can force either. */
+  /**
+   * 'paystack' | 'stub' | 'unconfigured' — which adapter owns the money, decided from the keys that
+   * exist and the kind of host we are on.
+   *
+   * `stub` is a development stand-in whose checkout page turns a click into a `charge.success` event,
+   * so it is only ever an answer for a host that is not serving members: on a production app a missing
+   * key means the gateway is *absent*, not simulated. This is the same rule `resolveMandateProvider()`
+   * states below — an unset environment must mean the money rail is switched off — and the same rule
+   * `services/web` applies to `CF_FIXTURES`. A deliberate `CF_GATEWAY=stub` on a production host is
+   * therefore refused rather than obeyed; nothing about a payment rail should work by falling through.
+   */
   resolveGateway() {
-    if (this.gatewayMode === 'stub') return 'stub';
     if (this.gatewayMode === 'paystack') return 'paystack';
-    return this.paystackSecretKey ? 'paystack' : 'stub';
+    if (this.gatewayMode === 'stub' && !this.isProduction) return 'stub';
+    if (this.paystackSecretKey) return 'paystack';
+    return this.isProduction ? 'unconfigured' : 'stub';
   }
 
   /** True when the stub is active: only then may /pay/checkout/:id drive an event. */

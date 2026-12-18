@@ -141,15 +141,26 @@ class BillingService {
 
   /** Gateway status for the page's pill — synchronously, no network call in a read. */
   gatewayState() {
-    const stub = this.gateway.name === 'stub';
+    const name = this.gateway.name;
+    const stub = name === 'stub';
+    // The three sentences a member can act on. Adapter class names, webhook plumbing and the
+    // environment key that switches them belong in /api/ready and the boot line, not in the sidebar
+    // of a page a landlord's guest reads.
+    const detail = stub
+      ? 'A test gateway is in place, so nothing here contacts a bank and no money moves.'
+      : name === 'unconfigured'
+        ? 'Online payment is not switched on for this deployment yet, so a bill cannot be settled from here.'
+        : 'Cards, transfers and refunds run through the payment gateway.';
     return {
-      name: this.gateway.name,
+      name,
       live: !!this.gateway.isLive,
       stub,
+      // The pill's word: the adapter name is for operators, and a member reading "unconfigured"
+      // learns nothing they can do anything about.
+      label: stub ? 'Test payments' : name === 'unconfigured' ? 'Payments off' : 'Live payments',
+      configured: name !== 'unconfigured',
       currency: this.config.currency,
-      detail: stub
-        ? 'StubGateway — simulated checkout feeding the real webhook path (dev only)'
-        : 'PaystackAdapter — live ZAR charges, transfers and refunds',
+      detail,
       breaker: this.gateway.breaker ? this.gateway.breaker.stateJson() : null,
     };
   }

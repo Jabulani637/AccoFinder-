@@ -7,9 +7,29 @@
 */%>
 <%- include('../partials/plain-head') %>
 
+<%
+  /* An internal code is not a sentence a member can read. Where the code has a plain meaning it is
+     said here; anything else gets the same neutral heading, and the message underneath — which the
+     service already writes for a person — does the explaining. The lookup is own-property only, so
+     a code like "constructor" cannot print an inherited function. */
+  const HEADINGS = {
+    unauthenticated: 'Sign in to continue',
+    forbidden: 'Not allowed on this account',
+    not_found: 'We could not find that',
+    validation_failed: 'Check the highlighted fields',
+    invalid_transition: 'That change is not allowed from the current state',
+    duplicate_event: 'That was already recorded',
+    gateway_unavailable: 'The payment service is not answering',
+    dependency_unavailable: 'A service we rely on is not answering',
+    rate_limited: 'Too many attempts — try again in a moment',
+  };
+  const heading = error.code === 'internal_error'
+    ? 'Something went wrong'
+    : (Object.prototype.hasOwnProperty.call(HEADINGS, error.code) ? HEADINGS[error.code] : 'This could not be completed');
+%>
 <div class="cf-card" style="padding:24px">
   <div class="cf-stat-label"><%= error.status %></div>
-  <h1 style="margin:4px 0 8px"><%= error.code === 'internal_error' ? 'Something went wrong' : error.code.replace(/_/g, ' ') %></h1>
+  <h1 style="margin:4px 0 8px"><%= heading %></h1>
   <p class="muted" style="margin:0 0 16px"><%= error.message %></p>
 
   <% if (error.details && typeof error.details === 'object' && Object.keys(error.details).length) { %>
@@ -33,9 +53,9 @@
 
   <hr class="cf-divider">
   <div class="cf-doctrine">
-    <div>Your money is safe: a status on this service only ever changes from a verified gateway event, so a page like this one cannot leave a payment half-written.</div>
-    <div><code>GET /api/ready</code> reports the live state of the database, the gateway and the identity peer.</div>
-    <% if (user) { %><div>Signed in as <%= fmt.label(user.full_name) %> (<%= fmt.label(user.role) %>)</div><% } %>
+    <div>Your money is safe. A payment here only changes when the bank confirms it, so a page like this one cannot leave a payment half-finished.</div>
+    <div>Nothing was charged by this error. Try again, or come back in a few minutes.</div>
+    <% if (user) { %><div>Signed in as <%= fmt.label(user.full_name) %></div><% } %>
   </div>
 </div>
 

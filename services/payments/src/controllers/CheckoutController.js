@@ -102,7 +102,7 @@ class CheckoutController {
         throw HttpError.conflict('not_payable', `This charge is already "${row.status}"`);
       }
       if (outcome === 'refund' && row.status !== 'paid') {
-        throw HttpError.conflict('not_refundable', `A "${row.status}" charge cannot be refunded (CONTRACTS §5)`);
+        throw HttpError.conflict('not_refundable', `A "${row.status}" charge cannot be refunded`);
       }
 
       const email = this.identity.emailFor(req.user, row.user_id);

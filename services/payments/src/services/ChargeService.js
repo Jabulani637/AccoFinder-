@@ -447,7 +447,7 @@ class ChargeService {
     const row = await this.charges.find({ chargeId: Validators.positiveId(chargeId) || 0 });
     if (!row) throw HttpError.notFound('No such charge');
     if (row.status !== 'paid') {
-      throw HttpError.conflict('not_refundable', `A "${row.status}" charge cannot be refunded (CONTRACTS §5)`);
+      throw HttpError.conflict('not_refundable', `A "${row.status}" charge cannot be refunded`);
     }
     const receipt = Charge.receiptOfJson(row);
     const txnId = (receipt.gateway && receipt.gateway.id) || row.gateway_ref;

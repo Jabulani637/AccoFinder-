@@ -13,11 +13,12 @@
  *   normalizeEvent()      gateway's shape → OUR shape { source, event_id, type, data }
  *   availability()        for /api/ready
  *
- * Two implementations: `PaystackAdapter` (real REST over fetch) and `StubGateway`
+ * Three implementations: `PaystackAdapter` (real REST over fetch), `StubGateway`
  * (local dev: a simulated checkout page whose "Pay" button feeds the SAME webhook
- * handler a real delivery would). Which one runs is decided once, in `create()`, from
- * the keys that actually exist in the environment — never from an `if (dev)` in a
- * service or repository.
+ * handler a real delivery would) and `UnconfiguredGateway` (a host with no gateway at
+ * all — every money call refuses). Which one runs is decided once, in `create()`, from
+ * the keys that actually exist in the environment and whether this is a production app
+ * — never from an `if (dev)` in a service or repository.
  *
  * Nothing in this file may touch the database, and nothing outside these classes may
  * build a gateway URL.
@@ -99,6 +100,10 @@ class GatewayAdapter {
     if (mode === 'paystack') {
       const { PaystackAdapter } = require('./PaystackAdapter');
       return new PaystackAdapter({ config, logger, fetchImpl });
+    }
+    if (mode === 'unconfigured') {
+      const { UnconfiguredGateway } = require('./UnconfiguredGateway');
+      return new UnconfiguredGateway({ config, logger });
     }
     const { StubGateway } = require('./StubGateway');
     return new StubGateway({ config, logger });

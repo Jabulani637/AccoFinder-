@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { InternalAuth } = require('../core/InternalAuth');
 const { BillingService } = require('../services/BillingService');
 
 /**
@@ -13,6 +14,12 @@ const { BillingService } = require('../services/BillingService');
  *                      (ARCHITECTURE §9.2: never take a service out for a peer outage)
  *   GET /api/me      → who you are (via IdentityClient) + what this portal shows you
  *   POST /api/logout → forwarded to the account service (nobody else writes identity)
+ *
+ * The probes are deliberately unauthenticated — a load balancer has no cookie — so what
+ * they answer is scoped to the one question a probe asks: is this service working? The
+ * names, URLs, row counts and tuning numbers that answer the NEXT question ("why not?")
+ * are held back for a caller that presents the internal secret, exactly as ARCHITECTURE
+ * §9 assumes an operator will read them from the box rather than from a browser.
  */
 class SessionController {
   constructor({ config, logger, identity, auth, db, gateway, notify, ledger, events }) {
@@ -34,62 +41,93 @@ class SessionController {
 
   /** No auth, no DB, no peer — a live process is a healthy process. */
   health(req, res) {
-    res.json({ status: 'ok', service: 'payments', gateway: this.gateway.name, live: !!this.gateway.isLive });
+    const body = { status: 'ok', service: 'payments' };
+    if (this.isOperator(req)) body.gateway = { name: this.gateway.name, live: !!this.gateway.isLive };
+    res.json(body);
+  }
+
+  /**
+   * Is this a caller that runs the platform? The probes have no session to ask, so the
+   * internal secret is the only credential that means "operator": the same header
+   * CONTRACTS §8 already requires for every machine call, compared the same
+   * constant-time way, never echoed.
+   * @param {import('http').IncomingMessage} req
+   * @returns {boolean}
+   */
+  isOperator(req) {
+    const secret = this.config.internalSecret;
+    if (!secret) return false;
+    const given = String((req.headers && req.headers['x-internal-token']) || '');
+    return !!given && InternalAuth.matches(given, secret);
   }
 
   /** GET /api/ready — can this service actually do its job right now? */
   async ready(req, res, next) {
     try {
-      const report = await this.#report();
+      const report = await this.#report({ operator: this.isOperator(req) });
       res.status(report.status).json(report.body);
     } catch (err) {
       next(err);
     }
   }
 
-  /** GET /api/status — public ops detail (no secrets): counts + breaker states. */
+  /** GET /api/status — the same answer with the ledger counts, for whoever runs this. */
   async status(req, res, next) {
     try {
-      const report = await this.#report({ verbose: true });
+      const report = await this.#report({ verbose: true, operator: this.isOperator(req) });
       res.status(200).json(report.body);
     } catch (err) {
       next(err);
     }
   }
 
-  async #report({ verbose = false } = {}) {
+  async #report({ verbose = false, operator = false } = {}) {
     const [db, outbox, gatewayState] = await Promise.all([
       this.db.ping(1500).catch((err) => ({ ok: false, ms: 0, error: err.message })),
       verbose ? this.events.count().catch(() => ({ total: 0 })) : Promise.resolve(null),
       Promise.resolve(this.gateway.availability ? this.gateway.availability() : { name: this.gateway.name }),
     ]);
+    /* Two shapes, one truth. Anyone — Azure's probe, a monitoring service, a person who
+       guessed the URL — gets red or green per dependency. Only a caller holding the
+       internal secret gets the database's name, which gateway transport is wired up, the
+       commission rate, the breaker internals and the row counts, because none of those
+       answer "is it working" and all of them answer "what is worth attacking here". */
     const body = {
       service: 'payments',
       status: db.ok ? 'ready' : 'not_ready',
-      database: { ok: db.ok, name: this.config.db.database, ms: db.ms },
-      gateway: {
-        name: (gatewayState && gatewayState.name) || this.gateway.name,
-        live: !!(gatewayState && gatewayState.live),
-        reachable: !gatewayState || gatewayState.reachable !== false,
-        breaker: (gatewayState && gatewayState.breaker)
-          || (this.gateway.breaker ? this.gateway.breaker.stateJson() : null),
-        detail: gatewayState ? gatewayState.detail || null : null,
-      },
-      identity: { available: this.identity.available, breaker: this.identity.state().breaker },
-      notify: { available: this.notify.available, breaker: this.notify.state().breaker },
-      money_rules: {
-        platform_fee_pct: this.config.platformFeePct,
-        webhook_only_state_changes: true,
-        stub_checkout_enabled: this.config.stubGatewayActive(),
+      checks: {
+        database: db.ok ? 'ok' : 'unreachable',
+        gateway: gatewayState && gatewayState.live ? 'live' : (this.config.stubGatewayActive() ? 'simulated' : 'unavailable'),
+        identity: this.identity.available ? 'ok' : 'unreachable',
+        notify: this.notify.available ? 'ok' : 'unreachable',
       },
       at: new Date().toISOString(),
+    };
+    if (!operator) {
+      // A peer outage is degradation (200); only our own database is not_ready (503).
+      return { status: db.ok ? 200 : 503, body };
+    }
+    body.database = { ok: db.ok, name: this.config.db.database, ms: db.ms };
+    body.gateway = {
+      name: (gatewayState && gatewayState.name) || this.gateway.name,
+      live: !!(gatewayState && gatewayState.live),
+      reachable: !gatewayState || gatewayState.reachable !== false,
+      breaker: (gatewayState && gatewayState.breaker)
+        || (this.gateway.breaker ? this.gateway.breaker.stateJson() : null),
+      detail: gatewayState ? gatewayState.detail || null : null,
+    };
+    body.identity = { available: this.identity.available, breaker: this.identity.state().breaker };
+    body.notify = { available: this.notify.available, breaker: this.notify.state().breaker };
+    body.money_rules = {
+      platform_fee_pct: this.config.platformFeePct,
+      webhook_only_state_changes: true,
+      stub_checkout_enabled: this.config.stubGatewayActive(),
     };
     if (outbox) body.outbox = outbox;
     if (verbose) {
       body.gateway_event_count = await this.ledger.countGatewayEvents().catch(() => null);
       body.db_schema = this.config.dbSchema;
     }
-    // A peer outage is degradation (200); only our own database is not_ready (503).
     return { status: db.ok ? 200 : 503, body };
   }
 

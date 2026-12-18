@@ -50,7 +50,7 @@
     <% if (charge.listing_id) { %><div><dt>Listing</dt><dd>#<%= charge.listing_id %></dd></div><% } %>
     <% if (charge.request_id) { %><div><dt>Job</dt><dd>#<%= charge.request_id %></dd></div><% } %>
     <% if (card) { %><div><dt>Paid with</dt><dd><%= fmt.cardLabel(null, card.last4, card.brand) %></dd></div><% } %>
-    <div><dt>Gateway</dt><dd><%= gateway.name %><%= gateway.live ? ' (live)' : ' (test)' %></dd></div>
+    <div><dt>Payment service</dt><dd><%= gateway.label || gateway.name %></dd></div>
   </div>
 
   <% if (charge.checkout_url) { %>
@@ -65,12 +65,12 @@
       <div class="pm-split-row"><span>Reason</span><span><%= fmt.label(refund.reason) %></span></div>
       <div class="pm-split-row"><span>Gateway says</span><span><%= fmt.statusLabel(refund.status) %></span></div>
     </div>
-    <div class="pm-fee-note">A refund request is only a request: the charge reached <code>refunded</code> when <code>refund.processed</code> arrived.</div>
+    <div class="pm-fee-note">A refund request is only a request: the payment shows as refunded once the bank confirms the money went back.</div>
   <% } %>
 </section>
 
 <section class="cf-card">
-  <div class="cf-card-head"><strong>Money trail</strong><div class="small muted">payments.money_history for this row — the audit answer to "when did the status change, and who moved it".</div></div>
+  <div class="cf-card-head"><strong>Money trail</strong><div class="small muted">Every change of status on this payment, with the time and who made it.</div></div>
   <ol class="cf-timeline">
     <% trail.slice().reverse().forEach(function (step) { %>
       <li class="<%= step.to === 'paid' ? 'is-done' : (['failed', 'refunded'].includes(step.to) ? 'is-bad' : '') %>">

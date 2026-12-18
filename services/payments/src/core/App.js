@@ -115,10 +115,26 @@ class App {
       res.on('finish', () => {
         if (req.path.startsWith('/static') || req.path.startsWith('/assets')) return;
         // Amounts and gateway payloads never appear here — ids and status codes only.
-        this.logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
+        this.logger.info(`${req.method} ${App.safeUrl(req)} ${res.statusCode} ${Date.now() - started}ms user=${req.user ? req.user.id : '-'}`);
       });
       next();
     };
+  }
+
+  /**
+   * The request line as an access log may hold it: the path, with a long opaque run cut to six
+   * characters, plus the *names* of the query parameters and none of their values.
+   *
+   * On the money rail the rule matters twice over. A gateway's redirect comes back with its own
+   * reference and signature in the query, and a payment reference is a string that identifies a
+   * person's transaction to anyone who can read the file. Keeping the path and the parameter names
+   * still answers the question this log is opened for — which call, by whom, at what status, in how
+   * long — without storing a paper trail of live references next to the member ids.
+   */
+  static safeUrl(req) {
+    const path = String(req.path || '/').replace(/\b[A-Za-z0-9]{32,}\b/g, (run) => `${run.slice(0, 6)}...`);
+    const keys = Object.keys(req.query || {});
+    return keys.length ? `${path}?${keys.join(',')}` : path;
   }
 
   /**
@@ -170,7 +186,7 @@ class App {
           (err && err.message) || 'Unexpected server error',
           err && err.details
         );
-      if (error.status >= 500) this.logger.error(`${req.method} ${req.originalUrl} → ${error.stack || error.message}`);
+      if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
       if (res.headersSent) return;
 
       // A gateway/peer outage is a 424 we explain, not a 500 we hide (ARCHITECTURE §9).

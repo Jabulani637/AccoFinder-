@@ -51,8 +51,9 @@ class HttpError extends Error {
     return new HttpError(409, code, message, details);
   }
 
+  /** The rule itself is CONTRACTS §5; the sentence a caller reads does not quote the document. */
   static invalidTransition(from, to, what = 'Record') {
-    return new HttpError(409, 'invalid_transition', `${what} cannot go from "${from}" to "${to}" (CONTRACTS §5)`);
+    return new HttpError(409, 'invalid_transition', `${what} cannot go from "${from}" to "${to}"`);
   }
 
   static unprocessable(code, message, details) {

@@ -32,8 +32,7 @@
     <p class="muted" style="margin:4px 0 0"><%= lens.blurb %></p>
   </div>
   <div class="row wrap">
-    <span class="pm-pill <%= gateway.stub ? 'pm-pill-stub' : 'pm-pill-live' %>"><%= gateway.name %><%= gateway.live ? ' · live' : ' · test' %></span>
-    <span class="cf-chip"><%= fmt.label(account.role, 'user') %></span>
+    <span class="pm-pill <%= gateway.live ? 'pm-pill-live' : 'pm-pill-stub' %>"><%= gateway.label || gateway.name %></span>
   </div>
 </header>
 
@@ -241,7 +240,7 @@
         <% }); %>
       <% } %>
     </div>
-    <div class="pm-fee-note">A rent payment moves <code>pending → auth → paid</code> only on a signed gateway event, and the amount is always the balance the bill already carried. No form on this page can raise a bigger one.</div>
+    <div class="pm-fee-note">A rent payment is only marked paid when the bank confirms it, and it is always for the amount the bill already carried. Nothing on this page can raise the figure.</div>
   <% } %>
 
   <% if (asHost) { %>
@@ -440,7 +439,7 @@
     </table>
     <% if (!payouts.length) { %><div class="cf-empty">Nothing paid out yet.</div><% } %>
   </div>
-  <div class="pm-fee-note">A payout moves <code>pending → in_transit → paid</code> only on a gateway transfer event.</div>
+  <div class="pm-fee-note">A payout is only marked paid when the bank confirms the transfer left.</div>
 </section>
 <% } %>
 
@@ -505,7 +504,7 @@
       </tbody>
     </table>
   </div>
-  <div class="pm-fee-note">Refunds live on the charge rows above. Nothing here can move a charge or payout status — that is the gateway's webhook alone.</div>
+  <div class="pm-fee-note">Refunds are recorded against the payments listed above. Nothing on this page can change a payment or a payout — that happens when the bank confirms it.</div>
 </section>
 <% } %>
 

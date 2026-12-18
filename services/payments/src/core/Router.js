@@ -1,5 +1,7 @@
 'use strict';
 
+const { RequestBudget } = require('./RequestBudget');
+
 /**
  * Router — the single place that maps URLs → controller methods and states the access
  * rule for every line (docs/CONTRACTS.md §4 services/payments + §8.4 + §8.6).
@@ -11,6 +13,9 @@
  *   pages:       /, /invoices/:id, /pay/checkout/:id, /pay/return     → 302 to login
  *   browser JSON:/api/mine/…, /api/plans                             → 401/403 JSON
  *   writes:      POST/PUT on those + /pay/checkout/:id/simulate       → X-Requested-With
+ *   money:       POST /api/mine/checkout, /api/mine/subscription,
+ *                POST /api/mine/rent/pay                              → + a per-member
+ *                allowance per minute, refused with 429 + Retry-After
  *   staff:       /api/charges/:id/refund, POST /api/plans/:code        → staff/admin only
  *   machines:    /internal/…, /api/events, /api/webhooks/stub          → X-Internal-Token
  *
@@ -20,7 +25,7 @@
  * reason in a more serious form: a door that marks a mandate authorised is a door to a real debit.
  */
 class Router {
-  constructor({ app, auth, internal, config, controllers, gateway }) {
+  constructor({ app, auth, internal, config, controllers, gateway, budget = null, logger = null }) {
     this.app = app;
     this.auth = auth;
     this.internal = internal;
@@ -28,6 +33,16 @@ class Router {
     this.gateway = gateway;
     this.c = controllers;
     this.http = app.expressApp;
+    /**
+     * One allowance for the doors that dial a gateway. Built here rather than at the composition
+     * root so every existing `new Router({...})` keeps working, and so the routes and their limit
+     * stay on the same page — a guard registered three files away is a guard someone removes.
+     */
+    this.budget = budget || new RequestBudget({
+      requests: config.int('CF_CHECKOUT_BUDGET_PER_MIN', 10),
+      windowMs: 60000,
+      logger,
+    });
   }
 
   /** Express 4 does not await handlers: turn a rejected promise into next(err). */
@@ -56,6 +71,21 @@ class Router {
 
   writeGuard() {
     return [this.app.xhrOnly(), ...this.apiGuard()];
+  }
+
+  /**
+   * A write that dials a gateway, so it carries a member's per-minute allowance as well.
+   *
+   * The budget runs last: it keys on `req.userId`, which only exists once the cookie guard has
+   * accepted the session, and refusing an anonymous request with 429 would tell a scraper they
+   * had hit a wall rather than telling them to sign in.
+   *
+   * Deliberately absent from the mandate *cancellation* and from `/api/mine/default-card`: a
+   * member ending their own debit authority is the safety valve on this page, and a valve that
+   * has to wait for a window is not a valve.
+   */
+  moneyGuard() {
+    return [...this.writeGuard(), this.budget.middleware()];
   }
 
   staffWriteGuard() {
@@ -103,12 +133,12 @@ class Router {
     // the whole billing overview. Still only ever the caller's own obligations (RentService filters by id).
     this.http.get('/api/mine/rent', this.apiGuard(), h(billing.apiRent));
 
-    this.http.post('/api/mine/checkout', this.writeGuard(), h(billing.checkout));
+    this.http.post('/api/mine/checkout', this.moneyGuard(), h(billing.checkout));
     this.http.put('/api/mine/default-card', this.writeGuard(), h(billing.defaultCard));
-    this.http.post('/api/mine/subscription', this.writeGuard(), h(billing.subscription));
+    this.http.post('/api/mine/subscription', this.moneyGuard(), h(billing.subscription));
     // A guest names a PERIOD here, never an amount to charge themselves; the number comes off that bill's
     // own outstanding balance (RentService.payBill), and only that stay's resident can name it.
-    this.http.post('/api/mine/rent/pay', this.writeGuard(), h(billing.payRent));
+    this.http.post('/api/mine/rent/pay', this.moneyGuard(), h(billing.payRent));
     this.http.post('/api/mine/rent/mandate', this.writeGuard(), h(billing.rentMandate));
     // The same consent's other way out. It can end a debit order and nothing else — starting one needs the
     // bank's own approval, and granting one needs the provider's reference — so this is the least dangerous

@@ -47,13 +47,13 @@
 </div>
 
 <div class="cf-card">
-  <div class="pm-side-title">Gateway</div>
+  <div class="pm-side-title">Payments</div>
   <div class="pm-pad">
     <% if (gw) { %>
-      <span class="pm-pill <%= gw.stub ? 'pm-pill-stub' : 'pm-pill-live' %>" data-status-pill><%= gw.name %></span>
+      <span class="pm-pill <%= gw.stub ? 'pm-pill-stub' : 'pm-pill-live' %>" data-status-pill><%= gw.label || gw.name %></span>
       <div class="small muted"><%= fmt.truncate(gw.detail, 120) %></div>
     <% } else { %>
-      <div class="small muted">Gateway state is on the billing page.</div>
+      <div class="small muted">Payment status is on the billing page.</div>
     <% } %>
     <hr class="cf-divider">
     <div class="small">Platform commission <strong><%= fmt.percent(typeof platform_fee_pct !== 'undefined' ? platform_fee_pct : config.platformFeePct) %></strong></div>
@@ -69,15 +69,14 @@
     <% } %>
     <a href="<%= config.webUrl %>" target="_self" rel="noreferrer"><span>Find a place</span></a>
     <a href="<%= config.accountUrl %>/settings">Account settings</a>
-    <a href="<%= config.publicUrl %>/api/ready">Service status</a>
   </div>
 </div>
 
 <div class="cf-card">
   <div class="pm-side-title">Money rules</div>
   <div class="cf-doctrine">
-    <div>Nothing on this page can set what you owe — prices come from <code>payments.plan</code> or a bill the platform raised. You may name a period, or ask to pay <em>less</em> than it costs; a larger number is refused before it reaches the ledger.</div>
-    <div>Only a signed gateway webhook moves a charge, payout or plan.</div>
+    <div>Nothing on this page can set what you owe — a price comes from a plan the platform publishes or a bill it raises against your account. You may name a period, or ask to pay <em>less</em> than it costs; a larger number is refused before it is recorded.</div>
+    <div>A payment only changes when the bank confirms it — never from a page like this one.</div>
     <% if (u) { %>
       <div>You see <strong>your own</strong> money only (user <code><%= u.id %></code>).</div>
     <% } %>

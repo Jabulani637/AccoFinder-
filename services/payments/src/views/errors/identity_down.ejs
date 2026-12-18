@@ -6,23 +6,22 @@
 <%- include('../partials/plain-head') %>
 
 <div class="cf-card" style="padding:24px">
-  <div class="cf-stat-label">503 · identity unavailable</div>
+  <div class="cf-stat-label">503 · sign-in unavailable</div>
   <h1 style="margin:4px 0 8px">We could not check who you are</h1>
   <p class="muted" style="margin:0 0 16px"><%= error.message %></p>
   <div class="cf-warning" style="margin-bottom:16px">
-    Your payments are untouched. A money page needs a live answer from
-    <code>account.accofinder.test</code> before it can show — or change — anything,
-    and a cached identity is not good enough when a refund is one click away.
+    Your payments are untouched. A money page needs a live answer from the AccoFinder account service
+    before it can show or change anything, and a remembered sign-in is not good enough when a refund is
+    one click away.
   </div>
   <div class="row wrap">
     <button type="button" class="cf-btn cf-btn-primary" onclick="window.location.reload()">Try again</button>
     <a class="cf-btn" href="<%= accountUrl %>/login?next=<%= encodeURIComponent(config.publicUrl + '/') %>">Log in at AccoFinder</a>
-    <a class="cf-btn" href="/api/ready">What the service can see</a>
   </div>
   <hr class="cf-divider">
   <div class="cf-doctrine">
-    <div><code>GET /api/ready</code> stays 200 with <code>identity.available:false</code> — a peer outage is degradation, not this service being down.</div>
-    <div>Gateway webhooks keep working through this outage: they resolve a charge by its own reference, not by your cookie, so money already confirmed still lands in the ledger.</div>
+    <div>Nothing on this page has changed. Reading your bills needs sign-in; money already confirmed keeps arriving on its own.</div>
+    <div>The service recovers by itself the moment the account centre answers again.</div>
   </div>
 </div>
 

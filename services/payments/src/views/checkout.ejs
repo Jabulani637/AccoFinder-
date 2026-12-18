@@ -17,7 +17,7 @@
       <div class="pm-gateway-mark"><%= fmt.initials(view.merchant.name) %></div>
       <div class="grow">
         <div class="pm-merchant"><%= view.merchant.name %></div>
-        <div class="small muted">Secure checkout via <%= view.merchant.gateway %><%= view.merchant.live ? '' : ' (test mode)' %></div>
+        <div class="small muted"><%= view.merchant.live ? 'Secure checkout' : 'Test checkout — no bank is contacted' %></div>
       </div>
       <span class="<%= fmt.statusClass(charge.status) %>" data-status-pill><%= fmt.statusLabel(charge.status) %></span>
     </div>
@@ -35,9 +35,9 @@
     </div>
 
     <% if (!stub) { %>
-      <div class="pm-pad"><div class="cf-warning">The live gateway is active — this page is a read-only mirror and cannot simulate an outcome.</div></div>
+      <div class="pm-pad"><div class="cf-warning">Real payments are switched on, so this page is a record only — it cannot confirm a payment on its own.</div></div>
     <% } else if (charge.can_pay) { %>
-      <div class="pm-sim-note">StubGateway: pick what the gateway should report. Your choice becomes a <code>charge.success</code> / <code>charge.failed</code> event, and only that event writes the new status.</div>
+      <div class="pm-sim-note">This is a test checkout. Choose what the payment should have done, and the result is recorded the same way a real one would be — the choice alone changes nothing.</div>
       <div class="pm-outcomes">
         <% if (outcomes.includes('success')) { %>
           <button type="button" class="cf-btn cf-btn-primary" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="success">Pay <%= fmt.money(charge.amount_zar) %></button>
@@ -46,7 +46,7 @@
           <button type="button" class="cf-btn" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="failed">Decline the card</button>
         <% } %>
         <% if (outcomes.includes('refund')) { %>
-          <button type="button" class="cf-btn cf-btn-danger" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="refund" data-confirm="Ask the stub gateway to report refund.processed for this charge?">Report refund</button>
+          <button type="button" class="cf-btn cf-btn-danger" data-simulate="/pay/checkout/<%= charge.id %>/simulate" data-outcome="refund" data-confirm="Record that this payment was refunded?">Record a refund</button>
         <% } %>
         <% if (!outcomes.length) { %>
           <div class="cf-hint">This charge cannot be paid again.</div>
@@ -77,9 +77,9 @@
   <div class="cf-card">
     <div class="cf-card-head"><strong>Why a click cannot move money</strong></div>
     <div class="cf-doctrine">
-      <div>This page posts only <code>{outcome}</code> — never an amount, a status or another user's id.</div>
-      <div>The event goes through the same signature question, the same <code>gateway_event</code> dedupe and the same CONTRACTS §5 walk as a real delivery.</div>
-      <div>Pressing Pay twice is answered by the dedupe key: one ledger entry, one status.</div>
+      <div>This page sends one thing: what you want the payment to have done. Never an amount, a status or somebody else's account.</div>
+      <div>The result is checked and recorded by the same path a real payment arrives on, so a test cannot produce a state the ledger would not otherwise reach.</div>
+      <div>Pressing Pay twice gives one payment and one receipt, not two.</div>
       <div><a href="/invoices/<%= charge.id %>">Receipt with the full money trail</a></div>
     </div>
   </div>

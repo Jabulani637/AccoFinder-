@@ -287,6 +287,8 @@ class PaymentsEngine {
       config: this.config,
       controllers: this.controllers,
       gateway: this.gateway,
+      // So a refused member is written down next to the refused vendor call it would have made.
+      logger: this.logger,
     });
   }
 

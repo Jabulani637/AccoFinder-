@@ -51,8 +51,8 @@
 
   <div class="cf-card">
     <div class="cf-doctrine">
-      <div><code>GET /pay/return</code> only reads status — it is a redirect target, not a state change.</div>
-      <div>Refreshing this page is safe: a redelivered gateway event is deduped by <code>payments.gateway_event</code>, so no charge is booked twice.</div>
+      <div>Coming back from the bank only reads your status. It cannot pay or unpaid anything on its own.</div>
+      <div>Refreshing this page is safe: a confirmation the bank sends twice is counted once, so a charge is never booked twice.</div>
     </div>
   </div>
 </div>
