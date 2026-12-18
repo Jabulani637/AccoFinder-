@@ -57,8 +57,20 @@ class Config {
     this.repoRoot = path.resolve(this.serviceRoot, '..', '..');
 
     this.service = pick('CF_SERVICE', 'maps');
-    this.env = pick('CF_ENV', 'development');
-    this.isProd = this.env === 'production';
+    /*
+     * An allow-list, not "anything but prod". maps has no cookie domain and no peer origin
+     * to read a host off — it is a proxy to map vendors and an internal-only app — so the
+     * only signal here is whether the environment was declared at all. Undeclared therefore
+     * counts as production, which is the direction that keeps `internalSecret` locked: the
+     * dev stack and services/maps/test both declare CF_ENV=development, so the local desk
+     * and the suite keep working while a forgotten App Setting cannot leave the published
+     * dev token answering callers.
+     */
+    const declaredEnv = String(pick('CF_ENV', '') || process.env.NODE_ENV || '').toLowerCase();
+    this.isProd = !['dev', 'development', 'local', 'test'].includes(declaredEnv);
+    // Reported by /api/health, so it says what this process actually behaves as rather than
+    // what the missing setting defaulted to.
+    this.env = declaredEnv || (this.isProd ? 'production' : 'development');
     /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
        container its only routable port there and it cannot be moved; the service number is the
        local stack default. Without the PORT step every service binds a port the platform does
