@@ -7,10 +7,17 @@
  * "Browse services" button. None of it is rendered here, because none of it exists: no table
  * holds a post, and the provider directory the services panel would open is behind
  * `requireProviderPage()`, so a seeker who clicked it would reach a role wall rather than a
- * plumber. The centre column therefore says what is coming and hands over the two doors that
- * already work; the rails carry the data the platform does have — the member's own areas, and
- * the cities with live stock — in the same card, list and hairline components the home page's
+ * plumber. The rails carry the data the platform does have — the member's own areas, and the
+ * cities with live stock — in the same card, list and hairline components the home page's
  * rails use. A rail whose reader answers nothing is not drawn at all.
+ *
+ * The centre column has two states, and which one a member sees is a fact about them rather than
+ * a design choice. Community is per accommodation: a room (`chat.conversation`, kind='community',
+ * one per listing) holds the people whose application that listing's host accepted *and* who
+ * confirmed the move-in. With such a home, the page lists the rooms and hands each one over to
+ * chat, which owns the live thread. Without one, the page says there is nothing to read yet and
+ * names the step that opens the room — because "coming soon" would leave a member who is already
+ * confirmed wondering why they cannot see it.
  */
   const SPRITE = '/static/icons.svg';
   const icon = (name, cls) => `<svg class="cf-ic${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="${SPRITE}#${name}"></use></svg>`;
@@ -48,20 +55,79 @@
           <span class="cf-avatar cf-avatar-tile cf-tile-0" aria-hidden="true"><%- icon('i-community', 'cf-ic-sm') %></span>
           <div class="cf-post-who">
             <h1 class="cf-post-byline">Community</h1>
-            <span class="cf-post-meta">Neighbourhood Q&amp;A · not open yet</span>
+            <% if (groups && groups.length) { %>
+              <% const people = groups.reduce(function (n, g) { return n + (Number(g.members) || 0); }, 0); %>
+              <span class="cf-post-meta"><%= groups.length === 1 ? 'Your building' : groups.length + ' buildings' %> · <%= people %> <%= people === 1 ? 'resident' : 'residents' %></span>
+            <% } else { %>
+              <span class="cf-post-meta">Neighbourhood Q&amp;A · not open yet</span>
+            <% } %>
           </div>
         </header>
         <div class="cf-post-body">
-          <p class="cf-community-copy">
-            Questions to the people who know a street, tips about a building, and places to share
-            with a flatmate will be posted here by the members around you. That feed has not been
-            opened: there is nothing to read yet, and we would rather show you an empty page than
-            a made-up one.
-          </p>
-          <p class="cf-community-copy">
-            What already works is asking about a specific place. Find one, then message the
-            accommodation provider about it — the reply comes to the same inbox as this page's Messages tab.
-          </p>
+          <% if (groups && groups.length) { %>
+            <!-- The room is real: `chat.conversation` with kind='community', one per listing, and this member
+                 is in it because they confirmed a move-in. Chat owns that screen (live socket, read marks,
+                 sender names), so every row is a hand-off rather than a second copy of the inbox. -->
+            <p class="cf-community-copy">
+              Community here belongs to a building, not to everybody. A host accepts your application, you
+              confirm the move-in, and you are in that accommodation's residents' room — with the people who
+              actually live there, and no one who doesn't.
+            </p>
+            <ul class="cf-type-list cf-community-rooms">
+              <% groups.forEach(function (room) { %>
+                <li>
+                  <a href="<%= room.url %>">
+                    <span class="cf-type-icon"><%- icon('i-community', 'cf-ic-sm') %></span>
+                    <span class="cf-type-name"><%= room.title %></span>
+                    <span class="cf-type-count"><%= room.members %> <span class="cf-type-unit"><%= Number(room.members) === 1 ? 'resident' : 'residents' %></span></span>
+                  </a>
+                </li>
+              <% }); %>
+            </ul>
+            <p class="cf-community-copy">
+              Ask the things only a resident knows: whether the geyser is the building's or yours, who answers
+              a gate that stays shut, which shop delivers. Answers stay in the same inbox as the Messages tab.
+            </p>
+          <% } else { %>
+            <p class="cf-community-copy">
+              Questions to the people who know a street, tips about a building, and places to share
+              with a flatmate will be posted here by the members around you. That feed has not been
+              opened: there is nothing to read yet, and we would rather show you an empty page than
+              a made-up one.
+            </p>
+            <p class="cf-community-copy">
+              What already works is asking about a specific place. Find one, then message the
+              accommodation provider about it — the reply comes to the same inbox as this page's Messages tab.
+            </p>
+            <!-- The door into a room is the move-in handshake, so the page names it instead of waiting for
+                 someone to find it on the application. -->
+            <p class="cf-community-copy">
+              <% if (user) { %>
+                You are not in a residents' room yet. One opens automatically for an accommodation once its
+                host accepts your application and you confirm the move-in — the button is on
+                <a href="/applications">your applications</a>.
+              <% } else { %>
+                A residents' room opens for an accommodation once its host accepts your application and you
+                confirm the move-in. <a href="<%= urls.registerUrl('/community') %>">Sign in</a> to see yours.
+              <% } %>
+            </p>
+          <% } %>
+          <% if (pending && pending.length) { %>
+            <!-- Confirmed, and chat has not answered with a room: the join is re-driven on every read, so this
+                 is a wait, not a lost place. Saying so beats a list that silently omits a home. -->
+            <p class="cf-community-copy small muted">
+              <% const names = pending.map((home) => home.title).join(', '); %>
+              <% if (pending.length === 1) { %>Your move-in at <%= names %> is confirmed.<% } else { %>Your
+              move-ins at <%= names %> are confirmed.<% } %> The residents' room is being opened — reload this
+              page in a moment.
+            </p>
+          <% } %>
+          <% if (chatOk === false && hasHomes) { %>
+            <p class="cf-community-copy small muted">
+              The messaging service is not answering right now, so your rooms cannot be listed. Your
+              confirmation is saved and nothing is lost.
+            </p>
+          <% } %>
           <div class="cf-post-actions">
             <a class="cf-btn cf-btn-primary" href="<%= urls.search() %>">Find a place</a>
             <% if (user) { %>

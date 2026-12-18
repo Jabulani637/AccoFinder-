@@ -97,6 +97,44 @@ class ApplicationController extends Controller {
     return res.redirect('/applications');
   }
 
+  /**
+   * POST /applications/:id/confirm — "yes, I am moving in".
+   *
+   * The same two faces withdraw has, because the same member reaches it the same way: a button on a card,
+   * with or without JavaScript. It redirects to the application rather than to /community so the confirmation
+   * is seen to have landed where it was pressed; the community page answers for itself when opened.
+   */
+  async confirmForm(req, res) {
+    const user = RoleGate.requireUser(req.user);
+    let application;
+    try {
+      ({ application } = await this.applications.confirm(ApplicationController.id(req), user));
+      req.flash('success', application.isConfirmed
+        ? 'Confirmed — you are on the residents list for this home.'
+        : 'That acceptance was already confirmed.');
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 403 || err.status === 404 || err.status === 409)) {
+        req.flash('error', err.message);
+      } else {
+        throw err;
+      }
+    }
+    return res.redirect(`/applications/${ApplicationController.id(req)}`);
+  }
+
+  /** POST /api/applications/:id/confirm (fetch). Same rule, JSON answer. */
+  async confirmApi(req, res) {
+    const user = RoleGate.requireUser(req.user);
+    const { application, confirmed } = await this.applications.confirm(ApplicationController.id(req), user);
+    return this.json(res, {
+      ok: true,
+      confirmed,
+      application: application.toJSON(),
+      community_url: '/community',
+      redirect_url: `/applications/${application.id}`,
+    });
+  }
+
   /** GET /applications/:id/conversation — ensure the pair, then 302 to chat. */
   async conversation(req, res) {
     const user = RoleGate.requireUser(req.user);

@@ -2,16 +2,24 @@
 /*
  * Issue-report composer — the seeker feed's "Create post" equivalent.
  *
- * The <form> below is the real thing and works with JavaScript switched off: it
- * posts urlencoded to /issues, which redirects back with a flash. public/js
- * composer.js only ever lifts that same node into the dialog, so there is one
- * markup and one validation path (src/services/IssueService.js).
+ * The <form> below is the real thing and works with JavaScript switched off. It posts `multipart/form-data`
+ * to /issues, which web pipes to the maintenance service byte for byte — so a photograph taken on a phone
+ * reaches the host without web ever holding the file (IssueService.pipe). public/js composer.js only ever
+ * lifts that same node into the dialog, and it stands aside and lets the browser submit when a file has been
+ * chosen, because a JSON body cannot carry one.
+ *
+ * `next` travels twice on purpose: as a field, which the urlencoded fallback and the no-JS text-only submit
+ * read out of the parsed body, and in the action's query string, which is the only place the piped path can
+ * look — nothing parses that body here.
  */
 const homes = (typeof composer !== 'undefined' && composer && composer.tenancies) ? composer.tenancies : [];
 const trades = (typeof composer !== 'undefined' && composer && composer.categories) ? composer.categories : [];
+const caps = (typeof composer !== 'undefined' && composer && composer.caps) ? composer.caps : {};
 const paused = typeof composer !== 'undefined' && composer && composer.providerOk === false;
 const firstName = user ? String(user.fullName || '').trim().split(/\s+/)[0] : '';
 const place = homes.length === 1 ? homes[0].title : 'your home';
+const back = encodeURIComponent(currentPath || '/');
+const capLine = caps.label || 'photos 6 × 5 MB, video 2 × 25 MB';
 %>
 <section class="cf-card cf-composer<%= paused ? ' cf-composer-paused' : '' %>" aria-label="Report a maintenance issue">
 <% if (!user) { %>
@@ -30,6 +38,10 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
     <span class="cf-avatar" aria-hidden="true"><%= user.initials %></span>
     <span class="cf-composer-ask">Report an issue once you have moved in</span>
   </div>
+  <div class="cf-composer-foot">
+    <span class="small muted">A report goes to the people who can fix it, from the home you live in. Accept an offer and this opens up.</span>
+    <a class="cf-btn cf-btn-sm cf-btn-outline" href="/issues">My reports</a>
+  </div>
   <% if (user.canHost) { %>
   <div class="cf-composer-foot"><span class="small muted">Accommodation Providers approve reports and assign service professionals in the <a href="<%= urls.portalUrl %>" rel="nofollow">accommodation provider portal</a>.</span></div>
   <% } %>
@@ -47,7 +59,8 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
     <span class="cf-composer-ask">What&apos;s the problem<%= firstName ? ', ' + h.esc(firstName) : '' %>?</span>
   </button>
 
-  <form class="cf-composer-form" method="post" action="/issues" data-cf-endpoint="/api/issues">
+  <form class="cf-composer-form" method="post" enctype="multipart/form-data"
+        action="/issues?next=<%= back %>" data-cf-endpoint="/api/issues">
     <div class="cf-composer-head">
       <span class="cf-avatar" aria-hidden="true"><%= user.initials %></span>
       <div class="cf-composer-who">
@@ -95,10 +108,18 @@ const place = homes.length === 1 ? homes[0].title : 'your home';
       <label class="cf-radio"><input type="radio" name="urgency" value="flexible"> <span>🗓 Flexible</span></label>
     </div>
 
+    <label class="cf-label" for="cf-issue-files">Photos or a clip <span class="muted">(optional — a picture of the crack saves a visit)</span></label>
+    <input id="cf-issue-files" class="cf-input cf-input-file" type="file" name="<%= caps.field || 'media' %>"
+           accept="image/*,video/*" multiple data-cf-files
+           data-max-photos="<%= caps.photos_per_post || '' %>" data-max-videos="<%= caps.videos_per_post || '' %>"
+           data-photo-bytes="<%= caps.photo_bytes || '' %>" data-video-bytes="<%= caps.video_bytes || '' %>">
+    <p class="small muted" data-cf-file-note><%= capLine %>. Nothing is uploaded until you press the button.</p>
+    <p class="small cf-file-hint" data-cf-file-list aria-live="polite"></p>
+
     <p class="cf-form-error" data-cf-composer-error aria-live="polite"></p>
     <input type="hidden" name="next" value="/">
     <button class="cf-btn cf-btn-primary cf-btn-block" type="submit">Post report</button>
-    <p class="small muted">Your accommodation provider is asked to approve it before a service professional is assigned. Nothing here appears in the public feed.</p>
+    <p class="small muted">Your accommodation provider is asked to approve it before a service professional is assigned. Nothing here appears in the public feed — and every report has <a href="/issues">a page of its own</a>, where the answers and the files stay together.</p>
   </form>
 
   <div class="cf-composer-foot">

@@ -1475,6 +1475,9 @@ h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
 /* .cf-post-desc is the feed's three-line clamp on a listing's copy. This card's two paragraphs
    are the whole page, not an excerpt, so they take the body rung unclamped. */
 .cf-community-copy { margin: 0; font-size: var(--af-type-body-size); line-height: var(--af-type-body-line); }
+/* The rail hides a count's unit on desktop because "2" beside a suburb is obviously places. Beside a
+   building it is not obvious at all — it reads as posts, or a room number — and this row is people. */
+.cf-community-rooms .cf-type-unit { display: inline; }
 
 /* ---------- error pages -------------------------------------------------- */
 .cf-error-card .cf-card-body { padding: 26px; }
@@ -1763,3 +1766,79 @@ h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
 /* The three states the shared pill set does not carry. */
 .cf-status-action_required { background: var(--cf-amber-tint); color: var(--cf-amber); }
 .cf-status-suspended, .cf-status-not_started { background: var(--cf-line-faint); color: var(--cf-text-2); }
+
+/* ---------- maintenance reports: the member's list, one report, its thread ------------
+   The job's own states (services/provider/src/services/RequestTransition.js) are five words the shared pill
+   set has never had to draw, so they are added here rather than invented into new tone names — a resident must
+   see `assigned` in the colour the host's portal uses for it. Below that, the thread: a photograph of a flooded
+   bathroom IS the report, so the media is laid out at a size that can actually be read on a phone, and a clip
+   keeps its own width because a vertical video at 220px is a thumbnail, not evidence. */
+.cf-status-assigned, .cf-status-in_progress { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-status-completed { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-confirmed { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-cancelled { background: var(--cf-line-faint); color: var(--cf-text-2); }
+.cf-issues .cf-status, .cf-issue .cf-status { text-transform: none; }
+
+.cf-issue-row { display: grid; grid-template-columns: 1fr 190px; gap: 16px; padding: 14px 16px; }
+.cf-issue-row-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; justify-content: space-between; }
+.cf-issue-row-head .cf-status { flex: none; }
+.cf-issue-row-title { font-weight: 700; color: var(--cf-text); }
+.cf-issue-row-title:hover { color: var(--cf-primary); text-decoration: none; }
+.cf-issue-row-desc {
+  margin: 8px 0 0; font-size: var(--af-type-supporting-size); line-height: var(--af-type-supporting-line);
+  color: var(--cf-text-2);
+}
+.cf-issue-row-side {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 10px;
+  text-align: right;
+}
+@media (max-width: 700px) {
+  .cf-issue-row { grid-template-columns: 1fr; }
+  .cf-issue-row-side { align-items: flex-start; text-align: left; }
+}
+
+.cf-issue > section + section { margin-top: 16px; }
+.cf-issue-head { margin-bottom: var(--cf-space-5); }
+.cf-issue-back {
+  display: inline-block; margin-bottom: 10px; font-size: var(--af-type-supporting-size);
+  font-weight: 600; color: var(--cf-text-2);
+}
+.cf-issue-back:hover { color: var(--cf-primary); text-decoration: none; }
+.cf-issue-head h1 { margin: 0 0 8px; }
+.cf-issue-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; }
+.cf-issue-desc { white-space: pre-wrap; margin: 0 0 12px; }
+.cf-issue-sub {
+  margin: var(--cf-space-5) 0 10px; font-size: var(--af-type-caption-size);
+  letter-spacing: .04em; text-transform: uppercase; color: var(--cf-text-2);
+}
+.cf-issue-post { padding: 12px 0; border-top: 1px solid var(--cf-line-faint); }
+.cf-issue-post:first-child { border-top: 0; padding-top: 2px; }
+.cf-issue-post > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.cf-issue-text { white-space: pre-wrap; margin: 0 0 8px; font-size: var(--af-type-supporting-size); }
+.cf-issue-reply .cf-label { margin-top: var(--cf-space-4); }
+.cf-issue-thread > .cf-card-head { padding: 14px 16px; }
+
+/* The files themselves. A grid that never overflows the card matters more than a fixed count: a report
+   carries six photographs or one 9:16 clip, and a 3-across grid turns the second into a letterbox. */
+.cf-issue-media { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.cf-issue-file { margin: 0; }
+.cf-issue-file img, .cf-issue-file video {
+  display: block; width: 100%; height: 150px; object-fit: cover;
+  border: 1px solid var(--cf-line-faint); border-radius: var(--cf-radius); background: var(--cf-canvas);
+}
+.cf-issue-file.is-video img, .cf-issue-file.is-video video { height: 260px; object-fit: contain; background: var(--cf-text); }
+.cf-issue-file figcaption { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-top: 4px; }
+.cf-issue-file:hover img { border-color: var(--cf-line); }
+@media (max-width: 520px) {
+  .cf-issue-media { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+  .cf-issue-file img, .cf-issue-file video { height: 120px; }
+  .cf-issue-file.is-video img, .cf-issue-file.is-video video { height: 210px; }
+}
+.cf-link-btn.is-danger { color: var(--cf-red); }
+
+/* A chosen file, named before it is sent. Red only for a file the service will refuse — the caps come off the
+   input as provider's own config, so this line cannot contradict the answer the upload gets. */
+.cf-input-file { padding: 8px 10px; font-size: var(--af-type-supporting-size); }
+.cf-file-hint { margin: 6px 0 0; color: var(--cf-text-2); }
+.cf-file-hint-bad { color: var(--cf-red); font-weight: 600; }
+

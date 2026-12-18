@@ -12,6 +12,8 @@ class EventRepository {
   static TYPES = {
     APPLICATION_CREATED: 'application.created',
     APPLICATION_WITHDRAWN: 'application.withdrawn',
+    /** The member answered their own acceptance — the fact a building's community room is opened on. */
+    APPLICATION_CONFIRMED: 'application.acceptance.confirmed',
     NOTIFICATION_REQUEST: 'notification.request',
   };
 
