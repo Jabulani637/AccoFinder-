@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Core\Logger;
 use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
@@ -11,6 +12,7 @@ use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use Closure;
 use PDOException;
+use Throwable;
 
 /**
  * The twenty-two cases §13 of the secure-authentication specification names, plus the two things
@@ -1797,6 +1799,110 @@ return [
             assertSame(['host'], $byId[$grand]['capabilities'] ?? null,
                 'and where the two agree, the grant list is what a desk reads');
         }),
+
+    caseFor('§13 · the sign-up door under load', 'a burst of sign-ups from one address is refused, and an unattributable one is not', static function (Harness $h): void {
+        /*
+         * The door this closes: login had a lockout, codes had a resend window, and registration —
+         * anonymous, bcrypt-expensive, and the one place that spends money per success (a verification
+         * mail, plus an SMS when a phone was given) — had neither.
+         *
+         * 203.0.113.0/24 is TEST-NET-3: no real visitor of this platform can arrive wearing it, which
+         * is why a case may lock a bucket out without leaving a locked address behind for the next run.
+         */
+        $door = $h->service(['CF_SIGNUP_IP_MAX' => '3', 'CF_SIGNUP_BLOCK_MINUTES' => '7']);
+        $from = '203.0.113.77';
+
+        for ($try = 1; $try <= 3; $try++) {
+            $made = $door->register($h->seekerPayload('burst' . $try), $from);
+            assertTruthy(isset($made['user_id']), 'sign-up ' . $try . ' from that address went through');
+        }
+        assertSame(3, $h->count('users'), 'three accounts, one per attempt that was allowed');
+
+        $hot = $h->expectHttp(
+            static fn (): array => $door->register($h->seekerPayload('burst4'), $from),
+            429,
+            'too_many_signups',
+        );
+        $wait = (int) $hot->details()['retry_after'];
+        assertTruthy($wait > 360 && $wait <= 420, 'the fourth is refused for the configured seven minutes (' . $wait . 's)');
+        assertSame('wait', $hot->details()['next_step']['action'], 'with the same countdown shape the login door gives');
+        assertSame(3, $h->count('users'), 'a refusal creates nothing, and it costs no hash');
+        assertSame(3, (int) $h->fetchOne(
+            'SELECT attempts FROM account.auth_throttle WHERE bucket = :bucket',
+            ['bucket' => 'signup|address|' . substr(hash('sha256', $from), 0, 32)],
+        )['attempts'], 'the address is charged per created account, and the bucket is its own kind');
+
+        /*
+         * The two directions a bucket this blunt can go wrong in, both measured rather than argued:
+         * a neighbour on the same network is not this address, and a call that names no address at all
+         * must not fall into one shared `signup|address|` row that eventually locks the whole platform
+         * out of its own form. The second is how every other case in this file registers.
+         */
+        $neighbour = $door->register($h->seekerPayload('burstneighbour'), '203.0.113.78');
+        assertTruthy(isset($neighbour['user_id']), 'the next address over keeps its own counter');
+        $blind = $door->register($h->seekerPayload('burstblind'));
+        assertTruthy(isset($blind['user_id']), 'a request with no address is not charged to a shared bucket');
+        assertSame(5, $h->count('users'), 'five accounts, and none of them from the refused attempt');
+        /*
+         * Two rows in the whole ledger, one per address that was allowed to create: nothing for the
+         * address that was refused (the guard runs before the charge), and nothing for the call that
+         * named no address. That last one is the failure mode worth pinning — an empty bucket written
+         * as a real key would accumulate every IP-less registration in the platform into one lockout.
+         */
+        assertSame(2, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.auth_throttle')['n'],
+            'exactly two throttle rows exist in a database that has never signed anyone in');
+        assertSame(2, (int) $h->fetchOne(
+            "SELECT count(*)::int AS n FROM account.auth_throttle WHERE bucket LIKE 'signup|address|%'",
+        )['n'], 'and both of them are sign-up buckets, so the sign-in door kept its own ledger throughout');
+        assertSame(1, (int) $h->fetchOne(
+            'SELECT attempts FROM account.auth_throttle WHERE bucket = :bucket',
+            ['bucket' => 'signup|address|' . substr(hash('sha256', '203.0.113.78'), 0, 32)],
+        )['attempts'], 'the neighbour has reached one while the burst address has reached three — a stranger '
+            . 'cannot fill this counter for it, which is what keeps a shared NAT from locking out a whole street');
+    }),
+
+    caseFor('§13 · what the log file is allowed to know', 'an address, a number and a link are masked where they are written, not where they are typed', static function (Harness $h): void
+    {
+        $service = $h->service();
+        $address = $h->email('casediary');
+        $service->register($h->seekerPayload('casediary'));
+
+        try {
+            $service->login($address, 'Sunfl0wer-WRONG', 'php-tests', 'account.accofinder.test', '203.0.113.91');
+        } catch (Throwable) {
+            // the answer the member gets is not what this case is about
+        }
+
+        $written = $h->log->text();
+        assertContains($written, 'failed login for', 'the failure is still said out loud, or the log is useless');
+        assertTruthy(!str_contains($written, $address), 'but the address itself never reaches the file — it is '
+            . 'personal information, and this file outlives the request and is readable by whoever holds the '
+            . 'deployment slot rather than by the person who needs the answer');
+
+        $local = substr($address, 0, (int) strpos($address, '@'));
+        $domain = substr($address, (int) strpos($address, '@'));
+        assertContains($written, 'failed login for ' . $local[0] . str_repeat('*', min(6, strlen($local) - 1)) . $domain,
+            'the masked form keeps the first letter and the domain, which is the part that answers "which send '
+            . 'went where" without naming anybody');
+
+        /*
+         * The rule is one function at the single choke point, so these are the edges that decide whether
+         * it is a control or a nuisance. A phone number is masked only where a line names the field: the
+         * same file writes dates, durations and row counts, and a rule that mangles those is a rule that
+         * gets switched off the first week. A 32-hex value is the throttle bucket key, which is already a
+         * one-way digest and is the only way to follow a blocked address. A 64-hex value is a live reset
+         * token, and no log file anywhere should hold one.
+         */
+        assertSame('brevo mail sent to=...5678', Logger::redact('brevo mail sent to=0712345678'),
+            'a number keeps its last four digits');
+        assertContains(Logger::redact('login throttled bucket=signup|address|' . str_repeat('a', 32)),
+            str_repeat('a', 32), 'and a bucket key survives, because masking it would blind the very door '
+            . 'this table exists to watch');
+        assertTruthy(!str_contains(Logger::redact('reset link /reset?token=' . str_repeat('f', 64)), str_repeat('f', 64)),
+            'while a real token does not: the link is a way in, and a log stream is not where a way in is kept');
+        assertSame('nothing to see here', Logger::redact('nothing to see here'), 'and an ordinary line comes out '
+            . 'of the function unchanged — the mask has to be invisible to be trustworthy');
+    }),
 ];
 
 /**

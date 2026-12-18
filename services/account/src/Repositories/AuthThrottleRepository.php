@@ -28,6 +28,17 @@ final class AuthThrottleRepository
 {
     public const ACCOUNT_KIND = 'login|account';
     public const ADDRESS_KIND = 'login|address';
+    /**
+     * Sign-ups get their own namespace rather than sharing `login|address`.
+     *
+     * Two different things are being counted. A login bucket records wrong passwords — evidence about
+     * an account. A sign-up bucket records completed registrations — evidence about a source, and the
+     * resource it consumed (a bcrypt hash plus one or two messages that cost money to send). Sharing
+     * one bucket would mean an attacker who cannot guess a password is nevertheless slowed at signing
+     * in, and — the worse direction — a household that registered three tenants this morning would
+     * find its own sign-in attempts charged against the same counter.
+     */
+    public const SIGNUP_ADDRESS_KIND = 'signup|address';
 
     public function __construct(private readonly Database $db)
     {
@@ -45,7 +56,28 @@ final class AuthThrottleRepository
             return '';
         }
 
-        return self::ADDRESS_KIND . '|' . substr(hash('sha256', strtolower($ip)), 0, 32);
+        return self::ADDRESS_KIND . '|' . $this->addressKey($ip);
+    }
+
+    /** The same address, counted for sign-ups rather than for sign-ins. */
+    public function signupAddressBucket(string $ip): string
+    {
+        $ip = trim($ip);
+        if ($ip === '') {
+            return '';
+        }
+
+        return self::SIGNUP_ADDRESS_KIND . '|' . $this->addressKey($ip);
+    }
+
+    /**
+     * Hashed, truncated, and identical for the same address under either kind — the reason it is
+     * extracted rather than repeated: two copies of a redaction are one edit away from disagreeing
+     * about what a support desk sees.
+     */
+    private function addressKey(string $ip): string
+    {
+        return substr(hash('sha256', strtolower($ip)), 0, 32);
     }
 
     /** Seconds this bucket still has to wait; 0 when it is open. */

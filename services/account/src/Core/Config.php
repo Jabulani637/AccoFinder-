@@ -150,10 +150,16 @@ final class Config
      * which silently kept Secure off the session cookie and let the repository's
      * published internal token stand in for a real secret. The allow-list makes an
      * unrecognised name the safe answer.
+     *
+     * So does no name at all. The default used to be `dev`, which left the most likely
+     * mistake — an App Setting that never got created — on the unsafe side of that
+     * allow-list, while every real dev box and this service's own test harness declare
+     * the key. Unset now means production semantics: Secure cookies, and no reuse of
+     * the published token.
      */
     public function isDev(): bool
     {
-        $env = strtolower(trim($this->string('CF_APP_ENV', 'dev')));
+        $env = strtolower(trim($this->string('CF_APP_ENV', '')));
 
         return in_array($env, ['dev', 'local', 'test'], true);
     }

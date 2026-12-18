@@ -23,10 +23,17 @@ final class AuthController
     ) {
     }
 
-    /** POST /api/register → 201 {user_id} (+ verification when 2FA is enforced) */
+    /**
+     * POST /api/register → 201 {user_id} (+ verification when 2FA is enforced)
+     *
+     * The address travels because the sign-up door is anonymous and expensive: AuthService counts
+     * created accounts per source address and refuses the burst (`CF_SIGNUP_IP_MAX`). `Request::clientIp()`
+     * is the hardened reader — it believes `X-Forwarded-For` only when the peer is a proxy, so a script
+     * cannot rotate that header to open a fresh bucket per attempt.
+     */
     public function register(Request $request): Response
     {
-        $result = $this->auth->register($request->all());
+        $result = $this->auth->register($request->all(), $request->clientIp());
         $payload = ['user_id' => $result['user_id']];
         if (isset($result['verification'])) {
             $payload['verification'] = $result['verification'];

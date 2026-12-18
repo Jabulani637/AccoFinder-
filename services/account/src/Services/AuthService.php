@@ -89,10 +89,13 @@ final class AuthService
      * account cannot sign in and the response says so (verification.required).
      *
      * @param array<string, mixed> $input
+     * @param string $clientIp the address the sign-up arrived from, for the anonymous-abuse bucket
      * @return array<string, mixed> user_id, user, and when unverified: verification{required, channels, sent_to, dev_codes}
      */
-    public function register(array $input): array
+    public function register(array $input, string $clientIp = ''): array
     {
+        $this->guardSignupThrottle($clientIp);
+
         $errors = User::validateRegistration($input);
         if ($errors !== []) {
             throw new ValidationException($errors);
@@ -123,6 +126,9 @@ final class AuthService
         ]);
 
         $this->profiles->ensure($user->id);
+        // Charged once the row exists, so a mistyped form costs the visitor nothing, and before the
+        // two codes are queued, so the number that is counted is the number that was spent.
+        $this->noteSignup($clientIp);
         $channels = ['email' => $this->queueEmailVerification($user)];
         if ($phone !== null) {
             $channels['sms'] = $this->queuePhoneVerification($user);
@@ -792,6 +798,50 @@ final class AuthService
      * is even looked at — the point of a lockout is that the guesses stop costing work.
      * Both buckets are read and the longer wait wins.
      */
+    /**
+     * The anonymous sign-up door: how many accounts this address may have created recently.
+     *
+     * Login is throttled, verification codes have a resend window, and this door had neither, so the
+     * cheapest script against `POST /api/register` minted accounts without limit — and each one cost a
+     * bcrypt hash, a profile row, and up to two messages that are billed per send. The default here is
+     * a burst ceiling with a short memory rather than a daily quota, because in South Africa a dozen
+     * members of one household signing up behind a single carrier-grade NAT address is a normal morning,
+     * not an attack. All three numbers are settings so an operator can move them without a deploy.
+     *
+     * An empty address is no bucket at all: `AuthThrottleRepository` returns '' for one, `retryAfter('')`
+     * is 0, and the charge no-ops. Failing open on a request we cannot attribute is the honest choice —
+     * the alternative is one shared `signup|address|` bucket that locks out the platform's own form.
+     * Nothing identifying goes in the log line, which is the same reason the table hashes the address.
+     */
+    private function guardSignupThrottle(string $clientIp): void
+    {
+        $wait = $this->throttle->retryAfter($this->throttle->signupAddressBucket($clientIp));
+        if ($wait === 0) {
+            return;
+        }
+
+        $this->logger->warn('sign-up throttled — waiting ' . $wait . 's');
+
+        $minutes = max(1, intdiv($wait + 59, 60));
+
+        throw new HttpException(429, 'too_many_signups', 'Too many accounts have been created from here recently. Try again in '
+            . $minutes . ' minute' . ($minutes === 1 ? '' : 's') . '.', [
+            'retry_after' => $wait,
+            'next_step' => ['action' => 'wait', 'retry_after_seconds' => $wait],
+        ]);
+    }
+
+    /** Charges a created account to the address that created it. */
+    private function noteSignup(string $clientIp): void
+    {
+        $this->throttle->registerFailure(
+            $this->throttle->signupAddressBucket($clientIp),
+            max(1, $this->config->int('CF_SIGNUP_WINDOW_MINUTES', 60)) * 60,
+            max(1, $this->config->int('CF_SIGNUP_IP_MAX', 12)),
+            max(1, $this->config->int('CF_SIGNUP_BLOCK_MINUTES', 30)) * 60,
+        );
+    }
+
     private function guardLoginThrottle(string $email, string $clientIp): void
     {
         $wait = max(

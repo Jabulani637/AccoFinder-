@@ -6,7 +6,6 @@ namespace AccoFinder\Services;
 
 use AccoFinder\Core\Config;
 use AccoFinder\Core\Logger;
-use Throwable;
 
 /**
  * The outbound-transport seam. ConsoleMailer/ConsoleSms stay the default, so a
