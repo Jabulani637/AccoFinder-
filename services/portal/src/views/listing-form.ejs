@@ -315,7 +315,7 @@
             Saving a draft accepts partial data. Save &amp; Continue runs the full checks
             (title, description, address, city, rent, capacity, dates) and takes you to the photo step.
             Save &amp; Post runs the same checks and, if a photo is already stored, puts the listing live on
-            <a href="<%= webUrl %>" target="_blank" rel="noopener">www.accofinder.com</a> straight away —
+            <a href="<%= webUrl %>" target="_blank" rel="noopener"><%= String(webUrl).replace(/^https?:\/\//, '').replace(/\/+$/, '') %></a> straight away —
             your accommodation, your call; staff only step in to take a listing down.
           </div>
         </form>

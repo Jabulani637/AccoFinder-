@@ -41,3 +41,29 @@
    so a 4-star verdict reads one way across the product. */
 .cf-stars { color: var(--cf-amber); letter-spacing: 1px; }
 
+
+/* ---------- one maintenance job: the evidence and the thread ------------------
+   The desk list is a queue; this is the screen a host reads a report from, so the
+   photographs are on the page rather than behind a link. The status tints are here
+   rather than in shared/ui/accofinder.css because that directory sits outside every
+   service's deploy path filter — an edit there would not reach a live desk with a push
+   to services/portal/**. web carries the same five words in its own stylesheet for the
+   same reason (services/web/public/web.css). */
+.cf-status-assigned, .cf-status-in_progress { background: var(--cf-tile); color: var(--cf-primary); }
+.cf-status-completed { background: var(--cf-amber-tint); color: var(--cf-amber); }
+.cf-status-confirmed { background: var(--cf-green-tint); color: var(--cf-green); }
+.cf-status-cancelled { background: var(--cf-line-faint); color: var(--cf-text-2); }
+.cf-job .cf-chip { text-transform: none; }
+.cf-job-desc { margin: 12px 0 4px; }
+.cf-job-sub { font-size: var(--af-type-supporting-size); margin: 14px 0 6px; color: var(--cf-text-2); }
+.cf-job-media { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.cf-job-file { margin: 0; }
+.cf-job-file img, .cf-job-file video { display: block; width: 100%; height: 150px; object-fit: cover; border-radius: var(--cf-radius); border: 1px solid var(--cf-line-faint); background: var(--cf-text); }
+.cf-job-file.is-video img, .cf-job-file.is-video video { height: 260px; object-fit: contain; }
+.cf-job-file figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.cf-job-post { border-top: 1px solid var(--cf-line-faint); padding: 12px 0; }
+.cf-job-post:first-child { border-top: 0; }
+.cf-job-post.is-mine { background: var(--cf-tile); border-radius: var(--cf-radius); padding: 12px; border-top: 0; margin-bottom: 8px; }
+.cf-job-post header { gap: 8px; margin-bottom: 6px; }
+.cf-job-text { margin: 0 0 6px; white-space: pre-wrap; }
+.cf-input-file { padding: 8px 10px; font-size: var(--af-type-supporting-size); }

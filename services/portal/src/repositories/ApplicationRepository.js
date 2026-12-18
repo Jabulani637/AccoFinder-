@@ -13,7 +13,7 @@ class ApplicationRepository {
     SELECT a.id, a.listing_id, a.applicant_id, a.status, a.message, a.move_in_date, a.occupants,
            a.monthly_income, a.employment, a.decision_note, a.decision_letter, a.disclosure_token,
            a.quoted_rent_zar, a.agreed_rent_zar, a.price_source, a.price_locked_at,
-           a.created_at, a.decided_at,
+           a.created_at, a.decided_at, a.confirmed_at,
            l.title AS listing_title, l.city AS listing_city, l.status AS listing_status,
            l.rent_zar AS listing_rent, l.period AS listing_period,
            l.approval_letter, l.approval_channels,
@@ -33,7 +33,7 @@ class ApplicationRepository {
     SELECT a.id, a.listing_id, a.applicant_id, a.status, a.message, a.move_in_date, a.occupants,
            a.monthly_income, a.employment, a.decision_note, a.decision_letter, a.disclosure_token,
            a.quoted_rent_zar, a.agreed_rent_zar, a.price_source, a.price_locked_at,
-           a.created_at, a.decided_at,
+           a.created_at, a.decided_at, a.confirmed_at,
            l.title AS listing_title, l.city AS listing_city, l.status AS listing_status,
            l.rent_zar AS listing_rent, l.period AS listing_period, l.landlord_id,
            l.pricing_mode, l.min_lease_months, l.available_from

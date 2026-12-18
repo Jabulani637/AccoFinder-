@@ -65,6 +65,77 @@ class MaintenanceController extends Controller {
     }
   }
 
+  /**
+   * The four things a host needs on one job's own page: what was reported, the photographs and clips that
+   * came with it, the conversation, and the move they are allowed to make next — without making them hunt
+   * the desk list for a card that has all of it.
+   *
+   * One read gets the first three: provider answers the thread and the `service_request` row together
+   * (db/migrations/2026-12-18-issue-thread.sql), which is also the only reason the page cannot show a
+   * status beside a reply the machine has already closed. That read is itself the authorisation: a host who
+   * is not a party on the row is refused by the service that holds it, so no landlord id is taken from the
+   * address bar here.
+   */
+  async show(req, res) {
+    const me = this.user(req);
+    const requestId = Controller.requireId(req.params.id);
+    const thread = await this.maintenance.job(me.id, requestId);
+    const job = thread.request || { id: String(requestId), title: `Job #${requestId}`, status: thread.status };
+    res.render('maintenance-job', {
+      title: job.title || `Job #${requestId}`,
+      job,
+      thread,
+      requestId,
+      providers: job.status === 'approved' ? await this.maintenance.providers() : [],
+      active: 'maintenance',
+    });
+  }
+
+  /**
+   * POST /maintenance/:id/reply — the host's answer, text and any photographs or a clip they attach.
+   *
+   * No `next` and no JSON branch on the form: the job page is the only place a reply can be written from,
+   * and it is where it should land either way. The bytes go through untouched (see the service), so the
+   * caps the host hits are provider's and the sentence that explains one is provider's too.
+   */
+  async reply(req, res) {
+    const me = this.user(req);
+    const requestId = Controller.requireId(req.params.id);
+    try {
+      const out = await this.maintenance.reply(me.id, requestId, req);
+      return this.done(req, res, {
+        json: { ok: true, role: out.role, message: out.message },
+        message: 'Answered. The tenant and anyone assigned to this job can see it.',
+        redirect: `/maintenance/${requestId}`,
+      });
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: `/maintenance/${requestId}` });
+    }
+  }
+
+  /**
+   * POST /maintenance/:id/files/:attachment/delete — one file the host posted, taken back (R6).
+   * Only the sender's own file and only while the job is open, and provider enforces both from the row, so
+   * this action only has to say who is asking.
+   */
+  async deleteFile(req, res) {
+    const me = this.user(req);
+    const requestId = Controller.requireId(req.params.id);
+    const attachmentId = Controller.requireId(req.params.attachment);
+    try {
+      const out = await this.maintenance.removeFile(me.id, requestId, attachmentId);
+      return this.done(req, res, {
+        json: { ok: true, removed: out.removed !== false },
+        message: out.removed === false
+          ? 'That file is already gone from the job.'
+          : 'File removed from the job.',
+        redirect: `/maintenance/${requestId}`,
+      });
+    } catch (err) {
+      return this.fail(req, res, err, { redirect: `/maintenance/${requestId}` });
+    }
+  }
+
   /** GET /api/maintenance — the same list as JSON, for the navbar badge and future clients. */
   async api(req, res) {
     const me = this.user(req);

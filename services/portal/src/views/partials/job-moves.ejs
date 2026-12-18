@@ -1,0 +1,116 @@
+<%
+/*
+ * The host's own moves on one job, and the money a closed job owes.
+ *
+ * Two screens need them: the desk list, where a queue is worked, and the job page, where the photographs are
+ * read. A button that exists on one and not the other is a host telephoning instead of clicking, so the block
+ * is written once and included twice. Nothing here decides anything — `decide`/`assign` post to portal's own
+ * routes and provider's §5 machine says whether the move is legal against the row.
+ *
+ * Locals: `request` (the shaped row) and `providers` (the assign picker; an empty list means this screen did
+ * not read the directory, and the form says so rather than offering a blank select).
+ */
+/*
+ * The money side of a closed job, read from payments by the service. `invoice` is the same shape whether it
+ * arrived on the list or on a confirm: `raised` means there is a bill to look at, `unknown` means this page
+ * could not ask, and anything else states why there is no bill — which is a fact about the job, not a failure
+ * of the page.
+ */
+const bill = request.invoice || null;
+%>
+<% if (bill && bill.raised) { %>
+  <hr class="cf-divider">
+  <div class="cf-invoice" data-charge-id="<%= bill.charge_id %>">
+    <div class="row wrap">
+      <span class="cf-chip"><%= fmt.money(bill.amount_zar) %> to pay</span>
+      <% if (bill.paid) { %>
+        <span class="cf-status cf-status-accepted">paid</span>
+      <% } else { %>
+        <span class="cf-chip"><%= bill.status %></span>
+      <% } %>
+      <% if (bill.fee && bill.fee.platform_fee_zar) { %>
+        <span class="cf-chip">AccoFinder fee <%= fmt.money(bill.fee.platform_fee_zar) %> · service professional receives <%= fmt.money(bill.fee.net_zar) %></span>
+      <% } %>
+      <span class="small muted">Invoice #<%= bill.charge_id %></span>
+    </div>
+    <div class="row wrap">
+      <% if (bill.payable && bill.checkout_url) { %>
+        <a class="cf-btn cf-btn-sm cf-btn-primary" href="<%= bill.checkout_url %>">Pay now</a>
+      <% } else if (!bill.paid) { %>
+        <span class="small muted">The payment page for this invoice is not ready yet — it appears here as soon as the billing service has one.</span>
+      <% } %>
+      <% if (bill.receipt_url) { %>
+        <a class="cf-btn cf-btn-sm" href="<%= bill.receipt_url %>" target="_blank" rel="noopener">Receipt</a>
+      <% } %>
+    </div>
+  </div>
+<% } else if (request.status === 'confirmed') { %>
+  <hr class="cf-divider">
+  <div class="cf-invoice">
+    <p class="small muted"><%= bill && bill.problem
+      ? bill.problem
+      : 'No invoice has been raised for this job yet.' %></p>
+    <form method="post" action="/maintenance/<%= request.id %>/invoice" class="row wrap">
+      <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">
+        <%= bill && bill.unknown ? 'Check the billing service again' : 'Raise the invoice' %>
+      </button>
+    </form>
+  </div>
+<% } %>
+
+<% if (request.status === 'pending') { %>
+  <hr class="cf-divider">
+  <form method="post" action="/maintenance/<%= request.id %>/decide" class="row wrap">
+    <input class="cf-input" type="text" name="note" placeholder="Reason (required to decline)" maxlength="500">
+    <button type="submit" name="decision" value="approve" class="cf-btn cf-btn-sm cf-btn-primary">Approve</button>
+    <button type="submit" name="decision" value="decline" class="cf-btn cf-btn-sm cf-btn-danger"
+            data-portal="confirm" data-confirm="Decline this request?">Decline</button>
+  </form>
+<% } %>
+
+<% if (request.status === 'approved') { %>
+  <hr class="cf-divider">
+  <% if (!providers || !providers.length) { %>
+    <p class="small muted">No service professionals to choose from right now.</p>
+  <% } else { %>
+    <form method="post" action="/maintenance/<%= request.id %>/assign" class="cf-grid">
+      <div class="cf-field">
+        <label class="cf-label" for="provider-<%= request.id %>">Send which service professional?</label>
+        <select class="cf-select" id="provider-<%= request.id %>" name="provider_id" required>
+          <% providers.forEach(function (option) { %>
+            <%# R3: the assign guard answers 409 provider_unavailable, so say it here too
+                rather than letting the landlord discover it by pressing Assign. %>
+            <option value="<%= option.user_id %>">
+              <%= option.display_name %> — <%= option.trade_names.join(', ') || 'any trade' %><% if (option.avg_rating) { %> · <%= option.avg_rating %>/5 (<%= option.rated_jobs %>)<% } %><% if (option.verification && option.verification !== 'verified') { %> · <%= option.verification %><% } %><% if (option.available === false) { %> · not taking jobs right now<% } %>
+            </option>
+          <% }); %>
+        </select>
+      </div>
+      <div class="cf-field">
+        <label class="cf-label" for="scheduled-<%= request.id %>">Visit date (optional)</label>
+        <input class="cf-input" id="scheduled-<%= request.id %>" type="date" name="scheduled_for">
+      </div>
+      <div class="cf-field">
+        <label class="cf-label" for="quote-<%= request.id %>">Agreed quote, R (optional)</label>
+        <input class="cf-input" id="quote-<%= request.id %>" type="number" min="0" step="1" name="quote_zar">
+      </div>
+      <div class="cf-field">
+        <label class="cf-label" for="assign-note-<%= request.id %>">Note for the service professional</label>
+        <input class="cf-input" id="assign-note-<%= request.id %>" type="text" name="note" maxlength="500">
+      </div>
+      <div class="row wrap">
+        <button type="submit" class="cf-btn cf-btn-primary">Assign service professional</button>
+      </div>
+    </form>
+  <% } %>
+<% } %>
+
+<% if (request.status === 'completed') { %>
+  <hr class="cf-divider">
+  <form method="post" action="/maintenance/<%= request.id %>/decide" class="row wrap">
+    <input type="hidden" name="decision" value="confirm">
+    <label class="cf-label" for="rating-<%= request.id %>">Rate the work (1–5, optional)</label>
+    <input class="cf-input" id="rating-<%= request.id %>" type="number" min="1" max="5" step="1" name="rating">
+    <button type="submit" class="cf-btn cf-btn-sm cf-btn-success">Confirm and close</button>
+  </form>
+<% } %>

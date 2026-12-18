@@ -73,8 +73,19 @@ class Config {
     this.repoRoot = path.resolve(this.serviceRoot, '..', '..');
 
     this.service = pick('CF_SERVICE', 'portal');
-    this.env = pick('CF_ENV', 'development');
-    this.isProd = this.env === 'production';
+    /*
+     * Which side of the line this process is on. A declared CF_ENV (or NODE_ENV) wins;
+     * with none declared the shared cookie domain is the honest reading, because the dev
+     * stack is the only thing that runs on `*.accofinder.test`. The order matters:
+     * `isProd` is what refuses the internal token this repository prints, so a fallback
+     * that defaulted to `development` would leave that door open on any deployment that
+     * forgot to set CF_ENV — and portal holds every host's property and application rows.
+     */
+    const declaredEnv = String(pick('CF_ENV', '') || process.env.NODE_ENV || '').toLowerCase();
+    this.env = declaredEnv || 'development';
+    this.isProd = declaredEnv
+      ? declaredEnv === 'production'
+      : !/\.test$/i.test(String(pick('CF_COOKIE_DOMAIN', '.accofinder.test')).replace(/^\.+/, ''));
     /* CF_PORT wins when an operator sets it. PORT is next because Azure App Service hands the
        container its only routable port there and it cannot be moved; the service number is the
        local stack default. Without the PORT step every service binds a port the platform does

@@ -162,6 +162,27 @@ class ApplicationService {
   }
 
   /**
+   * The one question another desk asks this service about a person and a unit: does this applicant hold an
+   * application on this listing, in this state, and has the acceptance been answered? (`services/provider`'s
+   * §5 tenancy proof, src/core/MarketClient.js:16.)
+   *
+   * Deliberately a pair lookup rather than a filtered list. `applications.application` carries a member's
+   * message, income and employment, and an endpoint that would accept `listing_id` on its own could be used
+   * to walk the platform's applicants out of the building. Scoping by the applicant id costs nothing — the
+   * unique key is (listing_id, applicant_id) — and it means every answer this route gives is about one named
+   * person asking about their own home.
+   *
+   * No landlord scope is applied, because there is no landlord here: the caller is a service acting on the
+   * member's behalf, and it is provider's job to refuse a member who is not on the row.
+   */
+  async pair({ listingId, applicantId, status = null }) {
+    const row = await this.applications.findForPair(applicantId, listingId);
+    if (!row) return null;
+    if (status && String(row.status) !== String(status)) return null;
+    return row;
+  }
+
+  /**
    * @param {{decision: string, note?: string}} payload
    * @param {{id: string, role: string}} actor landlord identity
    */
