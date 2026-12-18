@@ -3189,3 +3189,95 @@ above says 403 — provider's JSON API and chat's `/internal/messages` — and t
 "fix": `services/chat/app/api/internal.py` documents *"missing or wrong token → 401 (never 403: the caller is
 written against 401)"*. What a guard has to prove is that it refuses; the number it refuses with is each desk's own
 convention. The reading that matters is 403/401 versus **404**, because 404 is what an old router says.
+
+## 11U. 2026-12-18 — the audit release goes out, and the four desks that had to come back
+
+Fourteen commits (`76c7eb1`…`457d128`) carry the audit's remediations. They were built one service per commit and
+reordered so that a push could be aimed at one desk, for exactly the reason §11T records: six desks deploying into
+one single-core worker on one push is an outage, not a release. **The ordering was then defeated by my own push,
+and the record of that is more useful than the record of the six desks that went out cleanly.**
+
+**What happened, in order.** The tip went out at about 12:43Z — the first of its runs is recorded at
+12:44Z. Six desks were meant to follow it serially, and they did
+(account 3m27s, payments 6m16s, ops 7m20s, staff 7m41s, maps 6m8s, notify 8m31s, one run finishing before the next
+started). But the tip at that moment also contained chat, provider, portal and web — the four desks whose SQL names
+columns this release *adds*. `db/**` is outside every push filter on purpose, so the migrations were not on the
+server and could not be; pushing the service trees anyway meant four builds against a database in the old shape.
+The consequence is not a slow page, it is a wrong answer on a working surface: `ConversationRepo.get()` lists
+`chat.conversation.kind` in its SELECT, so **every** conversation read — not only a community room — fails with
+`42703` the moment that build is live. Portal's `BASE_SQL`/`APPLICANT_SQL` both list `a.confirmed_at`; provider's
+thread reads `maintenance.request_message` and `maintenance.request_attachment`.
+
+**The correction, and how it was proved.** Four revert commits, one service each:
+
+| revert | desk | what it takes back |
+| --- | --- | --- |
+| `385e7ee` | chat | `kind` reads, the community-room internal API, the socket/health detail gating, `.env.sample` |
+| `94af00e` | portal | `confirmed_at` reads, the per-job page, the reply route |
+| `819017c` | provider | `request_message` / `request_attachment` reads and the media routes |
+| `457d128` | web | the report-issue composer, the confirm step, the community page |
+
+`git diff --stat f179ed3 HEAD -- services/chat services/portal services/provider services/web` prints **nothing**,
+which is the only proof that matters here: those four trees on `main` are byte-for-byte the code that was running
+before this release. Reverting the reverts later restores the release exactly, because each revert is single-service
+and so each un-revert push triggers exactly one workflow.
+
+**Measured from the open internet, 13:36Z–13:45Z.** A green run is not a deploy; §11T's rule was tested again on
+this release, and the payload delta is what settled every row:
+
+| desk | run | observable only the new code produces | verdict |
+| --- | --- | --- | --- |
+| pay | 12:50Z | `/api/health` → `{"status":"ok","service":"payments"}` — `gateway` and `live` gone (baseline had `gateway:"stub","live":false`) | **landed** |
+| ops | 12:58Z | `/api/health` → `{"ok":true,"service":"ops","uptime_s":2264}` — `port` and `db` gone | **landed** |
+| staff | 13:06Z | `/api/health` no longer carries the wiring block; `/api/ready` answers `{"status":"ready",…"checks":{database,identity,listings,providers}}` | **landed** |
+| notify | 13:26Z | `/api/health` → `{"status":"ok","service":"notify","uptime_s":58}` — `mail`/`sms` gone | **landed at 13:43Z**, not at 13:34Z |
+| account | 12:44Z | *none exists* — `HealthController.php` is not in the commit's diff | run-level only |
+| maps | 13:18Z | *none exists* — one file changed, `src/core/Config.js`, and `/api/health` prints the same keys either way | run-level only |
+| chat | 13:27Z (in flight) | still `db.pool`, `hub.online_users`, `identity.base_url` | **old code serving** |
+| provider | 13:27Z (in flight) | still `deps.{identity,listings}` with breaker detail | **old code serving** |
+| portal | 13:27Z (in flight) | `GET /internal/applications` → **404** (the route exists only in `16f606d`) | **old code serving** |
+| web | 13:27Z (in flight) | `uptime_s` 24315 at 13:45Z → process start 07:02Z, hours before any push | **old code serving** |
+
+Portal's 404-versus-403 is the marker to reuse: a route that only the new router knows answers **404**, and every
+internal route that does exist answers 401/403 without a token. It is the cheapest "which build is this?" test on a
+desk that has no uptime in its health payload.
+
+**Two things that looked like outages and were not.** `acco-ops-588/api/health` answered `{"ok":false}` with a 503
+at 13:33Z, and `acco-staff-588/api/ready` answered `not_ready / database: unreachable` with a 503 at 13:38Z. Both
+were the next probe away from green: ops 200 `ok:true` four times in a row at 13:39Z, staff `status":"ready"` on its
+second sample. Both desks had just rebooted into a new build, and `db.health(700)` gives the pool's first connection
+700 ms — on a B1 in South Africa, waking up, that is sometimes not enough. One sample of a readiness probe after a
+restart is not a finding. Re-measure before touching anything.
+
+**And one thing that looked like a finished deploy and was not.** notify's run reported success at 13:34 with
+`mail`/`sms` still in the payload and `uptime_s` at 23622 — i.e. still the 07:02Z process. Probing again at 13:41Z
+gave `000` (the container was mid-swap) and at 13:43Z `uptime_s: 58` with the transports gone. The workflow's own
+finish time runs ahead of the platform's restart by minutes. Wait for the payload, not the tick.
+
+**Migrations.** `tools/deploy/apply-2026-12-18.sh` is on `main` (`16f606d`) and is the whole remaining database step:
+three files, in order, each in one transaction, then a re-check of nine schemas against `db/schema.sql`. Read the
+three files before running it — none of them contains `DROP`, `DELETE`, `TRUNCATE` or `ALTER COLUMN`; the only
+destructive-looking clauses are `ON DELETE CASCADE` on the two new child tables, whose parents are new too. The
+script reads the admin login by sourcing `Desktop/accofinder-azure/secrets.txt` inside itself, so no value appears
+in the terminal, in chat, or in shell history; it prints the login name and the host it is writing to, and nothing
+else about the credential. This PC can reach the server — a bare TCP connect to
+`acco-postgres.postgres.database.azure.com:5432` succeeds — but the agent is not permitted to open the secrets file,
+so this command is an owner command.
+
+**The order from here.**
+
+1. `bash tools/deploy/apply-2026-12-18.sh`, and read its last lines: `check exit=0` means the live database and
+   `db/schema.sql` agree statement for statement. Measured on the three files rather than remembered: **12 CREATE**
+   (one index + one column set per desk, eight objects for the thread), **2 ALTER … ADD COLUMN**, **8 GRANT**, and
+   **0** of anything else.
+2. `git revert --no-edit 385e7ee && git push` — chat only, because `385e7ee` touches `services/chat/**` and no
+   other path. Wait for `/api/health` to lose `db.pool`, `hub` and
+   `identity` and for the uptime to reset.
+3. Then `819017c` (provider), `94af00e` (portal), `457d128` (web), one push each, same payload check between.
+4. Then the settings pass: `CF_SIGNUP_IP_MAX`/`CF_SIGNUP_WINDOW_MINUTES`/
+   `CF_SIGNUP_BLOCK_MINUTES` on account, `CF_CHECKOUT_BUDGET_PER_MIN` on pay, `CF_SEND_LIMIT`/`CF_SEND_WINDOW_SECONDS`
+   on chat — one desk per ARM write pass, per §11S's thrash measurement, reported as name + length + sha256 only.
+
+Until step 1 runs, the released behaviour of chat, portal, provider and web is the 2026-12-17 behaviour, and the
+report-an-issue flow, the confirm step and the community room exist only in git. That is the honest state of the
+release: **six desks forward, four desks back, no data touched, and the difference between the two is one command.**
