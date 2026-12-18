@@ -3254,6 +3254,22 @@ restart is not a finding. Re-measure before touching anything.
 gave `000` (the container was mid-swap) and at 13:43Z `uptime_s: 58` with the transports gone. The workflow's own
 finish time runs ahead of the platform's restart by minutes. Wait for the payload, not the tick.
 
+**The two in-flight deploys failed on their own, and that is the luckier outcome.** chat run #6 (`16f606d`) and
+provider run #5 (`16f606d`) both came back **failed** after 28m36s and 26m40s. Their `check` jobs were green in 13s;
+both died in `azure/webapps-deploy@v3` on the same annotation — a timeout against
+`/api/publish?async=true&deployer=GITHUB_ONE_DEPLOY`, `Failed to deploy web package to App Service.` That is
+§11A's stampede signature, and it is why those two desks never served code that read a missing column: the artefact
+was refused, and the live process proves it — chat's health counters (`identity_cache_hits: 10`, `misses: 2`) were
+identical at 13:34Z and 14:01Z, so the same process that booted at 07:02Z is still answering.
+
+**`concurrency` serialises a desk against itself, never against the other nine.** Each workflow's group is
+`<service>-${{ github.ref }}`, so one push that touches four services starts four jobs that build and publish at the
+same instant on the same single-core worker. That is the mechanism behind §11A, and this release is the second time
+it has cost a stampede: the fix is not a longer timeout, it is one service per push, which is what the commit
+reordering was for and what the four revert commits restore. A red deploy is also not automatically an undeployed
+deploy — `async=true` means the platform may still apply the package after the action gives up, so a failed run gets
+the same payload re-check as a green one.
+
 **Migrations.** `tools/deploy/apply-2026-12-18.sh` is on `main` (`16f606d`) and is the whole remaining database step:
 three files, in order, each in one transaction, then a re-check of nine schemas against `db/schema.sql`. Read the
 three files before running it — none of them contains `DROP`, `DELETE`, `TRUNCATE` or `ALTER COLUMN`; the only
