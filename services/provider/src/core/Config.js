@@ -68,14 +68,25 @@ class Config {
     // SSO cookie (set only by services/account; we read it, we never mint it)
     this.cookieDomain = this.str('CF_COOKIE_DOMAIN', '.accofinder.test');
     /**
+     * Whether this process may assume production rules. A declared CF_ENV (or NODE_ENV) wins;
+     * with none declared, a cookie domain outside the dev stack's `*.test` suffix can only mean
+     * a real deployment. This is what the two gates below read, so the fallback was the whole
+     * problem: defaulting to `development` meant a forgotten CF_ENV left the internal token
+     * printed in this repository answering calls against every provider's jobs and contracts.
+     */
+    this.isProduction = (() => {
+      const declared = this.str('CF_ENV', '').toLowerCase() || this.str('NODE_ENV', '').toLowerCase();
+      if (declared) return declared === 'production';
+      return !/\.test$/i.test(this.cookieDomain.replace(/^\.+/, ''));
+    })();
+    /**
      * The scheme a derived browser link gets, and the reason it is not always http: a production
      * deployment terminates TLS (App Service redirects plain http to https), so a link built as
      * `http://portal.<domain>` opens a redirect and carries no Secure session cookie. An operator
      * who names every sibling origin in the environment is unaffected — this only decides what an
      * unset key falls back to.
      */
-    this.publicScheme = this.str('CF_PUBLIC_SCHEME',
-      this.str('CF_ENV', 'development') === 'production' ? 'https' : 'http').toLowerCase();
+    this.publicScheme = this.str('CF_PUBLIC_SCHEME', this.isProduction ? 'https' : 'http').toLowerCase();
     this.cookieName = this.str('CF_SESSION_COOKIE', 'cf_session');
     this.sessionCacheMs = this.int('CF_SESSION_CACHE_MS', 60000);
 
@@ -86,7 +97,7 @@ class Config {
     // A value published in this repository is not a secret. On a production host the
     // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
     // answering anyone who read the source (CONTRACTS §8).
-    if (this.str('CF_ENV', 'development') === 'production' && this.internalSecret === 'acco-dev-secret-2026') {
+    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
       this.internalSecret = '';
     }
     /** §9.1.2: an internal call may not take longer to fail than a page is worth waiting for. */
@@ -131,11 +142,29 @@ class Config {
       maxBytes: this.int('CF_MAX_PHOTO_BYTES', 5 * 1024 * 1024),
       field: 'photos',
       dbPrefix: 'job-photos',
+      /**
+       * The issue thread (db/migrations/2026-12-18-issue-thread.sql): a tenant reports a fault with a photo of
+       * it, and a phone also produces clips. Three separate numbers rather than one bigger one, because a
+       * 25 MB allowance for a clip must not silently become a 25 MB allowance for a still — and the sentence a
+       * page prints about the cap is read from here, so the cap that is quoted is the cap that is applied.
+       */
+      maxVideoBytes: this.int('CF_MAX_VIDEO_BYTES', 25 * 1024 * 1024),
+      maxPerPostVideos: this.int('CF_MAX_POST_VIDEOS', 2),
+      mediaField: this.str('CF_MEDIA_FIELD', 'media'),
+      /** Where a thread's bytes live, so one kind's retention can be written without touching the other. */
+      issuePrefix: this.str('CF_ISSUE_MEDIA_PREFIX', 'issue-media'),
       /** The mount point the bytes read back from: /media/job-photos/&lt;uuid&gt;.jpg. */
       publicPrefix: '/media',
       stagingDir: this.stagingDir,
       storeRoot: this.storageDir,
     };
+    /** Every file one thread post may carry, whichever class each turns out to be. */
+    this.uploads.maxPerPost = this.uploads.maxPerJob + this.uploads.maxPerPostVideos;
+    /**
+     * …and the ceiling for the whole job. A per-post allowance is what a person can select on their phone;
+     * without a per-job number as well, a six-week dispute would fill the disk one legitimate post at a time.
+     */
+    this.uploads.maxPerRequest = this.int('CF_MAX_REQUEST_MEDIA', 24);
     /** Absolute origin for an <img src> — selfUrl plus the mount, per §8.1's "absolute so peers can render it". */
     this.uploads.publicBase = `${this.selfUrl.replace(/\/+$/, '')}${this.uploads.publicPrefix}`;
 

@@ -172,6 +172,26 @@ class ProviderAuth {
       }
     };
   }
+
+  /**
+   * Identity required, role irrelevant.
+   *
+   * Thread media is read by the tenant and by the host, and neither of them has a provider
+   * profile — `requireProviderApi` would refuse exactly the people the report belongs to. This is
+   * the guard for a route whose authority comes from the row, not from a desk: signed in, then
+   * whatever the handler checks against the data.
+   */
+  requireAnyUser() {
+    return async (req, res, next) => {
+      try {
+        const user = await this.resolve(req, res);
+        if (!user) throw HttpError.unauthenticated('Sign in to open this file');
+        next();
+      } catch (err) {
+        next(err);
+      }
+    };
+  }
 }
 
 module.exports = { ProviderAuth };

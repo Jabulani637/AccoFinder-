@@ -344,7 +344,13 @@ class JobService {
 
   // ----------------------------------------------------------------- writes
 
-  /** §6: a provider move is news to the parties on the row, never to the provider. */
+  /**
+   * §6: a provider move is news to the parties on the row, never to the provider.
+   *
+   * Each link names the job it moved rather than the bare desk, because a bell that opens a queue makes the
+   * reader hunt for the row that caused it. The same three destinations are what IssueThreadService.linkFor
+   * gives a thread reader, so landlord and resident arrive on the page they were written about.
+   */
   async #tell(recipients, { kind, row, status, link }) {
     if (!this.notify) return;
     for (const recipient of recipients) {
@@ -433,7 +439,7 @@ class JobService {
       }),
     });
     await this.#tell([row.landlord_id], {
-      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance/${row.id}`,
     });
     return row;
   }
@@ -458,10 +464,10 @@ class JobService {
       }),
     });
     await this.#tell([row.landlord_id], {
-      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance/${row.id}`,
     });
     await this.#tell([row.tenant_id], {
-      kind: 'job.status', row, link: `${this.config.webUrl}/issues`,
+      kind: 'job.status', row, link: `${this.config.webUrl}/issues/${row.id}`,
     });
     return row;
   }
@@ -487,7 +493,7 @@ class JobService {
       }),
     });
     await this.#tell([row.landlord_id], {
-      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance`,
+      kind: 'job.status', row, link: `${this.config.portalUrl}/maintenance/${row.id}`,
     });
     return row;
   }

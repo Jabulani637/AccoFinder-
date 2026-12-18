@@ -1,5 +1,6 @@
 'use strict';
 const { HttpError } = require('../core/HttpError');
+const { InternalAuth } = require('../core/InternalAuth');
 
 /** How long /api/ready waits for the account service before calling it a degradation. */
 const IDENTITY_PROBE_MS = 1500;
@@ -29,20 +30,36 @@ class SessionController {
   }
 
   /**
-   * GET /api/health — no auth, no DB, no outbound call (Azure probe +
-   * scripts/smoke-test.mjs). `deps` is in-process counters only: an operator can see a
-   * breaker trip or a stale-identity serve here without this endpoint ever failing
-   * because a peer is down (ARCHITECTURE §9.3).
+   * GET /api/health — no DB, no outbound call (Azure probe + scripts/smoke-test.mjs).
+   *
+   * The in-process counters — which peers exist, where they are, how often they have failed —
+   * are an operator's view of this service, and they name the internal URLs of the identity and
+   * listing desks to anyone who reads the route. The probe that decides whether the process is
+   * being kept alive needs the status line, so that is all it gets; `X-Internal-Token` (CONTRACTS §8)
+   * is what opens the rest.
    */
   health(req, res) {
-    res.json({
-      status: 'ok',
-      service: 'provider',
-      deps: {
+    const body = { status: 'ok', service: 'provider' };
+    if (this.isOperator(req)) {
+      body.deps = {
         identity: this.identity ? this.identity.stats : null,
         listings: this.market ? this.market.stats : null,
-      },
-    });
+      };
+    }
+    res.json(body);
+  }
+
+  /**
+   * @param {{headers?:object, user?:object}} req
+   * @returns {boolean} true when the caller presents the shared internal secret; a wrong token
+   * and no token are answered identically, so this route cannot be used to probe the secret.
+   */
+  isOperator(req) {
+    const expected = this.config.internalSecret;
+    if (!expected) return false;
+    const given = String((req.headers && req.headers['x-internal-token']) || '');
+    if (!given) return false;
+    return InternalAuth.matches(given, expected);
   }
 
   /**
@@ -51,21 +68,29 @@ class SessionController {
    * degrades the job rows that need them while the queue still renders from
    * `acco_maintenance`, and removing this instance for a peer outage would take working
    * capacity down with it (§9.2).
+   *
+   * Every answer here is a state word. A driver's message would name the host, port and role
+   * that failed on an unauthenticated route, so the sentence a real outage produces is held for
+   * the operator copy and the log.
    */
   async ready(req, res, next) {
     try {
+      const operator = this.isOperator(req);
       const checks = { database: 'unknown', identity: 'ok', identity_breaker: 'closed', listings: 'ok' };
+      const problems = {};
       let detail = 'ready';
       try {
         await this.db.ping();
         checks.database = 'ok';
       } catch (err) {
-        checks.database = (err && err.message) || 'unreachable';
+        problems.database = (err && err.message) || 'unreachable';
+        checks.database = 'unreachable';
         detail = 'not_ready';
       }
       const identity = await this.#probeIdentity();
       if (identity !== 'ok') {
-        checks.identity = identity;
+        problems.identity = identity;
+        checks.identity = 'unreachable';
         if (detail === 'ready') detail = 'degraded';
       }
       // A refused peer is visible even though the probe above never waited on it.
@@ -78,16 +103,19 @@ class SessionController {
         .filter(([, breaker]) => breaker && breaker.open)
         .map(([origin]) => origin);
       if (open.length) {
-        checks.listings = `circuit_open (${open.join(', ')})`;
+        checks.listings = 'circuit_open';
+        problems.listings = open.join(', ');
         if (detail === 'ready') detail = 'degraded';
       }
 
-      res.status(detail === 'not_ready' ? 503 : 200).json({
+      const body = {
         status: detail,
         service: 'provider',
         checks,
         uptime_s: Math.round((Date.now() - this.startedAt) / 1000),
-      });
+      };
+      if (operator && Object.keys(problems).length) body.problems = problems;
+      res.status(detail === 'not_ready' ? 503 : 200).json(body);
     } catch (err) {
       next(err);
     }

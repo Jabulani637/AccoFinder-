@@ -12,6 +12,8 @@
  *               PUT /api/mine/…     → X-Requested-With
  *   evidence:   GET|POST /api/jobs/:id/photos, DELETE /api/jobs/:id/photos/:photoId
  *               → multipart writes, R5 window + R6 owner + R7 caps (services/JobPhotoService)
+ *   thread file: GET /media/issue-media/:file → signed-in member who is a party to that job
+ *               (every other /media path stays static, because a job photo is not private)
  *   machines:   /internal/requests…, /internal/provider-profiles…/, /internal/contracts…,
  *               /api/events                                 → X-Internal-Token (§8.2)
  */
@@ -55,7 +57,7 @@ class Router {
   }
 
   register() {
-    const { session, dashboard, jobs, photos, profile, directory, ratings, notifications, internal, contracts } = this.c;
+    const { session, dashboard, jobs, photos, profile, directory, ratings, notifications, internal, contracts, media } = this.c;
     const h = Router.wrap;
     const i = () => this.internalGuard();
 
@@ -113,6 +115,34 @@ class Router {
     // roles brief §6: an approval publishes the desk state and the directory profile in one call, so the
     // directory a host filters cannot be waiting on the provider to open their own desk first.
     this.http.post('/internal/provider-profiles/:user_id(\\d+)/publication', i(), h(internal.publishProfile));
+
+    /**
+     * --- the issue thread (db/migrations/2026-12-18-issue-thread.sql) -------------
+     * Three calls, one per thing a person does at a fault: read the conversation, add to it, take a file
+     * back. All three are multipart-capable as well as JSON (`core/Photos.uploader` returns early on a
+     * request that is not multipart), and all three answer 403 with the party rule stated from the row —
+     * web and portal forward their own caller's `X-Acting-User` and do not decide rights themselves.
+     */
+    this.http.get('/internal/requests/:id(\\d+)/messages', i(), h(internal.threadRead));
+    this.http.post('/internal/requests/:id(\\d+)/messages', i(), h(internal.threadPost));
+    this.http.delete('/internal/requests/:id(\\d+)/attachments/:attachment_id(\\d+)', i(), h(internal.attachmentDelete));
+
+    /**
+     * --- a thread's photographs and clips -------------------------------------------
+     * `core/App` mounts `/media` as static so job photos stay cheap, and that mount deliberately
+     * falls through for this one prefix. Reason: the bytes of a fault report belong to three named
+     * people, not to whoever guesses a uuid. `MediaController.file` asks the thread who the parties
+     * are and answers 404 to anybody else, which is the same party rule that guards the read above —
+     * the file and the sentence about it cannot have different rights.
+     *
+     * `requireAnyUser`, not `apiGuard`: the tenant and the host have no provider profile, and the
+     * mount runs before the cookie is read, so this is the one place that resolves identity itself.
+     */
+    this.http.get(
+      `${this.config.uploads.publicPrefix}/${this.config.uploads.issuePrefix}/:file`,
+      [Router.wrap(this.auth.requireAnyUser())],
+      h(media.file)
+    );
 
     // --- host↔provider agreements, roles brief §7 (portal's host desk is the caller) --
     this.http.get('/internal/contracts', i(), h(internal.contractsList));
