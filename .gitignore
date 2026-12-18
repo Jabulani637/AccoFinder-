@@ -34,6 +34,10 @@ services/*/var/
 live-search.html
 .cursor/
 .scratch/
+# .devlogs/ holds a desk's local stdout and the throwaway scripts that drive the running pages. Those
+# scripts mint sessions and name dev account emails, so they belong to one machine and never to a
+# repository — and git's `*.log` rule above already hides the logs but not the scripts beside them.
+.devlogs/
 
 # Editors / OS
 .vscode/

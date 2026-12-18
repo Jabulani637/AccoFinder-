@@ -60,6 +60,38 @@ Route / Controller  →  Service (business rules)  →  Repository (SQL only)  �
 - Plain HTML form posts cannot send a header, so they are checked by request origin instead:
   the `Origin` (else `Referer`) host must equal the host being posted to.
 - Logout deletes the whole sign-in family, so a handoff-minted session on another host dies too.
+- **What this posture does not include, deliberately.** There is no per-form synchronizer token
+  anywhere on the estate. The defense is the browser's own cookie rules (`SameSite=Lax` blocks a
+  cross-site top-level POST from carrying `cf_session`) plus the header/origin checks above. That
+  resists CSRF from a form or a cross-site fetch; it does not resist an attacker who can read the
+  cookie, which is why the cookie is `HttpOnly`, host-scoped where the domain will not carry it, and
+  why the handoff ticket is one-time. Adding real tokens would mean a token endpoint, a store, and a
+  change on every desk's forms — worth doing before the estate takes money from strangers, not before
+  it takes money from its own members.
+- A refusal for a missing header is `403`, on every desk, whether the desk calls it `invalid_request`
+  or `csrf_header_missing`. The status is the contract; the code names the door that answered.
+
+## Rate limits
+
+Four doors, each keyed on the thing the attacker does not share with anybody else:
+
+| Door | Where | Key | Default |
+|---|---|---|---|
+| Sign-in, reset, OTP | `services/account` (`account.auth_throttle`) | address, and account | 10 / address-window, 30 / IP-window |
+| Registration | `services/account` (`AuthService::guardSignupThrottle`) | address only | 12 per hour, 30-minute block |
+| Maps, report, QA | `services/web` (`RequestBudget`) | address | per route |
+| Checkout, subscription, rent | `services/payments` (`RequestBudget`) | member | 10 per minute, `CF_CHECKOUT_BUDGET_PER_MIN` |
+| Socket sends | `services/chat` (`ChatHub::_take_send_slot`) | member | 12 per 10 s, `CF_SEND_LIMIT` |
+
+- The account doors are in a table because they must survive a restart and be visible to support. The
+  other three are in-process: they are spam guards, not distributed quotas, and are not claimed as
+  such — a restart clears them, and a second instance gets its own.
+- Money routes are keyed on the **member**, not the address: a household shares an address, and a
+  landlord paying rent for three properties from one phone should not be one neighbour away from a
+  lockout. Safety valves are never budgeted — cancelling a mandate and changing a default card stay
+  reachable when the rail is refusing everything else.
+- Every refusal answers `429` with `Retry-After` and a distinct code, so the page can say how long
+  rather than saying "try again".
 
 ## Errors and logging
 
@@ -70,6 +102,29 @@ Route / Controller  →  Service (business rules)  →  Repository (SQL only)  �
   traces stay in the log, not the response.
 - Logs go to stdout as `[service] LEVEL message` and stay greppable when several services share
   one console.
+- **A log line carries no personal information.** `account` masks at the one choke point
+  (`Core\Logger::redact`): an email becomes `j******@domain`, a number named by `to=`/`phone=`/
+  `msisdn=` keeps its last four digits, and a 40-character-or-longer hex run is cut to six. Masking
+  happens where the line is *written*, not where it is typed, so a new call site cannot forget.
+  The Node desks log the path and the query *parameter names* rather than `req.originalUrl`
+  (`App.safeUrl`), because `/admin/users?q=clare@holder.co.za` is a staff search that would otherwise
+  copy a member's address into a file that outlives it, and because `/invite/<token>` is a spendable
+  link. `notify`'s transports redact the recipient before the send is logged. A 32-hex throttle
+  bucket key is *not* masked: it is already one-way, and it is the only way to follow a blocked
+  address.
+- Chat does not log a member's name when a socket opens; the user id answers the question.
+
+## Internal calls
+
+- `/internal/*` is gated by `X-Internal-Token: <CF_INTERNAL_SECRET>` (constant-time compare,
+  fail-closed when the setting is empty), plus `X-Acting-User` for the audit trail. Webhook
+  authenticity is a different thing and is the gateway's own signature, verified in the adapter.
+- The published `acco-dev-secret-2026` is a **development** fallback. Every deployed app sets
+  `CF_INTERNAL_SECRET` explicitly; an environment that relies on the fallback is one `git clone`
+  away from an open money rail, because `/internal/*` answers on the public hostname.
+- One secret is currently shared across all ten apps, so one leaked value is the whole estate. The
+  intended change is per-caller secrets (`CF_INTERNAL_SECRET__<SERVICE>`), which is an ARM settings
+  write across ten apps and a coordinated deploy — see `docs/deploy-azure.md`.
 
 ## Money
 

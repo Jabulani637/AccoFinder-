@@ -177,6 +177,7 @@ settings (deployed). `Config::get()` prefers a process environment variable over
 | `CF_DEV_REVEAL_OTP` | `false` | Needs `CF_APP_ENV=dev` as well; ignored on every other environment. |
 | `CF_LOGIN_MAX_ATTEMPTS` / `CF_LOGIN_IP_MAX_ATTEMPTS` | `10` / `30` | |
 | `CF_LOGIN_WINDOW_MINUTES` / `CF_LOGIN_BLOCK_MINUTES` | `15` / `15` | |
+| `CF_SIGNUP_IP_MAX` / `CF_SIGNUP_WINDOW_MINUTES` / `CF_SIGNUP_BLOCK_MINUTES` | `12` / `60` / `30` | The registration door. Twelve accounts per address per hour, then a thirty-minute wait answered as `429 too_many_signups` with `retry_after`. Sign-up is anonymous, costs a deliberately expensive password hash (Argon2id at 19 MiB and two passes where the build has it, bcrypt where it does not), and spends a mail — and a phone's SMS when one was given — per success, so it needed the same counter sign-in has. The bucket is `signup\|address\|<sha256[0:32]>`: an address is personal information and this table is read by support. A request that names no address writes no bucket, which is why a development proxy that never sets `X-Forwarded-For` cannot lock the platform out of its own form. |
 | `CF_PUBLIC_URL` | `http://account.accofinder.test` | The only base used for verification and reset links. |
 | `CF_MFA_REQUIRED_ROLES` | `landlord` | Empty means no role is challenged. |
 | `CF_SIGNIN_TICKET_TTL_SECONDS` | `60` | How long a handoff ticket stays redeemable. Floored at 10 s. A redirect, not a login link — raise it only if a member's browser is slower than that. |
