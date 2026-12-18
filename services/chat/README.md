@@ -38,21 +38,18 @@ counters.
 | `CF_DB_HOST/PORT/NAME/USER/PASSWORD` | 127.0.0.1 · 5433 · accofinder · acco_service | `search_path=chat,public` |
 | `CF_ACCOUNT_INTERNAL` | `http://127.0.0.1:8000` | server-to-server origin for identity calls |
 | `CF_ACCOUNT_URL` | `http://account.accofinder.test` | browser login origin (redirects only) |
-| `CF_WEB_URL` | derived | origin used for a conversation's listing chip; unset drops the `account.` label off `CF_ACCOUNT_URL`, and an origin that will not derive renders no chip |
 | `CF_INTERNAL_SECRET` | `acco-dev-secret-2026` | sent as `X-Internal-Token` |
 | `CF_SESSION_COOKIE` | `cf_session` | |
 | `CF_IDENTITY_CACHE_TTL` | `60` | seconds, CONTRACTS §1 |
 | `CF_IDENTITY_TIMEOUT_MS` | `2000` | per identity call, one retry (§9.1.2) |
 | `CF_REQUIRE_VERIFIED` | `1` | §2: unverified accounts are refused |
-| `CF_REQUIRE_CSRF_HEADER` | `1` | demands `X-Requested-With: fetch` on `POST /api/conversations`. It was off because that route is also called server-to-server; every caller does send the header, and the machine surface (`/internal/*`) is gated by `CF_INTERNAL_SECRET` instead |
-| `CF_SEND_LIMIT` / `CF_SEND_WINDOW_SECONDS` | 12 · 10 | the flood guard on `chat.message.send`, counted per **member** rather than per socket, so three tabs are still one person. The message past the limit is refused with `rate_limited` before the membership read, and `GET /api/health` reports how many windows are open |
-| `CF_PRESENCE_RESET_MINUTES` | `5` | startup clears `chat.presence` rows older than this; `0` disables it |
+| `CF_REQUIRE_CSRF_HEADER` | `0` | set `1` to demand `X-Requested-With: fetch` on writes |
 | `CF_HOST` / `CF_PORT` | 127.0.0.1 · 4000 | |
 
 ## Tests
 
 ```bash
-python -m pytest tests -q         # 46 offline tests — no DB, no network
+python -m pytest tests -q         # 39 offline tests — no DB, no network
 python scripts/ws_test.py --listing-id 10   # 39 live checks; needs account :8000 + chat :4000
 ```
 

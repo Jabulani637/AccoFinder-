@@ -254,10 +254,6 @@ class Conversation:
     last_seq: int = 0
     participants: list[Participant] = field(default_factory=list)
     listing: dict[str, Any] | None = None
-    #: ``chat.conversation.kind`` — ``direct`` is the two-party thread about a listing, ``community`` is
-    #: one building's residents (unique per listing, membership written when a member confirms an
-    #: acceptance). The column defaults to ``direct``, so a row from before it exists reads correctly.
-    kind: str = "direct"
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "Conversation":
@@ -266,12 +262,7 @@ class Conversation:
             listing_id=as_int(row["listing_id"]) if row.get("listing_id") is not None else None,
             created_at=iso(row.get("created_at")),
             last_seq=as_int(row.get("last_seq")),
-            kind=str(row.get("kind") or "direct"),
         )
-
-    @property
-    def is_community(self) -> bool:
-        return self.kind == "community"
 
     def participant_ids(self) -> list[int]:
         return [p.user_id for p in self.participants]
@@ -282,22 +273,6 @@ class Conversation:
                 return p
         return None
 
-    def display_name(self, viewer_id: int | None = None) -> str:
-        """What a reader calls this room.
-
-        A direct thread is named by the person on the other side. A community room has no single other
-        person — it is the building — so it is named by the listing title, and falls back to the resident
-        count when the listing row is gone. Returning '' lets the caller keep its own fallback rather than
-        inventing a name the database does not have.
-        """
-        if self.kind != "community":
-            other = self.counterpart_of(viewer_id) if viewer_id is not None else (self.participants[0] if self.participants else None)
-            return other.full_name if other else ""
-        title = str((self.listing or {}).get("title") or "").strip()
-        if title:
-            return title
-        return f"{len(self.participants)} residents" if self.participants else "Residents"
-
     def to_dict(self, *, viewer_id: int | None = None, unread: int = 0,
                 last_message: Message | None = None, counterpart_online: bool | None = None) -> dict[str, Any]:
         """List-row shape used by ``GET /api/conversations``."""
@@ -306,10 +281,6 @@ class Conversation:
             "listing_id": self.listing_id,
             "created_at": self.created_at,
             "last_seq": self.last_seq,
-            # A reader needs to know whether it is looking at a person or a building: the header, the name
-            # under the avatar and the presence dot all mean different things in a room of many.
-            "kind": self.kind,
-            "member_count": len(self.participants),
             "participants": [p.to_dict() for p in self.participants],
             "listing": self.listing,
         }

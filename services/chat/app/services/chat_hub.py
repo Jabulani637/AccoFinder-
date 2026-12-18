@@ -9,8 +9,7 @@ Responsibilities (ARCHITECTURE §5):
   fan out ``chat.message.new`` (CONTRACTS §3.1) to subscribed participants;
 * replay stored-but-undelivered messages on subscribe and move them to ``delivered``;
 * apply recipient-driven ``chat.status.mark`` frames and echo ``chat.message.status``
-  (§3.2) to the conversation;
-* hold each member to a typing rate on ``chat.message.send`` — see :meth:`_take_send_slot`.
+  (§3.2) to the conversation.
 
 Database work is synchronous (psycopg3), so every repo call here runs through
 ``run_in_threadpool`` to keep the event loop free for other sockets.
@@ -20,12 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 import uuid
-from collections import deque
 from dataclasses import dataclass, field
-from math import ceil
-from typing import Any, Deque, Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 from fastapi import WebSocket
 from starlette.concurrency import run_in_threadpool
@@ -94,53 +90,6 @@ class ChatHub:
         #: CONVENTIONS: primary registry shape required by the brief.
         self.sockets: dict[int, set[WebSocket]] = {}
         self.connections: dict[WebSocket, Connection] = {}
-        #: Send timestamps per member, for the flood guard. See :meth:`_take_send_slot`.
-        self._send_stamps: dict[int, Deque[float]] = {}
-
-    # ------------------------------------------------------------------ flood guard
-    def _take_send_slot(self, user_id: int) -> float:
-        """Charge this member one message, or answer with the seconds they must wait.
-
-        ``0.0`` means the message goes through. Anything above it means the window is full and the
-        caller is refused before a single row is read.
-
-        Three choices in here are the point of the method, so they are recorded rather than assumed:
-
-        * keyed by **member**, not by socket. Two tabs, or a phone and a laptop, are one person
-          sending at one rate — a per-socket limit is a limit you can multiply by opening tabs.
-        * kept across a disconnect. Popping the window when the last socket closes would make
-          "close the tab, open the tab" part of the flood, and the reconnect only has to re-present
-          a cookie the attacker already holds.
-        * in this process's memory, with no table. A restart clears it, which is the honest ceiling
-          for a service that runs on one small App Service plan; it is a spam guard, not a
-          distributed quota, and it is not claimed as one.
-
-        Entries are rebuilt from the live tail on every call, so a member who went quiet holds nothing
-        worth counting; past 512 members in one window the idle keys are swept, which is the same
-        ceiling the seeker desk puts on its budget table.
-        """
-        window = self.config.send_window_seconds
-        limit = self.config.send_limit
-        at = time.monotonic()
-        stamps = deque(stamp for stamp in self._send_stamps.get(user_id, ()) if at - stamp < window)
-        if len(stamps) >= limit:
-            wait = window - (at - stamps[0])
-            log.info("send window full user=%s waiting=%.1fs", user_id, wait)
-            self._send_stamps[user_id] = stamps
-            self._sweep_send_stamps(at, window)
-            return max(0.1, round(wait, 1))
-        stamps.append(at)
-        self._send_stamps[user_id] = stamps
-        self._sweep_send_stamps(at, window)
-        return 0.0
-
-    def _sweep_send_stamps(self, at: float, window: float) -> None:
-        """Drop members that have not sent inside the window, once there are enough to notice."""
-        if len(self._send_stamps) < 512:
-            return
-        for user_id, stamps in list(self._send_stamps.items()):
-            if not stamps or at - stamps[-1] >= window:
-                self._send_stamps.pop(user_id, None)
 
     # ----------------------------------------------------------------- registry
     def is_online(self, user_id: int) -> bool:
@@ -156,7 +105,6 @@ class ChatHub:
         return {
             "connections": len(self.connections),
             "online_users": len(self.online_user_ids()),
-            "send_windows": len(self._send_stamps),
             "identity_cache": self.auth.cache_size(),
             "identity_cache_hits": self.auth.hits,
             "identity_cache_misses": self.auth.misses,
@@ -193,10 +141,7 @@ class ChatHub:
         conn = Connection(ws=websocket, user=user)
         self.connections.setdefault(websocket, conn)
         self.sockets.setdefault(user.id, set()).add(websocket)
-        # The member's name is deliberately not logged here. This line is written once per socket and ends
-        # up in the platform's log stream, where it is readable by whoever holds the deployment slot rather
-        # than by anyone who needs to know who that person is; the id is enough to follow a session.
-        log.info("socket %s open user=%s total=%s", conn.id, user.id, len(self.connections))
+        log.info("socket %s open user=%s (%s) total=%s", conn.id, user.id, user.full_name, len(self.connections))
         presence = await run_in_threadpool(self.presence.connect, user.id)
         peers = await run_in_threadpool(self.conversations.peers_of, user.id)
         await self._broadcast_presence(conn, presence, peers=peers)
@@ -314,16 +259,6 @@ class ChatHub:
         if len(body) > MAX_BODY_CHARS:
             await conn.send(error_frame(
                 f"body exceeds {MAX_BODY_CHARS} characters", code="body_too_long", ref=client_ref))
-            return
-        wait = self._take_send_slot(conn.user_id)
-        if wait:
-            # Refused before the membership read and before the insert: the point of a flood guard is
-            # that a flood costs no database work. The frame carries the client_ref, so the sender's
-            # own page can settle the bubble it had already drawn.
-            seconds = ceil(wait)
-            await conn.send(error_frame(
-                f"You are sending too quickly — try again in {seconds} second{'s' if seconds != 1 else ''}.",
-                code="rate_limited", ref=client_ref))
             return
         if not await run_in_threadpool(self.conversations.is_member, conversation_id, conn.user_id):
             await conn.send(error_frame(

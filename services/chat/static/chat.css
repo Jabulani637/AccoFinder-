@@ -84,10 +84,6 @@
 .cf-ticks { font-size: 11px; color: var(--cf-text-2); white-space: nowrap; letter-spacing: -1px; }
 .cf-ticks.read { color: var(--cf-primary); font-weight: 700; }
 .cf-stamp { font-size: 11px; color: var(--cf-text-2); }
-/* A room has several people on the same side, so a bubble has to say whose it is. The name sits above the
-   bubble and only on the first message of a run — a room where every line is labelled is a form, not a chat. */
-.cf-said { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
-.cf-who { font-size: 12px; font-weight: 600; color: var(--cf-text-2); padding-left: 4px; }
 
 /* ---------- compose ---------- */
 .cf-compose {

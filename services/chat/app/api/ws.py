@@ -27,7 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from app.core.errors import ApiError
-from app.models.events import ClientFrame, KNOWN_CLIENT_TYPES, error_frame
+from app.models.events import ClientFrame, Envelope, KNOWN_CLIENT_TYPES, error_frame
 from app.services.chat_hub import ChatHub, Connection
 
 log = logging.getLogger("chat.ws")

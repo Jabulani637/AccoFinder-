@@ -224,22 +224,11 @@
     showGate(message) {
       this.nodes.messenger.hidden = true;
       this.nodes.gate.hidden = false;
-      const tag = this.nodes.gate.querySelector('.cf-auth-tag');
       if (this.nodes.login) {
-        /* The login origin comes from the page and never from this file — a development host written here
-           would ship to the estate and send a signed-out member to a name that does not resolve. The anchor
-           carries it because that is where the link is used; the body attribute is the same value, and is
-           the only other honest source. With neither, there is nothing to link to. */
-        const base = (this.nodes.login.dataset.login || document.body.dataset.accountUrl || '').replace(/\/+$/, '');
-        if (!base) {
-          this.nodes.login.hidden = true;
-          if (tag) tag.textContent = 'This deployment has no sign-in origin configured, so messages cannot be opened.';
-          return;
-        }
-        this.nodes.login.hidden = false;
+        const base = this.nodes.login.dataset.login || 'http://account.accofinder.test';
         this.nodes.login.href = `${base}/login?next=${encodeURIComponent(location.href)}`;
       }
-      if (message && tag) tag.textContent = message;
+      if (message) this.nodes.gate.querySelector('.cf-auth-tag').textContent = message;
     }
 
     bindUi() {
@@ -282,12 +271,6 @@
         id,
         listing_id: row.listing_id,
         counterpart,
-        // A room's own identity, kept alongside the pair's: `kind` decides which of the two the page prints,
-        // and `participants` is the only honest answer to "who wrote this" once a thread holds more than two.
-        kind: row.kind || (existing && existing.kind) || 'direct',
-        member_count: row.member_count || (existing && existing.member_count) || 0,
-        display_name: row.display_name || (existing && existing.display_name) || '',
-        participants: row.participants || (existing && existing.participants) || [],
         listing: row.listing || (existing && existing.listing),
         last_message: row.last_message !== undefined ? row.last_message : (existing && existing.last_message),
         last_seq: row.last_seq || (existing && existing.last_seq) || 0,
@@ -301,73 +284,35 @@
       return this.threads.get(String(id)) || null;
     }
 
-    /** Is this a building's room rather than a thread between two people? */
-    isGroup(thread) {
-      return Boolean(thread) && (thread.kind === 'community' || (thread.member_count || 0) > 2);
-    }
-
-    /** Who a name belongs to inside one thread — the group-safe replacement for `thread.counterpart`. */
-    personIn(thread, userId) {
-      if (!thread) return {};
-      const mine = String(userId) === String(this.me && this.me.id);
-      const hit = (thread.participants || []).find((p) => String(p.user_id) === String(userId));
-      if (hit) return hit;
-      if (mine) return { full_name: this.me.full_name, avatar_seed: this.me.avatar_seed };
-      /* In a room, an unmatched id is a resident whose join landed after this list was read. Guessing with
-         `counterpart` would print a real member's name under a message they did not write, so the name is
-         left blank and the page says "someone" instead. */
-      return this.isGroup(thread) ? {} : (thread.counterpart || {});
-    }
-
-    /** The words a thread is called: the other person for a pair, the building for a room. */
-    titleOf(thread) {
-      if (this.isGroup(thread)) {
-        return thread.display_name
-          || ((thread.listing || {}).title)
-          || 'Residents';
-      }
-      return (thread.counterpart || {}).full_name || 'Conversation';
-    }
-
     renderList() {
       const list = this.nodes.list;
       while (list.firstChild) list.removeChild(list.firstChild);
       const ids = this.order.filter((id) => {
         if (!this.filter) return true;
         const thread = this.threads.get(id) || {};
-        const name = this.titleOf(thread);
+        const name = ((thread.counterpart || {}).full_name || '');
         const preview = ((thread.last_message || {}).body || '');
         return `${name} ${preview}`.toLowerCase().includes(this.filter);
       });
       ids.forEach((id) => {
         const thread = this.threads.get(id);
         if (!thread) return;
-        const group = this.isGroup(thread);
         const row = el('li', 'cf-threadrow');
         row.dataset.id = id;
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', String(id === String(this.activeId)));
 
-        /* A pair's tile is the other person, so their seed colours it and their online flag dots it. A room
-           has no one person to colour it after — the building's own id is the stable seed, and an "active"
-           dot over it would claim somebody specific was there. */
-        const peer = thread.counterpart || {};
-        const avatar = el('div', `cf-avatar ${avClass(group ? `room-${thread.id}` : peer.avatar_seed)}`);
-        avatar.appendChild(el('span', null, group ? '·' : initials(peer.full_name)));
-        if (!group) {
-          const dot = el('span', `cf-dot${peer.online ? ' online' : ''}`);
-          dot.title = peer.online ? 'Active now' : 'Offline';
-          avatar.appendChild(dot);
-        }
+        const avatar = el('div', `cf-avatar ${avClass((thread.counterpart || {}).avatar_seed)}`);
+        avatar.appendChild(el('span', null, initials((thread.counterpart || {}).full_name)));
+        const dot = el('span', `cf-dot${(thread.counterpart || {}).online ? ' online' : ''}`);
+        dot.title = (thread.counterpart || {}).online ? 'Active now' : 'Offline';
+        avatar.appendChild(dot);
         row.appendChild(avatar);
 
         const main = el('div', 'cf-thread-main');
-        main.appendChild(el('div', 'cf-thread-name', this.titleOf(thread)));
+        main.appendChild(el('div', 'cf-thread-name', (thread.counterpart || {}).full_name || 'Conversation'));
         const last = thread.last_message;
-        const who = last && group && last.sender_id !== (this.me && this.me.id)
-          ? `${String(this.personIn(thread, last.sender_id).full_name || '').split(' ')[0]}: `
-          : (last && last.sender_id === (this.me && this.me.id) ? 'You: ' : '');
-        const preview = last ? `${who}${last.body}` : (group ? 'No questions yet' : 'No messages yet');
+        const preview = last ? `${last.sender_id === (this.me && this.me.id) ? 'You: ' : ''}${last.body}` : 'No messages yet';
         main.appendChild(el('div', `cf-thread-preview${thread.unread ? ' unread' : ''}`, preview));
         row.appendChild(main);
 
@@ -407,14 +352,6 @@
     }
 
     /* ------------------------------------------------------------------ thread */
-    /* The one host this service cannot know on its own: a listing lives on the web desk. The page carries
-       it in a data attribute the template fills from CF_WEB_URL, which config derives from the account
-       origin when that variable is unset. Empty means the deployment told us nothing, and a caller has to
-       render around that rather than guess a host. */
-    webOrigin() {
-      return String(document.body.dataset.webUrl || '').replace(/\/+$/, '');
-    }
-
     selectThread(id) {
       this.activeId = id;
       this.nodes.messenger.dataset.pane = id ? 'thread' : 'list';
@@ -427,22 +364,15 @@
         this.renderList();
         return;
       }
-      const group = this.isGroup(thread);
       const peer = thread.counterpart || {};
-      this.nodes.peerName.textContent = this.titleOf(thread);
-      this.nodes.peerAvatar.className = `cf-avatar ${avClass(group ? `room-${thread.id}` : peer.avatar_seed)}`;
-      this.nodes.peerAvatar.textContent = group ? '·' : initials(peer.full_name);
-      /* "Active now" describes a person. In a room of residents the true line is how many people are in it,
-         which is also the only number this service can state — presence per member is not what a header is
-         for, and one member's green dot would speak for all of them. */
-      this.nodes.peerStatus.textContent = group
-        ? `${thread.member_count || (thread.participants || []).length || 1} ${((thread.member_count || (thread.participants || []).length || 1) === 1) ? 'resident' : 'residents'}`
-        : (peer.online ? 'Active now' : 'Offline');
-      const origin = this.webOrigin();
-      if (thread.listing && thread.listing.title && origin) {
+      this.nodes.peerName.textContent = peer.full_name || 'Conversation';
+      this.nodes.peerAvatar.className = `cf-avatar ${avClass(peer.avatar_seed)}`;
+      this.nodes.peerAvatar.textContent = initials(peer.full_name);
+      this.nodes.peerStatus.textContent = peer.online ? 'Active now' : 'Offline';
+      if (thread.listing && thread.listing.title) {
         this.nodes.listing.hidden = false;
         this.nodes.listing.textContent = thread.listing.title;
-        this.nodes.listing.href = `${origin}/listing/${thread.listing.id}`;
+        this.nodes.listing.href = `http://accofinder.test/listing/${thread.listing.id}`;
         this.nodes.listing.classList.add('cf-listing-chip');
       } else {
         this.nodes.listing.hidden = true;
@@ -477,45 +407,29 @@
     renderThread(thread) {
       this.clearBody();
       let lastDay = '';
-      let prevSender = null;
       thread.messages.forEach((message) => {
         const day = dayLabel(message.created_at);
-        const turned = day && day !== lastDay;
-        if (turned) {
+        if (day && day !== lastDay) {
           this.nodes.body.appendChild(el('div', 'cf-daysep', day));
           lastDay = day;
         }
-        const showName = turned || prevSender !== String(message.sender_id);
-        prevSender = String(message.sender_id);
-        this.nodes.body.appendChild(this.bubble(message, thread, showName));
+        this.nodes.body.appendChild(this.bubble(message));
       });
       this.scrollToEnd();
     }
 
-    bubble(message, thread, showName) {
-      thread = thread || this.threadOrEmpty(message.conversation_id);
+    bubble(message) {
       const mine = message.sender_id === (this.me && this.me.id);
       const row = el('div', `cf-row${mine ? ' mine' : ''}`);
       row.dataset.messageId = String(message.id || message.client_ref || (++this.seq));
-      /* History carries sender ids, not names — a room read from the database would otherwise show four
-         anonymous bubbles and one of them is yours. Live sends already stamped the name on the record. */
-      const who = message.sender_name
-        ? { full_name: message.sender_name, avatar_seed: message.sender_seed }
-        : this.personIn(thread, message.sender_id);
-      const name = String(who.full_name || '').trim();
       if (!mine) {
-        const avatar = el('div', `cf-avatar ${avClass(message.sender_seed || who.avatar_seed)}`);
-        avatar.textContent = initials(name);
+        const avatar = el('div', `cf-avatar ${avClass(message.sender_seed)}`);
+        avatar.textContent = initials(message.sender_name);
         row.appendChild(avatar);
-      }
-      const wrap = el('div', 'cf-said');
-      if (!mine && thread && this.isGroup(thread) && showName && name) {
-        wrap.appendChild(el('div', 'cf-who', name.split(/\s+/)[0]));
       }
       const bubble = el('div', `cf-bubble${message.pending ? ' pending' : ''}${message.failed ? ' failed' : ''}`, message.body);
       bubble.title = clock(message.created_at);
-      wrap.appendChild(bubble);
-      row.appendChild(wrap);
+      row.appendChild(bubble);
       if (mine) {
         const status = message.pending ? 'pending' : (message.status || 'sent');
         row.appendChild(el('span', `cf-ticks${status === 'read' ? ' read' : ''}`, TICKS[status] || TICKS.sent));
@@ -526,8 +440,7 @@
     appendMessage(thread, message) {
       thread.messages.push(message);
       if (String(this.activeId) !== String(thread.id)) return;
-      const prev = thread.messages[thread.messages.length - 2];
-      const row = this.bubble(message, thread, !prev || String(prev.sender_id) !== String(message.sender_id));
+      const row = this.bubble(message);
       this.nodes.body.appendChild(row);
       this.scrollToEnd();
     }
@@ -546,9 +459,7 @@
       const key = String(message.id);
       const row = this.nodes.body.querySelector(`[data-message-id="${key}"]`);
       if (!row) return;
-      /* A tick arriving must not strip the label a room message was drawn with, so the name is kept here
-         even though the row it replaces may not have had one. */
-      this.nodes.body.replaceChild(this.bubble(message, null, true), row);
+      this.nodes.body.replaceChild(this.bubble(message), row);
     }
 
     /* ------------------------------------------------------------------ sending */
@@ -671,14 +582,13 @@
       if (thread.messages.some((m) => m.id && m.id === payload.message_id)) return;
       const mine = payload.sender_id === this.me.id;
       const viewing = String(this.activeId) === String(thread.id) && !document.hidden && document.hasFocus();
-      const sender = mine ? { full_name: this.me.full_name, avatar_seed: this.me.avatar_seed } : this.personIn(thread, payload.sender_id);
       const message = {
         id: payload.message_id,
         client_ref: null,
         conversation_id: payload.conversation_id,
         sender_id: payload.sender_id,
-        sender_name: sender.full_name,
-        sender_seed: sender.avatar_seed,
+        sender_name: mine ? this.me.full_name : (thread.counterpart || {}).full_name,
+        sender_seed: mine ? this.me.avatar_seed : (thread.counterpart || {}).avatar_seed,
         seq: payload.seq,
         body: payload.body,
         status: 'sent',
@@ -698,7 +608,7 @@
       this.renderList();
       if (!mine && !viewing) this.markDelivered(message);
       if (typeof window.cfToast === 'function' && !mine && !viewing) {
-        window.cfToast(`New message from ${sender.full_name || 'someone'}`);
+        window.cfToast(`New message from ${(thread.counterpart || {}).full_name || 'someone'}`);
       }
     }
 
@@ -757,15 +667,10 @@
 
     onPresence(payload) {
       this.threads.forEach((thread) => {
-        const group = this.isGroup(thread);
-        if (!group && !thread.counterpart) return;
-        const hit = group ? (thread.participants || []).find((p) => String(p.user_id) === String(payload.user_id)) : null;
-        if (group ? !hit : String(thread.counterpart.user_id) !== String(payload.user_id)) return;
-        if (group) hit.online = Boolean(payload.online);
-        else thread.counterpart.online = Boolean(payload.online);
-        /* A room's header line counts residents, so one member coming online must not rewrite it into
-           "Active now" — that sentence belongs to a thread with exactly one other person in it. */
-        if (!group && String(this.activeId) === String(thread.id)) {
+        if (!thread.counterpart) return;
+        if (String(thread.counterpart.user_id) !== String(payload.user_id)) return;
+        thread.counterpart.online = Boolean(payload.online);
+        if (String(this.activeId) === String(thread.id)) {
           this.nodes.peerStatus.textContent = payload.online ? 'Active now' : 'Offline';
         }
       });
@@ -775,13 +680,6 @@
     onTyping(payload) {
       const thread = this.threadOrEmpty(payload.conversation_id);
       if (!thread || String(this.activeId) !== String(thread.id)) return;
-      if (this.isGroup(thread)) {
-        const who = this.personIn(thread, payload.user_id);
-        this.nodes.peerStatus.textContent = payload.typing
-          ? `${String(who.full_name || 'Someone').split(' ')[0]} is typing…`
-          : `${thread.member_count || (thread.participants || []).length || 1} ${(thread.member_count || (thread.participants || []).length || 1) === 1 ? 'resident' : 'residents'}`;
-        return;
-      }
       const peer = thread.counterpart || {};
       this.nodes.peerStatus.textContent = payload.typing ? `${peer.full_name || 'They'} is typing…`
         : (peer.online ? 'Active now' : 'Offline');
