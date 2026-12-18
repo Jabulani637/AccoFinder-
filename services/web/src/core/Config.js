@@ -406,6 +406,23 @@ class Config {
   /** A 10 MB upload on a phone over LTE is not finished inside the 2 s a page may wait for an answer. */
   get applicationTimeoutMs() { return this.getInt('CF_APPLICATION_TIMEOUT_MS', 60000); }
 
+  /**
+   * The ceiling on an issue report's photos and clips as they pass through this service to provider.
+   *
+   * Same rule as `applicationMaxBytes`: this service is a pipe, not the owner of the limit. The number is
+   * provider's own per-post math — `CF_MAX_JOB_PHOTOS` × `CF_MAX_PHOTO_BYTES` + `CF_MAX_POST_VIDEOS` ×
+   * `CF_MAX_VIDEO_BYTES`, plus room for the typed text and the multipart framing — so a member who sends one
+   * clip over the line hears provider's sentence ("A clip is at most 25 MB"), which names the file, instead of
+   * a bare 413 from Express that says nothing about which of the six photos was the problem.
+   */
+  get issueMediaMaxBytes() {
+    const photos = this.getInt('CF_MAX_JOB_PHOTOS', 6) * this.getInt('CF_MAX_PHOTO_BYTES', 5 * 1024 * 1024);
+    const clips = this.getInt('CF_MAX_POST_VIDEOS', 2) * this.getInt('CF_MAX_VIDEO_BYTES', 25 * 1024 * 1024);
+    return photos + clips + 262144;
+  }
+  /** Two 25 MB clips from a phone are minutes of socket, not a page render. */
+  get issueMediaTimeoutMs() { return this.getInt('CF_ISSUE_TIMEOUT_MS', 120000); }
+
   /** Absolute path of the shared design-system folder served at /static. */
   get sharedUiDir() {
     const explicit = this.get('CF_SHARED_UI');

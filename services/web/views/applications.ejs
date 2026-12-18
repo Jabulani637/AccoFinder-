@@ -46,6 +46,9 @@
             <div class="small muted cf-app-meta">
               Move-in <%= app.moveInDate || 'not specified' %> · <%= app.occupants %>
               <%= app.occupants === 1 ? 'occupant' : 'occupants' %><% if (app.monthlyIncome !== null) { %> · income <%= app.incomeLabel %> <% } %>
+              <% /* Without this line an approval the member already answered looks identical to one waiting on
+                     them, and the button that used to be here is gone. The date is the row's own fact. */ %>
+              <% if (app.isConfirmed) { %> · confirmed for move-in <%= app.confirmedAtLabel %><% } %>
             </div>
             <% if (app.message) { %>
               <blockquote class="cf-app-message"><%- h.nl2br(app.message.slice(0, 300)) %><%= app.message.length > 300 ? '…' : '' %></blockquote>
@@ -74,6 +77,14 @@
                      than on a copy of those figures we could be wrong about. */ %>
               <% if (app.isAccepted) { %>
                 <a class="cf-btn cf-btn-sm cf-btn-outline" href="<%= urls.payUrl %>/">Rent &amp; payments</a>
+              <% } %>
+              <% /* An approval the member has not answered is the one thing this list can still act on, and
+                     it is the door rather than a nicety: confirming is what turns an approved row into a
+                     residence and opens the building's community room (ApplicationService.confirm). */ %>
+              <% if (app.canConfirm) { %>
+                <form method="post" action="/applications/<%= app.id %>/confirm" data-cf-confirm class="cf-inline-form">
+                  <button class="cf-btn cf-btn-sm cf-btn-primary" type="submit">Confirm move-in</button>
+                </form>
               <% } %>
               <a class="cf-btn cf-btn-sm" href="/applications/<%= app.id %>">Track</a>
               <% if (app.canWithdraw) { %>

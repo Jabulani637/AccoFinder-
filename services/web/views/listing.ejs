@@ -320,9 +320,11 @@
           <p class="cf-applied"><span><%= l.occupancyLabel %></span><span class="muted small"><%= l.occupancyDetail %></span></p>
           <p class="small muted">This room is not taking applications right now. Message the accommodation provider or save it and check back.</p>
         <% } else if (offerAllowed) { %>
-          <!-- §2's two buttons, in the order the brief puts them: the number is the new thing on this
-               page, so it is the primary; the listed price stays one click away for a seeker who would
-               rather not negotiate. A `negotiable` unit draws the offer alone. -->
+          <%# The order of the two buttons is a design note, not copy: an EJS comment stays in the file and
+              never reaches the page a seeker views, where an HTML comment would print the section number of
+              an internal brief beside the price card. The number is the new thing on this page, so it is the
+              primary; the listed price stays one click away for a seeker who would rather not negotiate. A
+              `negotiable` unit draws the offer alone. %>
           <a class="cf-btn cf-btn-primary cf-btn-xl cf-btn-block cf-cta-primary"
              href="/listing/<%= l.id %>/offer">Make an offer</a>
           <p class="cf-offer-band small muted">

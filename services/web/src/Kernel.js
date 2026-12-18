@@ -39,6 +39,7 @@ const ListingQaService = require('./services/ListingQaService');
 const PromotionService = require('./services/PromotionService');
 const CompareService = require('./services/CompareService');
 const RoleApplicationService = require('./services/RoleApplicationService');
+const CommunityService = require('./services/CommunityService');
 
 const HomeController = require('./controllers/HomeController');
 const SearchController = require('./controllers/SearchController');
@@ -86,11 +87,30 @@ class Kernel {
       baseUrl: this.config.chatApiUrl, name: 'chat', timeoutMs: this.config.httpTimeoutMs, logger: this.logger,
       breaker: this.#breaker('chat'),
     });
+    // The other side of the same peer. `/api/conversations` is chat's screen for a signed-in browser, so
+    // `chatClient` forwards the visitor's cookie. A residents' room is not opened by a browser: it is created
+    // because the platform now knows someone moved in, which is a service-to-service write and therefore
+    // carries `x-internal-token` and the acting user (CONTRACTS §8.2). Same baseUrl, same breaker.
+    this.chatInternalClient = new HttpClient({
+      baseUrl: this.config.chatApiUrl, name: 'chat-internal', timeoutMs: this.config.httpTimeoutMs,
+      logger: this.logger, defaultHeaders: { 'x-internal-token': this.config.internalSecret },
+      breaker: this.#breaker('chat'),
+    });
     // CONTRACTS §8.2: maintenance issues are provider's rows. We call its internal API
     // with the shared token; we never open a connection to `maintenance.*`.
     this.providerClient = new HttpClient({
       baseUrl: this.config.providerInternalUrl, name: 'provider', timeoutMs: this.config.httpTimeoutMs,
       logger: this.logger, defaultHeaders: { 'x-internal-token': this.config.internalSecret },
+      breaker: this.#breaker('provider'),
+    });
+    // The upload half of the same peer, built the way `accountFilesClient` below is: an issue report carries
+    // photos and clips, and a 25 MB clip on a phone connection is not finished inside the 2 s a page may wait
+    // for an answer. One breaker, because one process is behind both — a provider too slow to take a clip is
+    // too slow to list trades for the composer.
+    this.providerFilesClient = new HttpClient({
+      baseUrl: this.config.providerInternalUrl, name: 'provider-files',
+      timeoutMs: this.config.issueMediaTimeoutMs, logger: this.logger,
+      defaultHeaders: { 'x-internal-token': this.config.internalSecret },
       breaker: this.#breaker('provider'),
     });
     // A member's own profile is account's row, so www reads and writes it over HTTP with
@@ -197,12 +217,23 @@ class Kernel {
       eventRepo: this.eventRepo, profileService: this.profileService, logger: this.logger, config: this.config,
       notify: this.notify, promotionService: this.promotionService,
     });
+    // The residents' room (§8.1 `chat.conversation kind='community'`). The two services need each other:
+    // confirmation opens the room, and the room list is read from the confirmed acceptances. That cycle is
+    // broken by an assignment rather than a constructor argument, and `ApplicationService.communities` is
+    // already optional — a web process whose chat peer never answers still confirms move-ins, which is the
+    // member's own write.
+    this.communityService = new CommunityService({
+      chatInternalClient: this.chatInternalClient, applicationService: this.applicationService,
+      config: this.config, logger: this.logger,
+    });
+    this.applicationService.communities = this.communityService;
     this.conversationService = new ConversationService({
       chatClient: this.chatClient, chatRepo: this.chatRepo, listingService: this.listingService,
       applicationService: this.applicationService, config: this.config, logger: this.logger,
     });
     this.issueService = new IssueService({
-      providerClient: this.providerClient, applicationService: this.applicationService, logger: this.logger,
+      providerClient: this.providerClient, providerFilesClient: this.providerFilesClient,
+      applicationService: this.applicationService, config: this.config, logger: this.logger,
     });
     this.notificationService = new NotificationService({ notify: this.notify, config: this.config, logger: this.logger });
     // An offer is an application with a number on it, and the number's rules are portal's. So this
@@ -274,7 +305,7 @@ class Kernel {
         ...shared, mapsClient: this.maps, listingService: this.listingService, nearbyCache: this.nearbyCache,
       }),
       compare: new CompareController({ ...shared, compareService: this.compareService }),
-      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, profileService: this.profileService, peers: () => this.peerStatus() }),
+      pages: new StaticPageController({ ...shared, db: this.db, listingService: this.listingService, profileService: this.profileService, communityService: this.communityService, peers: () => this.peerStatus() }),
     };
 
     // ---- HTTP
