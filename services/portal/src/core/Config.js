@@ -154,14 +154,11 @@ class Config {
      */
     this.urls.hostApply = `${this.urls.web}/become-host`;
 
-    /** Shared dev secret for every internal account call (CONTRACTS §1/§8). */
-    this.internalSecret = pick('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    // A value published in this repository is not a secret. On a production host the
-    // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
-    // answering anyone who read the source (CONTRACTS §8).
-    if (this.isProd && this.internalSecret === 'acco-dev-secret-2026') {
-      this.internalSecret = '';
-    }
+    /** Internal-token value for every account, web and chat call (CONTRACTS §1/§8). Nothing is
+     *  committed as its default — a literal in a public repository is not a secret. An unset
+     *  setting leaves it empty, which is the state InternalAuth's middleware and Portal's
+     *  isOperator both refuse a caller on. */
+    this.internalSecret = pick('CF_INTERNAL_SECRET', '');
 
     /** §9.1.2: an internal call may not take longer to fail than a page is worth waiting for. */
     this.httpTimeoutMs = Number(pick('CF_HTTP_TIMEOUT_MS', 2000));
