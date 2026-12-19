@@ -697,9 +697,23 @@ class StubTransport:
         return sum(1 for _, url, _ in self.calls if needle in url)
 
 
+IDENTITY_SECRET = "internal-token-fixture"
+
+
+def identity_config() -> Config:
+    """A config that states its own credential instead of borrowing one from ``.env``.
+
+    These cases assert that an internal token is *sent*, and the machine running them has no
+    business deciding whether one exists: CI has no ``services/chat/.env``, and this release is
+    precisely the change that stopped shipping a committed fallback. Reading the developer's
+    environment would make the suite pass locally and fail upstream, so the fixture declares the
+    value it is testing with.
+    """
+    return Config({"CF_INTERNAL_SECRET": IDENTITY_SECRET}, Config.load().service_root)
+
+
 def identity_client(transport: StubTransport, ttl: int = 60) -> IdentityClient:
-    config = Config.load()
-    client = IdentityClient(config, transport=transport)  # type: ignore[arg-type]
+    client = IdentityClient(identity_config(), transport=transport)  # type: ignore[arg-type]
     client.ttl = ttl
     return client
 
@@ -751,7 +765,7 @@ def test_rejected_internal_token_is_reported_as_misconfiguration() -> None:
 def test_user_cards_are_cached_and_expire() -> None:
     now = {"t": 0.0}
     transport = StubTransport().route("/api/users/7", 200, CARD_7)
-    client = IdentityClient(Config.load(), transport=transport,  # type: ignore[arg-type]
+    client = IdentityClient(identity_config(), transport=transport,  # type: ignore[arg-type]
                             clock=lambda: now["t"])
     client.ttl = 60
     assert client.find_user(7) is not None and client.find_users([7])[7].avatar_seed == "seed-7"
