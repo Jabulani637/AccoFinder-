@@ -119,9 +119,15 @@ Four doors, each keyed on the thing the attacker does not share with anybody els
 - `/internal/*` is gated by `X-Internal-Token: <CF_INTERNAL_SECRET>` (constant-time compare,
   fail-closed when the setting is empty), plus `X-Acting-User` for the audit trail. Webhook
   authenticity is a different thing and is the gateway's own signature, verified in the adapter.
-- The published `acco-dev-secret-2026` is a **development** fallback. Every deployed app sets
-  `CF_INTERNAL_SECRET` explicitly; an environment that relies on the fallback is one `git clone`
-  away from an open money rail, because `/internal/*` answers on the public hostname.
+- No service carries a committed value for `CF_INTERNAL_SECRET`. A literal in a public repository is
+  not a secret: it is a credential anyone who clones the repository holds, and `/internal/*` answers
+  on the public hostname, so an environment that relied on one was one `git clone` away from an open
+  money rail. A host that does not set the App Setting gets an empty secret, every internal route
+  refuses the caller, and `/api/ready` names it (`internal_token.configured: false`). Mint the value
+  per environment with `openssl rand -hex 16`.
+- Rotating a leaked one is an ARM settings write across the apps that call each other, done desk by
+  desk: the desk that *receives* a call must be holding the new value before the desk that *sends*
+  it starts using it, or the pair fails closed in between.
 - One secret is currently shared across all ten apps, so one leaked value is the whole estate. The
   intended change is per-caller secrets (`CF_INTERNAL_SECRET__<SERVICE>`), which is an ARM settings
   write across ten apps and a coordinated deploy — see `docs/deploy-azure.md`.
