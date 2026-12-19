@@ -93,13 +93,10 @@ class Config {
     // Identity over HTTP (CONTRACTS §1) — the only way this service learns who you are
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
     this.accountInternalUrl = this.str('CF_ACCOUNT_INTERNAL', 'http://127.0.0.1:8000').replace(/\/+$/, '');
-    this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    // A value published in this repository is not a secret. On a production host the
-    // default means nobody set CF_INTERNAL_SECRET, so the internal API locks instead of
-    // answering anyone who read the source (CONTRACTS §8).
-    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
-      this.internalSecret = '';
-    }
+    // CONTRACTS §8. No committed default: the literal that used to stand here is published in a
+    // public repository, so it cannot authenticate anything. An unset setting yields an empty
+    // secret, and SessionController.isOperator and InternalAuth both refuse a caller on empty.
+    this.internalSecret = this.str('CF_INTERNAL_SECRET', '');
     /** §9.1.2: an internal call may not take longer to fail than a page is worth waiting for. */
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     // ARCHITECTURE §9.3: while the account service is down, an already-resolved session
