@@ -43,6 +43,22 @@ final class Database
             return $this->pdo;
         }
 
+        // The refusal. It is here rather than in connect() because this method runs on the first
+        // query, inside the try block of whichever controller made it, so a missing credential costs
+        // the request and not the process: GET /api/health still answers its 503 with
+        // "database unreachable" and every other route still renders. One cause, named, with the two
+        // places the value can come from, and never the value itself — PHP prints the arguments of
+        // every frame of an uncaught trace, which is how a password gets into a log stream.
+        // tests/run.php has refused to run without this setting since before this line existed, so
+        // the suite and the service hold the same rule.
+        if ($this->password === '') {
+            throw new RuntimeException(
+                'CF_DB_PASS is not set, and this class will not fall back to a committed value.'
+                . " Put it in services/account/.env for a development box, or in the app's deployment"
+                . " settings for a server. The login it belongs to is '{$this->user}'."
+            );
+        }
+
         // "could not find driver" is what PDO says when PHP itself has no pdo_pgsql, and a health
         // payload that reports it as `database: unreachable` sends you to Postgres for a problem that
         // lives in the php -S command line. Name the one cause that is actually fixable here: the
@@ -109,19 +125,12 @@ final class Database
         // docs/ in plain text already; knowing it grants nothing on its own, and every dev box and
         // every deployment that overrides it does so explicitly.
         $user = $config->string('CF_DB_USER', 'acco_owner');
-        $pass = $config->string('CF_DB_PASS', '');
-        if ($pass === '') {
-            // One cause, named, with the two places it can come from. tests/run.php already refuses to
-            // run without this value (line 84), so the suite is on the same rule as the service, and a
-            // container that boots without a credential says so instead of authenticating as a stranger.
-            throw new RuntimeException(
-                "CF_DB_PASS is not set, and this class will not fall back to a committed value."
-                . " Put it in services/account/.env for a development box, or in the app's deployment"
-                . " settings for a server. The login it belongs to is '{$user}'."
-            );
-        }
-
-        return self::$instance ??= new self($dsn, $user, $pass);
+        // Read with no fallback, and *not* checked here: see connection(), which is where the refusal
+        // lives. A container that came up without CF_DB_PASS still boots, still routes, and still
+        // answers its own 503 with "database unreachable" — the property account.yml's
+        // "Prove the container answers on its port" step asserts, and the property the 2026-10-14
+        // build lost when connecting moved into App::bootstrap().
+        return self::$instance ??= new self($dsn, $user, $config->string('CF_DB_PASS', ''));
     }
 
     public static function instance(): Database
