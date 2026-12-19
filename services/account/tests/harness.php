@@ -305,6 +305,11 @@ final class Harness
             'CF_COOKIE_DOMAIN' => '.accofinder.test',
             'CF_SESSION_COOKIE' => 'cf_session',
             'CF_COOKIE_SECURE' => 'false',
+            /* Pinned, because InternalController::guard() has no fallback left to fall back on. The
+               cases that use the internal channel now state the credential on both sides — this array
+               and the header the request carries — so a case that forgets it gets a 403 instead of
+               accidentally authenticating with a literal copied out of the repository. */
+            'CF_INTERNAL_SECRET' => 'test-internal-secret',
             'CF_SESSION_TTL_DAYS' => '14',
             'CF_CODE_SECRET' => $this->codeSecret,
             'CF_AUTO_VERIFY_ON_REGISTER' => 'false',

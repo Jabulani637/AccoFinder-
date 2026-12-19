@@ -315,12 +315,13 @@ final class InternalController
     private function guard(Request $request): void
     {
         $given = (string) ($request->header('x-internal-token') ?? '');
-        $expected = $this->config->string('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-        // The default is printed in this repository, so outside development it can only
-        // mean the setting was never provided. Empty makes the check below refuse.
-        if (!$this->config->isDev() && $expected === 'acco-dev-secret-2026') {
-            $expected = '';
-        }
+        // No committed default. The literal that used to stand here is published in a public
+        // repository, so it authenticates nobody — and a host that forgot CF_INTERNAL_SECRET now
+        // gets an empty expectation, which the check below refuses on its own terms. Before this
+        // line existed, forgetting the setting left /internal/* open to anyone who had read the
+        // source; the production gate that replaced it compared against the same published string,
+        // which was the right shape and the wrong constant.
+        $expected = $this->config->string('CF_INTERNAL_SECRET', '');
         if ($expected === '' || !hash_equals($expected, $given)) {
             throw HttpException::forbidden('Missing or wrong X-Internal-Token.', 'bad_internal_token');
         }

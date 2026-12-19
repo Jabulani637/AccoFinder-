@@ -1109,10 +1109,14 @@ return [
             assertSame(null, $row['consumed_at'], 'and still unspent until somebody redeems it');
 
             $internal = $h->internals($azure);
+            // Read from the harness rather than written here: InternalController::guard() has no
+            // committed fallback any more, so the credential a case presents has to be the one the
+            // config under test carries, and a mismatch has to fail as a 403 in this file.
+            $internalSecret = $h->config()->string('CF_INTERNAL_SECRET', '');
             $redeem = static fn (string $value, string $audience): Response => $internal->exchangeSession(
                 postRequest('/api/internal/session/exchange',
                     ['ticket' => $value, 'audience' => $audience, 'user_agent' => 'php-tests'],
-                    ['x-internal-token' => 'acco-dev-secret-2026'],
+                    ['x-internal-token' => $internalSecret],
                     'acco-account.azurewebsites.net'),
             );
 
@@ -1152,7 +1156,7 @@ return [
                 static fn (): Response => $internal->exchangeSession(postRequest(
                     '/api/internal/session/exchange',
                     ['ticket' => $ticket],
-                    ['x-internal-token' => 'acco-dev-secret-2026'],
+                    ['x-internal-token' => $internalSecret],
                 )),
                 422,
                 'validation_failed',
@@ -1773,7 +1777,7 @@ return [
             $config = $h->config();
             $controller = $h->internals();
             $server = $_SERVER;
-            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $config->string('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
+            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $config->string('CF_INTERNAL_SECRET', '');
             try {
                 $answer = $controller->users(getPage('/api/internal/users',
                     ['capability' => 'host', 'per_page' => '25'],
