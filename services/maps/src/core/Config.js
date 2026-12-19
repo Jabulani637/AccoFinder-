@@ -78,13 +78,12 @@ class Config {
     this.port = Number(pick('CF_PORT', Number.parseInt(process.env.PORT, 10) || 3600));
     this.host = pick('CF_HOST', '127.0.0.1');
 
-    /** Shared dev secret for every internal call (CONTRACTS §8) — the same value the
-     *  other services send as X-Internal-Token. */
-    this.internalSecret = pick('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    // A value published in this repository is not a secret: on a production host the
-    // default means nobody set it, so the API locks rather than answering anyone who
-    // read the source.
-    if (this.isProd && this.internalSecret === 'acco-dev-secret-2026') this.internalSecret = '';
+    /** Shared secret for every internal call (CONTRACTS §8) — the same value the other
+     *  services send as X-Internal-Token. No value is committed as its default: a literal
+     *  printed in a public repository is not a secret, it merely looks like one. A host that
+     *  sets nothing gets an empty string, and MapsApp's guard answers 503 on an empty secret
+     *  instead of accepting a caller, so the misconfiguration is loud rather than permissive. */
+    this.internalSecret = pick('CF_INTERNAL_SECRET', '');
 
     /** The token that already exists for services/web. Grants the map, geocoding,
      *  places-by-proximity and directions. */
