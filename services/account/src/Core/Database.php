@@ -91,11 +91,37 @@ final class Database
             $dsn .= ';sslrootcert=' . $rootcert;
         }
 
-        return self::$instance ??= new self(
-            $dsn,
-            $config->string('CF_DB_USER', 'acco_owner'),
-            $config->string('CF_DB_PASS', 'acco_owner_dev'),
-        );
+        // The login. There is deliberately no second argument to either of these reads of the
+        // password, and this paragraph is why the line used to have one.
+        //
+        // `CF_DB_PASS` used to fall back to this repository's development password. The file is in a
+        // public git host, so that literal was published from the day it was written: anyone who
+        // cloned the repository held a username and a password that they could try against any server
+        // they believed ran this code. It did not reach production — the deployed app sets
+        // CF_DB_PASS as an app setting (measured on 2026-12-18: the live value is 32 characters, the
+        // committed fallback was 14, so they are different secrets and the nine DB-connected desks all
+        // carry the 32-character shape) — but "not today" is not a control. The failure mode this
+        // replaced was silent: an environment that forgot the setting would connect to whatever it
+        // could reach using a credential printed in the source, and the operator would learn about it
+        // from a data incident rather than from the boot log.
+        //
+        // A username keeps its default. `acco_owner` is a role name that appears in db/roles.sql and
+        // docs/ in plain text already; knowing it grants nothing on its own, and every dev box and
+        // every deployment that overrides it does so explicitly.
+        $user = $config->string('CF_DB_USER', 'acco_owner');
+        $pass = $config->string('CF_DB_PASS', '');
+        if ($pass === '') {
+            // One cause, named, with the two places it can come from. tests/run.php already refuses to
+            // run without this value (line 84), so the suite is on the same rule as the service, and a
+            // container that boots without a credential says so instead of authenticating as a stranger.
+            throw new RuntimeException(
+                "CF_DB_PASS is not set, and this class will not fall back to a committed value."
+                . " Put it in services/account/.env for a development box, or in the app's deployment"
+                . " settings for a server. The login it belongs to is '{$user}'."
+            );
+        }
+
+        return self::$instance ??= new self($dsn, $user, $pass);
     }
 
     public static function instance(): Database
