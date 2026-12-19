@@ -59,15 +59,15 @@ class Config {
     this.sessionCacheMax = this.int('CF_SESSION_CACHE_MAX', 512);
 
     // ---- shared internal token (CONTRACTS §8) --------------------------------
-    this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
-      throw new Error(
-        'Refusing to start: CF_INTERNAL_SECRET is the value published in this repository, '
-        + `and this host is not a development one (CF_COOKIE_DOMAIN=${this.cookieDomain}, `
-        + 'so production was derived without CF_ENV being set). '
-        + 'Set CF_INTERNAL_SECRET to the long random value the rest of the platform uses.'
-      );
-    }
+    // No committed default. A literal printed in a public repository is not a secret, and the
+    // one that used to sit here was indistinguishable from a real credential to anything that
+    // read the file. An unset setting therefore yields an empty secret, and AuthController's
+    // `isOperator` answers false on empty: the internal surfaces refuse the call rather than
+    // trusting a value an attacker copied out of git. This used to be a refusal to *boot*, and
+    // that was the wrong shape — a process that cannot start cannot answer /api/health either,
+    // so the platform sees a dead desk where it should see a healthy one reporting
+    // `internal_token.configured: false` in the readiness payload.
+    this.internalSecret = this.str('CF_INTERNAL_SECRET', '');
 
     // ---- peers -------------------------------------------------------------
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');
