@@ -157,14 +157,13 @@ class Config:
     def internal_secret(self) -> str:
         """``X-Internal-Token`` value shared with the account service (CONTRACTS §1/§8).
 
-        The fallback is printed in this repository, so on a production host it can
-        only mean the setting was never provided. Empty fails the call; the default
-        would authenticate us with a secret anyone who reads GitHub also knows.
+        There is no committed default. A literal printed in a public repository is not a secret,
+        and the one that used to be the fallback here was a working credential on every host that
+        forgot the setting. An environment that does not set ``CF_INTERNAL_SECRET`` gets an empty
+        string, and :func:`app.core.internal.is_internal_caller` answers ``False`` on empty, so the
+        internal surface locks instead of opening for whoever read GitHub.
         """
-        secret = self.get("CF_INTERNAL_SECRET", "acco-dev-secret-2026")
-        if self.is_production and secret == "acco-dev-secret-2026":
-            return ""
-        return secret
+        return self.get("CF_INTERNAL_SECRET", "")
 
     @property
     def identity_timeout_seconds(self) -> float:

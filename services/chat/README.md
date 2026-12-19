@@ -39,7 +39,7 @@ counters.
 | `CF_ACCOUNT_INTERNAL` | `http://127.0.0.1:8000` | server-to-server origin for identity calls |
 | `CF_ACCOUNT_URL` | `http://account.accofinder.test` | browser login origin (redirects only) |
 | `CF_WEB_URL` | derived | origin used for a conversation's listing chip; unset drops the `account.` label off `CF_ACCOUNT_URL`, and an origin that will not derive renders no chip |
-| `CF_INTERNAL_SECRET` | `acco-dev-secret-2026` | sent as `X-Internal-Token` |
+| `CF_INTERNAL_SECRET` | unset → internal API locked | sent as `X-Internal-Token`; nothing is committed for it, so mint one (`openssl rand -hex 16`) |
 | `CF_SESSION_COOKIE` | `cf_session` | |
 | `CF_IDENTITY_CACHE_TTL` | `60` | seconds, CONTRACTS §1 |
 | `CF_IDENTITY_TIMEOUT_MS` | `2000` | per identity call, one retry (§9.1.2) |

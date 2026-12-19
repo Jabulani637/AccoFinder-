@@ -28,8 +28,9 @@ from app.main import create_app
 from app.models.chat import Conversation, Message, Presence, User
 from app.services.chat_hub import ChatHub, Connection
 
-# The dev fallback secret the config exposes when CF_ENV is not production.
-SECRET = "acco-dev-secret-2026"
+# A fixture, not a credential. ``Config`` carries no default for CF_INTERNAL_SECRET, so these cases
+# state the value themselves and ``dev_config()`` is what the app under test reads it from.
+SECRET = "internal-token-fixture"
 GOOD = {"X-Internal-Token": SECRET}
 
 SENDER = User(id=7, full_name="Naledi Seeker", role="seeker", is_verified=True)
@@ -48,7 +49,7 @@ def dev_config() -> Config:
 
 
 def prod_config() -> Config:
-    """Production with the default secret → ``internal_secret`` forces empty (endpoint locked)."""
+    """A production host that never set ``CF_INTERNAL_SECRET`` → the secret is empty, endpoint locked."""
     return Config({"CF_ENV": "production"}, SECRET_PATH)
 
 
@@ -160,7 +161,7 @@ def test_wrong_token_is_401() -> None:
 
 
 def test_production_empty_secret_locks_the_endpoint() -> None:
-    """CF_ENV=production forces ``internal_secret`` empty; even the default token is refused."""
+    """Nothing configured means nothing to match, so the token a peer would send is refused outright."""
     conversation = Conversation(id=CONVERSATION_ID, listing_id=LISTING_ID, last_seq=START_SEQ)
     client, _ = build_client(conversation, config=prod_config())
     assert prod_config().internal_secret == ""
