@@ -24,12 +24,15 @@ const SigninHandoff = require('../src/middleware/SigninHandoff');
 const TICKET = 'b'.repeat(64);
 const SESSION = 'c'.repeat(64);
 const HOST = 'acco-web.azurewebsites.net';
+// The handoff's shared credential, as a fixture: Config has no default for it, so this file states
+// the value on both sides of the call and the assertion measures the wiring rather than a literal.
+const SECRET = 'fixture-internal-token';
 
 function makeConfig(overrides = {}) {
   return new Config({
     CF_ACCOUNT_INTERNAL: 'http://127.0.0.1:8000',
     CF_ACCOUNT: 'http://127.0.0.1:8000',
-    CF_INTERNAL_SECRET: 'acco-dev-secret-2026',
+    CF_INTERNAL_SECRET: SECRET,
     CF_PUBLIC_URL: 'http://acco-web.azurewebsites.net',
     ...overrides,
   });
@@ -76,7 +79,7 @@ test('exchange() posts the ticket to the internal route with the §1 header and 
   assert.equal(client.calls.length, 1, 'exactly one hop per ticket');
   assert.equal(client.calls[0].method, 'POST');
   assert.equal(client.calls[0].path, '/api/internal/session/exchange');
-  assert.equal(client.calls[0].headers['x-internal-token'], 'acco-dev-secret-2026');
+  assert.equal(client.calls[0].headers['x-internal-token'], SECRET);
   assert.equal(client.calls[0].body.ticket, TICKET);
   assert.equal(client.calls[0].body.audience, HOST);
   assert.equal(client.calls[0].body.user_agent, 'php-tests');

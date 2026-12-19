@@ -23,12 +23,15 @@ const User = require('../src/models/User');
 
 const TOKEN = 'a'.repeat(64);
 const HASH = require('crypto').createHash('sha256').update(TOKEN, 'utf8').digest('hex');
+// A fixture, not a credential. `Config` ships no default for CF_INTERNAL_SECRET, so a case that
+// wants the header to match has to say what it matches — which is the whole point of the rule.
+const SECRET = 'fixture-internal-token';
 
 function makeConfig(overrides = {}) {
   return new Config({
     CF_ACCOUNT_INTERNAL: 'http://127.0.0.1:8000',
     CF_ACCOUNT: 'http://127.0.0.1:8000',
-    CF_INTERNAL_SECRET: 'acco-dev-secret-2026',
+    CF_INTERNAL_SECRET: SECRET,
     ...overrides,
   });
 }
@@ -74,7 +77,7 @@ test('validate() calls GET /api/session/validate with the §1 headers', async ()
 
   assert.equal(client.calls.length, 1);
   assert.equal(client.calls[0].path, '/api/session/validate');
-  assert.equal(client.calls[0].headers['x-internal-token'], 'acco-dev-secret-2026');
+  assert.equal(client.calls[0].headers['x-internal-token'], SECRET);
   assert.equal(client.calls[0].headers['x-session-token'], TOKEN);
   assert.equal(user.id, 7);
   assert.equal(user.role, 'seeker');
@@ -157,7 +160,7 @@ test('landlord cards come from GET /api/users/:id', async () => {
   const { client, identity } = stubIdentity('ok');
   const card = await identity.user(6);
   assert.equal(client.calls[0].path, '/api/users/6');
-  assert.equal(client.calls[0].headers['x-internal-token'], 'acco-dev-secret-2026');
+  assert.equal(client.calls[0].headers['x-internal-token'], SECRET);
   assert.equal(card.id, 7);
 });
 

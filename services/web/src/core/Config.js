@@ -34,7 +34,10 @@ class Config {
     // origin (gateway subdomain, used for login/register links); CF_ACCOUNT_INTERNAL
     // is the server-side origin we call for /api/session/validate.
     CF_ACCOUNT_INTERNAL: 'http://127.0.0.1:8000',
-    CF_INTERNAL_SECRET: 'acco-dev-secret-2026',
+    // CONTRACTS §8. Deliberately empty: the platform's internal credential is minted per
+    // environment and is never written into this file, because anything committed here is
+    // published to anyone who can clone the repository.
+    CF_INTERNAL_SECRET: '',
     CF_CHAT: 'http://127.0.0.1:4000',
     CF_CHAT_PUBLIC: 'http://chat.accofinder.test',
     CF_PORTAL: 'http://portal.accofinder.test',
@@ -243,15 +246,12 @@ class Config {
   /** Server-side origin of the identity service (CONTRACTS §1). */
   get accountInternalUrl() { return this.url('CF_ACCOUNT_INTERNAL') || this.url('CF_ACCOUNT'); }
   /**
-   * The built-in default is printed in this repository, so on a production host
-   * it can only mean nobody set the App Setting. Handing out a public secret
-   * fails the contract's intent; an empty one fails the call, which is the
-   * outcome that reaches an engineer.
+   * The internal credential, with no committed fallback (CONTRACTS §8). An environment that
+   * does not set CF_INTERNAL_SECRET gets an empty string, and an empty secret fails the call at
+   * the peer and at StaticPageController's operator gate rather than authenticating the platform
+   * with a value that is printed in a public repository.
    */
-  get internalSecret() {
-    const secret = this.get('CF_INTERNAL_SECRET');
-    return this.isProduction && secret === Config.DEFAULTS.CF_INTERNAL_SECRET ? '' : secret;
-  }
+  get internalSecret() { return this.get('CF_INTERNAL_SECRET'); }
   get portalUrl() { return this.url('CF_PORTAL'); }
   /** Server-side origin of portal's internal API — the face an offer is asked of (brief §2). */
   get portalInternalUrl() { return this.url('CF_PORTAL_INTERNAL') || this.url('CF_PORTAL'); }
