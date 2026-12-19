@@ -73,6 +73,20 @@ node tools/db-apply.js --allow-remote --check \
   --schema account,listings,applications,chat,maintenance,staff,platform,payments,notify
 rc=$?
 echo
-echo "check exit=$rc — 0 means db/schema.sql and this server agree, statement for statement."
+echo "table check exit=$rc — 0 means every TABLE named in db/schema.sql exists on this server."
+echo "It stops there: tools/db-apply.js --check compares table names from information_schema.tables, so it"
+echo "cannot see the two columns and five indexes this release adds. The next command reads those."
+if [ "$rc" -ne 0 ]; then
+  echo "STOPPED: the table-level check failed, so the shapes do not match. Do not push the four desks." >&2
+  exit "$rc"
+fi
+
+node tools/deploy/verify-2026-12-18.mjs --azure --post
+rc=$?
+echo
+echo "structure check exit=$rc — 0 means applications.application.confirmed_at, chat.conversation.kind,"
+echo "the community partial-unique index, both maintenance tables with their identity sequences, the"
+echo "CHECKs, the foreign keys and every acco_service grant are present and shaped as written."
+echo "That is the gate the four desks wait on."
 echo "Only now: push chat, then provider, then portal, then web (one push each, health check between)."
 exit "$rc"

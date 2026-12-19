@@ -3282,10 +3282,15 @@ so this command is an owner command.
 
 **The order from here.**
 
-1. `bash tools/deploy/apply-2026-12-18.sh`, and read its last lines: `check exit=0` means the live database and
-   `db/schema.sql` agree statement for statement. Measured on the three files rather than remembered: **12 CREATE**
-   (one index + one column set per desk, eight objects for the thread), **2 ALTER … ADD COLUMN**, **8 GRANT**, and
-   **0** of anything else.
+1. `bash tools/deploy/apply-2026-12-18.sh`, and read its last lines. Correcting what was written here on the day:
+   the script used to end on `db-apply.js --check` and claim `check exit=0` proved the live database and
+   `db/schema.sql` agree "statement for statement". It does not prove that. `--check` reads
+   `information_schema.tables` and compares **table names** (`tools/db-apply.js`, the inventory block), so a missing
+   column or a missing index passes it — and two of this release's three files are a column plus an index and a
+   column. The script now runs `tools/deploy/verify-2026-12-18.mjs --azure --post` afterwards, which reads
+   `pg_index`/`pg_constraint`/`pg_class` and asserts all 32 objects by shape, not by name. Measured on the three
+   files rather than remembered: **12 CREATE** (one index + one column set per desk, eight objects for the thread),
+   **2 ALTER … ADD COLUMN**, **8 GRANT**, and **0** of anything else.
 2. `git revert --no-edit 385e7ee && git push` — chat only, because `385e7ee` touches `services/chat/**` and no
    other path. Wait for `/api/health` to lose `db.pool`, `hub` and
    `identity` and for the uptime to reset.
@@ -3297,3 +3302,77 @@ so this command is an owner command.
 Until step 1 runs, the released behaviour of chat, portal, provider and web is the 2026-12-17 behaviour, and the
 report-an-issue flow, the confirm step and the community room exist only in git. That is the honest state of the
 release: **six desks forward, four desks back, no data touched, and the difference between the two is one command.**
+
+## 11V · The 2026-12-18 migration rehearsed end to end, and the commands that run it
+
+The four held desks wait on one command, so the command was rehearsed on a scratch database rather than
+discovered on production. `accofinder_probe` was created on the local cluster in the **pre-release shape** —
+`applications.application`, `chat.conversation`, `chat.participant`, `maintenance.service_request`,
+`account.users`, three conversations two of them sharing a `listing_id`, one accepted application — then the
+three files were applied, verified, rolled back, and applied twice in a row. The probe database was dropped
+afterwards. Every row below is an observed result of that run, not a prediction.
+
+| what was asked | what happened |
+| --- | --- |
+| do the three files apply from the old shape? | 5, then 7, then 17 statements, all `ok`, exit 0 |
+| does `--post` pass when the shape is right? | `--post result: PASS`, exit 0 |
+| does `--post` fail when it is wrong? | `32 MISSING`, exit 1 — it is a gate, not a formality |
+| existing data? | `chat.conversation` 3 rows before, 3 rows after, all labelled `kind=direct`; `application` 1 row, `confirmed_at` NULL |
+| is the run repeatable? | a second full pass left `dup_col=1`, `dup_idx=1`, `dup_tbl=1`, row counts unchanged |
+| can the app role actually write? | as `acco_service`: INSERT into both new tables succeeded (so the identity sequences are usable), UPDATE was refused — the grants are exactly SELECT/INSERT/DELETE |
+| does one community room per accommodation hold? | a second `kind='community'` row for `listing_id=10` failed with `duplicate key ... conversation_community_listing_idx`, and `ON CONFLICT (listing_id) WHERE kind='community' DO NOTHING` was accepted, which is the upsert web issues |
+| does the index over-reach? | no: a second `kind='direct'` pair on the same listing inserted normally, because the index is partial |
+| does the rollback run? | `db/migrations/2026-12-18-ROLLBACK.sql`, 11 statements, exit 0; `--post` returned to MISSING; the pre-existing rows survived it |
+
+**What the rollback deliberately does not undo:** `GRANT ... ON SCHEMA maintenance TO acco_service` stays. That is
+why a rolled-back probe reports 31 missing rather than 32 — the schema-level `USAGE` privilege was already there.
+A rollback of privileges is a roles conversation, not a migration side effect, and `db/roles.sql` owns it.
+
+**The commands, in order, from Git Bash on this PC.** Steps 1 and 3 are read-only and may be run at any time.
+
+```bash
+cd /c/Users/hp/Desktop/ACCOFINDER
+
+# 1 · preflight. SELECT-only. Names the server it looked at; prints no credential value.
+set -a; . ~/Desktop/accofinder-azure/secrets.txt; set +a
+node tools/deploy/verify-2026-12-18.mjs --azure --pre
+
+# 2 · the apply. Three transactions, then both structural checks.
+bash tools/deploy/apply-2026-12-18.sh
+
+# 3 · the same preflight read again, this time for the objects the release must have produced.
+node tools/deploy/verify-2026-12-18.mjs --azure --post    # expect: --post result: PASS
+```
+
+Two things to read before trusting step 1. If its `target` line is not
+`...@acco-postgres.postgres.database.azure.com:5432/accofinder`, stop: `db-apply.js` refuses a
+`current_database()` that is not `CF_DB_NAME`, but the preflight is a separate program and the banner is the
+half of the guard that runs before any write exists. And if `--pre` prints a `MISSING` dependency, do not run
+step 2 to find out — a `role acco_owner` line missing means the last `GRANT` block of the issue-thread file
+fails, which is the failure that leaves two tables nobody can read.
+
+`lock_timeout` and `statement_timeout` were `0` on the local server, which is also Azure's default. `ALTER TABLE
+... ADD COLUMN` takes ACCESS EXCLUSIVE on `applications.application` and `chat.conversation`; it is a metadata
+change (Postgres 11+ does not rewrite a table for a nullable column, nor for `NOT NULL` with a non-volatile
+default), so it is fast — but it queues behind any long writer, and every read queues behind it. `--pre` looks
+for exactly that and names the pids. If it finds one, wait rather than run.
+
+**Backup proof, which step 2 does not do for itself.** The migrations are additive, so the recovery point is what
+makes them safe, and Azure's point-in-time restore is the artifact to confirm rather than assume:
+
+```bash
+az account show --query name                                  # am I logged in at all
+az postgres flexible-server show -n acco-postgres -g AccoFinder --query backup -o json
+az postgres flexible-server backup list -n acco-postgres -g AccoFinder -o table
+```
+
+A `backupRetentionDays` of 0 or an empty backup list means there is no restore point, and a restore is the only
+way back from `DROP`. If that is the answer, stop and say so rather than running step 2 — the option then is
+`az postgres flexible-server restore` to a throwaway server first (that is a **new billable server**, so it needs
+its own approval and a named region decision, per §11C's North-Is-West-Cape constraint).
+
+**Why an owner runs this and not the agent.** The agent may inspect, test and prepare, and the brief is explicit
+that the production migration waits for authorisation; separately, reading
+`Desktop/accofinder-azure/secrets.txt` is outside what the agent is permitted to open, which is the same reason
+`tools/deploy/rotate-db-password.mjs` is an owner tool. Pasting the output back is enough to continue — nothing in
+the three commands prints a value, so their output is safe to paste in full.

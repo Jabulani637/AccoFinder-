@@ -128,8 +128,91 @@ if (ALLOW_LIST && preexisting.size) {
   console.log(`known-and-allowed (already present in HEAD, not introduced here): ${preexisting.size} value(s)`);
   console.log(`  which: ${allowed.join(', ')}`);
 }
-if (hits) {
-  console.log(`\n${hits} finding(s). Unstage the file or rotate the value — either way, do not push.`);
-  process.exit(1);
+if (hits) console.log(`\n${hits} finding(s) in the ${files.length} file(s) named above.`);
+
+/**
+ * --history: the question a tip-only scan cannot answer. Deleting a value from the working tree
+ * leaves every blob that ever held it in .git, and a public repository hands those objects to
+ * anyone who clones it. This walks `git rev-list --objects --all`, reads each blob through ONE
+ * `git cat-file --batch` call, and searches the bytes in memory — the value is never put on a
+ * command line, because execFileSync arguments are visible in the process list and a generated
+ * password is exactly the kind of string a monitoring agent logs.
+ *
+ * Output is a label, a path, and the commits that carried it. Nothing else.
+ */
+let historyFindings = 0;
+if (argv.includes('--history')) {
+  console.log('\n--history: scanning every blob in the repository, not just HEAD');  const objects = execFileSync('git', ['rev-list', '--objects', '--all'],
+    { cwd: REPO, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }).trim().split('\n');
+  const pathOf = new Map();
+  for (const line of objects) {
+    const sp = line.indexOf(' ');
+    if (sp > 0 && !pathOf.has(line.slice(0, sp))) pathOf.set(line.slice(0, sp), line.slice(sp + 1));
+  }
+  const shas = [...pathOf.keys()];
+  const dump = execFileSync('git', ['cat-file', '--batch'],
+    { cwd: REPO, input: shas.join('\n'), encoding: null, maxBuffer: 512 * 1024 * 1024 });
+
+  // cat-file --batch frames its output as "<sha> <type> <size>\n<size bytes>\n", and "<sha> missing"
+  // for anything it cannot read. Skip by SIZE for every object type, not only blobs: a commit or a
+  // tree also carries a body, and advancing one line past its header would treat that body's first
+  // line as the next header and desynchronise the whole scan.
+  const matching = new Map(); // candidate label -> Set of paths
+  let off = 0;
+  while (off < dump.length) {
+    const nl = dump.indexOf(0x0a, off);
+    if (nl === -1) break;
+    const head = dump.subarray(off, nl).toString('utf8').split(' ');
+    if (head.length < 3 || !/^\d+$/.test(head[2])) { off = nl + 1; continue; }
+    const size = Number(head[2]);
+    if (head[1] === 'blob') {
+      const body = dump.subarray(nl + 1, nl + 1 + size);
+      for (const c of candidates) {
+        if (!body.includes(Buffer.from(c.value, 'utf8'))) continue;
+        if (!matching.has(c.label)) matching.set(c.label, new Set());
+        matching.get(c.label).add(pathOf.get(head[0]) ?? `(unnamed blob ${head[0].slice(0, 8)})`);
+      }
+    }
+    off = nl + 1 + size + 1;
+  }
+
+  // Every match here is a finding by definition: the whole point of --history is that a value in an
+  // old blob is readable by anyone who clones the repository, whether or not the tip still names it.
+  historyFindings = matching.size;
+  if (!matching.size) {
+    console.log('clean: no credential-shaped value from secrets.txt or any local .env appears in ANY blob in the history.');
+  } else {
+    // Attribution: which commits carried a matching path. 121 commits, so one cheap ls-tree each is
+    // honest arithmetic rather than a guess about when a value entered the repository.
+    const commits = execFileSync('git', ['rev-list', '--all'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n');
+    const treeCache = new Map();
+    const treeOf = (sha) => {
+      if (!treeCache.has(sha)) {
+        treeCache.set(sha, new Set(execFileSync('git', ['ls-tree', '-r', '--name-only', sha],
+          { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim().split('\n')));
+      }
+      return treeCache.get(sha);
+    };
+    for (const [label, paths] of matching) {
+      const inCommits = commits.filter((sha) => [...paths].some((p) => treeOf(sha).has(p)));
+      // rev-list --all is newest-first; the ends of that list are the introduction and the tip.
+      const newest = inCommits[0] ?? '';
+      const oldest = inCommits[inCommits.length - 1] ?? '';
+      const subject = newest ? execFileSync('git', ['show', '-s', '--format=%ad %s', '--date=short', newest],
+        { cwd: REPO, encoding: 'utf8' }).trim() : '';
+      console.log(`IN HISTORY  ${label} — found in ${paths.size} path(s), ${inCommits.length} commit(s)`);
+      console.log(`            first ${oldest.slice(0, 7)}, last ${newest.slice(0, 7)} (${subject})`);
+      console.log(`            paths: ${[...paths].slice(0, 6).join(', ')}${paths.size > 6 ? ', …' : ''}`);
+    }
+    console.log('\nA value in history is not removable by editing: the objects stay in every clone.');
+    console.log('The action is rotation, or a filter-repo rewrite plus a force push — and on this repository a');
+    console.log('force push re-triggers every service workflow at once, so it is a decision, not a cleanup.');
+  }
 }
-console.log(`\nclean: ${files.length} file(s) scanned, no credential-shaped value from secrets.txt or any local .env appears in them.`);
+
+if (hits) {
+  console.log(`Unstage the file or rotate the value — either way, do not push.`);
+} else if (!historyFindings) {
+  console.log(`\nclean: ${files.length} file(s) scanned, no credential-shaped value from secrets.txt or any local .env appears in them.`);
+}
+process.exit(historyFindings || hits ? 1 : 0);
