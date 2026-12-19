@@ -3295,9 +3295,12 @@ so this command is an owner command.
    other path. Wait for `/api/health` to lose `db.pool`, `hub` and
    `identity` and for the uptime to reset.
 3. Then `819017c` (provider), `94af00e` (portal), `457d128` (web), one push each, same payload check between.
-4. Then the settings pass: `CF_SIGNUP_IP_MAX`/`CF_SIGNUP_WINDOW_MINUTES`/
+4. ~~Then the settings pass: `CF_SIGNUP_IP_MAX`/`CF_SIGNUP_WINDOW_MINUTES`/
    `CF_SIGNUP_BLOCK_MINUTES` on account, `CF_CHECKOUT_BUDGET_PER_MIN` on pay, `CF_SEND_LIMIT`/`CF_SEND_WINDOW_SECONDS`
-   on chat — one desk per ARM write pass, per §11S's thrash measurement, reported as name + length + sha256 only.
+   on chat — one desk per ARM write pass, per §11S's thrash measurement, reported as name + length + sha256 only.~~
+   **Withdrawn on 2026-12-19.** None of those keys is set in `AccoFinder`, and none needs to be: each is read by the
+   code that documents it, and the code default already equals the audited limit. See §11W item 4 before adding any
+   of them — the step to run instead is the ARM audit that confirms no setting was *lost* during the deploys.
 
 Until step 1 runs, the released behaviour of chat, portal, provider and web is the 2026-12-17 behaviour, and the
 report-an-issue flow, the confirm step and the community room exist only in git. That is the honest state of the
@@ -3376,3 +3379,78 @@ that the production migration waits for authorisation; separately, reading
 `Desktop/accofinder-azure/secrets.txt` is outside what the agent is permitted to open, which is the same reason
 `tools/deploy/rotate-db-password.mjs` is an owner tool. Pasting the output back is enough to continue — nothing in
 the three commands prints a value, so their output is safe to paste in full.
+## 11W · 2026-12-19 — the published secret defaults came out of all ten desks, and the push shape had to change to do it
+
+Twelve commits remove the published development default — the literal that `services/*/Config` used to
+fall back to, and which `tools/deploy/scan-staged-secrets.mjs` still finds in every local `.env` — from
+every `Config` in the repository, one service per
+commit, and six desks landed before this section was written. Nothing here is theory: each item cost a
+measurement to learn.
+
+**1. A push is scoped by *range*, not by the commit you meant to name.**
+`git push origin <sha>:main` moves `main` to that sha, and Actions evaluates `on.push.paths` against
+*every* commit in `before..after`. The staff push (`a9cf911`) was meant to deploy staff; its range also
+contained the payments commit `cb7f17c`, so two zip deploys landed in one B1 worker at 01:54:05Z — the
+exact shape §11J documents as an outage. The change was caught only because the payments desk's
+`Config.js` digest already read the new blob, which forced the question. Before any push in a serial
+release:
+
+```bash
+git log --oneline <remote-sha>..<local-sha>          # which commits actually move
+git diff --name-only <remote-sha>..<local-sha>       # which service directories they name
+```
+
+If that second command names two services, the history has to be re-ordered rather than pushed. On
+2026-12-19 that meant cherry-picking the chat test fix onto the remote tip (`95fc8d9`), then web
+(`b9680e9`), then account (`4d1cece`), pushing each sha explicitly and verifying between them. A
+docs-only commit triggers nothing at all: every workflow's `push.paths` is `services/<name>/**`, and no
+workflow lists `docs/**`.
+
+**2. Removing a committed fallback breaks any test that borrowed it.**
+`services/chat/tests/test_chat_unit.py` asserted that `X-Internal-Token` was sent, and built its client
+from `Config.load()`. With the fallback gone, that config has no credential unless the machine has a
+`services/chat/.env` — and CI never does, because the file is ignored. So the suite was green on the
+laptop and red upstream (run 50450317888, `Tests` step, deploy skipped). The fix belongs in the test:
+`identity_config()` declares `IDENTITY_SECRET = "internal-token-fixture"` instead of inheriting the
+developer's environment. Proof required both directions, and both are cheap:
+
+```bash
+cd services/chat && python -m pytest -q                     # with .env
+mv .env .env.hold && python -m pytest -q; mv .env.hold .env # CI's condition
+```
+
+**3. For this class of change, `/api/health` returning 200 proves nothing.**
+Production sets `CF_INTERNAL_SECRET` as an App Setting, so a desk behaves identically with and without
+the code default. The observable that answers is the deployed file: `sha256sum` of the file under
+`/home/site/wwwroot` through Kudu, compared with `git show <commit>:<path> | sha256sum`. The tool is
+`.scratch/desk-file-proof-2026-12-19.cjs` (`<app> "<repoPath>-><wwwrootPath>"`); Kudu's `dir` must be
+empty (`home` asks the platform for `/home/home`) and the first call often needs a wake request.
+`uptime_s` from `/api/ready` is the secondary signal — it has to reset, because the deploy restarts.
+
+**4. An empty ARM query is not a finding without a positive control.**
+The settings audit first ran against `acco-rg-588`, a resource group that does not exist; the estate is
+in **`AccoFinder`**. Azure CLI returned nothing for a bad group exactly as it returns nothing for
+"genuinely absent", and the wrong answer was one line away from being written down. Re-run with the
+right group, then prove the query can produce output before trusting its silence:
+
+```bash
+az webapp list --query "[].{name:name,rg:resourceGroup}" -o tsv
+az webapp config appsettings list --name acco-chat-588 --resource-group AccoFinder --query "[].name" -o tsv
+```
+
+That control listed 25 names including `CF_INTERNAL_SECRET`, and none of `CF_SIGNUP_*`,
+`CF_CHECKOUT_*` or `CF_SEND_*`. **PHASE 6 decision: leave them unset.** `CF_SIGNUP_IP_MAX` is read at
+`services/account/src/Services/AuthService.php:840` (default 12), `CF_CHECKOUT_BUDGET_PER_MIN` at
+`services/payments/src/core/Router.js:42` (default 10), `CF_SEND_LIMIT`/`CF_SEND_WINDOW_SECONDS` at
+`services/chat/app/core/config.py:206,211` (12 per 10 s). Every documented limit is the code default,
+so writing the same numbers into App Settings would only move the authority out of the source and into a
+panel nobody reviews. This supersedes the "settings pass" step in §11U: there is no setting missing, and
+`CF_SEND_LIMIT` has been supported since the flood guard landed.
+
+**5. Rotation is a separate approval, and the scan says why.**
+`node tools/deploy/scan-staged-secrets.mjs --ref HEAD --history` finds the published value in 141
+commits. Deleting it from the tree does not delete it from `.git`, so the credential that ten desks
+trust is readable by anyone who can clone the repository. Production currently sets a 32-character value
+that is not the published one, which is why removal was safe to deploy — but the dev `.env` files across
+the estate still contain the published literal, and rotating `CF_INTERNAL_SECRET` everywhere is the
+action that actually closes the finding.
