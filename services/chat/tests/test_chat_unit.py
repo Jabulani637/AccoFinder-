@@ -601,6 +601,43 @@ def test_the_window_is_a_setting_that_cannot_be_turned_off() -> None:
                                                                                      "every message"
 
 
+def test_a_reconnect_does_not_refund_the_window() -> None:
+    """Closing the socket is not an escape hatch out of the flood guard.
+
+    A dropped connection is the ordinary thing a member's phone does on a tunnel, so the case has to
+    work; but it is also the cheapest attack there is — reconnect with the same cookie and, if the
+    window died with the socket, the allowance is unlimited and every refusal still cost nothing. The
+    stamps live on the member (:meth:`ChatHub._take_send_slot`), not on the connection, and
+    :meth:`ChatHub.remove` deliberately never touches ``_send_stamps``. This test is what breaks if a
+    future change starts popping it there.
+    """
+    async def scenario() -> None:
+        hub, _ = limited_hub(limit=2)
+        before, after = FakeSocket(), FakeSocket()
+        conn = await hub.add(before, ALICE, [CONVERSATION_ID])
+        for body in ("one", "two"):
+            await hub.handle_frame(conn, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                               body=body, client_ref=f"a-{body}"))
+        assert len(before.by_type("chat.message.ack")) == 2, "the window is exactly spent by now"
+
+        await hub.remove(conn)
+        assert hub.connection_count() == 0, "the socket really is gone, not merely idle"
+        assert hub.stats()["send_windows"] == 1, "and the member's window outlived it"
+
+        reconnected = await hub.add(after, ALICE, [CONVERSATION_ID])
+        await hub.handle_frame(reconnected, frame("chat.message.send", conversation_id=CONVERSATION_ID,
+                                                  body="three", client_ref="b-3"))
+
+        refused = after.last("error")
+        assert refused and refused["payload"]["code"] == "rate_limited", \
+            "a new socket for the same member buys a new seat, not a new allowance"
+        assert not after.by_type("chat.message.ack"), "and the refused send wrote nothing"
+        assert len(hub.messages.rows) == 2
+        assert hub.stats()["send_windows"] == 1, "still one window for one member, not two"
+
+    asyncio.run(scenario())
+
+
 # --------------------------------------------------------------- model/frame tests
 def test_client_frame_parses_flat_and_nested() -> None:
     flat = ClientFrame.parse(json.dumps({"type": "chat.message.send", "conversation_id": 5,
