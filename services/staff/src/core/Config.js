@@ -89,18 +89,13 @@ class Config {
     this.sessionCacheMax = this.int('CF_SESSION_CACHE_MAX', 512);
 
     // ---- shared internal token (CONTRACTS §8) --------------------------------
-    this.internalSecret = this.str('CF_INTERNAL_SECRET', 'acco-dev-secret-2026');
-    // A value published in this repository is not a secret. Outside development the default
-    // means nobody set CF_INTERNAL_SECRET, so the service refuses to start rather than boot an
-    // internal API that anyone who read the source can call (CONTRACTS §8).
-    if (this.isProduction && this.internalSecret === 'acco-dev-secret-2026') {
-      throw new Error(
-        'Refusing to start: CF_INTERNAL_SECRET is the value published in this repository, '
-        + `and this host is not a development one (CF_COOKIE_DOMAIN=${this.cookieDomain}, `
-        + 'so production was derived without CF_ENV being set). '
-        + 'Set CF_INTERNAL_SECRET to the long random value the rest of the platform uses.'
-      );
-    }
+    // No committed default. A value printed in a public repository is not a secret; the literal
+    // that used to be here is why EventsController and AuthController now read an empty string
+    // on a host that sets nothing, and both refuse the caller on empty. The refusal is per
+    // request rather than a failure to boot: a process that dies in the constructor answers no
+    // health probe at all, and `/api/ready` already reports `internal_token.configured`, which
+    // is the same fact in a form the platform and an operator can both read.
+    this.internalSecret = this.str('CF_INTERNAL_SECRET', '');
 
     // ---- peers -------------------------------------------------------------
     this.accountUrl = this.str('CF_ACCOUNT', 'http://account.accofinder.test');

@@ -91,8 +91,8 @@ here as well, so the service also works when reached directly on `:3200` without
 | `CF_COOKIE_DOMAIN` | `.accofinder.test` | SSO cookie scope |
 | `CF_SESSION_COOKIE` | `cf_session` | cookie set only by services/account |
 | `CF_SESSION_CACHE_MS` | `60000` | in-process session validation cache TTL |
-| `CF_INTERNAL_SECRET` | `acco-dev-secret-2026` | `X-Internal-Token` for `GET /api/events`; **`CF_ENV=production` refuses to boot on the published default** |
-| `CF_ENV` | `development` | `production` enables that refusal and the https derivations |
+| `CF_INTERNAL_SECRET` | unset → internal routes refuse every caller | `X-Internal-Token` for `GET /api/events`; nothing is committed for it, so mint one (`openssl rand -hex 16`) |
+| `CF_ENV` | `development` | `production` switches the URL derivations to https |
 | `CF_ACCOUNT` | `http://account.accofinder.test` | login redirect target |
 | `CF_PORTAL` | `http://portal.accofinder.test` | portal origin: HTML links and the photo fallback base |
 | `CF_MARKET` | `http://127.0.0.1:3100` | portal's internal API base (§8.1) |
