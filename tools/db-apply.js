@@ -154,7 +154,11 @@ function env() {
     // UPDATE and DELETE and deliberately not CREATE, because an app role that can migrate is one
     // injection away from a redesigned database. Migrations run as the owner role db-init used.
     user: process.env.CF_MIGRATE_DB_USER || 'postgres',
-    password: process.env.CF_MIGRATE_DB_PASSWORD || 'postgres',
+    // No committed password, not even this machine's. The literal that stood here was the development
+    // superuser login, published in a public repository, and it is the kind of default a scanner reports
+    // and a reader stops trusting. A run that does not name its login now says so by setting name before
+    // anything connects, which is the same rule the remote guard below has always applied.
+    password: process.env.CF_MIGRATE_DB_PASSWORD || '',
     /* Empty means "decide from the host": a loopback cluster has no TLS, an internet-facing one
        must not be reached without it. verify-full checks the server certificate against the system
        roots; no-verify encrypts but does not check who is answering, which is the only option a
@@ -368,12 +372,23 @@ async function main() {
       + 'will not send the development login to an internet server.');
     process.exitCode = 1; return;
   }
+  /* The same rule, for the local case the remote guard above cannot reach: since 2026-12-20 there is no
+     committed password here at all, so a run that does not name one would send an empty string and take
+     "password authentication failed" for its trouble. One cause, named, with the variable that fixes it. */
+  if (!cfg.password) {
+    console.error('Refused: CF_MIGRATE_DB_PASSWORD is not set, and this tool no longer falls back to a '
+      + 'committed value. For this machine\'s cluster that is the password you gave the `postgres` role '
+      + 'when it was initialised; for a deployed server it is the Azure administrator login, which '
+      + 'tools/deploy/apply-2026-12-18.sh exports from the secrets file as AZURE_PG_ADMIN_PASSWORD. Set it '
+      + 'in the shell — `$env:CF_MIGRATE_DB_PASSWORD="<the password>"` — and run again. The value is never '
+      + 'printed, and never needed in a file.');
+    process.exitCode = 1; return;
+  }
   if (remote && !cfg.sslModeFromShell && cfg.sslMode) {
     console.log(`Note: ${path.relative(ROOT, ENV_FILE)} says CF_DB_SSL=${cfg.sslMode}, which is right for `
       + `this machine's Postgres and wrong for a server on the internet. TLS stays on for this target; `
       + `set CF_DB_SSL=disable in the shell only if the route really is trusted.`);
   }
-
   const items = tag(fs.readFileSync(SCHEMA, 'utf8'));
   const bySchema = new Map();
   for (const it of items) {

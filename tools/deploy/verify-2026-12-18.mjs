@@ -78,12 +78,22 @@ function target() {
   const file = portalEnvFile();
   const pick = (k, f) => String(process.env[k] ?? file[k] ?? f);
   if (!AZURE) {
+    if (!process.env.CF_MIGRATE_DB_PASSWORD) {
+      console.error('refused: CF_MIGRATE_DB_PASSWORD is not set, and this tool no longer falls back to a '
+        + 'committed value. For this machine\'s cluster export the password of the role named in '
+        + 'CF_MIGRATE_DB_USER (default `postgres`); for the deployed database run with --azure, which reads '
+        + 'the administrator login from Desktop/accofinder-azure/secrets.txt. The value is never printed.');
+      process.exit(2);
+    }
     return {
       host: pick('CF_DB_HOST', '127.0.0.1'),
       port: Number(pick('CF_DB_PORT', 5433)),
       database: pick('CF_DB_NAME', EXPECT_DB),
       user: process.env.CF_MIGRATE_DB_USER || 'postgres',
-      password: process.env.CF_MIGRATE_DB_PASSWORD || 'postgres',
+      // No committed password, local branch included: this tool is the one that reads a production
+      // schema, and a published default that happens to work on the developer's own machine is how a
+      // wrong-target run starts. The Azure branch below has always refused instead.
+      password: process.env.CF_MIGRATE_DB_PASSWORD || '',
       ssl: undefined,
       label: 'local',
     };
