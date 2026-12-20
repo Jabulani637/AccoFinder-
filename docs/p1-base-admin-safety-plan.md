@@ -242,12 +242,12 @@ so destroying and reloading its `account` and `ops` schemas costs nothing). Comm
 node tools/rehearse-base-account.mjs --local --db accofinder_authtest --stage-schema --yes-write
 ```
 
-1. **The first run reported 12 findings and eleven of them were lies.** Probe P4 (a second base account) is
+1. **The first two runs reported 12 findings, and all twelve were lies.** Probe P4 (a second base account) is
    *supposed* to be refused, and once Postgres refuses a statement the whole transaction is aborted, so P5
-   through P16 all answered `25P02 current transaction is aborted` instead of testing anything. Fixed by
-   giving every probe its own savepoint — and that bug would have been discovered on the restored server,
-   under time pressure, at rand-per-minute, with the operator reading twelve red lines about guards that
-   never ran.
+   through P16 each answered `25P02 current transaction is aborted` instead of testing anything — twelve red
+   lines about guards that never ran. Fixed by giving every probe its own savepoint. Both broken runs log the
+   same 12 `current transaction is aborted` lines (`.scratch/qa/21-rehearse-2026-12-20T20-37-28-470Z.log` and
+   `…T20-38-47-247Z.log`), which is how I know the savepoints are what changed the answer.
 2. **`--db name` did nothing.** The parser only accepted `--db=name`. An operator typing the ordinary form
    gets the wrong database, or an error that looks like the tool's fault. Both shapes now work.
 3. Two smaller honesty fixes: the login capability line ran before the staging, so it said "owns
@@ -255,10 +255,15 @@ node tools/rehearse-base-account.mjs --local --db accofinder_authtest --stage-sc
    looking for a file whose `CF_DB_HOST` is 127.x, so a repointed `.env` offers nothing rather than
    handing over a production credential.
 
-After the fixes the same command measures **exit 0, 16 of 16 probes passing**, both migrations applied in
-**653 ms and 775 ms** (1,428 ms of unavailability against an `account.users` of 64 kB — on the restored copy
-this is the number that decides the window), all 15 objects present after the apply and all 15 absent again
-after the rollback, and every digest identical before, after and after the rollback.
+After the fixes the same command measures **exit 0, 16 of 16 probes passing**, all 15 objects present after
+the apply and all 15 absent again after the rollback, and every digest identical before, after and after the
+rollback. The apply times, straight from the two green logs: **506 ms + 500 ms** at 20:39Z
+(`…T20-39-16-344Z.log`) and **3,430 ms + 1,955 ms** at 20:40Z (`…T20-40-34-122Z.log`) — the second pair ran
+immediately after the control, so the schema had just been rebuilt a third time. The earlier
+**653 ms + 775 ms** quoted here belongs to the *broken* run and is removed: it never described a green
+rehearsal. The honest read is that a loopback apply of these two files on a 64 kB `account.users` costs
+**one to five and a half seconds**, which is the wrong end of the range to be guessing at on a shared B1 core,
+and is precisely why step 3's first output line is the number the window is scheduled from.
 
 ### The control that shows the tool is capable of failing
 
