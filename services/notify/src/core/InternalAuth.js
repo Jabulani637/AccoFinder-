@@ -41,7 +41,18 @@ class InternalAuth {
       }
       if (!given) return next(HttpError.unauthenticated('Internal API: send the X-Internal-Token header'));
       if (!InternalAuth.timingSafeEqual(given, expected)) {
-        if (this.logger) this.logger.warn(`rejected internal call ${req.method} ${req.path} (bad token from ${req.ip})`);
+        // No address in this line, and not only for privacy. `trust proxy = 1` (core/App.js) resolves
+        // `req.ip` to the right-most `X-Forwarded-For` hop, which on App Service is the ARR front end,
+        // and that address rotates per request (release report F11) — so the value printed here is a
+        // machine's address that names nobody, and it would make one misconfigured peer read as a
+        // hundred distinct callers. Method, path and the code the caller receives are what actually
+        // identify the broken integration; where an address must be reasoned about, services/web and
+        // services/account carry the class-and-fingerprint port instead.
+        //
+        // The sentence names one cause because the other cause has its own line two statements above:
+        // an absent header returned at step 3, so only a header that was sent and did not match reaches
+        // here. "bad or missing" sent an operator looking for a call that never carried the header.
+        if (this.logger) this.logger.warn(`rejected internal call ${req.method} ${req.path} (the X-Internal-Token it sent does not match)`);
         return next(HttpError.badInternalToken());
       }
       const acting = parseInt(String(req.get('x-acting-user') || ''), 10);
