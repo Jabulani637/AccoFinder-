@@ -3679,3 +3679,187 @@ writes none, which is the cheapest version of that trap to avoid.
 F11's status is decided by the probe, not by this section. Until a production run reports one public digest
 read from `x-client-ip`, the row in the release report stays *fixed in code, partially verified in
 production*, and should be reported that way.
+
+### The behavioural half, measured on production the same day (2026-12-20, 10:22Z)
+
+That paragraph was written before the run below, and the run answers the part of it that needs no
+credential. Twenty-seven `POST https://account.accofinder.com/api/login` calls, each with a **nonexistent**
+email and three **rotating** forgeries — `X-Forwarded-For: 203.0.113.<n>`, `X-Client-IP: 198.51.100.<n>`,
+`Client-IP: 192.0.2.<n>` — returned `401 invalid_credentials` twenty-six times and then
+**`429 too_many_login_attempts` on attempt 27**, against a live ceiling of 30 attempts per address per
+15-minute window (`CF_LOGIN_IP_MAX_ATTEMPTS` is unset on the desk — 52 settings measured, no `CF_LOGIN_*`
+key — so the code default *is* the policy). A clean request from the same machine, for a **different**
+account with the **correct** password, was then refused inside the same window with `retry_after: 895`.
+
+One bucket filled. Twenty-seven different values in all three forwarding headers could not produce one
+bucket per request, which is exactly what the 2026-12-19 walk recorded (twelve attempts, twelve buckets of
+one). **F11 is closed as a rate-limiting defect on this evidence**: the ceiling now constrains a caller
+rather than the platform. `.scratch/qa/20-recheck-throttle.log`, script
+`.scratch/qa/20-recheck-throttle.sh`.
+
+What it does not settle, and still needs `tools/ip-chain-check.js` run with the internal token: *which*
+address is in that bucket. A steady-but-wrong bucket — the front end's own address, shared by every visitor
+— throttles a single burst just as convincingly, so behaviour alone cannot tell the two apart. `--spoof 4`
+is the discriminator: it has to show that a forged left-most hop neither moves `chosen_from` off
+`x-client-ip` nor splits the digest. Both halves stay recorded separately rather than merged, because a
+reader who only sees "closed" would otherwise assume the behavioural run proved more than it did.
+
+
+## 11Y · 2026-12-20 — "we pushed it and the live site did not change": four causes, two defects, both fixed
+
+The report came from the owner rather than from a test, and it was about the running site: changes pushed to
+GitHub do not appear on `www.accofinder.com` at all. Walking the whole path — push → workflow filter → deploy →
+served bytes → the browser's own caches — turned up four separate things. Two of them are the system behaving
+as designed and are worth writing down because they will surprise the next reader. Two were real defects, and
+both are now deployed and measured in a real browser.
+
+### Cause one, the surprising one: a push to `shared/` deploys nothing
+
+Every service workflow is filtered to its own tree — `.github/workflows/web.yml` carries
+`on.push.paths: ['services/web/**']`, and the other eight name their own `services/<svc>/**`. That narrowing
+was deliberate: on 2026-10-24 six workflows deployed into one single-core B1 at the same time and every
+OneDeploy timed out on `/api/publish` near the 26-minute mark.
+
+The cost is the one being paid here. `shared/ui` is the design system every desk renders, and it is bundled at
+build time (`_service-node.yml:84-88` runs `cp -R shared/ui/. services/${{ inputs.service }}/shared/ui`). So a
+commit touching only `shared/**`, `db/**`, `tools/**`, `docs/**` or `.github/**` starts **no** deploy at all,
+and it looks exactly like a deploy that failed silently. `27405e7` reached production only because it changed
+a file under `services/web/**` in the same commit as `shared/ui/sw.js`. A design-system change reaches a desk
+either that way or by one `workflow_dispatch` run per desk, one desk at a time.
+
+### Cause two: most of December's work has no visible surface
+
+The six credential commits (`cacb42c`, `e6a1fb9`, `2443984`, `c6944ae`, `9434ed4`, `209dd6c`) each removed a
+published default from a server-side config object, and the F11 work changed which header a rate-limit bucket
+is keyed on. None of that renders. A desk can be running brand-new code while the page looks identical, which
+is why §11Y's proofs are digests rather than screenshots.
+
+### Cause three, the first defect: an hour of freshness in front of a URL that never changed
+
+`services/web/src/WebApp.js:110` serves `/assets` with `max-age=3600` in production, and until `556de80` the
+views asked for the bare `/assets/web.css`. A fixed stylesheet could therefore be live on the worker and
+invisible to a member's phone for up to an hour, and a redeploy would not shorten it. `556de80` made the URL
+carry the file's bytes: `Template.asset()` answers an `/assets/` path with `?v=<first 12 hex of its sha256>`,
+computed once per file per process. Live proof from that push: `https://www.accofinder.com/` went from
+`/assets/web.css` (15:59Z, before the push) to `/assets/web.css?v=58c34591a584` (after), and `58c34591a584`
+equals `git show 556de80:services/web/public/web.css | sha256sum | cut -c1-12`. `/static` is left alone on
+purpose — it is served with `max-age=0` already, and it is not this service's file to make claims about.
+
+### Cause four, the second defect: the service worker answered the new URL with the old file
+
+This is the one that made `556de80` look like it had not landed. `shared/ui/sw.js` was cache-first with
+`cache.match(request, { ignoreSearch: true })`. The digest query the fingerprinting fix exists to produce *was
+the thing the worker threw away*: a cache keyed on paths, asked to ignore queries, returns the copy it already
+holds, so every revision after the first warm-up was served from an entry written on 8 December. The tag
+appeared in the HTML, the desk had the new bytes, and the browser still painted the old stylesheet.
+
+`27405e7` changes the strategy for `/static/` and `/assets/` only: fetch first, and consult the cache solely
+when the network fails (`cache.match(request)` exact, then `latestForPath()` for a file whose digest has moved
+on — the offline promise is kept, not weakened). A successful fetch is stored under its own URL and every other
+entry with the same pathname is deleted by `keepOnlyLatest()`, so the cache holds one copy per file rather than
+a pile of digests. The cache name moved `accofinder-shell-v2` → `accofinder-shell-v3`, because only a new name
+clears the stale copies already sitting on phones. The install, activate and navigation branches are unchanged.
+
+`services/web/test/service-worker.test.js` (9 cases) runs the worker in a `vm` context against a fake
+`CacheStorage` that implements `ignoreSearch` the way the spec does. The first draft of the headline case
+seeded the cache by writing to a cache *named* `accofinder-shell-v3`, and passed against the old worker — a
+test that names the thing under test proves nothing. Every case now warms the cache with a real online request
+and flips the stub offline. That rewrite is what makes the negative control honest:
+
+```
+node --test test/service-worker.test.js   # against the worker at 27405e7 (deployed code)
+  tests 9  pass 9  fail 0
+node --test test/service-worker.test.js   # against the worker at 27405e7^ (the old worker)
+  tests 9  pass 4  fail 5
+  ✖ a versioned asset is answered by the desk, not by the copy the worker cached under the bare path
+  ✖ the worker never asks the cache to ignore a query string, which is how a digest was undone
+  ✖ the cache is renamed, because only a new name clears the stale copies already on phones
+  ✖ one copy of a file is kept, so a week of deploys does not fill the phone
+  ✖ the shipped source carries the new strategy, with no ignoreSearch left in the code
+```
+
+The four that pass on both are the behaviours the rewrite deliberately keeps: an unreachable file still comes
+out of the cache, a new digest is served offline by path, a navigation falls back to the offline page rather
+than a remembered listing, and `/api/*` plus other origins are never intercepted. The old worker was placed at
+the path the test prefers (`services/web/shared/ui/sw.js`, the build-time location) and removed again; the run
+is in `.scratch/qa/20-sw-negative-control.log`.
+
+### Proof in a browser, not only in a test
+
+Chrome, on the live `https://www.accofinder.com/` tab, rather than a substring of rendered HTML:
+
+- served worker: `GET /sw.js` → 200, 6,359 bytes, sha256 `fa87a6e9f52cff2f…458b`, equal to
+  `git show 27405e7:shared/ui/sw.js`, containing `accofinder-shell-v3`.
+- before a reload the tab was still controlled by the old worker (`caches = ["accofinder-shell-v2"]`), which is
+  itself worth knowing: a landing is not a takeover until the client navigates.
+- after one navigation, `caches = ["accofinder-shell-v3"]` and `accofinder-shell-v2` is gone — deleted by the
+  new worker's own `activate()` handler, so its presence is what proves which code is running.
+- the decisive probe: `cache.put('/assets/js/cf.js', 'STALE-MARKER-8-DEC-COPY')`, then
+  `fetch('/assets/js/cf.js?v=qamxw3ysrk')` → 200, `answeredFromStaleCache: false`, body starts
+  `/* AccoFinder web — shared browser helpers …`, 9,862 characters, and the cache's entries for that pathname
+  are exactly `["/assets/js/cf.js?v=qamxw3ysrk"]`. Under the old worker the marker comes back and no new entry
+  is ever created, so both observables are impossible unless the fix is live. `.scratch/qa/20-deploy-serial.log`.
+
+### The HSTS pin, and the reading that was nearly a phantom
+
+The same push added `strict-transport-security: max-age=86400` in production
+(`services/web/src/middleware/SecurityHeaders.js`, 5 cases in `security-headers.test.js`). A probe at ~17:05Z
+found no header while the deployed file already matched the git blob — `0c76e509c122d605d459f2bd094dcb65fb18bb39c9a329b0f2a03a97fd007e3e`
+read over Kudu from `/home/site/wwwroot/src/middleware/SecurityHeaders.js`. The explanation was process
+recycling, not a bad deploy: by 17:14:34Z `https://www.accofinder.com/` answers 200 and `/compare` answers 302,
+both carrying `Strict-Transport-Security: max-age=86400`. It is recorded because the inverse mistake is the
+expensive one — §11X's trap two was "a green run proves the push happened, not that the desk is serving it",
+and here a correct reading lagged a correct deploy by nine minutes.
+
+`max-age=86400` is one day, not a year, and there is deliberately no `includeSubDomains` or `preload`: §11K's
+http-scheme defect is six days old and some of these hostnames are still reached over plain http. One day pins
+a browser that has already been broken by it, and expires on its own.
+
+### The six desks that took a published password out today, digested
+
+One desk per push, `/api/health` re-measured between them. `sha256sum` read over Kudu from the running
+container, against `git show <commit>:<file>`:
+
+| desk | commit | file read | digest match |
+| --- | --- | --- | --- |
+| ops | `cacb42c` | `src/core/Config.js` | `30b895e0…3df6` |
+| staff | `e6a1fb9` | `src/core/Config.js` | `c884c48149ea41bd…` |
+| portal | `2443984` | `src/core/Config.js` | `a7bacb8079bcaa9b…` |
+| provider | `c6944ae` | `src/core/Config.js` | `98438477fc3ca818…` |
+| payments | `9434ed4` | `src/core/Config.js` | `4d8635928dec02d0…` |
+| chat | `209dd6c` | `app/core/config.py` | `2559cbec8de7af1b…` |
+
+chat carries the control reading that makes the column mean something: at 17:01:31Z the same command returned
+`2954485abfc300f2…`, which equals `git show 9434ed4:services/chat/app/core/config.py` — the pre-change blob.
+The instrument distinguishes the two states, so the later match is a landing rather than a coincidence. The
+instrument *changed* at provider, and that is on the record too: polling `/actions/runs` every 20 seconds
+burned the whole unauthenticated GitHub quota (60/hour) at 16:44Z, so payments and chat are proven by the
+served digest on the desk itself instead of by a workflow status — which is the observable that mattered anyway.
+
+### Suites and scanner at this commit
+
+web `node --test`: **464 tests, 463 pass, 0 fail, 1 skipped** (3,559 ms), including the 14 new cases above.
+`tools/deploy/scan-staged-secrets.mjs --ref <sha>` on the last two pushes: `clean: 1431 file(s) scanned`; on
+the staged set for `27405e7`: `clean: 4 file(s) scanned`.
+
+### Still open, named rather than absorbed
+
+- `Strict-Transport-Security` now exists on web only. The other nine desks send none, and `az webapp config show`
+  returns no `customHeaders` key at all for these apps, so the App Settings route means nine writes on a shared
+  core that §11W's thrash says must be one per pass. The cheaper route is the same middleware change per desk.
+- `chat.accofinder.com` serves `/docs`, `/openapi.json` and `/redoc` to an unauthenticated caller and answers
+  with `Server: uvicorn`; `account.accofinder.com` discloses `Server: Apache/2.4.72 (Debian)`, and its sign-in
+  page has neither a CSP nor `X-Frame-Options`.
+- Which address sits inside F11's one bucket still needs the owner-run `tools/ip-chain-check.js` pass (§11X).
+
+### The rule, for the next person who says "I pushed it and nothing changed"
+
+1. Ask what the commit touched. If nothing under `services/<desk>/**`, no deploy ran and none was meant to —
+   run that desk's `workflow_dispatch`, or land the change beside a file in that desk's own tree.
+2. Ask whether the change has a surface at all. Server-side defaults and migrations do not.
+3. Then read the desk: `tools/deploy/kudu-read.cjs <app> "sha256sum /home/site/wwwroot/<file>"` against
+   `git show HEAD:<path> | sha256sum`. A green Actions run is not this step.
+4. Then read the browser: navigate and check `await caches.keys()`. A landed worker does not replace the one a
+   tab is already running; the version rename in cause four is what forces it.
+5. Header changes need the process to recycle before they are visible. Re-probe a few minutes later rather than
+   concluding the file is wrong.
