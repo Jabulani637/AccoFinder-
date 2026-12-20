@@ -25,7 +25,7 @@
  *   CF_ACCOUNT_INTERNAL      base URL of the account service          (default http://127.0.0.1:8000)
  *   CF_INTERNAL_SECRET       the desk secret every service call carries
  *   CF_OPS_BOOTSTRAP_TOKEN   ≥32 chars; the second secret for anything that mints a credential
- *   CF_OPS_BASE_EMAIL        the company mailbox the account is registered to
+ *   CF_OPS_BASE_EMAIL        the mailbox the account is registered to: one you control personally, not an institutional address
  *   CF_OPS_BASE_PASSWORD     the initial password, 12–72 chars (bootstrap only)
  *   CF_OPS_BASE_FULL_NAME    display label (default: AccoFinder — printed before anything is sent)
  *   CF_OPS_BASE_PHONE        optional, international format
@@ -90,7 +90,7 @@ const PURPOSE = {
   CF_ACCOUNT_INTERNAL: 'the base URL of the account service',
   CF_INTERNAL_SECRET: 'the desk secret every internal call carries',
   CF_OPS_BOOTSTRAP_TOKEN: 'the second secret, for anything that mints a credential for the platform account',
-  CF_OPS_BASE_EMAIL: 'the company mailbox the account is registered to',
+  CF_OPS_BASE_EMAIL: 'the mailbox the account is registered to: one you control personally, not an institutional address',
   CF_OPS_BASE_PASSWORD: 'the initial password, 12–72 characters',
   CF_OPS_BASE_FULL_NAME: 'the display label',
   CF_OPS_BASE_PHONE: 'an optional number for the SMS backup channel',

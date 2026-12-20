@@ -245,6 +245,34 @@ one variable that is missing, prints each secret as name + length + the first ei
 never the value; every write needs `--yes`. The email is printed in full because the operator typed it a moment
 earlier in the same command — masking it would hide which row the sheet belongs to while protecting nothing.
 
+### Whose address, whose password — recorded from the owner, 2026-12-20
+
+Two decisions were made by the person who will hold this account, and they belong in the runbook rather than in a
+chat window, because the ceremony may be run by someone else at three in the morning:
+
+1. **The mailbox is a private one the owner controls, not an institutional address.** A student/staff address was
+   offered first and declined on the merits: `is_verified` starts false and the confirmation code, every
+   second-factor code and every recovery-kit delivery go to that mailbox; institutional mailboxes are deactivated
+   when the person leaves; and this row cannot be deleted, only re-pointed by `set-email` — which needs a platform
+   admin already signed in. A lost mailbox is therefore a permanent door loss, not an inconvenience. Choose an
+   address whose recovery path the owner controls personally.
+2. **The password is invented and typed by the owner at the ceremony, and never sent to anyone.** One was pasted
+   into a chat on 2026-12-20; by this project's own rule that value is spent and must not be used. It is entered
+   through the `-AsSecureString` prompt in the header of `tools/ops-base.mjs`, lives in a process environment for
+   one command, and is cleared with `Remove-Item Env:CF_OPS_BASE_PASSWORD`.
+
+**There is no place for the ID number, and that is by design.** `account.users` has no identity-number column: the
+platform's identity data is stored as `account.*.id_number_enc` — the schema comment reads *"never the digits"* —
+with a four-digit tail for lists (`db/schema.sql:339-341`). Login is by email. The last-resort account is not
+verified against a document, so nothing in this bootstrap needs an ID number, and putting one in an environment
+variable would be the one copy of that number in the estate that is not encrypted.
+
+**What goes in Azure is the token, not the credential.** `CF_OPS_BOOTSTRAP_TOKEN` is the only base-account secret
+that is ever an App Setting, §9 writes it, step 5 uses it, step 6 removes it. The password becomes an argon2id
+digest at `AuthService::createSystemAccount()` and its plaintext is stored nowhere — not in the repository, not in
+Azure, not in the database. Measured before this was written: zero reads of `CF_OPS_BASE_*` anywhere in
+`services/account/src` or `services/ops/src`, so no desk could act on such a setting even if one existed.
+
 ---
 
 ## 5. The refusals
