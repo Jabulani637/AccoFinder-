@@ -3454,3 +3454,212 @@ trust is readable by anyone who can clone the repository. Production currently s
 that is not the published one, which is why removal was safe to deploy — but the dev `.env` files across
 the estate still contain the published literal, and rotating `CF_INTERNAL_SECRET` everywhere is the
 action that actually closes the finding.
+
+## 11X · 2026-12-20 — every per-address limit was charging Azure, and what it took to make one caller one bucket
+
+F11 of the 2026-12-19 release report is the kind of defect that passes every test and does nothing in
+production: `CF_SIGNUP_IP_MAX` (12, `AuthService.php:840`), the login and OTP counters, and web's three
+`RequestBudget` ceilings (maps 30/60 s, report 5/60 s, qa 10/60 s) were all implemented, all running,
+and all keyed on an address that is not the caller's. This section is what was built to fix it, the
+numbers it was measured against, and the sequence that landed it — including the part where the first fix
+was deployed, worked as specified, and still charged the wrong address, because the assumption that made
+it look complete was a local one. Two readings are recorded here deliberately: what the reasoning said
+before production was probed, and what the probe said afterwards.
+
+**1. The reading that shipped was right for a normal proxy and wrong for this one.**
+`X-Forwarded-For` is a chain the caller can start, and each proxy is supposed to append its own peer.
+Right-most extraction therefore assumes the last hop was written by a machine we control. On App Service
+that machine is the ARR front end, so the right-most entry is *Azure's own address*, which rotates per
+request across the scale unit's front ends. A burst of twelve from one laptop became twelve buckets. The
+local gateway hides this completely: `:80` replaces the header with the socket peer, so the right-most
+answer is stable and correct on a laptop. This is the first finding in this document where a passing
+local suite was evidence for the wrong conclusion.
+
+**2. The fix as designed: a trusted-proxy walk, not a longer header list.**
+`services/account/src/Core/ClientAddress.php` and `services/web/src/core/ClientAddress.js` (a line-for-line
+port, deliberately copying PHP's classifications rather than the RFC's, because matching the platform it
+runs on matters more than matching a document) walk the chain **right to left**, skipping entries that are
+themselves trusted, and stop at the first address that is not. Two settings select the behaviour, and both
+desks read both:
+
+- `CF_IP_STRATEGY` — `walk` (the default, and the fix), `last` (the shipped 2026-12-19 reading, kept so a
+  deployment can be reproduced and compared rather than argued about), `first` (left-most: the canary. It
+  is the only reading a caller controls, so it is never a default).
+- `CF_TRUSTED_PROXIES` — IPs and CIDRs, comma- or space-separated. A loopback, private or **link-local**
+  peer is believed without being listed, so the local gateway needs no setting; an **unlisted public** peer's
+  header is not read at all, which is what refuses the spoofed case.
+
+That last rule is why an empty `CF_TRUSTED_PROXIES` in production is not neutral: with no trust list and a
+*public* peer, the header is ignored and the answer is the rotating peer address — F11 again, by a
+different route. Nothing else keys a limit on an address: `payments` budgets on the member id, and chat's
+twelve-per-ten-seconds is per member by design (`app/core/config.py:201`).
+
+That is the reasoning as it stood, and it was sound as far as it went. It went as far as the *hop*. This
+platform's defect is not about which hop.
+
+**3. What production actually sends, measured against the live account desk (2026-12-20).**
+The walk was deployed to `acco-account-588` and proven landed — `/api/internal/ip-shape` answered 404
+before the push and 403 `bad_internal_token` after, which is an observable only the new code produces — and
+then twelve requests from one laptop still made twelve buckets. So the door was opened from the outside:
+each candidate header was sent carrying a known forgery, and the *classes and digests* were read back,
+which is all the endpoint returns. Eight fresh connections, one machine:
+
+```
+REMOTE_ADDR        169.254.x.x          link-local — believed *by class*, so the trust list is never consulted
+X-Forwarded-For    20.87.80.141:49163   the ARR front end's socket **with its ephemeral port**; the port moves per connection
+client-ip          20.87.80.141:49162   the same value, overwritten by the platform rather than appended to
+X-Client-IP        203.0.113.9          the caller — steady across all eight, and appended to (a forgery stays left of it)
+Forwarded          absent               never reaches the desk
+X-Real-IP          absent               never reaches the desk
+```
+
+Two things follow, and the second is why the walk alone could not close this.
+
+*A port-bearing value is not an address.* `classOf('20.87.80.141:49162')` is `invalid`, not `public`, so no
+CIDR — Microsoft's own service tag included — can ever match the hop the trust list was written to believe.
+`CF_TRUSTED_PROXIES` is inert on this estate: the peer is link-local and therefore already believed, and
+the right-most hop is unparseable. That is how F11 survived the walk shipping. It is also why the region's
+prefixes were taken **out** of `tools/deploy/make-settings-plan.mjs` rather than left in it: a key that
+proposes a write which changes nothing reads, to the next operator, as though the finding were handled.
+
+*The caller does arrive — in a different header.* `X-Client-IP` carries the steady public address, appended
+right, proven by sending `x-client-ip: 203.0.113.77` and reading back two hops with the forgery leftmost.
+So the missing lever was never only *which hop*, it was *which header*.
+
+**4. The remedy is a candidate list: `CF_IP_HEADERS`.**
+`ClientAddress::select()`/`::trace()` and their Node mirrors try each header named in `CF_IP_HEADERS` in
+order and take the first answer that is a real address. The default is `x-forwarded-for, x-client-ip`
+(`ClientAddress::DEFAULT_HEADERS`, both runtimes), which is correct for this platform — so **the code
+default is the policy and no App Setting has to be written to close F11**. `make-settings-plan.mjs --check`
+passes with both keys absent from the web and account maps, because a defaulted key whose only honest value
+is its default is not a finding (the audit flags a read with *no* default, or one whose default is a dev
+host). `trace()` returns `{address, source}` and the diagnostic reports `source` as `chosen_from`, with
+`header_candidates` listing the order in force, because "which header won" is the fact a deployment has to
+audit: a walk that silently falls back to the socket is otherwise indistinguishable from one that read a
+header.
+
+The rule that came out of the forgery test, and the one that makes this design safe rather than merely
+different: **a header whose answer is not an address is rejected whole, and the reader never steps further
+left inside it.** Left of the unusable hop is exactly what the caller wrote. `X-Forwarded-For` arrives here
+as `8.8.8.8, 20.87.80.141:49163`; had the port-bearing hop made the walk continue instead of discarding the
+header, the answer would have been `8.8.8.8` and any script could buy a fresh window per request — every
+per-address limit on the estate switched off by the fix meant to close them. The case is pinned in both
+runtimes (`services/web/test/client-address-azure.test.js`, and *F11 · which header, not only which hop* in
+`services/account/tests/cases.php`), each asserting both forgeries and the same answer. `x-client-ip` is
+still read only behind a peer we believe, so the gate that refuses a stranger's header sits upstream of the
+order and is unchanged.
+
+The service-tag list, kept for the case it does not apply to yet: the estate is in South Africa North on
+`acco-basic`, and the seven v4 and four v6 `AppService.SouthAfricaNorth` prefixes were measured twice on
+2026-12-20 with exact agreement — the ARM call below, and the published file
+(`ServiceTags_Public_20261214.json`, changeNumber 431). Write them into `CF_TRUSTED_PROXIES` the day a
+front end presents a clean address (a Dedicated IP, or a move behind a gateway that strips the port); a
+list for the wrong region behaves exactly like an empty one, quietly. Narrowing it to the app's own inbound
+VIPs needs a Dedicated IP, which Basic does not offer, so a regional tag would be the honest value at this
+price tier — a neighbour tenant's request would arrive from a trusted peer, gaining only the right to name
+the hop immediately left of its own request, never ours.
+
+```bash
+# needs Microsoft.Network/locations/serviceTags/read; answers Forbidden for an identity that lacks it
+az rest --method get --uri "https://management.azure.com/providers/Microsoft.Network/locations/southafricanorth/serviceTags?api-version=2021-05-01&%24expand=values"
+# no credential at all: https://www.microsoft.com/en-us/download/details.aspx?id=56519 → the JSON link on that page
+```
+
+**5. `tools/ip-chain-check.js` is the proof, and it answers two separate questions.**
+`GET /api/internal/ip-shape` (token-guarded, on account) reports what the address reader decided on that
+very request. The script samples it N times from one machine, then writes its own `X-Forwarded-For` N more
+times:
+
+```bash
+node tools/ip-chain-check.js --base https://acco-account-588.azurewebsites.net \
+  --samples 12 --spoof 4 --token-file ~/Desktop/accofinder-azure/secrets.txt --check
+```
+
+One distinct `chosen_fingerprint` over N samples is the pass condition — that digest is the same
+truncation `AuthThrottleRepository` builds its `login|address|…` key from, so the probe and the throttle
+agree by construction. N distinct digests is F11. The spoof probe is a separate verdict because the two
+failures have different causes, and because nothing was assumed about which of them Azure does: Microsoft's
+own pages describe both appending and replacing depending on tier, and the searches came back inconclusive,
+so the deployment was asked. **It answers "appends"** — measured above, in `x-forwarded-for` and in
+`x-client-ip` alike, which is exactly why the rejection rule in point 4 is a per-header discard rather than
+a hop step. `chosen_from` is now part of the payload, and the tool reads it: a run where the digest is
+steady but `chosen_from` says `peer` is a desk charging the machine, which is a different finding from a
+rotating one and needs a different fix.
+
+Every payload carries classes and 12-hex digests, never an address, in either direction. A local run reports
+the spoof case as a *note* rather than a failure, because on a laptop the peer is loopback and the answer is
+correct behaviour; that distinction is the reason the tool can be run from anywhere without producing a
+false defect report.
+
+**6. Local measurement, on the running code.**
+No production write, and no restart of the owner's servers: `php -S` recompiles per request, so the new
+door was live the moment the file was saved.
+
+```
+node tools/ip-chain-check.js --base http://127.0.0.1:8000 --samples 3 --spoof 4 --pause 60 \
+  --token-file services/account/.env
+  strategy in force walk · trust list 0 entries · peer loopback, believed
+  1 distinct caller over 3 requests → the pass condition
+  four forgeries: charged to the baseline digest instead · header carried 1 entry
+  note — a caller's own header is believed here because the peer is loopback
+  PASSED — one caller, one bucket.                                    exit=0
+```
+
+Suites, run at this commit: `services/web` **439 pass / 0 fail** (13 in `test/client-address.test.js`, 7 of
+them Azure-shaped in `test/client-address-azure.test.js`), `services/account` PHP **44 passed / 0 failed**
+(2 195 queries), `services/payments` **199 / 0**, `services/notify` **42 / 0**, `services/chat` **47
+passed**. The two address suites assert the *same* table from both runtimes; the Node file is where the
+parity is kept honest, including the case that shows the whole defect in one number — twelve rotating
+requests leave **one** window in memory under `walk` and **two** under `last`, and `refused` changes from 7
+to 2 with it. The Azure file holds the same number for the shipped reading with the real headers: one
+caller, twelve connections, `keys == [caller]`, **one** window, seven refused.
+
+**7. Four log lines and one stored field stopped carrying an address.**
+`notify/src/core/InternalAuth.js`, `payments/src/core/InternalAuth.js`,
+`payments/src/controllers/WebhookController.js` and `chat/app/api/ws.py` each printed the peer. They are
+gone rather than digested, for the same reason twice over: `trust proxy = 1` on those desks resolves
+`req.ip` to the rotating ARR hop, so the value would spread one misconfigured peer across a hundred
+lines — personal data with negative diagnostic value. `PaystackAdapter.sanitise` also drops the
+`ip_address` Paystack returns; no code in the repository reads it, the receipt column is kept for the
+life of the ledger, and Paystack hold their own copy for the dispute that would be the only reason to ask.
+Existing rows are untouched; only new receipts stop carrying it. `test/receipt-privacy.test.js` fails when
+the whitelist is reverted to include it, which was checked by putting the key back and re-running.
+
+**8. What was landed, in what order, and the three traps on the way.**
+A push deploys every service in the `before..after` range (§11W), so one desk per push, with
+`git diff --name-only origin/main..HEAD` read before each one.
+
+```bash
+node tools/deploy/make-settings-plan.mjs --check   # "agree in both directions" — with no F11 key mapped
+# account first (it owns the door the probe calls), then web, then the header-order change on both
+node tools/ip-chain-check.js --base https://acco-account-588.azurewebsites.net --samples 12 --token-file \
+  ~/Desktop/accofinder-azure/secrets.txt --check
+```
+
+- `78c99ad` put the walk on `acco-account-588`; proven by `/api/internal/ip-shape` moving 404 → 403
+  `bad_internal_token`. `c427c57` did the same for `acco-web-588`, proven by a Kudu `sha256sum` of
+  `src/core/ClientAddress.js` (`f5f0223e…`) matching `git show c427c57:…` byte for byte.
+- The header-order change is the second commit on each desk, and it needs no panel value. Re-run the probe
+  after it lands and require all three: `chosen_class: public`, `chosen_from: "x-client-ip"`, and one digest
+  across twelve fresh connections. Anything else is a new finding, not a passing deploy.
+
+Trap one, and it is the one that cost the round trip: **a correct mechanism can be wired to the wrong
+input.** The walk shipped, behaved exactly as specified, and fixed nothing, because the assumption "Azure
+puts the caller in `X-Forwarded-For`" was never tested against Azure. Every per-address claim therefore
+gets a live probe before it gets a CLOSED.
+
+Trap two: a green Actions run proves the push happened, not that the desk is serving it. Pre-pick one
+observable only the new code produces, and remember a **red** reading from a broken instrument proves
+nothing either — the first Kudu digest check reported `NO DIGEST` for three files because the harness's
+scratch body had been deleted mid-run. `tools/deploy/kudu-read.cjs` is the replacement: one read-only
+command per invocation, the body written to the OS temp directory, a `--probe` positive control, and exit 3
+with "a silent door is not an absent file" when the command returns nothing.
+
+Trap three: writing App Settings restarts the worker, and §11W's neighbour on a shared B1 core is the
+reason to write **one desk per pass** — three settings writes in one pass hung eight desks for four minutes
+on 2026-12-19. Re-measure `/api/ready` between writes; do not assume silence means healthy. This round
+writes none, which is the cheapest version of that trap to avoid.
+
+F11's status is decided by the probe, not by this section. Until a production run reports one public digest
+read from `x-client-ip`, the row in the release report stays *fixed in code, partially verified in
+production*, and should be reported that way.

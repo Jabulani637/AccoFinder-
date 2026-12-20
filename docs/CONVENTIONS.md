@@ -93,6 +93,41 @@ Four doors, each keyed on the thing the attacker does not share with anybody els
 - Every refusal answers `429` with `Retry-After` and a distinct code, so the page can say how long
   rather than saying "try again".
 
+**The address in an address-keyed limit is a derived value, and only two files derive it**
+(release report F11). `services/account/src/Core/ClientAddress.php` and its line-for-line Node port
+`services/web/src/core/ClientAddress.js` are the whole rule: try each header in `CF_IP_HEADERS` in order,
+and inside one walk `X-Forwarded-For` right-to-left across the trusted hops, stopping at the first address
+that is not trusted — where a loopback, private or
+link-local peer is trusted without being listed and an unlisted *public* peer's header is not read at all.
+
+- Do not read `req.ip`, `socket.remoteAddress`, `$_SERVER['REMOTE_ADDR']` or the header directly in a new
+  call site. On Azure the socket peer is the front end and it rotates per request, so a limit written
+  against it is a limit that never fills — silently, while looking configured.
+- `trust proxy = 1` on the Node desks is for the **scheme** (the gateway terminates TLS and the app needs
+  to know it was https). It is one hop of trust, which is precisely the wrong depth for a budget; that is
+  why the budgets resolve through `ClientAddress` instead of through Express.
+- **A header whose answer is not an address is discarded whole; the reader never steps further left into
+  it.** Left of an unusable hop is what the caller wrote. This is the one rule that separates a candidate
+  list from a bypass, and it is why the port-bearing `20.87.80.141:49163` Azure puts in `X-Forwarded-For`
+  ends that header rather than revealing the forged address to its left. `trace()` reports which header
+  answered, as `source` / `chosen_from`, because a silent fallback to the socket is otherwise
+  indistinguishable from a header that was read.
+- Three settings, and `CF_IP_HEADERS` is the one that matters here: `CF_IP_STRATEGY` (`walk` default,
+  `last` reproduces the shipped 2026-12-19 reading, `first` is a canary rather than an option),
+  `CF_TRUSTED_PROXIES`, and `CF_IP_HEADERS` (default `x-forwarded-for, x-client-ip`). All three are
+  defaulted in code to the correct production answer, so **none of them is an App Setting**: measured on
+  the live account desk, the peer is link-local and therefore believed by class, which makes the trust
+  list inert, and the caller arrives in `X-Client-IP` rather than the standard header. Only `web` and
+  `account` read any of the keys, so only they would receive them. `docs/deploy-azure.md` §11X is the
+  measurement and the reasoning; a deployment's own answer is `/api/internal/ip-shape`.
+- The two runtimes must agree. `services/web/test/client-address.test.js` asserts the same table as
+  `services/account/tests/cases.php`, fixture addresses from RFC 5737 only. A change to one side is a
+  change to both, in the same commit.
+- An IP is a person's position on the network, so the two allowed exports are `classOf()` and a 12-hex
+  `fingerprint()`. The in-memory throttle key is the address; anything that leaves the process — a log
+  line, an internal endpoint, a support screenshot — carries the digest and the class. `tools/ip-chain-check.js`
+  is the shape to copy when a deployment needs to be interrogated about this.
+
 ## Errors and logging
 
 - JSON errors are `{"error": {"code": "...", "message": "..."}}` with the status the caller is
@@ -113,6 +148,13 @@ Four doors, each keyed on the thing the attacker does not share with anybody els
   bucket key is *not* masked: it is already one-way, and it is the only way to follow a blocked
   address.
 - Chat does not log a member's name when a socket opens; the user id answers the question.
+- **No line names a peer address.** Four of them used to (`notify`/`payments`' internal guards, the
+  Paystack webhook rejection, chat's rejected socket) and all four are gone rather than digested, because
+  `req.ip` behind this platform's front end is the rotating ARR hop rather than the caller (F11): the
+  value would scatter one misconfigured peer across a hundred lines while copying a machine's address
+  into a file that outlives it. Where an address genuinely has to be correlated across lines, the 12-hex
+  `ClientAddress.fingerprint()` and its class are what travels — as web's `RequestBudget` refusal does.
+  And a field of an *unverified* request body never enters a log at all, digested or not.
 
 ## Internal calls
 
