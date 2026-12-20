@@ -3642,6 +3642,22 @@ node tools/ip-chain-check.js --base https://acco-account-588.azurewebsites.net -
 - The header-order change is the second commit on each desk, and it needs no panel value. Re-run the probe
   after it lands and require all three: `chosen_class: public`, `chosen_from: "x-client-ip"`, and one digest
   across twelve fresh connections. Anything else is a new finding, not a passing deploy.
+- **That set landed 2026-12-20, one desk per push, each push made by SHA so the range held exactly one
+  service tree:** `baa6a8d` account → `e96cab1` web → `81471e1` notify → `b9ef55a` payments → `588c6b5` chat
+  → `020bf0b` tools + docs (no service path, so no deploy). Every run completed success. The proof differs by
+  desk type and the difference is load-bearing: account is a *container* app, so its Kudu door opens a
+  sidecar whose `/home/site/wwwroot` is not the served tree — the instrument there is
+  `az webapp config show --query linuxFxVersion`, which reads
+  `accoacr588.azurecr.io/acco-account-588:baa6a8d4f1906f841c409b4fe8335ee0ad826c83`, equal to
+  `git rev-parse baa6a8d`, and the job then had to see `/healthz` return 200 *after* a stop/start. On the
+  Node and Python desks the served digest equals the committed blob: web `src/core/ClientAddress.js`
+  `0ce1f895a8fe…`, notify `src/core/InternalAuth.js` `b7a9543e7f85…`, payments' three files
+  (`dc07db54addb…`, `c4f1d150f2be…`, `39d31ce2cfc0…`), chat `app/api/ws.py` `db6241b7506c…`. All ten
+  `/api/health` endpoints answered 200 when the sequence finished.
+- The mirror image of trap two, met on payments: its first digest read returned three *clean* digests that
+  did not match the commit, because the zip is written late in the deploy job and the read landed six
+  minutes early. A working instrument, describing a moment that had already passed. Re-read after the run
+  reports finished, and record both readings rather than only the one that agrees.
 
 Trap one, and it is the one that cost the round trip: **a correct mechanism can be wired to the wrong
 input.** The walk shipped, behaved exactly as specified, and fixed nothing, because the assumption "Azure
