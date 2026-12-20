@@ -975,7 +975,8 @@ test('the map copy follows the platform, not the seeker', async () => {
 
 test('the page loads its own script and writes nothing from it', async () => {
   const { html, req } = await pageOf();
-  assert.match(html, /<script src="\/assets\/js\/compare\.js" defer>/);
+  assert.match(html, /<script src="\/assets\/js\/compare\.js\?v=[0-9a-f]{12}" defer>/,
+    'and the tag is the digest of the file itself, so a deployed fix is not hidden behind an hour of caching');
   assert.match(html, /data-cf-dest-q/);
   assert.equal(req.res.statusCode, 200);
   assert.match(html, /method="get" action="\/compare"/, 'the destination is a GET to this same page');

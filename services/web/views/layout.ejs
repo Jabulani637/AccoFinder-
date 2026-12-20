@@ -26,9 +26,9 @@
     <%- include('partials/tabbar') %>
 
     <script src="/static/navbar.js"></script>
-    <script src="/assets/js/cf.js" defer></script>
+    <script src="<%= h.asset('/assets/js/cf.js') %>" defer></script>
     <% (typeof scripts !== 'undefined' && scripts ? scripts : []).forEach(function (src) { %>
-    <script src="/assets/js/<%= src %>" defer></script>
+    <script src="<%= h.asset('/assets/js/' + src) %>" defer></script>
     <% }); %>
   </body>
 </html>

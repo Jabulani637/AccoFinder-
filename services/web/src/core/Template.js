@@ -1,6 +1,8 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const ejs = require('ejs');
 const Money = require('../models/Money');
 
@@ -68,7 +70,42 @@ class Template {
     amenityIcon: (slug) => Template.AMENITY_ICONS[String(slug || '')] || 'i-check',
     /** "2.4 MB" from a byte count, for the one place a page names a file it is holding on to. */
     bytes: (value) => Template.bytes(value),
+    /** A static URL that changes when the file's bytes change. See Template.asset(). */
+    asset: (rel) => Template.asset(rel),
   };
+
+  /** rel -> the URL to print for it, computed once per file per process. */
+  static ASSET_URLS = new Map();
+
+  /**
+   * `/assets/web.css` becomes `/assets/web.css?v=58c34591a584`.
+   *
+   * WebApp.js serves /assets with `maxAge: '1h'` in production, deliberately: web.css is 119 kB and
+   * a member on mobile data should not refetch it on every page. The cost of that hour is that a CSS
+   * or JS fix pushed to GitHub is invisible in a browser that already loaded the page, for up to an
+   * hour, which is indistinguishable from a deploy that never happened — and it was reported as one
+   * on 2026-12-20 while the desk was serving the new bytes (asset digests matched HEAD exactly).
+   * Fingerprinting the URL keeps the hour and removes the confusion: new bytes, new URL, immediate.
+   *
+   * Anything that is not under /assets/ is returned untouched, and a file that cannot be read is
+   * returned untouched too. A missing asset must appear as a 404 in the network tab, not as a page
+   * that fails to render, and a view must never depend on the filesystem to produce HTML.
+   */
+  static asset(rel) {
+    const clean = String(rel || '');
+    if (!clean.startsWith('/assets/')) return clean;
+    const known = Template.ASSET_URLS.get(clean);
+    if (known !== undefined) return known;
+    let url = clean;
+    try {
+      const body = fs.readFileSync(path.join(__dirname, '..', '..', 'public', clean.slice(7)));
+      url = clean + '?v=' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 12);
+    } catch (error) {
+      url = clean;
+    }
+    Template.ASSET_URLS.set(clean, url);
+    return url;
+  }
 
   /** Kept to two significant-ish digits: a member is comparing a phone photo against a 10 MB ceiling. */
   static bytes(value) {

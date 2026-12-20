@@ -98,7 +98,14 @@ class UrlBuilder {
     return `${this.config.mediaBaseUrl}/media/${raw.replace(/^\/+/, '')}`;
   }
 
-  /** Same-origin asset (our own css/js). */
+  /**
+   * Same-origin asset (our own css/js).
+   *
+   * It does NOT carry the cache-busting tag. `/assets` is served with `max-age=3600` in production
+   * (`WebApp.js:110`), so a <link> or <script> built here would keep a browser on yesterday's file for
+   * an hour after a deploy. Rendered pages use `h.asset()`, which is `Template.asset()` and appends
+   * `?v=<sha256 prefix>`; keep any new view on that path.
+   */
   static asset(p) { return `/assets/${String(p).replace(/^\/+/, '')}`; }
 
   /** Shared design-system file served from `shared/ui` at /static. */
