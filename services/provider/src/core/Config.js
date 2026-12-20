@@ -59,7 +59,13 @@ class Config {
       port: this.int('CF_DB_PORT', 5433),
       database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'acco_service'),
-      password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
+      // No compiled-in password. The literal that stood here was this repository's development login: in a
+      // public repo it documents what to try against the `acco_service` role, it shipped in six service
+      // deploy trees, and it was never the live value — every DB-connected desk carries its own
+      // 32-character CF_DB_PASSWORD (measured through ARM by name and length, values not read). Unset now
+      // yields an empty password. The old value stays out of this comment on purpose: it is still the
+      // password in the local `.env` files, which the pre-push secret gate matches staged text against.
+      password: this.str('CF_DB_PASSWORD', ''),
       max: this.int('CF_DB_POOL_MAX', 8),
       application_name: 'accofinder-provider',
       ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
