@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS account.users (
   password_hash TEXT NOT NULL,
   full_name     TEXT NOT NULL,
   role          TEXT NOT NULL CHECK (role IN ('seeker','landlord','provider','staff','admin','manager','housekeeper','agency')),
+  -- The platform account. Exactly one row may carry it (users_one_system below) and the trigger under it
+  -- refuses every change that would unmake the guarantee, whoever asks. Placed beside `role` rather than at
+  -- the end of the list because that is the question it answers: `role = 'admin'` says what a person may
+  -- reach, this says the account is the company and is not anybody's to remove. Added by
+  -- db/migrations/2026-12-20-base-account.sql §1; docs/ops-console-brief.md §2 is why it exists.
+  is_system     BOOLEAN NOT NULL DEFAULT false,
   is_verified   BOOLEAN NOT NULL DEFAULT false,
   is_suspended  BOOLEAN NOT NULL DEFAULT false,
   -- The account states the recovery spec names, derived from the two flags above rather than stored
@@ -51,6 +57,66 @@ CREATE TABLE IF NOT EXISTS account.users (
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_key ON account.users (email_normalized);
 -- Not UNIQUE (email): see email_normalized. A database created before 2026-10-26 still carries the
 -- constraint and the migration drops it; a fresh one never has it.
+
+-- The one-platform-account promise, and the thing that keeps it. Partial unique index rather than a CHECK
+-- or a reserved id: no magic number in the schema, it survives a dump and restore, and it is the shape the
+-- estate already uses for the single platform agency (agency_one_platform,
+-- db/migrations/2026-12-02-platform-agency.sql).
+CREATE UNIQUE INDEX IF NOT EXISTS users_one_system ON account.users (is_system) WHERE is_system;
+
+-- Mirrors db/migrations/2026-12-20-base-account.sql §1 character for character; the auth suite replays
+-- both files in deployment order and the second application is what proves they agree.
+--
+-- The trigger never consults the actor because there is nothing it needs to permit: a base-account holder
+-- who wants a new password or address goes through the password and profile paths, which already gate on
+-- the current credential. An actor check would have to be told who is calling by the same connection that
+-- can declare anything it likes — services/account connects as acco_owner locally and on Azure
+-- (docs/auth-account-recovery.md §9) — and a question that can be answered dishonestly is not a guard.
+CREATE OR REPLACE FUNCTION account.protect_system_user() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+BEGIN
+  -- DELETE first, and never read NEW on this branch: in a PL/pgSQL DELETE trigger NEW is an unassigned
+  -- record, so touching a field of it raises `record "new" is not assigned yet` — which would abort every
+  -- ordinary account deletion in the platform.
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.is_system THEN
+      RAISE EXCEPTION 'the AccoFinder base account cannot be removed'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  -- An ordinary row: only one thing is refused on the way in, and it is turning into the platform account.
+  IF NOT OLD.is_system THEN
+    IF NEW.is_system THEN
+      RAISE EXCEPTION 'only one platform account may exist'
+        USING ERRCODE = '23505';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  -- The base row. `status` is generated from is_suspended and is_verified, so refusing the flag here is
+  -- what refuses the state; there is no third column to guard.
+  IF NEW.role IS DISTINCT FROM OLD.role THEN
+    RAISE EXCEPTION 'the role of the AccoFinder base account is fixed'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.is_suspended IS DISTINCT FROM OLD.is_suspended THEN
+    RAISE EXCEPTION 'the AccoFinder base account cannot be suspended'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.is_system IS DISTINCT FROM OLD.is_system THEN
+    RAISE EXCEPTION 'the base account cannot be made ordinary'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS account_users_protect_system ON account.users;
+CREATE TRIGGER account_users_protect_system
+  BEFORE UPDATE OR DELETE ON account.users
+  FOR EACH ROW EXECUTE FUNCTION account.protect_system_user();
 
 -- One row carries both halves of a desk application: what the member asked for, and whether the platform said
 -- yes. 'approved' IS the grant — there is no second grants table to fall out of step with it. The host and
@@ -236,6 +302,28 @@ CREATE TABLE IF NOT EXISTS account.auth_throttle (
   blocked_until    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS auth_throttle_last_attempt_idx ON account.auth_throttle (last_attempt_at);
+
+-- The recovery kit for the one account nobody else can change (db/migrations/2026-12-20-base-account.sql §2).
+-- Single-use codes, copied from the reset-token construction rather than invented: 32 random bytes hex,
+-- only the sha256 stored, the raw value in no column and no log line. `status` carries valid→used→voided in
+-- one column instead of two booleans that can disagree, in the vocabulary ops.mandate and
+-- account.role_application already use. `kit_id` groups one mint so issuing a new kit can void the
+-- outstanding set in one statement. `expires_at` is nullable on purpose: a printed kit lives in a drawer,
+-- and a kit that expired in twenty minutes is a kit nobody can use — rotating it is an explicit action
+-- (docs/ops-console-brief.md §8.4), not a calendar accident.
+CREATE TABLE IF NOT EXISTS account.recovery_code (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  code_hash   TEXT   NOT NULL UNIQUE,
+  status      TEXT   NOT NULL DEFAULT 'valid'
+              CHECK (status IN ('valid','used','voided')),
+  kit_id      TEXT   NOT NULL DEFAULT '',
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS recovery_code_user_idx
+  ON account.recovery_code (user_id, status, created_at);
 
 -- What a landlord needs before offering a lease: who the tenant is, where they
 -- live, how they earn, who to call in an emergency. Owned by services/account;
@@ -2673,6 +2761,94 @@ CREATE TABLE IF NOT EXISTS desk_sync (
 -- of the table within a week, and `updated_at` is the backoff column.
 CREATE INDEX IF NOT EXISTS desk_sync_due_idx ON desk_sync (updated_at)
   WHERE status IN ('pending_decision','owed');
+
+-- AccoFinder's own employees (db/migrations/2026-12-20-base-account.sql §3; docs/ops-console-brief.md §3).
+-- NOT the same population as member (one landlord's property team, admin|manager|housekeeper) or
+-- agency_member (an agency's staff). Reusing either would put a landlord's housekeeper inside the
+-- platform's own permission set, which is the mistake that section exists to prevent.
+--
+-- There is no 'owner' role_bundle: owner authority is account.users.is_system and nothing else, so no
+-- grant write here can promote an employee into the permanent account. `permissions` is the authority a
+-- desk checks and role_bundle only records what a person was hired to do before an operator edited the
+-- list — the words are validated in StaffAccountService, matching account.user_mfa.required_for_roles,
+-- which is also an unchecked TEXT[]. `reports_to` and the denormalised name/mailbox copy what member
+-- already does: the directory is read far more often than identity changes, and account is reached over
+-- HTTP rather than joined.
+CREATE TABLE IF NOT EXISTS staff_account (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id      BIGINT NOT NULL REFERENCES account.users(id) ON DELETE CASCADE,
+  full_name    TEXT   NOT NULL,
+  work_email   TEXT   NOT NULL,
+  title        TEXT   NOT NULL DEFAULT '',
+  department   TEXT   NOT NULL DEFAULT '',
+  reports_to   BIGINT REFERENCES staff_account(id) ON DELETE SET NULL,
+  role_bundle  TEXT   NOT NULL DEFAULT 'support'
+               CHECK (role_bundle IN ('moderator','support','accounts')),
+  permissions  TEXT[] NOT NULL DEFAULT '{}',
+  status       TEXT   NOT NULL DEFAULT 'invited'
+               CHECK (status IN ('invited','active','paused','ended')),
+  start_date   DATE,
+  -- An account is *ended*, never deleted: the audit rows a person wrote keep naming them, which is the
+  -- whole reason one permanent account is worth having.
+  end_date     DATE,
+  ended_reason TEXT   NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id)
+);
+-- Two live people may not share a work mailbox; an ended one may be replaced, so the guard excludes
+-- 'ended' rather than the whole table. Keyed on the folded address for the reason users_email_normalized
+-- carries: a case-sensitive unique lets `A@x` and `a@x` both insert.
+CREATE UNIQUE INDEX IF NOT EXISTS staff_account_work_email_live
+  ON staff_account (lower(work_email)) WHERE status <> 'ended';
+CREATE INDEX IF NOT EXISTS staff_account_directory_idx
+  ON staff_account (status, role_bundle);
+
+-- The approvals inbox (docs/ops-console-brief.md §4; mirrors db/migrations/2026-12-20-approvals-inbox.sql).
+-- A DERIVED INDEX of state other services own, never a record of merit: every open row is rebuildable from
+-- its source, `age_anchor` is copied from the source column so an age survives a rebuild, and `subject_id`
+-- carries no foreign key because the sources live in account, listings, maintenance and support — ops reads
+-- all five, it must not be able to lock a landlord's row by queueing it. `UNIQUE (kind, subject_id)` is what
+-- lets the reconciler UPSERT instead of diff, so a pass that runs twice equals a pass that runs once. `done`
+-- and `void` are kept rather than deleted because the brief's verb for a batch nobody approved is void *with
+-- a reason*, and a queue that erases its history cannot answer who was on it yesterday. `priority` reuses
+-- support.ticket's vocabulary and `state` reuses desk_sync's `void` so one pill set serves three desks.
+-- Six kinds, the ones §2.4 could read and link: money items have no desk page yet and tenant reviews have
+-- no moderation state, so both are deliberately absent from the CHECK.
+CREATE TABLE IF NOT EXISTS pending_item (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind           TEXT   NOT NULL CHECK (kind IN ('role_application','listing_review','provider_verify',
+                                                 'mandate_signature','support_ticket','desk_sync_stuck')),
+  subject_id     BIGINT NOT NULL,
+  subject_label  TEXT   NOT NULL DEFAULT '',
+  actor_user_id  BIGINT,
+  desk_path      TEXT   NOT NULL,
+  age_anchor     TIMESTAMPTZ NOT NULL,
+  priority       TEXT   NOT NULL DEFAULT 'normal'
+                 CHECK (priority IN ('low','normal','high','urgent')),
+  state          TEXT   NOT NULL DEFAULT 'open'
+                 CHECK (state IN ('open','claimed','done','void')),
+  -- Advisory, not a lock: the owning page still decides whoever arrives there first, which is why there is
+  -- no claim TTL. No foreign key to staff_account — the migration's §1 records the committed Stage 1 rollback
+  -- case that refused it, and that a staff row is ended rather than deleted, so the constraint could never
+  -- fire. `claimed_name` is copied at claim time as staff_account copies its names, so an old claim still
+  -- reads correctly after the register changes.
+  claimed_by     BIGINT,
+  claimed_name   TEXT   NOT NULL DEFAULT '',
+  claimed_at     TIMESTAMPTZ,
+  resolved_at    TIMESTAMPTZ,
+  void_reason    TEXT   NOT NULL DEFAULT '',
+  first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- The reconciler's heartbeat: a row whose last_seen_at is older than the sweep interval reads as stale on
+  -- the page rather than as "nothing owed", which is the failure that matters while a source is down.
+  last_seen_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (kind, subject_id)
+);
+-- The desk's only scan and its per-kind counts in one index; partial because settled rows are the majority
+-- of a queue within a week, as desk_sync_due_idx above.
+CREATE INDEX IF NOT EXISTS pending_item_open_idx ON pending_item (kind, age_anchor)
+  WHERE state IN ('open','claimed');
 
 RESET search_path;
 
