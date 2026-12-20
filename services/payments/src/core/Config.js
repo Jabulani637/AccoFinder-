@@ -48,7 +48,13 @@ class Config {
       port: this.int('CF_DB_PORT', 5433),
       database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'postgres'),
-      password: this.str('CF_DB_PASSWORD', 'postgres'),
+      /* No compiled-in password. The pair that stood here was this machine's development superuser login,
+         published in a public repository; on a deployed desk it is not the live value and never was —
+         acco-pay-588 carries its own 32-character CF_DB_PASSWORD (measured through ARM by name and length,
+         values not read). An unset setting now yields an empty password. CF_DB_USER keeps its default
+         because a role name is not a credential, and because scripts/init-db.js provisions the
+         least-privilege `acco_service` role for a deployment to select by setting alone. */
+      password: this.str('CF_DB_PASSWORD', ''),
       max: this.int('CF_DB_POOL_MAX', 6),
       application_name: 'accofinder-payments',
       ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
