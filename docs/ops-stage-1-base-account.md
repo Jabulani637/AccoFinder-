@@ -429,6 +429,13 @@ The rule the estate already follows (`docs/auth-account-recovery.md` §9): **the
 reads the column.** Nothing in this list has been run: Stage 1 is implemented and tested locally, and the deployment
 sequence is written up in `docs/ops-stage-1-evidence.md` §9 with its gates and its approval boundaries.
 
+0. **Rehearse on a copy before touching the live schema.** `node tools/rehearse-base-account.mjs --target`, then
+   without `--target` for the row audit, then `--yes-write` for the whole rehearsal: both files applied on top of the
+   accounts that already exist, sixteen guard probes inside one rolled-back transaction, both rollbacks, and the
+   apply time — which is the number that says how long the sign-in page is unreachable. It refuses any target that is
+   loopback-unproven or whose database name a service config already reads. Proven on 127.0.0.1 and described in
+   `docs/p1-base-admin-safety-plan.md` §7.
+
 1. Apply `db/migrations/2026-12-20-base-account.sql` through the tool that owns this shape —
    `node tools/db-apply.js --allow-remote --file db/migrations/2026-12-20-base-account.sql`, with the admin login in
    the environment rather than on a command line, exactly as `tools/deploy/apply-2026-12-18.sh` does it. One file,

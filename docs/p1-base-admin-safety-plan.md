@@ -200,3 +200,121 @@ appeared in the working tree while the control runs were going. It is not a file
 (`node --test --test-concurrency=1 test/inbox.test.js`). It has been left untracked on purpose: committing
 another writer's in-flight file into a history that writer has not seen is how work gets silently claimed and
 later reverted. Whoever is driving the inbox feature should commit their own test.
+
+## 7. The rehearsal instrument is built, and it has already caught two things (measured 20:35Z–20:48Z)
+
+The gap in §3 was **G1**: nothing had ever run these two migrations against a table that already holds
+accounts. That is now an instrument rather than a plan — `tools/rehearse-base-account.mjs`, commit
+`5d1e564`. It is the eighth unpushed commit. Nothing was pushed, deployed, or written to Azure while it was
+built and proved.
+
+What it does, in order: it fingerprints the rows that are already there (how many accounts, how many admins,
+which password-hash families and lengths are in use, and a running digest of every stored credential and
+every address), plays the two migrations on top of them through the same `tools/db-apply.js --file` command
+the deploy runbook uses, fingerprints again and shows the two side by side, then probes the guards from the
+inside — deleting the base account, suspending it, changing its role, turning an ordinary account into a
+platform one, minting a second base account, the same recovery code twice, two live staff on one mailbox,
+an ended seat releasing that mailbox, and an account deletion taking its staff row with it — and finally plays
+both rollback files and re-measures.
+
+Three properties are the reason it is safe to hand over:
+
+- **It cannot be aimed at the live database.** The connection has to be loopback, proved from the server's
+  own answer (`host(inet_server_addr())`), or the host has to be typed in `--expect-host` and match exactly.
+  On top of that it refuses any *database name* that a service config already reads, because a rehearsal box
+  is a copy and if a desk is configured to open that database it is not a copy. No flag overrides either
+  gate. The loopback run at 20:35Z tried `--local` against a database the tool could not create and stopped
+  with `permission denied to create database` — it did not wander off to look for another target.
+- **Nothing a probe writes stays.** Every probe runs inside one transaction that ends in `ROLLBACK`, and
+  several are written as no-op updates (`SET last_desk = last_desk`), so the question asked is "did the
+  trigger fire", not "did the member's row change". After the probes the tool re-reads the digests and
+  reports whether the claim held: tonight it did — *"the probes persisted nothing: confirmed"*.
+- **It prints no credential.** Stored passwords come out as one aggregate digest plus algorithm prefixes
+  (`$argon2id$`, `$2y$`) and length buckets, which is enough to prove a migration moved nothing and not
+  enough for the evidence file to be a leak.
+
+### What the dress run found before anyone paid for a server
+
+Proved on `127.0.0.1:5433`, inside `accofinder_authtest` (the database the account suite rebuilds every run,
+so destroying and reloading its `account` and `ops` schemas costs nothing). Command:
+
+```
+node tools/rehearse-base-account.mjs --local --db accofinder_authtest --stage-schema --yes-write
+```
+
+1. **The first run reported 12 findings and eleven of them were lies.** Probe P4 (a second base account) is
+   *supposed* to be refused, and once Postgres refuses a statement the whole transaction is aborted, so P5
+   through P16 all answered `25P02 current transaction is aborted` instead of testing anything. Fixed by
+   giving every probe its own savepoint — and that bug would have been discovered on the restored server,
+   under time pressure, at rand-per-minute, with the operator reading twelve red lines about guards that
+   never ran.
+2. **`--db name` did nothing.** The parser only accepted `--db=name`. An operator typing the ordinary form
+   gets the wrong database, or an error that looks like the tool's fault. Both shapes now work.
+3. Two smaller honesty fixes: the login capability line ran before the staging, so it said "owns
+   account.users: false" about a schema it had not rebuilt yet; and the loopback login is now found by
+   looking for a file whose `CF_DB_HOST` is 127.x, so a repointed `.env` offers nothing rather than
+   handing over a production credential.
+
+After the fixes the same command measures **exit 0, 16 of 16 probes passing**, both migrations applied in
+**653 ms and 775 ms** (1,428 ms of unavailability against an `account.users` of 64 kB — on the restored copy
+this is the number that decides the window), all 15 objects present after the apply and all 15 absent again
+after the rollback, and every digest identical before, after and after the rollback.
+
+### The control that shows the tool is capable of failing
+
+The two migration lines that refuse a base-account delete and refuse an ordinary account promoting itself
+were switched off, and the same command was run again: **P5 through P9 went red and the tool exited 1**,
+naming `the AccoFinder base account cannot be removed` as *accepted (1 row)* — which is the exact catastrophe
+§2 is about. That log reads 7 findings and contains no `25P02` at all (`.scratch/qa/21-rehearse-2026-12-20T20-40-06-749Z.log`), which is how I can say those seven were real guard answers rather
+than the harness bug again: the broken first run logged 12 findings and twelve `current transaction is
+aborted` lines (`.scratch/qa/21-rehearse-2026-12-20T20-37-28-470Z.log`). The file was restored with
+`git checkout --`, the rehearsal went green again (16/16, exit 0, `.scratch/qa/21-rehearse-2026-12-20T20-40-34-122Z.log`), and the full account suite was re-run against the
+rebuilt schemas: **63 passed, 0 failed in 245.4 s** (3,405 queries, database `accofinder_authtest`; the raw
+output is in this session's scratch at `21-suite-full-after-dressrun.txt`). The suite's database is whole.
+
+### The commands for the restored copy — run from your terminal, in this order
+
+`CF_REHEARSAL_DB_*` are the rehearsal server's own settings, typed in the shell and never written to a file:
+
+```
+# 1. read-only: what is on there, and can this login do DDL at all
+$env:CF_REHEARSAL_DB_HOST  = "<the temporary restored server's FQDN>"
+$env:CF_REHEARSAL_DB_PORT  = "5432"
+$env:CF_REHEARSAL_DB_NAME  = "accofinder"
+$env:CF_REHEARSAL_DB_USER  = "<that server's admin role>"
+$env:CF_REHEARSAL_DB_PASSWORD = "<typed, never stored>"
+node tools/rehearse-base-account.mjs --target
+
+# 2. the audit of the real rows, still writing nothing
+node tools/rehearse-base-account.mjs
+
+# 3. the rehearsal: apply, probe, rollback
+node tools/rehearse-base-account.mjs --yes-write
+```
+
+Step 1 exits before anything is written if the login cannot alter `account.users`, and step 3 will refuse
+outright if the host or the database name looks like the live one. Pass 1 means four things are on record
+before a single line of authentication code is pushed: the migration plays on real rows, the rollback
+returns the shape, the stored credentials are byte-identical, and the guard set refuses the five ways the
+base account could be lost.
+
+### What this still does not prove
+
+The rehearsal measures a copy, not the volume. `account.users` on the restored server is larger than 64 kB,
+so the apply time — and therefore the minutes the sign-in page is unreachable — is only known on the real
+copy, which is why it is step 3's first line of output. And the seed set is my guess at the shapes real data
+has; the audit section exists so the restored copy can disagree with it. If it reports accounts with an
+empty password hash, two owners for one mailbox, or a hash family the login code has never seen, that is a
+finding about production, not about the migration, and it is worth knowing before the deploy rather than
+after.
+
+### One thing to note about the repository itself
+
+While this was running, two documentation files changed on disk without being asked for:
+`docs/ops-console-brief.md` and `docs/ops-stage-2-approvals-inbox.md` at 20:46Z, following
+`services/ops/test/inbox.test.js` at 20:13Z. I have not committed any of the three. I did check the claims
+they make against the code, and they hold: `SupportRepo.js:29` really is `['open','in_progress','waiting']`,
+`DeskSyncRepo.js:20` really includes `pending_decision` with `SETTLE_SECONDS = 10`, `ops.staff_account.permissions`
+really has zero references in `services/ops/src`, and `CF_INBOX_INTERVAL_MS` really defaults to 60000 with `0`
+turning the timer off. So the content is good — but something other than this session is editing this working
+copy, and that is worth knowing before anything is pushed.
