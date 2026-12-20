@@ -275,7 +275,14 @@ class Config:
             port=self.get_int("CF_DB_PORT", 5433),
             dbname=self.get("CF_DB_NAME", "accofinder"),
             user=self.get("CF_DB_USER", "acco_service"),
-            password=self.get("CF_DB_PASSWORD", "acco_service_dev"),
+            # No compiled-in password. The literal that stood here was this repository's development login:
+            # it sat in six service configs in a public repo and was never the live value -- acco-chat-588
+            # carries its own 32-character CF_DB_PASSWORD (measured through Azure App Settings on
+            # 2026-12-20 by name and length; values were not read). Unset now means an empty password, which
+            # is what a desk with a missing setting should send: a refusal at connect time, not a guess that
+            # happens to open someone's development cluster. The old value is not quoted here because
+            # tools/deploy/scan-staged-secrets.mjs matches staged text against the local .env files.
+            password=self.get("CF_DB_PASSWORD", ""),
             pool_max=self.get_int("CF_DB_POOL_MAX", 8),
             connect_timeout=self.get_int("CF_DB_CONNECT_TIMEOUT", 5),
             sslmode=self.db_sslmode(self.get("CF_DB_SSL", ""), host),
