@@ -54,7 +54,7 @@ RUN apt-get update \
 # file is commented with the reason each of its directives exists.
 # rewrite is what makes the two .htaccess files work; without it the /api/* URLs are 404s and the
 # home page looks fine, which is a bad way to find out.
-RUN a2enmod rewrite \
+RUN a2enmod rewrite headers \
     && a2dissite 000-default \
     && rm -f /etc/apache2/sites-enabled/000-default.conf
 
@@ -77,6 +77,12 @@ COPY shared/ui /var/www/html/public/static
 # directory (sessions are database rows, logs go to stdout), so this is not about permissions the
 # application needs — it is about not leaving a root-owned tree that a future feature has to ask for.
 RUN chown -R www-data:www-data /var/www/html
+
+# The site config now carries the header set and a ServerTokens line, so a typo in it would otherwise
+# surface as a container that starts and answers nothing -- on the one desk every sign-in passes
+# through. configtest turns that into a failed build instead of a down desk. It runs after the COPY and
+# the chown above so the document root it checks exists, and it does not start Apache.
+RUN apache2ctl configtest
 
 # Documentation, mostly: App Service reaches a container on 8080 whatever this line says, and the
 # PORT variable the Node services read is not what decides anything here — the image listens on the
