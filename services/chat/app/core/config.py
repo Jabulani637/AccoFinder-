@@ -154,6 +154,26 @@ class Config:
         return not self.cookie_domain.lstrip(".").lower().endswith(".test")
 
     @property
+    def docs_enabled(self) -> bool:
+        """Whether ``/docs``, ``/redoc`` and ``/openapi.json`` exist on this process.
+
+        Off in production, on everywhere else, and ``CF_CHAT_DOCS`` decides either way. The surface
+        is a development tool: it enumerates every route, every parameter and the header name the
+        internal endpoints are guarded by, and it was answered to any anonymous caller -- measured on
+        the live desk on 2026-12-20, ``/docs``, ``/redoc`` and ``/openapi.json`` all returned 200.
+        That is a map of the service handed to whoever asks for it.
+
+        The default follows :attr:`is_production` rather than an environment name, for the reason
+        written there: a forgotten ``CF_ENV`` must not be the case that opens something.
+        """
+        declared = self.get("CF_CHAT_DOCS", "").strip().lower()
+        if declared in {"1", "true", "yes", "y", "on"}:
+            return True
+        if declared in {"0", "false", "no", "n", "off"}:
+            return False
+        return not self.is_production
+
+    @property
     def internal_secret(self) -> str:
         """``X-Internal-Token`` value shared with the account service (CONTRACTS §1/§8).
 

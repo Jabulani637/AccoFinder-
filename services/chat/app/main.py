@@ -37,6 +37,20 @@ SERVICE_TITLE = "AccoFinder chat"
 SERVICE_VERSION = "1.0.0"
 
 
+# The header set this desk answers with, on every HTTP response. It is deliberately not a general
+# ``default-src``/``script-src`` CSP: ``app/api/pages.py`` renders the login and error pages with
+# inline ``<script>`` blocks (passkey and CSRF wiring), so a script-source policy added here would
+# break sign-in on the strength of a header nobody audited. What is here cannot break anything and
+# still closes real holes: the desk refuses to be framed, stops MIME sniffing, keeps the referrer off
+# peer desks, and forbids ``object``/``base``/cross-origin form targets.
+SECURITY_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "content-security-policy": "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+}
+
+
 class ChatApplication:
     """Builds the FastAPI app; kept as a class so tests can re-assemble the graph."""
 
@@ -80,11 +94,17 @@ class ChatApplication:
             db.close()
             log.info("%s stopped", SERVICE_TITLE)
 
+        docs = config.docs_enabled
         app = FastAPI(
             title=SERVICE_TITLE,
             version=SERVICE_VERSION,
             description="Real-time seeker ↔ landlord messaging (chat.accofinder.test).",
             lifespan=lifespan,
+            # None is FastAPI's "do not mount this route at all", so a production caller gets the same
+            # 404 it gets for any path the desk never had, rather than a 401 that advertises a door.
+            docs_url="/docs" if docs else None,
+            redoc_url="/redoc" if docs else None,
+            openapi_url="/openapi.json" if docs else None,
         )
         app.state.config = config
         app.state.db = db
@@ -103,6 +123,22 @@ class ChatApplication:
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["*"],
         )
+
+        # Added after CORS so this wrapper sits outside it and its headers travel on the responses CORS
+        # produced too. ``setdefault`` rather than assignment, so a route that states its own value
+        # still wins. Websocket traffic is untouched: BaseHTTPMiddleware only sees http scopes, which
+        # matters here because the socket is the service.
+        @app.middleware("http")
+        async def add_security_headers(request: Request, call_next):
+            response = await call_next(request)
+            for name, value in SECURITY_HEADERS.items():
+                response.headers.setdefault(name, value)
+            if config.is_production:
+                # One day, not a year: docs/deploy-azure.md §11K's http-scheme defect is six days old,
+                # and a long pin is a trap for a host that is still reached over plain http somewhere.
+                # No includeSubDomains and no preload, for the same reason.
+                response.headers.setdefault("strict-transport-security", "max-age=86400")
+            return response
 
         self.register_error_handlers(app)
         self.mount_static(app)
