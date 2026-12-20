@@ -86,7 +86,7 @@ here as well, so the service also works when reached directly on `:3200` without
 |---|---|---|
 | `CF_PORT` | `3200` | HTTP port (`PORT` from the platform wins if `CF_PORT` is unset) |
 | `CF_DB_HOST/PORT/NAME` | `127.0.0.1` / `5433` / `accofinder` | shared PostgreSQL (`staff` schema) |
-| `CF_DB_USER/PASSWORD` | `acco_service` / `acco_service_dev` | least-privilege app role |
+| `CF_DB_USER/PASSWORD` | `acco_service` / typed into `.env` only | least-privilege app role; since 2026-12-20 no password is compiled in, so an unset one fails the first query with pg's `client password must be a string` (which names nothing — web's `core/Db.js` prefixes it, staff's does not yet) |
 | `CF_DB_SSL` | unset → loopback `disable`, remote `verify-full` | decided by the host, not by taste |
 | `CF_COOKIE_DOMAIN` | `.accofinder.test` | SSO cookie scope |
 | `CF_SESSION_COOKIE` | `cf_session` | cookie set only by services/account |

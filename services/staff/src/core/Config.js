@@ -51,7 +51,14 @@ class Config {
          server where nobody has created it — an unset CF_DB_NAME must not be what breaks login. */
       database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'acco_service'),
-      password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
+      // No compiled-in password. The literal that stood here was this repository's development login —
+      // published in a public repo, shipped inside six service deploy trees until 2026-12-20, and never
+      // what a deployed desk used, because every DB-connected app service carries its own 32-character
+      // CF_DB_PASSWORD (measured through ARM by name and length; values not read). Unset here yields an
+      // empty password. CF_LEGACY_DB_PASSWORD below inherits this answer, so it lost its fallback in the
+      // same breath. The old value is not quoted, because the pre-push gate matches staged text against
+      // the local `.env` files by value and this cleanup would otherwise trip it.
+      password: this.str('CF_DB_PASSWORD', ''),
       max: this.int('CF_DB_POOL_MAX', 8),
       application_name: 'accofinder-staff',
       ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
