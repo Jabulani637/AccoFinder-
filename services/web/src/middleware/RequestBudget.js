@@ -1,5 +1,6 @@
 'use strict';
 
+const ClientAddress = require('../core/ClientAddress');
 const HttpError = require('../core/HttpError');
 
 /**
@@ -53,7 +54,20 @@ class RequestBudget {
     if (open.count >= this.limit) {
       this.stats.refused += 1;
       const retry = Math.ceil((open.until - at) / 1000);
-      if (this.logger) this.logger.warn(`${this.name} budget exhausted`, { caller: id, retry_after_s: retry });
+      if (this.logger) {
+        /**
+         * A refusal has to be diagnosable without becoming a leak. An address is a person's position on
+         * the network, so the line carries the same 12-hex digest `ClientAddress` uses everywhere a
+         * value would otherwise be printed, plus its class: "which caller hit this" and "was this a
+         * machine rather than a caller" are the two questions worth asking, and neither needs the value.
+         * A key that is not an address at all — a user id, from a caller that has one — gets a digest
+         * and no class, because `invalid` would be read as a finding rather than as a different kind of key.
+         */
+        const detail = { caller: ClientAddress.fingerprint(id) || 'unknown', retry_after_s: retry };
+        const kind = ClientAddress.classOf(id);
+        if (kind !== 'invalid') detail.caller_class = kind;
+        this.logger.warn(`${this.name} budget exhausted`, detail);
+      }
       return { allowed: false, remaining: 0, retry_after_s: retry };
     }
     open.count += 1;
@@ -82,11 +96,23 @@ class RequestBudget {
   }
 
   /**
-   * `req.ip` is the only key: Express resolves it through `trust proxy`, so a caller
-   * cannot rotate a header to buy a fresh window. Reading `x-forwarded-for` directly
-   * here would hand every script an unlimited budget.
+   * Express resolves `req.ip` through `trust proxy`, which is set here for the *scheme* (the gateway's
+   * `x-forwarded-proto` has to be believed or every redirect leaves an http origin) and one hop deep.
+   * One hop is precisely the wrong depth for a limit: on Azure App Service the hop Express lands on is
+   * the platform's own front end, and it changes between requests — which is finding F11, and why this
+   * class's whole purpose was quietly defeated on the map budget too, not only on logins.
+   *
+   * So the caller comes from `ClientAddress`, which reads the chain right to left and stops at the
+   * first address that is not ours to believe, and which does not read a forwarding header at all when
+   * the peer did not send it. A caller still cannot buy a fresh window by writing a header: the only
+   * way a header is read is that an operator named the machine that wrote it.
+   *
+   * A request with no socket — a unit-test stand-in — keeps reading `req.ip`, so the existing fakes
+   * stay meaningful instead of every caller landing in one shared bucket.
    */
   static byIp(req) {
+    const caller = ClientAddress.fromRequest(req);
+    if (caller) return caller;
     return String(req.ip || 'unknown');
   }
 }

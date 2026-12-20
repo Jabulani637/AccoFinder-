@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const ClientAddress = require('./ClientAddress');
 
 /**
  * Config — the single place services/web reads environment.
@@ -38,6 +39,16 @@ class Config {
     // environment and is never written into this file, because anything committed here is
     // published to anyone who can clone the repository.
     CF_INTERNAL_SECRET: '',
+    // Which address the per-caller budgets are charged to. Two keys, one finding behind them: on
+    // Azure App Service the socket peer is the platform's own rotating front end, so an address limit
+    // that keys on it limits nothing (release report 2026-12-19, F11). `CF_TRUSTED_PROXIES` names the
+    // machines whose `x-forwarded-for` may be believed — addresses or CIDRs, comma or space separated
+    // — and empty means "believe nobody, charge the peer". `CF_IP_STRATEGY` is `walk` (right to left,
+    // stop at the first address that is not ours: the correct reading), `last` (what shipped until
+    // 2026-12-19, kept as a comparator) or `first` (left-most, a canary only, because the caller
+    // controls that hop). Same two keys, same meanings, as services/account.
+    CF_IP_STRATEGY: 'walk',
+    CF_TRUSTED_PROXIES: '',
     CF_CHAT: 'http://127.0.0.1:4000',
     CF_CHAT_PUBLIC: 'http://chat.accofinder.test',
     CF_PORTAL: 'http://portal.accofinder.test',
@@ -252,6 +263,15 @@ class Config {
    * with a value that is printed in a public repository.
    */
   get internalSecret() { return this.get('CF_INTERNAL_SECRET'); }
+  /**
+   * The two address-reading settings, resolved once by `Kernel` into `ClientAddress`.
+   *
+   * Normalised here rather than at the reader so a typo is invisible to the limiter: `CF_IP_STRATEGY`
+   * spelled `waql` must not turn the map budget off, it must fall back to the correct walk.
+   */
+  get ipStrategy() { return ClientAddress.normaliseStrategy(this.get('CF_IP_STRATEGY', 'walk')); }
+  /** @returns {string[]} the trusted front ends; empty means the socket peer is the whole answer */
+  get trustedProxies() { return ClientAddress.parseTrustList(this.get('CF_TRUSTED_PROXIES')); }
   get portalUrl() { return this.url('CF_PORTAL'); }
   /** Server-side origin of portal's internal API — the face an offer is asked of (brief §2). */
   get portalInternalUrl() { return this.url('CF_PORTAL_INTERNAL') || this.url('CF_PORTAL'); }

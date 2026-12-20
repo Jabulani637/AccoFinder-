@@ -1,6 +1,7 @@
 'use strict';
 
 const Config = require('./core/Config');
+const ClientAddress = require('./core/ClientAddress');
 const Logger = require('./core/Logger');
 const Db = require('./core/Db');
 const Template = require('./core/Template');
@@ -71,6 +72,18 @@ class Kernel {
   constructor(opts = {}) {
     this.config = opts.config || new Config(process.env);
     this.logger = opts.logger || new Logger({ service: 'web' });
+
+    /**
+     * Which address the per-caller budgets are charged to, set before anything that reads it.
+     *
+     * A deployment property, resolved once, exactly like `services/account/src/Core/App.php` does it:
+     * `CF_TRUSTED_PROXIES` names the machines whose `x-forwarded-for` may be read and `CF_IP_STRATEGY`
+     * says how to read it. Unset, the walk runs with an empty list, which means the socket peer is the
+     * answer — the conservative reading, and the one that made the local gateway behave identically
+     * before and after. Finding F11 was a *deployment* misreading, so it gets a deployment lever here
+     * too rather than a guess baked into the code. See `src/core/ClientAddress.js`.
+     */
+    ClientAddress.configure(this.config.ipStrategy, this.config.trustedProxies);
 
     // ---- core
     this.db = new Db({ dbConfig: this.config.db, logger: this.logger });
