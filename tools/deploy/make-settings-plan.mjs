@@ -105,6 +105,28 @@ const BLOB_HOST = process.env.CF_BLOB_HOST || 'accofinderstore.blob.core.windows
 const MAPS_HOST_ONLY = 'acco-maps' + APP_SUFFIX + '.azurewebsites.net';
 
 /**
+ * F11 needs no App Setting, and writing one was measured to be the wrong lever (2026-12-20).
+ *
+ * The plan used to carry `CF_IP_STRATEGY=walk` and `CF_TRUSTED_PROXIES=<AppService.SouthAfricaNorth>`
+ * for web and account. Both keys still exist and both still do what their names say — they are simply
+ * not what closes this finding on Azure App Service Linux, and leaving them here proposed a write that
+ * changed nothing while reading as though it had. Measured against the live account desk, eight fresh
+ * connections:
+ *
+ *   REMOTE_ADDR        169.254.x.x   link-local, so believed *by class* — the trust list is never consulted
+ *   X-Forwarded-For    20.87.80.141:49163   the ARR front end's socket **with its port**, and the port moves
+ *   client-ip          the same address:port
+ *   X-Client-IP        203.0.113.9   the caller, steady, appended right by the platform
+ *
+ * A port-bearing value is not an address, so no CIDR can ever match the hop the list was written to
+ * believe; that is why F11 survived the walk shipping. What was missing was not *which hop* but *which
+ * header*, and that is `CF_IP_HEADERS` — default `x-forwarded-for, x-client-ip`, correct for this
+ * platform, so the code default is the policy and `--check` has nothing to prove on the panel. The
+ * measurement, the forgery tests that fixed the rejection rule, and the region's service-tag list (for
+ * a front end that one day presents a clean address) are in `docs/deploy-azure.md` §11X.
+ */
+
+/**
  * A deployed origin. With a domain these are the pretty host names the product was designed around;
  * without one they are Azure's free host names, which work for everything except a shared cookie.
  */
@@ -188,6 +210,9 @@ const MAP = {
     CF_DB_POOL_MAX: '4',
     CF_SESSION_CACHE_MS: '60000',
     CF_IDENTITY_GRACE_MS: '300000',
+    // F11 writes nothing here. Web's three ceilings (maps 30/60s, report 5/60s, qa 10/60s) were keyed
+    // on the ARR peer, and the code default is now the reading that fixes it: `CF_IP_STRATEGY=walk`
+    // with `CF_IP_HEADERS=x-forwarded-for, x-client-ip`. See the note above `origin()`.
   }),
 
   account: (domain) => ({
@@ -220,6 +245,10 @@ const MAP = {
     CF_BREVO_FROM_EMAIL: '$CF_BREVO_FROM_EMAIL',
     CF_BREVO_FROM_NAME: 'AccoFinder',
     CF_SMS_TRANSPORT: 'console',
+    // The desk's own half of F11 — register, login, OTP resend and reset each carry a per-address
+    // counter — is closed by the same code default, so the same absence applies here. `/api/internal/ip-shape`
+    // is how a deployment checks it after a platform change: `chosen_from` must read `x-client-ip`
+    // and `chosen_class` must read `public`, from a desk that needs no setting to say so.
   }),
 
   portal: (domain) => ({
