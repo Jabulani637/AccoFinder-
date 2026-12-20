@@ -54,7 +54,8 @@ RUN apt-get update \
 # file is commented with the reason each of its directives exists.
 # rewrite is what makes the two .htaccess files work; without it the /api/* URLs are 404s and the
 # home page looks fine, which is a bad way to find out.
-RUN a2enmod rewrite headers \
+RUN a2enmod rewrite \
+    && a2enmod headers \
     && a2dissite 000-default \
     && rm -f /etc/apache2/sites-enabled/000-default.conf
 
@@ -83,6 +84,18 @@ RUN chown -R www-data:www-data /var/www/html
 # through. configtest turns that into a failed build instead of a down desk. It runs after the COPY and
 # the chown above so the document root it checks exists, and it does not start Apache.
 RUN apache2ctl configtest
+
+# The first round of this change went green on all three counts -- build, push, pin -- and the desk
+# still sent no header. `Header` belongs to mod_headers, and the Header lines sit inside
+# <IfModule mod_headers.c> on purpose so a missing module cannot down the desk; the price of that
+# safety is that a missing module is also silent. ServerTokens is a core directive, so the 17:47Z
+# reading of `Server: Apache` proved the file was live while the header set was being skipped around
+# it. This line makes the skip a build failure, and prints the module list into the log either way.
+RUN apache2ctl -M 2>&1 | grep -q headers_module \
+    || { apache2ctl -M 2>&1; \
+         echo 'FAIL: mod_headers is not loaded, so every Header line in'; \
+         echo 'FAIL: deploy/apache-acco.conf is being skipped by <IfModule mod_headers.c>.'; \
+         exit 1; }
 
 # Documentation, mostly: App Service reaches a container on 8080 whatever this line says, and the
 # PORT variable the Node services read is not what decides anything here — the image listens on the
