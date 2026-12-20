@@ -128,8 +128,11 @@
       // door can reach (it renders a "no property yet" panel when the scope is empty) beats a bar of guesses.
       '*': [['/', 'Dashboard']],
       doors: {
-        staff: [['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
-        admin: [['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+        // The inbox leads both tiers because it is the only page that answers "what is owed to anybody, tonight" —
+        // and it is the read tier's own door, so a reviewer who cannot void anything can still see the queue and
+        // put their name on an item. `/admin/*` stays keyed on the platform grant rather than the property role.
+        staff: [['/admin/inbox', 'Inbox'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+        admin: [['/admin/inbox', 'Inbox'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
       },
     },
     chat: { '*': [['/', 'Messages']] },
