@@ -948,7 +948,9 @@ final class AuthService
         $this->logger->warn('the per-address login and sign-up limits are charging a ' . $class . ' address, which '
             . 'is a machine on a network rather than a caller: everyone behind that hop shares one counter, so a '
             . 'single attacker is counted as many. Name the addresses whose forwarding headers may be read in '
-            . 'CF_TRUSTED_PROXIES; GET /api/internal/ip-shape reports the hop classes to put in it.');
+            . 'CF_TRUSTED_PROXIES, and if the platform writes the caller into a header other than the ones in '
+            . 'CF_IP_HEADERS add it there; GET /api/internal/ip-shape reports which header answered, the class of '
+            . 'every hop, and the ranges to put in the first setting.');
     }
 
     /**

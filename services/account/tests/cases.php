@@ -1980,6 +1980,96 @@ return [
                 'and a direct request from a caller that forged its own header is charged to the caller it is');
         }),
 
+    /*
+     * The walk shipped and F11 stayed open, because the walk was right about the hop and wrong about the
+     * header. Measured on production on 2026-12-20 from `GET /api/internal/ip-shape`: the peer is
+     * link-local (so believed by class, which makes CF_TRUSTED_PROXIES inert here), `X-Forwarded-For` and
+     * `client-ip` carry the front-end socket *with its port* and rotate per connection, and the caller's
+     * steady public address arrives in `X-Client-IP`. The samples are in
+     * `.scratch/remediation/P3-client-address-2026-12-20.md`; this case is those literals.
+     */
+    caseFor('F11 · which header, not only which hop', 'the platform writes the caller into X-Client-IP, and an unusable header is refused rather than walked into',
+        static function (Harness $h): void {
+            $caller = '203.0.113.9';
+            $frontEnd = '20.87.80.141:49162';
+            $peer = '169.254.120.9';
+
+            $trace = ClientAddress::trace($peer, [
+                'x-forwarded-for' => $frontEnd,
+                'client-ip' => $frontEnd,
+                'x-client-ip' => $caller,
+            ]);
+            assertSame($caller, $trace['address'], 'the caller, read off the header this platform actually writes it into');
+            assertSame('x-client-ip', $trace['source'], 'and the answer names the header, because "which one won" is the fact a deployment has to audit');
+            assertSame('public', ClientAddress::classOf($trace['address']), 'the pass condition the live probe reads back');
+            assertSame('invalid', ClientAddress::classOf($frontEnd),
+                'the front end arrives as address:port, which is not an address: that is why the rotation was invisible as a class');
+
+            /*
+             * The same request with the candidate list trimmed to the standard header: nothing usable, so
+             * the peer is charged. Stable, but shared by every caller of the desk — the reason the default
+             * lists two headers, and why `source` says 'peer' rather than pretending.
+             */
+            $alone = ClientAddress::trace($peer, ['x-forwarded-for' => $frontEnd], [], ClientAddress::STRATEGY_WALK, ['x-forwarded-for']);
+            assertSame($peer, $alone['address'], 'with one candidate and no address in it, the socket is all there is');
+            assertSame('peer', $alone['source'], 'and the reader says so');
+
+            /*
+             * The security property the whole design rests on. Measured: a forged XFF reaches the desk as
+             * `8.8.8.8, <front-end:port>` (the platform appends right) and a forged X-Client-IP as
+             * `203.0.113.77, <real caller>` (also appended). If an unusable answer made the reader step
+             * one hop further left, it would land on the forgery and hand any script a fresh bucket per
+             * request — every per-address limit on the estate, switched off. So the rejection is per
+             * header, never per hop.
+             */
+            $spoofed = ClientAddress::trace($peer, [
+                'x-forwarded-for' => '8.8.8.8, 20.87.80.141:49163',
+                'x-client-ip' => '203.0.113.77, ' . $caller,
+            ]);
+            assertSame($caller, $spoofed['address'], 'charged to the platform answer, not to either forgery');
+            assertTruthy($spoofed['address'] !== '8.8.8.8', 'the left-most hop of a rejected header is not an answer');
+            assertTruthy($spoofed['address'] !== '203.0.113.77', 'nor is a forged entry sitting to the left of the real one');
+            assertSame('x-client-ip', $spoofed['source'], 'the header that answered is the one the platform wrote, named in the trace');
+
+            /* A peer nobody listed still gets no reading at all, in any header — the anti-spoof gate is upstream of the order. */
+            assertSame('192.0.2.7', ClientAddress::select('192.0.2.7', ['x-client-ip' => $caller]),
+                'a stranger who sends both headers is charged to the stranger, which is the defence the walk already had');
+
+            /* A request is where the setting earns its keep: `clientIp()` must see the same caller. */
+            $azure = shapedRequest($peer, [
+                'x-forwarded-for' => $frontEnd,
+                'client-ip' => $frontEnd,
+                'x-client-ip' => $caller,
+            ]);
+            assertSame($caller, $azure->clientIp(), 'the reader walks the candidates, not just x-forwarded-for');
+            $shape = $azure->clientIpShape();
+            assertSame('x-client-ip', $shape['chosen_from'], 'and the diagnostic reports which candidate answered');
+            assertSame(true, $shape['chosen_is_caller'], 'which is the one bit that says the counters are working');
+            assertSame(['x-forwarded-for', 'x-client-ip'], $shape['header_candidates'],
+                'with the order in force listed, so a wrong CF_IP_HEADERS is visible without reading the source');
+
+            /* CF_IP_HEADERS is typed into a portal box, so it parses like every other list here — and a blank one is the default, never "read nothing". */
+            assertSame(['x-client-ip', 'x-forwarded-for'], ClientAddress::parseHeaderList('X-Client-IP, x-forwarded-for'),
+                'case-insensitive, and the order written is the order believed');
+            assertSame(['client-ip'], ClientAddress::parseHeaderList('client-ip client-ip'),
+                'listed twice, read once: a chain is walked in order, so a duplicate would change the answer');
+            assertSame(['x-forwarded-for', 'x-client-ip'], ClientAddress::parseHeaderList(''),
+                'an empty App Setting means the default, because a desk that reads no header is F11 with the panel closed');
+            assertSame(['x-forwarded-for', 'x-client-ip'], ClientAddress::parseHeaderList('   ,,  '), 'including a box of punctuation');
+            assertSame(['a'], ClientAddress::normaliseHeaderList(['a', null, '', 'A']), 'junk dropped, spelling folded, order kept');
+            assertSame(ClientAddress::DEFAULT_HEADERS, 'x-forwarded-for, x-client-ip',
+                'and the default is the pair production needs, so no App Setting has to be written to close F11');
+
+            ClientAddress::configure(ClientAddress::STRATEGY_WALK, [], ['x-forwarded-for']);
+            try {
+                assertSame(['x-forwarded-for'], ClientAddress::settings()['headers'], 'configure stores what it was handed');
+                assertSame($peer, ClientAddress::select($peer, ['x-forwarded-for' => $frontEnd]),
+                    'and the reader obeys it, so an operator can retreat to the single-header reading without a deploy');
+            } finally {
+                ClientAddress::configure(ClientAddress::STRATEGY_WALK, [], ClientAddress::parseHeaderList(ClientAddress::DEFAULT_HEADERS));
+            }
+        }),
+
     caseFor('F11 · the address primitives', 'normalisation, classes, digests and CIDR membership are decided once, here',
         static function (Harness $h): void {
             assertSame(['203.0.113.9', '198.51.100.21'], ClientAddress::hops(' 203.0.113.9 ,, 198.51.100.21 '),

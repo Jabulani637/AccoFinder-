@@ -34,6 +34,26 @@ namespace AccoFinder\Core;
  * writes one warning line per worker when the chosen address is not a public one — the signature of
  * counting the platform instead of the caller, which is how release-report finding F11 stayed hidden:
  * the protection was in place, running, and charging the wrong entity.
+ *
+ * Which header, as well as which hop
+ * ----------------------------------
+ * Measured on production on 2026-12-20 from one laptop, eight requests, through the desk's own
+ * `GET /api/internal/ip-shape`: this platform does not put the caller in `X-Forwarded-For` at all. That
+ * header arrives with exactly one entry and the entry is the front-end socket *with its port*
+ * (`20.87.80.x:49152`), which is not an address this class can parse and which rotates with the
+ * connection. `client-ip` carries the same value. The caller's real public address arrives in
+ * `X-Client-IP`, the only one of the three that holds steady across requests. So the walk on its own
+ * cannot close F11 here: it would faithfully return the right-most hop, and that hop is unparseable.
+ * The socket peer is link-local, so it is believed by class and `CF_TRUSTED_PROXIES` changes nothing —
+ * the missing lever is *which header to read*, which is what `DEFAULT_HEADERS`/`CF_IP_HEADERS` are for.
+ *
+ * The order matters more than it looks. `X-Client-IP` is append-only on this platform: a prepended
+ * forgery lands to the LEFT of the platform's value and grows the entry count, never displaces it, so
+ * the walk's right-most answer is still the platform's and the forgery is ignored. And when a header's
+ * answer is not an address, this class rejects *that header* and moves to the next one — it never steps
+ * further left inside a rejected header, because what lies to the left of a garbage hop is exactly what
+ * the caller wrote. That distinction is the difference between closing F11 and handing every per-address
+ * limit on the estate to whoever forges a header, and it is pinned by name in the test suite.
  */
 final class ClientAddress
 {
@@ -49,18 +69,37 @@ final class ClientAddress
     private const STRATEGIES = [self::STRATEGY_WALK, self::STRATEGY_LAST, self::STRATEGY_FIRST];
 
     /**
-     * Deployment settings, set once by `App::bootstrap()` from `CF_IP_STRATEGY` and
-     * `CF_TRUSTED_PROXIES`. Held here rather than read from `Config` inside `Request` because
+     * The headers worth reading, in the order they are believed, as one setting string.
+     *
+     * `x-forwarded-for` leads because it is the one a normal proxy chain writes and the one every other
+     * rule in this class was reasoned about. `x-client-ip` follows because it is the header App Service
+     * actually writes the caller into — measured, not assumed, on 2026-12-20. Headers a caller simply
+     * invents are not added to this list anywhere in the estate: `x-real-ip` was measured absent from
+     * production requests even when sent, and `forwarded` is not written by this platform, so a request
+     * that reaches the desk with only those headers is charged to its peer address like any other.
+     */
+    public const DEFAULT_HEADERS = 'x-forwarded-for, x-client-ip';
+
+    /**
+     * Deployment settings, set once by `App::bootstrap()` from `CF_IP_STRATEGY`, `CF_TRUSTED_PROXIES`
+     * and `CF_IP_HEADERS`. Held here rather than read from `Config` inside `Request` because
      * `Request` is a value object built from superglobals and the test harness constructs a Config
      * without touching the singleton — an implicit `Config::load()` would make the answer depend on
      * which file happened to be on disk.
      *
-     * @var array{strategy: string, trusted: string[]}
+     * @var array{strategy: string, trusted: string[], headers: string[]}
      */
-    private static array $settings = ['strategy' => self::STRATEGY_WALK, 'trusted' => []];
+    private static array $settings = [
+        'strategy' => self::STRATEGY_WALK,
+        'trusted' => [],
+        'headers' => ['x-forwarded-for', 'x-client-ip'],
+    ];
 
-    /** @param string[] $trusted */
-    public static function configure(?string $strategy = null, ?array $trusted = null): void
+    /**
+     * @param string[]|null $trusted
+     * @param string[]|null $headers candidate headers, most believed first
+     */
+    public static function configure(?string $strategy = null, ?array $trusted = null, ?array $headers = null): void
     {
         if ($strategy !== null) {
             self::$settings['strategy'] = self::normaliseStrategy($strategy);
@@ -69,12 +108,91 @@ final class ClientAddress
         if ($trusted !== null) {
             self::$settings['trusted'] = array_values(array_filter(array_map('trim', $trusted), static fn (string $e): bool => $e !== ''));
         }
+
+        if ($headers !== null) {
+            self::$settings['headers'] = self::normaliseHeaderList($headers);
+        }
     }
 
-    /** @return array{strategy: string, trusted: string[]} */
+    /** @return array{strategy: string, trusted: string[], headers: string[]} */
     public static function settings(): array
     {
         return self::$settings;
+    }
+
+    /**
+     * The address to charge a request to, given every candidate header it carried.
+     *
+     * @param array<string,string> $headers lower-cased header name => raw value
+     * @param string[]|null        $trusted
+     * @param string[]|null        $order   candidate order, defaults to the configured list
+     */
+    public static function select(
+        string $peer,
+        array $headers,
+        ?array $trusted = null,
+        ?string $strategy = null,
+        ?array $order = null,
+    ): string {
+        return self::trace($peer, $headers, $trusted, $strategy, $order)['address'];
+    }
+
+    /**
+     * The same answer with the reason attached, because "which header won" is the question a deployment
+     * has to be able to ask after the fact. `source` is a header name, or `peer` when no header was read
+     * or none of them held an address — the honest reading of "we could not do better than the socket".
+     *
+     * @param array<string,string> $headers
+     * @param string[]|null        $trusted
+     * @param string[]|null        $order
+     *
+     * @return array{address: string, source: string}
+     */
+    public static function trace(
+        string $peer,
+        array $headers,
+        ?array $trusted = null,
+        ?string $strategy = null,
+        ?array $order = null,
+    ): array {
+        $peer = self::normalise($peer);
+        $trusted ??= self::$settings['trusted'];
+        $strategy ??= self::$settings['strategy'];
+        $order ??= self::$settings['headers'];
+
+        // Any of these headers could have been written by whoever is connected, and only the peer tells
+        // us who that was. An unverified peer's claims are not read, in any header, at any strategy.
+        if (!self::isProxyPeer($peer, $trusted)) {
+            return ['address' => $peer, 'source' => 'peer'];
+        }
+
+        foreach ($order as $name) {
+            $raw = (string) ($headers[strtolower($name)] ?? '');
+            if (trim($raw) === '') {
+                continue;
+            }
+
+            $hops = self::hops($raw);
+            if ($hops === []) {
+                continue;
+            }
+
+            $answer = match ($strategy) {
+                self::STRATEGY_FIRST => self::normalise($hops[0]),
+                self::STRATEGY_LAST => self::normalise($hops[count($hops) - 1]),
+                default => self::walk($hops, $trusted, ''),
+            };
+
+            // Not an address ends this header's claim, and only this header's. Stepping further left to
+            // find something usable would walk into the part of the value the caller wrote, which is how
+            // a throttle becomes a suggestion. The peer is the fallback, exactly as it was before any
+            // header existed.
+            if ($answer !== '' && self::classOf($answer) !== 'invalid') {
+                return ['address' => $answer, 'source' => strtolower($name)];
+            }
+        }
+
+        return ['address' => $peer, 'source' => 'peer'];
     }
 
     /**
@@ -343,5 +461,40 @@ final class ClientAddress
         $entries = array_map('trim', preg_split('/[,\s]+/', $raw) ?: []);
 
         return array_values(array_filter($entries, static fn (string $e): bool => $e !== ''));
+    }
+
+    /**
+     * `CF_IP_HEADERS` as a setting string. Commas, spaces and newlines all separate, because the value is
+     * typed into a portal text box, and a blank box means the default order rather than "read nothing" —
+     * a desk that reads no header is the F11 bug with extra steps.
+     *
+     * @return string[]
+     */
+    public static function parseHeaderList(string $raw): array
+    {
+        $parsed = self::normaliseHeaderList(self::parseTrustList($raw));
+
+        return $parsed === [] ? self::normaliseHeaderList(explode(',', self::DEFAULT_HEADERS)) : $parsed;
+    }
+
+    /**
+     * Lower-cased, de-duplicated, blanks dropped, order kept: it is the order, and a header listed twice
+     * would be read twice.
+     *
+     * @param string[] $headers
+     *
+     * @return string[]
+     */
+    public static function normaliseHeaderList(array $headers): array
+    {
+        $seen = [];
+        foreach ($headers as $header) {
+            $name = strtolower(trim((string) $header));
+            if ($name !== '' && !in_array($name, $seen, true)) {
+                $seen[] = $name;
+            }
+        }
+
+        return $seen;
     }
 }

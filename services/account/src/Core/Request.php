@@ -213,22 +213,44 @@ final class Request
     /**
      * Who asked for this, for throttling and audit only — never for authorisation.
      *
-     * The rule lives in `ClientAddress`: the header is read only when the peer is a proxy we
-     * believe, and then the chain is walked right-to-left, skipping entries that are themselves
-     * trusted proxies, until an entry is reached that is not ours to believe. That is the caller.
+     * The rule lives in `ClientAddress`: a header is read only when the peer is a proxy we believe, and
+     * then the chain is walked right-to-left, skipping entries that are themselves trusted proxies,
+     * until an entry is reached that is not ours to believe. That is the caller. Candidate headers are
+     * tried in `CF_IP_HEADERS` order and a header whose answer is not an address is rejected outright —
+     * the walk does not continue leftwards past it, because that is where the caller's own writing lives.
      *
-     * It used to stop at the right-most entry, on the reasoning that only the nearest proxy's hop
-     * can be trusted. On Azure App Service that hop is a front-end address that changes per request,
-     * so twelve failed sign-ins from one laptop made twelve separate throttle buckets and the
-     * per-address limit never engaged (release report 2026-12-19, F11). The walk keeps the anti-spoof
-     * property — a forged left-most entry is never reached — and counts the caller instead.
+     * It used to stop at the right-most entry of `X-Forwarded-For`, on the reasoning that only the
+     * nearest proxy's hop can be trusted. On Azure App Service that hop is a front-end address that
+     * changes per request, so twelve failed sign-ins from one laptop made twelve separate throttle
+     * buckets and the per-address limit never engaged (release report 2026-12-19, F11). Measured on
+     * 2026-12-20 the same front end does not put the caller in that header at all: `X-Forwarded-For`
+     * carries `20.87.80.x:<port>` and rotates, while `X-Client-IP` carries the steady public address. So
+     * the walk alone was still counting a machine, and the header list became part of the fix.
      */
     public function clientIp(): string
     {
-        return ClientAddress::fromRequest(
+        return ClientAddress::select(
             trim((string) ($this->server['REMOTE_ADDR'] ?? '')),
-            (string) ($this->header('x-forwarded-for') ?? ''),
+            $this->addressHeaderValues(),
         );
+    }
+
+    /**
+     * Every address-shaped header this request carries, name => raw value.
+     *
+     * @return array<string,string>
+     */
+    private function addressHeaderValues(): array
+    {
+        $present = [];
+        foreach (self::ADDRESS_HEADERS as $name) {
+            $value = (string) ($this->headers[$name] ?? '');
+            if (trim($value) !== '') {
+                $present[$name] = $value;
+            }
+        }
+
+        return $present;
     }
 
     /**
@@ -242,19 +264,24 @@ final class Request
     public function clientIpShape(): array
     {
         $peer = trim((string) ($this->server['REMOTE_ADDR'] ?? ''));
-        $forwarded = (string) ($this->header('x-forwarded-for') ?? '');
-        $hops = ClientAddress::hops($forwarded);
+        $values = $this->addressHeaderValues();
         $settings = ClientAddress::settings();
-        $chosen = $this->clientIp();
+        $trace = ClientAddress::trace($peer, $values);
+        $chosen = $trace['address'];
+        $xff = ClientAddress::hops((string) ($values['x-forwarded-for'] ?? ''));
 
         return [
             'peer_class' => ClientAddress::classOf($peer),
             'peer_trusted' => ClientAddress::isProxyPeer($peer, $settings['trusted']),
-            'hop_count' => count($hops),
-            'hop_classes' => array_map([ClientAddress::class, 'classOf'], $hops),
-            'hop_fingerprints' => array_map([ClientAddress::class, 'fingerprint'], $hops),
+            'hop_count' => count($xff),
+            'hop_classes' => array_map([ClientAddress::class, 'classOf'], $xff),
+            'hop_fingerprints' => array_map([ClientAddress::class, 'fingerprint'], $xff),
             'strategy' => $settings['strategy'],
             'trusted_entries' => count($settings['trusted']),
+            'header_candidates' => $settings['headers'],
+            // Which candidate won, or `peer` when none of them held an address. Without this the answer
+            // to "is the caller being counted?" cannot be told apart from "was some header believed?".
+            'chosen_from' => $trace['source'],
             'chosen_class' => ClientAddress::classOf($chosen),
             'chosen_fingerprint' => ClientAddress::fingerprint($chosen),
             'chosen_is_caller' => ClientAddress::classOf($chosen) === 'public',
@@ -272,11 +299,13 @@ final class Request
      * which ones rotate (those are platform hops that must not be charged to).
      *
      * Names are safe to echo and addresses are not, so nothing here returns a value: each candidate
-     * becomes the same two facts every diagnostic in this file uses. `entries` is how many addresses
-     * the header carries, which is the difference between a front end that replaced the value and one
-     * that appended to it — the single fact that decides whether a left-most reading is safe here.
+     * becomes the same two facts every diagnostic in this file uses. `entries` is how many addresses the
+     * header carries, which is the difference between a front end that replaced the value and one that
+     * appended to it — the single fact that decides whether a left-most reading is safe here. `hops` is
+     * every entry in order, left first, because "the right-most one is the platform's and it does not
+     * move" is the property the whole reading rests on, and one entry per header cannot demonstrate it.
      *
-     * @return array<string, array{class: string, fingerprint: string, entries: int}>
+     * @return array<string, array{class: string, fingerprint: string, entries: int, hops: array<int, array{class: string, fingerprint: string}>}>
      */
     public function addressHeaders(): array
     {
@@ -293,6 +322,10 @@ final class Request
                 'class' => ClientAddress::classOf($first),
                 'fingerprint' => ClientAddress::fingerprint($first),
                 'entries' => count($hops),
+                'hops' => array_map(static fn (string $hop): array => [
+                    'class' => ClientAddress::classOf($hop),
+                    'fingerprint' => ClientAddress::fingerprint($hop),
+                ], $hops),
             ];
         }
 

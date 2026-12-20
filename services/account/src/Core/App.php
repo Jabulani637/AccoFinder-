@@ -58,10 +58,14 @@ final class App
         // throttle buckets depend on it. The default is the trusted-proxy walk believing only
         // loopback/private ranges; CF_TRUSTED_PROXIES adds the platform front-end ranges it must
         // believe, and CF_IP_STRATEGY exists so the production shape can be measured rather than
-        // assumed (release report 2026-12-19, F11).
+        // assumed (release report 2026-12-19, F11). CF_IP_HEADERS is the third lever and the one F11
+        // actually needed: measured on production on 2026-12-20, this platform writes the caller into
+        // X-Client-IP and writes only a rotating `address:port` into X-Forwarded-For, so no reading of
+        // the second header — at any strategy — could have counted a caller.
         ClientAddress::configure(
             $config->string('CF_IP_STRATEGY', ClientAddress::STRATEGY_WALK),
             ClientAddress::parseTrustList($config->string('CF_TRUSTED_PROXIES', '')),
+            ClientAddress::parseHeaderList($config->string('CF_IP_HEADERS', ClientAddress::DEFAULT_HEADERS)),
         );
         $db = Database::connect($config);
         $view = new View(Config::serviceRoot() . '/templates');

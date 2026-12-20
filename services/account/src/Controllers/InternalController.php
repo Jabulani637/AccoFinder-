@@ -196,12 +196,13 @@ final class InternalController
      * GET /api/internal/ip-shape → what the address reader saw on this very request.
      *
      * This door exists because which hop counts as the caller is a property of the deployment, not of
-     * the code: locally the gateway *replaces* X-Forwarded-For with its peer address, while App
-     * Service's front end leaves the caller's chain in place and adds itself. Assuming either one is
-     * exactly how a per-address throttle that never accumulated reached production (release report
-     * 2026-12-19, F11). One call from the real edge settles it: read `chosen_class` — `public` means
-     * the counter is tracking a caller, anything else means CF_TRUSTED_PROXIES still needs the
-     * front-end ranges.
+     * the code: locally the gateway *replaces* X-Forwarded-For with its peer address, while App Service's
+     * front end appends itself to it. Assuming either one is exactly how a per-address throttle that never
+     * accumulated reached production (release report 2026-12-19, F11). One call from the real edge settles
+     * it: read `chosen_from` with `chosen_class` — `public` means the counter is tracking a caller, and
+     * `peer` while hops exist means no header in CF_IP_HEADERS carried an address. Measured here on
+     * 2026-12-20, that is what this platform does: X-Forwarded-For holds the front-end socket *with its
+     * port*, and the caller's real address is in X-Client-IP.
      *
      * No address is returned. An IP is a person's position on the network, so only its class and a
      * truncated fingerprint leave the process, and the door is token-guarded regardless.
@@ -218,14 +219,21 @@ final class InternalController
         $shape = $request->clientIpShape();
         $shape['address_headers'] = $request->addressHeaders();
         $shape['verdict'] = match (true) {
+            $shape['chosen_from'] === 'peer' && $shape['hop_count'] > 0 => 'no header in CF_IP_HEADERS held an address,'
+                . ' so the socket peer is charged. On App Service that is what happens when every candidate carries'
+                . ' the front-end `address:port` instead of the caller: the fix is CF_IP_HEADERS naming the header'
+                . ' this platform really writes the caller into, not CF_TRUSTED_PROXIES, because a link-local peer'
+                . ' is already believed',
             !$shape['chosen_is_caller'] => 'the address being charged is a ' . $shape['chosen_class']
-                . ' one, not a caller: the per-address counters cannot accumulate against an attacker',
+                . ' one from ' . $shape['chosen_from'] . ', not a caller: the per-address counters cannot'
+                . ' accumulate against an attacker',
             $shape['trusted_entries'] === 0 && $shape['hop_count'] > 0 => 'nothing is listed in CF_TRUSTED_PROXIES,'
-                . ' so X-Forwarded-For is not read and the socket peer is charged — if this platform terminates'
-                . ' requests before this service sees them, that peer changes per request, which is finding F11',
-            default => 'the address being charged is a public one, which is the pass condition for this door;'
-                . ' only a run of samples can tell a caller\'s public address from a front end\'s, and'
-                . ' tools/ip-chain-check.js is that run',
+                . ' so X-Forwarded-For is walked with no ranges believed and the socket peer is charged — if this'
+                . ' platform terminates requests before this service sees them, that peer changes per request,'
+                . ' which is finding F11',
+            default => 'the address being charged is a public one read from ' . $shape['chosen_from']
+                . ', which is the pass condition for this door; only a run of samples can tell a caller\'s public'
+                . ' address from a front end\'s, and tools/ip-chain-check.js is that run',
         };
 
         return Response::json($shape);
