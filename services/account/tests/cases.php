@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace AccoFinder\Tests;
 
+use AccoFinder\Core\ClientAddress;
+use AccoFinder\Core\HttpException;
 use AccoFinder\Core\Logger;
 use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
+use AccoFinder\Repositories\AuthThrottleRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
+use AccoFinder\Services\AuthService;
 use Closure;
 use PDOException;
+use ReflectionProperty;
 use Throwable;
 
 /**
@@ -1907,6 +1912,413 @@ return [
         assertSame('nothing to see here', Logger::redact('nothing to see here'), 'and an ordinary line comes out '
             . 'of the function unchanged — the mask has to be invisible to be trustworthy');
     }),
+
+    /*
+     * ── F11, from the 2026-12-19 release report ──────────────────────────────────────────────
+     *
+     * Twelve wrong passwords, one laptop, twelve separate `login|address` buckets of exactly one
+     * attempt each. The per-address limit had been running the whole time and counting the platform
+     * rather than the caller, which is why every test written before this found nothing: the shape
+     * was correct, the value was nobody's.
+     *
+     * These cases are written to be able to fail. Each one therefore carries its control — the
+     * shipped-2026-12-19 reading, reached by `CF_IP_STRATEGY=last` — beside the fixed one, so a
+     * regression to right-most-hop behaviour shows up as a red case rather than as a limit that
+     * quietly stops meaning anything.
+     */
+    caseFor('F11 · the trusted-proxy walk', 'the caller is the first hop that is not ours to believe, and a header from a stranger is not read at all',
+        static function (Harness $h): void {
+            /*
+             * RFC 5737 documentation ranges stand in for the platform: 203.0.113.0/24 holds callers,
+             * 198.51.100.0/24 holds the front ends. No address here is anybody's, and none of these
+             * cases can leak into a real network by being run somewhere it should not be.
+             */
+            $frontEnds = ['198.51.100.0/24'];
+            $caller = '203.0.113.9';
+            $near = '198.51.100.21';
+            $far = '198.51.100.44';
+
+            assertSame($caller, ClientAddress::resolve($near, $caller . ', ' . $near, $frontEnds),
+                'one believed hop: the entry to its left is who to charge — the case production is in');
+            assertSame($caller, ClientAddress::resolve($far, $caller . ', ' . $far . ', ' . $near, $frontEnds),
+                'two believed hops walk past both of them and still land on the caller');
+            assertSame($near, ClientAddress::resolve($near, '', $frontEnds),
+                'no header at all means the socket is the whole story');
+            assertSame($caller, ClientAddress::resolve('127.0.0.1', $caller . ', 127.0.0.1'),
+                'loopback is believed without being listed, which is how the dev gateway keeps working');
+
+            /*
+             * The three ways this goes wrong, each of which the old reader had no answer for.
+             */
+            assertSame('192.0.2.7', ClientAddress::resolve('192.0.2.7', $caller . ', 192.0.2.7', $frontEnds),
+                'a peer outside the list is not believed, so the header it wrote is not read: this is the '
+                    . 'spoof defence the 2026-12-19 code already had, and the fix may not cost it');
+            assertSame($caller, ClientAddress::resolve($near, '10.1.2.3, ' . $caller . ', ' . $near, $frontEnds),
+                'a caller who prepends a private address buys itself nothing — the walk never reaches it');
+            assertSame($caller, ClientAddress::resolve($near, '192.0.2.7, ' . $caller . ', ' . $near, $frontEnds),
+                'nor does one who prepends a public one, which is the version that defeats a first-entry reader');
+            assertSame('10.1.2.3', ClientAddress::resolve($near, '10.1.2.3, ' . $near, $frontEnds),
+                'and a chain of nothing but believed addresses ends at the left-most: the furthest thing there is');
+
+            /*
+             * The two selectable readings, kept because they are the difference between a guess and a
+             * measurement: `last` is what shipped on 2026-12-19 and reproduces F11, `first` is what a
+             * naive fix would do and is the one an attacker rotates.
+             */
+            assertSame($far, ClientAddress::resolve($near, $caller . ', ' . $far, $frontEnds, ClientAddress::STRATEGY_LAST),
+                'the 2026-12-19 reading answers with the front-end hop — the address that changed per request');
+            assertSame('10.1.2.3', ClientAddress::resolve($near, '10.1.2.3, ' . $caller . ', ' . $near, $frontEnds, ClientAddress::STRATEGY_FIRST),
+                'the left-most reading hands any caller a fresh counter for every guess, which is why it is only a canary');
+            assertSame($caller, ClientAddress::resolve($near, $caller . ', ' . $far . ', ' . $near, $frontEnds, 'walk'),
+                'while the walk answers the same way whatever order the front ends happen to append in');
+
+            /* An unset CF_TRUSTED_PROXIES has to be safe, not merely different: nothing is believed beyond
+               the address classes, so the answer degrades to the peer — the one address this process can verify. */
+            assertSame($near, ClientAddress::resolve($near, $caller . ', ' . $near),
+                'with no trust list the walk refuses the header, so adding CF_TRUSTED_PROXIES cannot regress anything');
+            assertSame('192.0.2.7', ClientAddress::resolve('192.0.2.7', '203.0.113.9'),
+                'and a direct request from a caller that forged its own header is charged to the caller it is');
+        }),
+
+    caseFor('F11 · the address primitives', 'normalisation, classes, digests and CIDR membership are decided once, here',
+        static function (Harness $h): void {
+            assertSame(['203.0.113.9', '198.51.100.21'], ClientAddress::hops(' 203.0.113.9 ,, 198.51.100.21 '),
+                'blank hops are dropped and the order left to right is kept — a proxy that appends an empty entry is common');
+            assertSame([], ClientAddress::hops(''), 'no header is no hops, not one empty hop');
+            assertSame('2001:db8::5', ClientAddress::hops('[2001:db8::5%eth0]')[0],
+                'a bracketed v6 address with a zone id is one address, and the zone is local to the writer');
+            assertSame('203.0.113.9', ClientAddress::normalise(" \t203.0.113.9\n"), 'and the value is trimmed before it is stored');
+            assertSame(64, strlen(ClientAddress::normalise(str_repeat('9', 200))),
+                'capped, because this string becomes a row in a table: garbage in has to cost a bounded amount of storage');
+
+            assertSame('public', ClientAddress::classOf('203.0.113.9'), 'a documentation range is still a public address as far as PHP can tell');
+            assertSame('loopback', ClientAddress::classOf('127.0.0.1'), 'loopback');
+            assertSame('loopback', ClientAddress::classOf('::1'), 'including the v6 one');
+            assertSame('loopback', ClientAddress::classOf('127.9.9.9'), 'and the whole /8, not just the address people type');
+            assertSame('private', ClientAddress::classOf('10.20.30.40'), 'private');
+            assertSame('private', ClientAddress::classOf('172.16.0.1'), 'the middle of the three RFC 1918 ranges');
+            assertSame('public', ClientAddress::classOf('172.32.0.1'), 'and one above its top octet is not, which is the boundary a hex-drawn range gets wrong');
+            assertSame('private', ClientAddress::classOf('192.168.85.4'), 'the home-router range');
+            assertSame('private', ClientAddress::classOf('fd12::3'), 'including ULA on v6');
+            assertSame('link-local', ClientAddress::classOf('169.254.1.1'),
+                'link-local, which is what a container network hands out when it has no route: PHP\'s own filters '
+                    . 'call this reserved and would have it logged as loopback, sending an operator to the wrong fix');
+            assertSame('link-local', ClientAddress::classOf('fe80::42'), 'and its v6 form, zone id stripped upstream');
+            assertSame('loopback', ClientAddress::classOf('::ffff:127.0.0.1'),
+                'a v4 peer arriving through a dual-stack socket answers as the v4 address it is');
+            assertSame('reserved', ClientAddress::classOf('240.0.0.1'), 'everything else non-routable is named as itself');
+            assertSame('invalid', ClientAddress::classOf(''), 'an absent address is invalid rather than public, so the warning fires instead of silence');
+            assertSame('invalid', ClientAddress::classOf('203.0.113.999'), 'and so is one that is not an address at all');
+
+            $digest = ClientAddress::fingerprint('203.0.113.9');
+            assertSame(12, strlen($digest), 'the fingerprint is short enough to read in a log line');
+            assertSame($digest, ClientAddress::fingerprint('203.0.113.9'), 'and stable, which is the whole reason it exists: two lines about one address have to agree');
+            assertSame($digest, ClientAddress::fingerprint(' 203.0.113.9 '), 'with the surrounding whitespace ignored');
+            assertTruthy(!str_contains($digest, '203.0.113.9'), 'and it never carries the address, because an IP is where a person is');
+            assertTruthy(ctype_xdigit($digest), 'so what leaves the process is hex, nothing else');
+            // Pinned as a value, not only as a property of itself: services/web/test/client-address.test.js
+            // asserts this same literal against node's crypto, so the two runtimes cannot drift apart into
+            // printing two digests for one caller — which would split every address bucket in two.
+            assertSame('d861b7e91033', $digest, 'the literal the Node suite prints for the same address');
+
+            /*
+             * The join §11X of docs/deploy-azure.md promises an operator: `fingerprint()` is the first
+             * twelve characters of the same SHA-256 `AuthThrottleRepository` keys its rows on, so a log
+             * line, an /api/internal/ip-shape answer and a row in account.auth_throttle name one caller
+             * without any of the three naming an address. Two independent truncations of one hash is
+             * precisely the claim that rots silently when either side is edited, so it is asserted here
+             * rather than written in prose in two places.
+             */
+            $throttle = new AuthThrottleRepository($h->db);
+            // The two kinds are different lengths, so the digest starts at a different offset in each.
+            $seen = static fn (string $bucket, string $kind): string => substr($bucket, strlen($kind) + 1, 12);
+            assertSame($digest, $seen($throttle->addressBucket('203.0.113.9'), AuthThrottleRepository::ADDRESS_KIND),
+                'a sign-in bucket and a fingerprint are the same caller seen from two places');
+            assertSame($digest, $seen($throttle->signupAddressBucket('203.0.113.9'), AuthThrottleRepository::SIGNUP_ADDRESS_KIND),
+                'and sign-ups share it, because the two kinds count one person, not two');
+            assertSame(ClientAddress::fingerprint('2001:db8::5'), ClientAddress::fingerprint('2001:DB8::5'),
+                'upper-case v6 does not buy a fresh bucket: a platform header that capitalises its hex would '
+                    . 'otherwise split one caller across two counters, which is F11 arriving by a new route');
+            assertSame($seen($throttle->addressBucket('2001:DB8::5'), AuthThrottleRepository::ADDRESS_KIND),
+                ClientAddress::fingerprint('2001:db8::5'),
+                'the join holds across both families');
+            assertSame(32, strlen(substr($throttle->addressBucket('203.0.113.9'), strlen(AuthThrottleRepository::ADDRESS_KIND) + 1)),
+                'the stored key stays 32 hex — the diagnostic is a prefix of it, not a replacement for it');
+
+            assertSame(true, ClientAddress::inCidr('198.51.100.21', '198.51.100.0/24'), 'inside a /24');
+            assertSame(false, ClientAddress::inCidr('198.51.101.21', '198.51.100.0/24'), 'one octet over is outside it');
+            assertSame(true, ClientAddress::inCidr('198.51.100.21', '198.51.100.21/32'), 'a single address matches itself');
+            assertSame(true, ClientAddress::inCidr('203.0.113.9', '0.0.0.0/0'), 'and /0 is everything, which is what "*" is refusing to be');
+            assertSame(false, ClientAddress::inCidr('198.51.100.21', '198.51.100.0/33'), 'a prefix longer than the address is a mistake, not a wildcard');
+            assertSame(false, ClientAddress::inCidr('198.51.100.21', '2001:db8::/32'), 'the two families never match across each other');
+            assertSame(true, ClientAddress::inCidr('2001:db8:abcd::1', '2001:db8::/32'), 'and v6 membership works on the same bit rule');
+            assertSame(false, ClientAddress::inCidr('not-an-ip', '198.51.100.0/24'), 'with junk answered as no match rather than as a crash');
+
+            assertSame(['198.51.100.0/24', '20.30.40.50'], ClientAddress::parseTrustList("198.51.100.0/24,  20.30.40.50\n"),
+                'one setting accepts commas, spaces and newlines, because it is typed into a portal text box');
+            assertSame([], ClientAddress::parseTrustList('  '), 'and an empty box is an empty list, not a list with one blank entry');
+            assertSame(ClientAddress::STRATEGY_WALK, ClientAddress::normaliseStrategy('WALK'),
+                'the strategy is case-insensitive and an unknown word falls back to the default rather than to no throttling');
+            assertSame(ClientAddress::STRATEGY_WALK, ClientAddress::normaliseStrategy('every'),
+                'including a plausible-sounding one that this code has never heard of');
+        }),
+
+    caseFor('F11 · what a request will say about itself', 'the shape is readable without exposing anybody\'s address, and the door is not',
+        static function (Harness $h): void {
+            $caller = '203.0.113.9';
+            $near = '198.51.100.21';
+            ClientAddress::configure(ClientAddress::STRATEGY_WALK, ['198.51.100.0/24']);
+
+            try {
+                $request = shapedRequest($near, ['x-forwarded-for' => '10.1.2.3, ' . $caller . ', ' . $near]);
+                $shape = $request->clientIpShape();
+
+                assertSame($caller, $request->clientIp(), 'the reader and the diagnostic agree about who asked');
+                assertSame('public', $shape['peer_class'], 'the peer is a platform address, as far as classes go');
+                assertSame(true, $shape['peer_trusted'], 'and it is believed, which is what lets the header be read at all');
+                assertSame(3, $shape['hop_count'], 'three hops, one of them forged');
+                assertSame(['private', 'public', 'public'], $shape['hop_classes'], 'reported as classes');
+                assertSame(ClientAddress::STRATEGY_WALK, $shape['strategy'], 'with the strategy in force named, so a wrong setting is visible');
+                assertSame(1, $shape['trusted_entries'], 'and how much was configured');
+                assertSame('public', $shape['chosen_class'], 'the chosen address is a caller');
+                assertSame(true, $shape['chosen_is_caller'], 'which is the one bit an operator has to look at');
+                assertSame(ClientAddress::fingerprint($caller), $shape['chosen_fingerprint'],
+                    'the digest that will appear in a log line, so a log and a probe can be joined');
+
+                /*
+                 * The privacy half of Priority 2 and 3 in one assertion. This endpoint exists to be
+                 * called against a live request while an operator is debugging, so it must answer the
+                 * question without becoming a way to read who dialed from where: an attacker with the
+                 * internal token, or an auditor with a captured response, gets classes and digests.
+                 */
+                $door = $h->internals();
+                $answer = $door->ipShape(shapedRequest($near, [
+                    'x-forwarded-for' => '10.1.2.3, ' . $caller . ', ' . $near,
+                    'x-internal-token' => $h->config()->string('CF_INTERNAL_SECRET', ''),
+                ]));
+                assertSame(200, $answer->status(), 'the door answers a correctly tokened call');
+                $body = (string) $answer->body();
+                foreach ([$caller, $near, '10.1.2.3'] as $address) {
+                    assertTruthy(!str_contains($body, $address), 'and no address in the chain appears in the payload — '
+                        . 'the classes are the answer, the address is not information this endpoint is for');
+                }
+                assertContains($body, 'public', 'while the class it is built on is stated plainly');
+
+                $refused = $h->expectHttp(
+                    static fn (): Response => $door->ipShape(shapedRequest($near, ['x-forwarded-for' => $caller . ', ' . $near])),
+                    403,
+                    'bad_internal_token',
+                );
+                assertSame(403, $refused->status(), 'without the internal token this is closed like every other internal door');
+
+                // The untrusted-peer case, which is the one that decides whether the fix cost anything.
+                $stranger = shapedRequest('192.0.2.7', ['x-forwarded-for' => '203.0.113.9, 192.0.2.7']);
+                assertSame('192.0.2.7', $stranger->clientIp(), 'a peer that is not on the list is not believed');
+                assertSame(false, $stranger->clientIpShape()['peer_trusted'], 'and the shape says so, rather than leaving it to be inferred');
+
+                /*
+                 * The header inventory, which is what turns "which header does this platform write" from a
+                 * documentation argument into something a person can measure from one machine. Names and
+                 * digests only: an operator reads this off a live request, so the payload must be safe to
+                 * paste into a ticket, and it is the reason the entry point reports `entries` — the count
+                 * that distinguishes a proxy that appended from one that replaced.
+                 */
+                $listed = json_decode($body, true);
+                assertSame(['x-forwarded-for'], array_keys($listed['address_headers']),
+                    'only a header the request actually carried is listed, so an absent one reads as absent rather than as a blank address');
+                assertSame(3, $listed['address_headers']['x-forwarded-for']['entries'], 'three hops in it, one of them forged by the caller');
+                assertSame('private', $listed['address_headers']['x-forwarded-for']['class'], 'and the left-most is reported as the class it is');
+                assertSame(ClientAddress::fingerprint('10.1.2.3'), $listed['address_headers']['x-forwarded-for']['fingerprint'],
+                    'the digest a rotation check compares, so two samples of the same caller agree');
+                assertTruthy(!isset($listed['address_headers']['x-real-ip']), 'x-real-ip is not invented for a request that did not carry one');
+
+                $twoHeaders = $door->ipShape(shapedRequest($near, [
+                    'x-forwarded-for' => $caller . ', ' . $near,
+                    'x-real-ip' => $caller,
+                    'x-azure-clientip' => '203.0.113.90',
+                    'x-internal-token' => $h->config()->string('CF_INTERNAL_SECRET', ''),
+                ]));
+                $inventoried = json_decode((string) $twoHeaders->body(), true)['address_headers'];
+                assertSame(['x-forwarded-for', 'x-real-ip', 'x-azure-clientip'], array_keys($inventoried),
+                    'three platform conventions named in the order this code asks about them, because a front end that'
+                        . ' writes two of them and disagrees is a real deployment and the operator needs to see it');
+                assertSame(ClientAddress::fingerprint($caller), $inventoried['x-real-ip']['fingerprint'],
+                    'x-real-ip agrees with the chain, which is the shape a correct platform produces');
+                assertTruthy($inventoried['x-azure-clientip']['fingerprint'] !== $inventoried['x-real-ip']['fingerprint'],
+                    'and a header that names somebody else is visibly different rather than silently preferred');
+                assertTruthy(!str_contains((string) $twoHeaders->body(), $caller), 'the whole inventory still carries no address');
+            } finally {
+                ClientAddress::configure(ClientAddress::STRATEGY_WALK, []);
+            }
+        }),
+
+    caseFor('F11 · twelve guesses from one laptop', 'the per-address counter accumulates on the caller, and the 2026-12-19 reading is proven to have failed',
+        static function (Harness $h): void {
+            $service = $h->service([
+                /* The account limit is lifted out of the way so this case measures the address counter
+                   alone. Left at ten it would stop the run early and the twelfth attempt would never be
+                   charged — which is correct behaviour, and would read here as a bug in the test. */
+                'CF_LOGIN_MAX_ATTEMPTS' => '99',
+                'CF_LOGIN_IP_MAX_ATTEMPTS' => '30',
+            ]);
+            $email = $h->email('casef11');
+            $service->register($h->seekerPayload('casef11'));
+
+            $caller = '203.0.113.9';
+
+            /*
+             * One burst of guesses, each arriving through a different front-end address, which is the
+             * rotation measured on production: the caller never changes and the hop does. The lockout is
+             * the only answer this returns — a wrong password is the expected outcome of an individual
+             * attempt and would otherwise end the run on its first pass.
+             */
+            $burst = static function (string $strategy, int $times) use ($h, $service, $email, $caller): ?HttpException {
+                ClientAddress::configure($strategy, ['198.51.100.0/24']);
+
+                for ($try = 1; $try <= $times; $try++) {
+                    $frontEnd = '198.51.100.' . (20 + $try);
+                    $request = shapedRequest($frontEnd, ['x-forwarded-for' => $caller . ', ' . $frontEnd]);
+                    try {
+                        $service->login($email, 'Sunfl0wer-WRONG', 'php-tests', 'account.accofinder.test', $request->clientIp());
+                    } catch (HttpException $refused) {
+                        if ($refused->status() === 429) {
+                            return $refused;
+                        }
+                    } catch (Throwable) {
+                        // a validation refusal would be a different bug, and the row counts below would show it
+                    }
+                }
+
+                return null;
+            };
+
+            $rows = static fn (): int => (int) $h->fetchOne(
+                "SELECT count(*)::int AS n FROM account.auth_throttle WHERE bucket LIKE 'login|address|%'",
+            )['n'];
+
+            $burst(ClientAddress::STRATEGY_LAST, 12);
+            assertSame(12, $rows(), 'the shipped reading is reproduced exactly: twelve front-end hops make twelve '
+                . 'counters of one attempt each, so the per-address limit cannot engage — this is the assertion '
+                . 'that would have caught F11, and it passes only against the old behaviour');
+            $h->sql('DELETE FROM account.auth_throttle');
+
+            $burst(ClientAddress::STRATEGY_WALK, 12);
+            assertSame(1, $rows(), 'the walk makes one counter out of the same twelve requests');
+            assertSame(12, (int) $h->fetchOne(
+                'SELECT attempts FROM account.auth_throttle WHERE bucket = :bucket',
+                ['bucket' => 'login|address|' . substr(hash('sha256', $caller), 0, 32)],
+            )['attempts'], 'and it is the caller\'s counter, not the platform\'s, that reached twelve');
+
+            /*
+             * The neighbours have to stay separate, or the fix would be a denial-of-service against
+             * every shared network: one address must not be able to spend another's allowance, and a
+             * whole campus must not become one attacker. The first is what a NAT-safe design means.
+             */
+            $neighbour = shapedRequest('198.51.100.90', ['x-forwarded-for' => '203.0.113.90, 198.51.100.90']);
+            try {
+                $service->login('somebody-else@example.test', 'Sunfl0wer-WRONG', 'php-tests', 'account.accofinder.test', $neighbour->clientIp());
+            } catch (Throwable) {
+            }
+            assertSame(2, $rows(), 'a different caller behind the same platform keeps its own counter');
+
+            /*
+             * And the limit now engages, which is the point of the whole exercise. CF_LOGIN_IP_MAX_ATTEMPTS
+             * is 30 here and CF_LOGIN_MAX_ATTEMPTS is 99, so the only thing that can stop the thirty-first
+             * guess is the address counter — the account row is read back below to prove that is what did it,
+             * rather than a lockout that this case would have passed on by accident.
+             */
+            $h->sql('DELETE FROM account.auth_throttle');
+            $refusal = $burst(ClientAddress::STRATEGY_WALK, 31);
+            if (!$refusal instanceof HttpException) {
+                throw new TestFailure('thirty-one guesses through rotating front ends never engaged the per-address '
+                    . 'limit, so the counter is still not accumulating on one caller');
+            }
+            assertSame(429, $refusal->status(), 'the thirty-first guess from one address is refused');
+            assertSame('too_many_login_attempts', $refusal->errorCode(), 'with the lockout answer the member reads');
+            assertTruthy(($refusal->details()['retry_after'] ?? 0) > 0, 'and it carries a countdown, under the same '
+                . 'shape the account lockout has always used — under the shipped reading this same loop completed '
+                . 'all thirty-one attempts, each in its own bucket, and nothing was ever refused');
+            $accountRow = $h->fetchOne(
+                'SELECT attempts, blocked_until FROM account.auth_throttle WHERE bucket LIKE :kind',
+                ['kind' => 'login|account|%'],
+            );
+            assertTruthy(is_array($accountRow), 'the account counter kept its own row throughout, as it always has');
+            assertSame(null, $accountRow['blocked_until'], 'and it is still open at thirty attempts, so it was the '
+                . 'address that refused here — not the account lockout this case had to lift out of the way');
+            ClientAddress::configure(ClientAddress::STRATEGY_WALK, []);
+        }),
+
+    caseFor('F11 · the service says when it is counting the wrong thing', 'one warning line, naming one cause, carrying no address',
+        static function (Harness $h): void {
+            /*
+             * A static flag across a whole worker process means the suite has to be able to put it
+             * back, or the first case to trip it would silence every later one — and a diagnostic that
+             * fires once per process is exactly the kind of control that is silently untestable unless
+             * the test is allowed to rewind it.
+             *
+             * Each block registers before it resets, because register() charges the sign-up bucket and
+             * is therefore itself a trigger: leaving the reset above the register call would measure the
+             * wrong line arriving from the right place.
+             */
+            $flag = new ReflectionProperty(AuthService::class, 'addressShapeWarned');
+            $flag->setAccessible(true);
+            ClientAddress::configure(ClientAddress::STRATEGY_WALK, []);
+
+            $guess = static function (AuthService $service, string $email, string $ip): void {
+                try {
+                    $service->login($email, 'Sunfl0wer-WRONG', 'php-tests', 'account.accofinder.test', $ip);
+                } catch (Throwable) {
+                    // the answer the member gets is not what this case is about
+                }
+            };
+
+            // A request that arrives with no peer recorded at all: there is no bucket to charge.
+            $blind = $h->service(['CF_APP_ENV' => 'production']);
+            $blind->register($h->seekerPayload('casef11blind'));
+            $flag->setValue(null, false);
+            $h->log->reset();
+            $guess($blind, $h->email('casef11blind'), '');
+            $diary = $h->log->text();
+            assertContains($diary, 'no usable peer address', 'a deployment that cannot attribute anything says so: the '
+                . 'per-address limits are switched off, and "off" is not a state an operator should learn by testing it');
+            assertContains($diary, 'REMOTE_ADDR', 'naming the one thing to fix rather than listing candidates');
+            $guess($blind, $h->email('casef11blind'), '');
+            $guess($blind, $h->email('casef11blind'), '');
+            assertSame(1, substr_count($h->log->text(), 'no usable peer address'), 'and it is said once per process, '
+                . 'not once per guess — the failed-login lines beside it keep their own count');
+            assertContains($h->log->text(), 'failed login for', 'which is the point: the useful warnings stay readable');
+
+            // An address that is a machine on a network rather than a caller.
+            $staging = $h->service(['CF_APP_ENV' => 'production']);
+            $staging->register($h->seekerPayload('casef11nat'));
+            $flag->setValue(null, false);
+            $h->log->reset();
+            $guess($staging, $h->email('casef11nat'), '10.20.30.40');
+            $diary = $h->log->text();
+            assertContains($diary, 'charging a private address', 'the second failure mode names itself too, with the class it saw');
+            assertContains($diary, 'CF_TRUSTED_PROXIES', 'and the one setting that answers it');
+            assertTruthy(!str_contains($diary, '10.20.30.40'), 'while the address itself stays out of the file — the same '
+                . 'rule every other line here follows, and the reason the diagnostic endpoint reports classes');
+
+            // The public case, which is the one that must stay silent: F11's rotating hop is a public address.
+            $flag->setValue(null, false);
+            $h->log->reset();
+            $guess($staging, $h->email('casef11nat'), '198.51.100.99');
+            assertTruthy(!str_contains($h->log->text(), 'CF_TRUSTED_PROXIES'),
+                'nothing is complained about when the chosen address is public, because one request cannot tell a '
+                    . 'caller\'s public address from a front end\'s — that distinction is F11, and it is settled '
+                    . 'across requests by /api/internal/ip-shape and by the bucket-count case above, not by a guess here');
+
+            // The base config is CF_APP_ENV=test, i.e. development: loopback there is the expected shape.
+            $local = $h->service();
+            $local->register($h->seekerPayload('casef11dev'));
+            $flag->setValue(null, false);
+            $h->log->reset();
+            $guess($local, $h->email('casef11dev'), '127.0.0.1');
+            assertTruthy(!str_contains($h->log->text(), 'CF_TRUSTED_PROXIES'),
+                'and a development box is not lectured about the address every one of its requests comes from: '
+                    . 'a warning that is always wrong is a warning that gets switched off in the first week');
+        }),
 ];
 
 /**
@@ -1976,6 +2388,42 @@ function postRequest(string $path, array $fields, array $headers = [], string $h
         'HTTP_HOST' => $host,
         'SERVER_NAME' => $host,
         'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+    ]);
+    foreach ($headers as $name => $value) {
+        $_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $name))] = $value;
+    }
+
+    try {
+        return Request::fromGlobals();
+    } finally {
+        $_SERVER = $server;
+        $_POST = $post;
+    }
+}
+
+/**
+ * A request built from its network shape alone: the peer the socket reports, plus whatever the hops
+ * in front of it wrote. `getPage()` and `postRequest()` cannot express a peer address at all — they
+ * inherit whatever the CLI process has — and every question ClientAddress answers is a question about
+ * the pair of them. Same save-and-restore discipline: a leaked REMOTE_ADDR would silently change which
+ * bucket the cases after this one are charged to.
+ *
+ * @param array<string, string> $headers lower-cased header name => value
+ * @param array<string, mixed>  $fields
+ */
+function shapedRequest(string $peer, array $headers = [], array $fields = []): Request
+{
+    $server = $_SERVER;
+    $post = $_POST;
+
+    $_POST = $fields;
+    $_SERVER = array_merge($server, [
+        'REQUEST_METHOD' => 'POST',
+        'REQUEST_URI' => '/shaped',
+        'HTTP_HOST' => 'account.accofinder.test',
+        'SERVER_NAME' => 'account.accofinder.test',
+        'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+        'REMOTE_ADDR' => $peer,
     ]);
     foreach ($headers as $name => $value) {
         $_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $name))] = $value;

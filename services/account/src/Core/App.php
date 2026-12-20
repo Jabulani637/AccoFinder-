@@ -54,6 +54,15 @@ final class App
     {
         $config ??= Config::load();
         $logger = Logger::bootstrap($config);
+        // Which hop counts as the caller has to be settled before any request is read, because the
+        // throttle buckets depend on it. The default is the trusted-proxy walk believing only
+        // loopback/private ranges; CF_TRUSTED_PROXIES adds the platform front-end ranges it must
+        // believe, and CF_IP_STRATEGY exists so the production shape can be measured rather than
+        // assumed (release report 2026-12-19, F11).
+        ClientAddress::configure(
+            $config->string('CF_IP_STRATEGY', ClientAddress::STRATEGY_WALK),
+            ClientAddress::parseTrustList($config->string('CF_TRUSTED_PROXIES', '')),
+        );
         $db = Database::connect($config);
         $view = new View(Config::serviceRoot() . '/templates');
 
@@ -191,6 +200,8 @@ final class App
         $this->router->post('/api/internal/users', [$internal, 'createUser']);
         $this->router->get('/api/internal/users/:user_id', [$internal, 'user']);
         $this->router->post('/api/internal/admin/:user_id', [$internal, 'admin']);
+        // which hop the address reader believed, for the F11 re-test; classes and fingerprints only
+        $this->router->get('/api/internal/ip-shape', [$internal, 'ipShape']);
         // the reviewers' side of brief §5/§6: ops reads the queue and decides it, and the applicant is named
         // by the application id rather than by whoever is asking.
         $this->router->get('/api/internal/applications', [$internal, 'applications']);

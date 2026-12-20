@@ -192,6 +192,45 @@ final class InternalController
         return Response::json(['ok' => true, 'user' => $user->toStaffRecord()]);
     }
 
+    /**
+     * GET /api/internal/ip-shape → what the address reader saw on this very request.
+     *
+     * This door exists because which hop counts as the caller is a property of the deployment, not of
+     * the code: locally the gateway *replaces* X-Forwarded-For with its peer address, while App
+     * Service's front end leaves the caller's chain in place and adds itself. Assuming either one is
+     * exactly how a per-address throttle that never accumulated reached production (release report
+     * 2026-12-19, F11). One call from the real edge settles it: read `chosen_class` — `public` means
+     * the counter is tracking a caller, anything else means CF_TRUSTED_PROXIES still needs the
+     * front-end ranges.
+     *
+     * No address is returned. An IP is a person's position on the network, so only its class and a
+     * truncated fingerprint leave the process, and the door is token-guarded regardless.
+     *
+     * `address_headers` answers the question one sample cannot: of the headers this platform writes,
+     * which one holds the caller. `tools/ip-chain-check.js` calls this door repeatedly from one machine
+     * and compares the digests — the header whose digest holds steady is the caller, and the ones that
+     * change are hops that must not be charged to.
+     */
+    public function ipShape(Request $request): Response
+    {
+        $this->guard($request);
+
+        $shape = $request->clientIpShape();
+        $shape['address_headers'] = $request->addressHeaders();
+        $shape['verdict'] = match (true) {
+            !$shape['chosen_is_caller'] => 'the address being charged is a ' . $shape['chosen_class']
+                . ' one, not a caller: the per-address counters cannot accumulate against an attacker',
+            $shape['trusted_entries'] === 0 && $shape['hop_count'] > 0 => 'nothing is listed in CF_TRUSTED_PROXIES,'
+                . ' so X-Forwarded-For is not read and the socket peer is charged — if this platform terminates'
+                . ' requests before this service sees them, that peer changes per request, which is finding F11',
+            default => 'the address being charged is a public one, which is the pass condition for this door;'
+                . ' only a run of samples can tell a caller\'s public address from a front end\'s, and'
+                . ' tools/ip-chain-check.js is that run',
+        };
+
+        return Response::json($shape);
+    }
+
     /** POST /api/internal/users {email, full_name, password, role} → 201 {user} (ops invite). */
     public function createUser(Request $request): Response
     {

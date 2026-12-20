@@ -12,6 +12,30 @@ namespace AccoFinder\Core;
 final class Request
 {
     /**
+     * The header names that a proxy in front of this service might use for the caller, across the
+     * platforms this code has to run on (Azure's ARR writes `x-arr-clientaddr`, a CDN in front of a
+     * load balancer writes two of these and they disagree). Only the ones present are reported.
+     * Deliberately a fixed list rather than a pattern: a pattern over header names finds things like
+     * `x-forwarded-host`, which is a hostname and not an address, and a diagnostic that conflates the
+     * two is the kind of thing that produced F11.
+     */
+    private const ADDRESS_HEADERS = [
+        'x-forwarded-for',
+        'x-original-forwarded-for',
+        'x-cluster-client-ip',
+        'x-real-ip',
+        'x-arr-clientaddr',
+        'x-azure-clientip',
+        'azure-clientip',
+        'x-client-ip',
+        'client-ip',
+        'cf-connecting-ip',
+        'true-client-ip',
+        'fastly-client-ip',
+        'x-nocd-remote-addr',
+    ];
+
+    /**
      * @param array<string, mixed>  $query
      * @param array<string, mixed>  $body
      * @param array<string, string> $headers lower-cased header name => value
@@ -189,41 +213,90 @@ final class Request
     /**
      * Who asked for this, for throttling and audit only — never for authorisation.
      *
-     * X-Forwarded-For is client-supplied all the way up the chain except for the hop
-     * appended by the proxy nearest to us, so only that right-most entry can be
-     * believed, and only when the direct peer is a proxy-shaped address (loopback or
-     * a private/link-local network). Previously the left-most entry was taken, which
-     * meant any caller could rotate the header to enter an unlimited number of fresh
-     * throttle buckets. Recorded on reset links, never trusted for authorisation.
+     * The rule lives in `ClientAddress`: the header is read only when the peer is a proxy we
+     * believe, and then the chain is walked right-to-left, skipping entries that are themselves
+     * trusted proxies, until an entry is reached that is not ours to believe. That is the caller.
+     *
+     * It used to stop at the right-most entry, on the reasoning that only the nearest proxy's hop
+     * can be trusted. On Azure App Service that hop is a front-end address that changes per request,
+     * so twelve failed sign-ins from one laptop made twelve separate throttle buckets and the
+     * per-address limit never engaged (release report 2026-12-19, F11). The walk keeps the anti-spoof
+     * property — a forged left-most entry is never reached — and counts the caller instead.
      */
     public function clientIp(): string
     {
-        $remote = trim((string) ($this->server['REMOTE_ADDR'] ?? ''));
-        $forwarded = (string) ($this->header('x-forwarded-for') ?? '');
-
-        if ($forwarded !== '' && $this->isProxyPeer($remote)) {
-            $hops = array_values(array_filter(
-                array_map('trim', explode(',', $forwarded)),
-                static fn (string $hop): bool => $hop !== '',
-            ));
-            $nearest = end($hops);
-            if (is_string($nearest) && $nearest !== '') {
-                return substr($nearest, 0, 64);
-            }
-        }
-
-        return substr($remote, 0, 64);
+        return ClientAddress::fromRequest(
+            trim((string) ($this->server['REMOTE_ADDR'] ?? '')),
+            (string) ($this->header('x-forwarded-for') ?? ''),
+        );
     }
 
-    /** Loopback, link-local or private: the only addresses whose XFF we can believe. */
-    private function isProxyPeer(string $remote): bool
+    /**
+     * What the reader actually saw, for `GET /api/internal/ip-shape` and for the warning that fires
+     * when the estate is counting a platform address instead of a caller. Addresses are never
+     * returned: an IP is a person's location on the network, so only its class and a fingerprint
+     * leave this process.
+     *
+     * @return array<string, mixed>
+     */
+    public function clientIpShape(): array
     {
-        $remote = trim($remote, '[]');
-        if ($remote === '') {
-            return false;
+        $peer = trim((string) ($this->server['REMOTE_ADDR'] ?? ''));
+        $forwarded = (string) ($this->header('x-forwarded-for') ?? '');
+        $hops = ClientAddress::hops($forwarded);
+        $settings = ClientAddress::settings();
+        $chosen = $this->clientIp();
+
+        return [
+            'peer_class' => ClientAddress::classOf($peer),
+            'peer_trusted' => ClientAddress::isProxyPeer($peer, $settings['trusted']),
+            'hop_count' => count($hops),
+            'hop_classes' => array_map([ClientAddress::class, 'classOf'], $hops),
+            'hop_fingerprints' => array_map([ClientAddress::class, 'fingerprint'], $hops),
+            'strategy' => $settings['strategy'],
+            'trusted_entries' => count($settings['trusted']),
+            'chosen_class' => ClientAddress::classOf($chosen),
+            'chosen_fingerprint' => ClientAddress::fingerprint($chosen),
+            'chosen_is_caller' => ClientAddress::classOf($chosen) === 'public',
+        ];
+    }
+
+    /**
+     * Every header this request carries that claims to name an address, as classes and digests.
+     *
+     * This exists because the question that produced finding F11 — which header does this platform
+     * actually write, and does it hold the caller or the previous proxy — could not be settled from
+     * the documentation, and guessing wrong about it is exactly what made twelve counters out of one
+     * laptop. So the answer is measured instead: `tools/ip-chain-check.js` calls this a dozen times
+     * from one machine and reports which header's digest holds steady (that one is the caller) and
+     * which ones rotate (those are platform hops that must not be charged to).
+     *
+     * Names are safe to echo and addresses are not, so nothing here returns a value: each candidate
+     * becomes the same two facts every diagnostic in this file uses. `entries` is how many addresses
+     * the header carries, which is the difference between a front end that replaced the value and one
+     * that appended to it — the single fact that decides whether a left-most reading is safe here.
+     *
+     * @return array<string, array{class: string, fingerprint: string, entries: int}>
+     */
+    public function addressHeaders(): array
+    {
+        $seen = [];
+        foreach (self::ADDRESS_HEADERS as $name) {
+            $value = (string) ($this->headers[$name] ?? '');
+            if (trim($value) === '') {
+                continue;
+            }
+
+            $hops = ClientAddress::hops($value);
+            $first = $hops[0] ?? '';
+            $seen[$name] = [
+                'class' => ClientAddress::classOf($first),
+                'fingerprint' => ClientAddress::fingerprint($first),
+                'entries' => count($hops),
+            ];
         }
 
-        return filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+        return $seen;
     }
 
     public function host(): string

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AccoFinder\Services;
 
 use AccoFinder\Core\CodeHash;
+use AccoFinder\Core\ClientAddress;
 use AccoFinder\Core\Config;
 use AccoFinder\Core\Database;
 use AccoFinder\Core\HttpException;
@@ -52,6 +53,14 @@ final class AuthService
     /** One wording for a wrong code and for no code at all: the answers stay indistinguishable. */
     private const CODE_WRONG_MESSAGE = 'That code is wrong or has expired.';
     private const CODE_LOCKED_MESSAGE = 'Too many wrong tries with that code. Request a new one and try again.';
+
+    /**
+     * Whether this worker process has already complained about the address it charges counters
+     * to. The answer is a property of the deployment, not of the request, so saying it once per
+     * process is enough — and saying it per request would bury the real warnings beside it.
+     * A restart clears it, which is the point: changing CF_TRUSTED_PROXIES needs a restart anyway.
+     */
+    private static bool $addressShapeWarned = false;
 
     /**
      * `$db` is here for one reason: a transition that writes through two repositories at
@@ -834,6 +843,8 @@ final class AuthService
     /** Charges a created account to the address that created it. */
     private function noteSignup(string $clientIp): void
     {
+        $this->warnAddressShape($clientIp);
+
         $this->throttle->registerFailure(
             $this->throttle->signupAddressBucket($clientIp),
             max(1, $this->config->int('CF_SIGNUP_WINDOW_MINUTES', 60)) * 60,
@@ -863,9 +874,17 @@ final class AuthService
         ]);
     }
 
-    /** Charges a bad credential pair to the account and to the address it came from. */
+    /**
+     * Charges a bad credential pair to the account and to the address it came from.
+     *
+     * `login|address` is charged even when it is known to be useless, and the warning below exists
+     * so that "useless" is never again invisible: the per-address limit is a defence in depth behind
+     * the per-account one, and it reads as working whether or not the address is anybody's.
+     */
     private function noteFailedLogin(string $email, string $clientIp): void
     {
+        $this->warnAddressShape($clientIp);
+
         $window = max(1, $this->config->int('CF_LOGIN_WINDOW_MINUTES', 15)) * 60;
         $block = max(1, $this->config->int('CF_LOGIN_BLOCK_MINUTES', 15)) * 60;
 
@@ -885,6 +904,51 @@ final class AuthService
         if ($account['retry_after'] > 0 || $address['retry_after'] > 0) {
             $this->logger->warn('login locked after ' . $account['attempts'] . ' failed attempt(s) for ' . $email);
         }
+    }
+
+    /**
+     * Says the quiet thing out loud: an address counter only defends anything if the address is
+     * somebody's, and there are two ways for it not to be.
+     *
+     * Both branches below are certain from the single value in hand. The third failure mode — an
+     * address that is public but belongs to the platform, and rotates between requests, which is
+     * exactly what production did on 2026-12-19 (release report F11) — cannot be told from a
+     * caller's public address by looking at one request, so no log line claims to know it. That one
+     * is settled across requests instead: `GET /api/internal/ip-shape` reports the class of every
+     * hop a live request carries, and `tools/ip-chain-check.js` asks that door N times from one
+     * machine and counts how many different callers it is told about. The digest it counts is the
+     * same 12-hex prefix this class writes into `login|address|…`, so distinct digests are distinct
+     * buckets: one bucket over N requests is the pass condition, N buckets over N requests is F11,
+     * and a chosen class that is not public is the other half of the finding — which that tool
+     * prints as its own line, and which no single request can be made to confess.
+     *
+     * Silent in dev, where every request does arrive from loopback through the local gateway and
+     * that is the expected answer rather than a finding.
+     */
+    private function warnAddressShape(string $clientIp): void
+    {
+        if (self::$addressShapeWarned || $this->config->isDev()) {
+            return;
+        }
+
+        $class = ClientAddress::classOf($clientIp);
+        if ($class === 'public') {
+            return;
+        }
+        self::$addressShapeWarned = true;
+
+        if ($class === 'invalid') {
+            $this->logger->warn('the per-address login and sign-up limits are inactive: a request reached the '
+                . 'service with no usable peer address, so every address bucket resolves to none and is dropped. '
+                . 'Make REMOTE_ADDR reach PHP (fastcgi_param / proxy_set_header X-Real-IP is not enough).');
+
+            return;
+        }
+
+        $this->logger->warn('the per-address login and sign-up limits are charging a ' . $class . ' address, which '
+            . 'is a machine on a network rather than a caller: everyone behind that hop shares one counter, so a '
+            . 'single attacker is counted as many. Name the addresses whose forwarding headers may be read in '
+            . 'CF_TRUSTED_PROXIES; GET /api/internal/ip-shape reports the hop classes to put in it.');
     }
 
     /**
