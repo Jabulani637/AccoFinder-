@@ -33,10 +33,20 @@
  * The mailbox has no default here and none anywhere else in this repository: brief §4 forbids inventing it, so a
  * missing CF_OPS_BASE_EMAIL is an error that names the variable rather than a placeholder that quietly becomes
  * a permanent account. The password is not an argument either — argv is visible in a process list and pasted
- * into shell history. In PowerShell a value that is never echoed can be set for one run with:
+ * into shell history. In PowerShell it can be set for one run through a prompt that masks the keystrokes. Note
+ * that a bare `Read-Host` ECHOES what is typed, so the SecureString form below is the only one that never
+ * reaches the screen, the console buffer or a transcript:
  *
- *   $env:CF_OPS_BASE_PASSWORD = Read-Host 'platform password'      # typed blind
+ *   $sec = Read-Host 'platform password' -AsSecureString
+ *   $env:CF_OPS_BASE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+ *       [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
  *   node tools/ops-base.mjs bootstrap --yes
+ *   Remove-Item Env:CF_OPS_BASE_PASSWORD; $sec = $null   # clear both before closing the window
+ *
+ * It is deliberately not an App Setting: no service reads a base-account password from the environment
+ * (measured across the service sources), the account desk hashes it at `AuthService::createSystemAccount`, and a
+ * permanent plaintext copy in Azure would outlive every rotation and reach anyone holding the desk's publish
+ * profile. The only bootstrap secret that belongs in Azure is CF_OPS_BOOTSTRAP_TOKEN, and §9 removes it after.
  *
  * Every write command refuses to run without --yes, because "created once, by design" is the whole point: the
  * row this tool makes cannot be removed afterwards, and it will not be removed by a second thought.
