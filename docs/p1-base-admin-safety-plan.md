@@ -268,7 +268,7 @@ and is precisely why step 3's first output line is the number the window is sche
 ### The control that shows the tool is capable of failing
 
 The two migration lines that refuse a base-account delete and refuse an ordinary account promoting itself
-were switched off, and the same command was run again: **P5 through P9 went red and the tool exited 1**,
+were switched off, and the same command was run again: **P5 through P11 went red — seven findings — and the tool exited 1**,
 naming `the AccoFinder base account cannot be removed` as *accepted (1 row)* — which is the exact catastrophe
 §2 is about. That log reads 7 findings and contains no `25P02` at all (`.scratch/qa/21-rehearse-2026-12-20T20-40-06-749Z.log`), which is how I can say those seven were real guard answers rather
 than the harness bug again: the broken first run logged 12 findings and twelve `current transaction is
