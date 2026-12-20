@@ -97,7 +97,13 @@ class Config {
       port: Number(pick('CF_DB_PORT', 5433)),
       database: pick('CF_DB_NAME', 'accofinder'),
       user: pick('CF_DB_USER', 'acco_service'),
-      password: pick('CF_DB_PASSWORD', 'acco_service_dev'),
+      /* No compiled-in password. The literal that stood here was this repository's development login —
+         published in a public repo and shipped in six service trees until 2026-12-20, and never what the
+         live desks used, because each carries its own 32-character CF_DB_PASSWORD (measured through ARM by
+         name and length, values not read). Unset now yields an empty password. The old value is not quoted
+         here: it is still the password in the local `.env` files, and the pre-push secret gate matches
+         staged text against them by value. */
+      password: pick('CF_DB_PASSWORD', ''),
       max: Number(pick('CF_DB_POOL_MAX', 6)),
       /* CF_DB_SSL takes disable / require / no-verify / verify-full, the same vocabulary
          tools/db-apply.js and the other services use. Unset means TLS on for any host that is not
