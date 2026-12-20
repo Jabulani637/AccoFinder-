@@ -134,3 +134,69 @@ undeletable. Everything before it is reversible by design.
 4. **Whether stage 0's commits get pushed as a batch or one at a time** — pushing account and ops in one commit
    series would deploy both desks in the same window, which breaks the one-desk-per-pass rule. Recommendation:
    commit all four, then push in the stage order above, waiting for health between them.
+
+## 6. What the gates produced tonight (measured 19:35Z–20:15Z)
+
+### Stage 0 is committed and deliberately not pushed
+
+| commit | area | scanner line at staging |
+| --- | --- | --- |
+| `403a049` | `db/schema.sql` + both migrations and both rollbacks | `clean: 5 file(s) scanned` |
+| `7bad4c9` | `services/account` — the doors, the model, the repositories, 1,527 lines of cases | `clean: 13 file(s) scanned` |
+| `5f7967e` | `services/ops` — the console, the register, the inbox, two test files | `clean: 13 file(s) scanned` |
+| `2729590` | `shared/ui/navbar.js` — the inbox leading both admin tiers | `clean: 1 file(s) scanned` |
+| `5a8a785` | `tools/ops-base.mjs`, `tools/verify-inbox-counts.mjs` | `clean: 2 file(s) scanned` |
+| `8948d6c` | the four runbook/evidence docs | `clean: 4 file(s) scanned` |
+
+Six, not the four the plan listed, because the tree also held the inbox tooling, the operator scripts and the
+navbar door — each of which is inert for deployment and deserves its own message rather than being buried in
+the account commit.
+
+**`git push` at this point would deploy account and ops in the same window**, because these commits touch both
+services' trees and each desk's workflow keys on its own path. The push is therefore not one action but the
+stage 3 and stage 4 rows of §4, in that order, with a health sweep between them.
+
+### G2 — the negative control, three breaks, all named
+
+Each break was made, the base-account block was run with `--only=Stage`, and the file was restored with
+`git checkout --` immediately after. The tree is byte-identical to `8948d6c:HEAD`, which is the same tree that
+measured **63 passed, 0 failed** at 19:35Z.
+
+| break | where | cases that went red | run |
+| --- | --- | --- | --- |
+| `RAISE EXCEPTION` → `RAISE NOTICE`, five of them | `account.protect_system_user()` in the migration | **1.8, 1.9, 1.10, 1.11, 1.13, 1.15, 1.16, 1.17** | 11 passed, 8 failed, 74.2 s → `.scratch/qa/20-g2-control1.log` |
+| `guardNotProtectedAccount()` returns before reading `isSystem` | `services/account/src/Services/AuthService.php:2465` | **1.9, 1.10, 1.17** | 16 passed, 3 failed, 139.3 s → `.scratch/qa/20-g2-control2.log` |
+| `guardBootstrapToken()` returns before comparing either secret | `services/account/src/Services/AuthService.php:2185` | **1.2, 1.12, 1.16** | 16 passed, 3 failed, 137.8 s → `.scratch/qa/20-g2-control3.log` |
+
+The interesting part is the middle row. With the database trigger intact and only the PHP guard removed, three
+cases still fail — and with the trigger neutered and the PHP guard intact, five other cases fail. Neither layer
+is doing all the work, and the suite can see each one missing. That is defence in depth measured rather than
+claimed, which is what §11Z's rule asks of a green suite.
+
+### G3 — the eight desks that read the session payload
+
+`User::toSessionArray()` publishes the new key (`services/account/src/Models/User.php:242`, with the reasoning
+in the comment above it: it is not a capability, so it is not inside `capabilities()`), and
+`GET /api/session/validate` returns that array. Every caller was read for whether an unexpected key can break
+it:
+
+| desk | what it does with the payload | verdict |
+| --- | --- | --- |
+| ops | `is_system: IdentityClient.flag(raw.is_system)` (`src/core/IdentityClient.js:342`) | consumes it, coerced |
+| staff, provider, notify, payments, portal | named-field reads — `Array.isArray(raw.capabilities)`, plus a `says(key)` helper that answers for a payload that predates the key (e.g. `services/staff/src/core/IdentityClient.js:88`) | inert |
+| web | reads `user.suspended` and caches the user (`src/core/IdentityClient.js:303`) | inert |
+| chat | merges two shapes and treats the second lookup as best-effort so a missing field "must never lock anybody out of their own chat" (`app/core/identity_client.py` docstring) | inert |
+| maps | no call to `/api/session/validate` anywhere in the service | not involved |
+
+A grep for strict shape rejection across those files returns seven hits, all of them the literal
+`'use strict'` on line 1 — a module directive, not a validator. So the added key is consumed by the one desk
+that needs it and ignored by the rest, and the "employees cannot log in" risk does not come from payload
+shape.
+
+### One thing that is not mine, found in the tree
+
+`services/ops/test/inbox.test.js` — 35,481 bytes, modified 20:13Z, i.e. *after* the ops commit at §6 stage 0 —
+appeared in the working tree while the control runs were going. It is not a file I wrote. It passes 25/25
+(`node --test --test-concurrency=1 test/inbox.test.js`). It has been left untracked on purpose: committing
+another writer's in-flight file into a history that writer has not seen is how work gets silently claimed and
+later reverted. Whoever is driving the inbox feature should commit their own test.
