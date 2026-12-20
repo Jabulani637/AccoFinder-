@@ -1,0 +1,274 @@
+<%- include('partials/header', { title, user, active: 'inbox' }) %>
+
+<%
+  /*
+    The approvals inbox. Everything on this page comes from `ops.pending_item`, which is this host's own cache of
+    what each desk reported on the last reconcile pass — never a live read of six neighbours, and never a decision.
+    The two things a reviewer needs from it are "what is owed, oldest first" and "who is already on it"; the owning
+    desk is where the item is actually settled, and every row links there.
+
+    Words the table's CHECK allows (db/migrations/2026-12-20-approvals-inbox.sql §1). A kind is a filter chip, not a
+    text box: any other word answers an empty table, which on a queue page reads as a quiet day.
+  */
+  const priorityTone = { urgent: 'cf-status-rejected', high: 'cf-status-rejected' };
+  const kept = { kind };
+  const kindLink = (value) => `/admin/inbox${fmt.qs({ ...kept, kind: value })}`;
+  const pageLink = (next) => `/admin/inbox${fmt.qs({ ...kept, page: next > 1 ? next : '' })}`;
+  const pages = Math.max(1, Math.ceil(((totals.pending || 0)) / perPage));
+  const holder = (row) => row.claimed_name || (row.claimed_by ? '#' + row.claimed_by : '');
+  /* `row.mine` comes from InboxService, which asks the same question the release guard asks: whose claim is this?
+     The view cannot answer it from `claimed_by` alone, because that column carries an `ops.staff_account.id` — and
+     the register has no row for most claimants yet, so the id is null and only the recorded name identifies them.
+     A tooltip that promised "Release your claim" over somebody else's name would be a refusal a click later. */
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Approvals inbox</h1>
+    <p class="muted small">
+      One queue of every decision AccoFinder owes somebody, with its age and who has taken it up: desk applications,
+      listing reviews, provider verifications, mandates to sign, support tickets, and decisions that never reached
+      the desk they were meant for. Nothing is decided here. Each row opens the page that owns it, and the owning
+      desk is where approve, reject, verify or refund still happen.
+      <span class="cf-chip">aggregate only</span>
+    </p>
+  </div>
+  <div class="row">
+    <% if (mayClaim) { %>
+      <form method="post" action="/admin/inbox/recount" class="cf-form">
+        <input type="hidden" name="kind" value="<%= kind %>">
+        <button class="cf-btn cf-btn-sm" type="submit">Recount now</button>
+      </form>
+    <% } %>
+    <a class="cf-btn cf-btn-sm" href="/admin/applications">Desk applications</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/review">Listing queue</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/providers">Provider board</a>
+    <a class="cf-btn cf-btn-sm" href="/support">Support</a>
+  </div>
+</div>
+
+<% if (error) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+<% } %>
+<% if (notice) { %>
+  <div class="cf-card cf-flash" role="status"><%= notice %></div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">What each desk owes</div>
+  <div class="cf-card-sub">
+    <% /* CF_INBOX_INTERVAL_MS=0 is a supported setting, not a number to print: with the timer off the queue moves
+           only when a person presses the button, and "every 0 seconds" would promise a rebuild that never comes. */ %>
+    Counts read from this console's own cache, <%= limits.intervalMs
+      ? `rebuilt every ${Math.round(limits.intervalMs / 1000)} seconds`
+      : 'rebuilt when somebody presses Recount now — this console has no timer' %>.
+    A desk that could not be read keeps its items and is named below — an unread desk is not an empty one, and the
+    two never look the same on this page.
+  </div>
+  <div class="cf-card-sub" style="margin-top:.6rem">
+    <a class="cf-btn cf-btn-sm <%= kind ? '' : 'cf-btn-primary' %>" href="<%= kindLink('') %>">
+      All <%= fmt.count(totals.pending || 0) %> owed
+    </a>
+    <% for (const row of kinds) { %>
+      <a class="cf-btn cf-btn-sm <%= kind === row.kind ? 'cf-btn-primary' : '' %>" href="<%= kindLink(row.kind) %>"
+         title="<%= row.note %>">
+        <%= row.words %> · <%= fmt.count(row.open) %>
+        <% if (row.claimed) { %> (<%= fmt.count(row.claimed) %> claimed)<% } %>
+        <% if (row.raised) { %> · <%= fmt.count(row.raised) %> raised<% } %>
+      </a>
+    <% } %>
+    <% if (kind) { %><a class="cf-btn cf-btn-sm" href="/admin/inbox">Clear filter</a><% } %>
+  </div>
+  <div class="cf-table-wrap" style="margin-top:.75rem">
+    <table class="cf-table">
+      <thead>
+        <tr><th>Desk</th><th>Owed</th><th>Claimed</th><th>High / urgent</th><th>Oldest</th><th>Last read</th><th>Settled</th><th>Its own page</th></tr>
+      </thead>
+      <tbody>
+        <% for (const row of kinds) { %>
+          <tr>
+            <td>
+              <div class="cf-row-title"><%= row.words %></div>
+              <div class="small muted"><code><%= row.kind %></code> · <%= row.note %></div>
+              <% if (row.failed) { %>
+                <div class="small"><span class="cf-status cf-status-rejected">could not be read</span>
+                  <span class="muted"><%= fmt.truncate(row.error, 90) %></span></div>
+              <% } else if (row.stale) { %>
+                <div class="small"><span class="cf-chip">not read this pass</span>
+                  <span class="muted">the number below is the last one this desk reported</span></div>
+              <% } %>
+            </td>
+            <td class="cf-num"><%= fmt.count(row.open) %></td>
+            <td class="cf-num"><%= fmt.count(row.claimed) %></td>
+            <td class="cf-num"><%= fmt.count(row.raised) %></td>
+            <td class="small muted" title="<%= fmt.dateTime(row.oldest) %>"><%= row.oldest ? fmt.ago(row.oldest) : '—' %></td>
+            <td class="small muted"><%= row.last_read ? fmt.ago(row.last_read) : 'never' %></td>
+            <td class="cf-num"><%= fmt.count(row.settled) %></td>
+            <td class="cf-num">
+              <% if (row.openable) { %>
+                <a class="cf-btn cf-btn-sm" href="<%= kindLink(row.kind) %>">Show</a>
+              <% } else { %>
+                <span class="cf-chip" title="The <%= row.door %> door owns this desk — you are listed for awareness only">
+                  needs the <%= row.requires %> tier
+                </span>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">
+    <%= fmt.count(rows.length) %> item<%= rows.length === 1 ? '' : 's' %> on this page
+    <% if (kind) { %> · <%= (kinds.find((k) => k.kind === kind) || {}).words || kind %><% } %>
+  </div>
+  <div class="cf-card-sub">
+    Oldest owed first, across every desk<%= kind ? ' of this kind' : '' %>. An item is promoted to
+    <em>high</em> at <%= limits.staleHours %> hours and <em>urgent</em> at <%= limits.staleHours * 2 %>, or at
+    <%= limits.giveUpAttempts %> delivery attempts, whichever comes first — a desk's own priority is a floor, never a
+    ceiling.
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>Owed for</th><th>Desk</th><th>Item</th><th>Who asked</th><th>Priority</th>
+          <th>Claimed by</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!rows.length) { %>
+          <tr><td colspan="7" class="cf-empty">
+            <% if (kind) { %>
+              Nothing of this kind is owed. The desk was read
+              <%= ((kinds.find((k) => k.kind === kind) || {}).last_read) ? fmt.ago(kinds.find((k) => k.kind === kind).last_read) : 'never' %> —
+              reload, or Recount now, if you expected something here.
+            <% } else if (totals.pending) { %>
+              <%= fmt.count(totals.pending) %> item(s) are owed and none show on page <%= page %>. Turn the page.
+            <% } else { %>
+              Nothing is owed. That is only an answer if the desk strip above reads fresh: an unread desk keeps its
+              items rather than clearing them.
+            <% } %>
+          </td></tr>
+        <% } %>
+        <% for (const row of rows) { %>
+          <% const meta = kinds.find((k) => k.kind === row.kind) || {}; %>
+          <tr>
+            <td>
+              <div title="<%= fmt.dateTime(row.age_anchor) %>"><%= fmt.ago(row.age_anchor) %></div>
+              <div class="small muted"><%= Math.round(row.age_hours) %> h · seen <%= fmt.ago(row.last_seen_at) %></div>
+            </td>
+            <td><a class="small" href="<%= kindLink(row.kind) %>"><%= meta.words || row.kind %></a></td>
+            <td>
+              <div class="cf-row-title">
+                <% if (row.openable && row.desk_path) { %>
+                  <a href="<%= row.desk_path %>"><%= fmt.truncate(row.subject_label, 70) %></a>
+                <% } else { %>
+                  <%= fmt.truncate(row.subject_label, 70) %>
+                <% } %>
+              </div>
+              <div class="small muted">
+                <% if (row.openable && row.desk_path) { %>
+                  <%= row.desk_path %>
+                <% } else { %>
+                  this reader cannot open the owning page — it is listed so nobody loses it
+                <% } %>
+              </div>
+            </td>
+            <td class="small">
+              <% if (row.actor_user_id) { %>account #<%= row.actor_user_id %><% } else { %>—<% } %>
+            </td>
+            <td>
+              <span class="cf-chip <%= priorityTone[row.priority] || '' %>"><%= row.priority %></span>
+            </td>
+            <td class="small">
+              <% if (row.state === 'claimed') { %>
+                <%= holder(row) %> <span class="muted">· <%= fmt.ago(row.claimed_at) %></span>
+              <% } else { %>
+                <span class="muted">unclaimed</span>
+              <% } %>
+            </td>
+            <td class="cf-num">
+              <form method="post" action="/admin/inbox/<%= row.id %>/<%= row.state === 'claimed' ? 'release' : 'claim' %>" class="cf-form">
+                <% /* The redirect returns to the view the reader was in — the open filter, not this row's kind. A
+                       claim made from "All 3 owed" that landed them on one desk would move the page under their feet. */ %>
+                <input type="hidden" name="kind" value="<%= kind %>">
+                <button class="cf-btn cf-btn-sm" type="submit"
+                        title="<%= row.state === 'claimed'
+                          ? (row.mine ? 'Release your claim'
+                            : (mayAdmin ? `Clear ${holder(row)}’s claim` : `${holder(row)} has this — only they or an administrator can release it`))
+                          : 'Put your name on this so nobody else picks it up' %>">
+                  <%= row.state === 'claimed' ? 'Release' : 'Claim' %>
+                </button>
+              </form>
+              <% if (row.state === 'claimed' && !mayAdmin && !row.mine) { %>
+                <% /* The route admits a reviewer, and the service lets them release only a claim that names them.
+                      The refusal is the honest outcome rather than a button hidden on a guess about a name. */ %>
+                <div class="small muted">released by its holder, or by an administrator</div>
+              <% } %>
+              <% if (mayAdmin) { %>
+                <form method="post" action="/admin/inbox/<%= row.id %>/void" class="cf-form"
+                      onsubmit="return confirm('Take this out of the queue? The owning desk still reports it pending — the next pass that sees it owed brings it back.')">
+                  <input type="hidden" name="kind" value="<%= kind %>">
+                  <input class="cf-input" name="reason" maxlength="200" required
+                         style="max-width:11rem" placeholder="why?">
+                  <button class="cf-btn cf-btn-sm" type="submit">Not actionable</button>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (pages > 1 || page > 1) { %>
+    <div class="cf-card-foot">
+      <div class="row wrap">
+        <% if (page > 1) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(page - 1) %>">&larr; Previous</a><% } %>
+        <span class="muted small"><%= fmt.count(totals.pending || 0) %> owed across every desk · page <%= page %> of <%= pages %></span>
+        <% if (page < pages) { %><a class="cf-btn cf-btn-sm" href="<%= pageLink(page + 1) %>">Next &rarr;</a><% } %>
+      </div>
+    </div>
+  <% } %>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">What this page cannot do, and what it keeps</div>
+  <div class="cf-card-sub">
+    There is no approve button here on purpose. A claim records who the queue thinks is working an item; it locks
+    nothing, and the owning desk still decides whoever arrives there first. An item leaves the queue when the desk
+    stops reporting it: <em>done</em> if somebody had claimed it, <em>void</em> with a reason if nothing did.
+    <% if (mayAdmin) { %>
+      "Not actionable" voids an item by hand — it is for a row that should never have been queued, and the next pass
+      brings it back if the desk still owes it.
+    <% } else { %>
+      Taking an item out of the queue by hand is the administrator tier.
+    <% } %>
+    Settled rows are kept for <%= limits.retentionDays %> days, then cleared by a person rather than a timer.
+  </div>
+  <div class="cf-card-sub" style="margin-top:.6rem">
+    <% if (lastPass) { %>
+      Last pass <%= fmt.ago(lastPass.at) %> (<%= lastPass.trigger %>) ·
+      <%= lastPass.failed ? `${lastPass.failed} desk(s) unread` : 'every desk read' %>
+    <% } else { %>
+      No pass has run since this console started — the counts below come from the rows' own last-seen stamps.
+    <% } %>
+    · table holds <%= fmt.count(totals.total) %> row(s), <%= fmt.count(totals.voided) %> of them voided
+    (first built <%= totals.first_run ? fmt.date(totals.first_run) : '—' %>).
+  </div>
+  <% if (mayAdmin) { %>
+    <div class="cf-card-sub" style="margin-top:.6rem">
+      <form method="post" action="/admin/inbox/prune" class="cf-form"
+            onsubmit="return confirm('Delete settled items older than <%= limits.retentionDays %> days? The owning desks keep their own history; this only clears this console’s copy.')">
+        <input type="hidden" name="kind" value="<%= kind %>">
+        <button class="cf-btn cf-btn-sm" type="submit">Clear settled items</button>
+      </form>
+    </div>
+  <% } %>
+</section>
+
+<%- include('partials/footer') %>

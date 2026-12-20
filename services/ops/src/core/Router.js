@@ -99,7 +99,7 @@ class Router {
 
   register() {
     const { auth, dashboard, staff, invite, frontDesk, housekeeping, documents, finance, agencies, statements, leads, support, applications } = this.c;
-    const { users, providers, review, audit } = this.c;
+    const { users, providers, review, audit, inbox } = this.c;
     const h = Router.wrap;
 
     // --- platform endpoints every AccoFinder service exposes -----------------
@@ -240,6 +240,21 @@ class Router {
     // including the attempts that were refused. Nothing here mutates, so nothing here needs the write tier.
     this.http.get('/admin/audit', this.boardPage(), h(audit.index));
     this.http.get('/api/admin/audit', this.boardApi(), h(audit.api));
+
+    // --- the approvals inbox (docs/ops-stage-2-approvals-inbox.md §5.2) ------
+    // Read on the back-office tier: a reviewer who cannot see the queue cannot work it, and the page decides
+    // nothing, so there is nothing here for the write tier to protect. The three writes are claims against this
+    // host's own cache (`ops.pending_item`) rather than decisions about a customer's row — which is why `claim`
+    // and `release` sit at the read tier with the form proof, and only `void` (an item a desk still reports as
+    // owed, removed by hand) and `prune` (rows deleted) ask for the administrator door. `InboxService` re-checks
+    // both of those, so the guards are not the only thing holding the line.
+    this.http.get('/admin/inbox', this.boardPage(), h(inbox.index));
+    this.http.post('/admin/inbox/recount', [this.app.formCsrf(), ...this.boardPage()], h(inbox.recount));
+    this.http.post('/admin/inbox/:id([0-9]+)/claim', [this.app.formCsrf(), ...this.boardPage()], h(inbox.claim));
+    this.http.post('/admin/inbox/:id([0-9]+)/release', [this.app.formCsrf(), ...this.boardPage()], h(inbox.release));
+    this.http.post('/admin/inbox/:id([0-9]+)/void', this.adminPage(), h(inbox.void));
+    this.http.post('/admin/inbox/prune', this.adminPage(), h(inbox.prune));
+    this.http.get('/api/admin/inbox', this.boardApi(), h(inbox.api));
 
     // --- public agency invite accept page ----------------------------------
     this.http.get('/agency-invite/:token([0-9a-fA-F]{48})', h(agencies.invitePage));

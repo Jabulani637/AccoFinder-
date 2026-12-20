@@ -3,7 +3,7 @@
 
 <div class="cf-page-head">
   <div>
-    <h1 class="cf-page-title"><%= u.full_name %></h1>
+    <h1 class="cf-page-title"><%= u.full_name %><% if (u.is_platform) { %> <span class="cf-chip">AccoFinder’s own account</span><% } %></h1>
     <p class="muted small">Account #<%= u.id %> · role word <strong><%= u.role %></strong> ·
       <span class="cf-status cf-status-<%= u.is_suspended ? 'rejected' : (u.is_verified === false ? 'submitted' : 'live') %>"><%= u.state_label %></span>
       <% if (u.created_at) { %> · joined <%= fmt.date(u.created_at) %><% } %></p>
@@ -88,6 +88,68 @@
 
 <section class="cf-card cf-ops-section">
   <div class="cf-card-title">Actions</div>
+  <% if (u.is_platform) { %>
+    <% /* The platform account, as brief §2.2 asks it to be rendered: distinguished, and with nothing on this page
+           that could unmake it. The controls are absent rather than disabled — a greyed button invites an operator
+           to hunt for the checkbox that unlocks it, and there is no such checkbox. account refuses the write and
+           the trigger behind it refuses the SQL, so this desk offers neither. */ %>
+    <div class="cf-card-sub">This account is AccoFinder itself, not a person who works here. Nothing on this desk can
+      suspend it, relabel it or remove it, and the database refuses those three writes even when nobody goes
+      through this page.</div>
+    <div style="padding: 0 16px 16px; display: grid; gap: 1rem">
+      <dl class="cf-kv">
+        <div><dt>Why it cannot go</dt><dd>
+          <code>account.users.is_system</code> plus the <code>account_users_protect_system</code> trigger —
+          SQLSTATE 42501 for delete, suspend, demotion and flag removal, 23505 for anybody else trying to become it.
+        </dd></div>
+        <% const kit = profile.platform; %>
+        <div><dt>Recovery sheet</dt><dd>
+          <% if (!kit) { %>
+            <span class="cf-hint">The identity service could not be asked, so this desk cannot say how many codes
+              are left. It is not saying “none”.</span>
+          <% } else if (!kit.exists) { %>
+            <span class="cf-hint">No platform account exists in this estate yet.</span>
+          <% } else { %>
+            <% const sheet = (kit.recovery && kit.recovery.kits && kit.recovery.kits.length) ? kit.recovery.kits[0] : null; %>
+            <% if (sheet) { %>
+              <strong><%= sheet.valid %> of <%= sheet.total %></strong> codes still work
+              <span class="muted small">(kit <code><%= sheet.kit_id %></code>, issued
+                <%= sheet.issued_at ? fmt.dateTime(sheet.issued_at) : '—' %>,
+                <%= sheet.used %> spent, <%= sheet.voided %> voided,
+                expires <%= sheet.expires_at ? fmt.dateTime(sheet.expires_at) : 'never' %>)</span>
+              <% if (kit.recovery.spent_last_24h) { %>
+                <div class="cf-hint"><%= kit.recovery.spent_last_24h %> code(s) spent in the last 24 hours — if that
+                  was not somebody on this team, rotate the sheet.</div>
+              <% } %>
+              <% if (kit.recovery.exhausted) { %>
+                <div class="cf-flash cf-flash-error" role="alert">Every code on the current sheet has been spent.
+                  Rotate it from an operator terminal before this account needs it.</div>
+              <% } %>
+            <% } else { %>
+              <span class="cf-hint">This account has no printed sheet.</span>
+            <% } %>
+          <% } %>
+        </dd></div>
+        <div><dt>Changing its address or password</dt><dd>
+          Both are supported, and both need the setup secret — <code>set_email</code> mints a new proof of a
+          mailbox, so it is an operator action from a terminal
+          (<code>node tools/ops-base.mjs set-email</code>), not a button on a shared desk. The password goes
+          through the member-facing reset door, the same as anybody else’s.
+        </dd></div>
+      </dl>
+      <% if (u.is_verified !== true) { %>
+        <% /* Granting verification is allowed and revoking it is not: an unverified base account cannot pass the
+               login door at all while CF_REQUIRE_VERIFIED_LOGIN is on, so the second would build a lockout out of a
+               setting nobody meant as one (services/account AuthService::adminSetVerified). */ %>
+        <form method="post" action="/admin/users/<%= u.id %>/verify" class="cf-form cf-form-inline"
+              onsubmit="return confirm('Mark the platform account’s mailbox proved by hand? Use this only when the confirmation code will not arrive — the address is where its second factor goes.')">
+          <button class="cf-btn cf-btn-primary" type="submit">Verify details</button>
+        </form>
+        <p class="cf-hint">Its mailbox is not proved yet, so it cannot sign in. Open the confirmation mail, or use the
+          button above when the mailbox itself is the thing that is broken.</p>
+      <% } %>
+    </div>
+  <% } else { %>
   <div class="cf-card-sub">Each one is an HTTP call to services/account, never a write from this desk. Suspension also revokes the member's sessions there, which is what closes every desk to them.</div>
   <div style="padding: 0 16px 16px; display: grid; gap: 1rem">
     <% if (u.is_suspended) { %>
@@ -148,6 +210,7 @@
         available to you; this is not.</p>
     <% } %>
   </div>
+  <% } %>
 </section>
 
 <section class="cf-card cf-ops-section">

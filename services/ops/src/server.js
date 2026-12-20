@@ -25,6 +25,7 @@ const { LeadRepo } = require('./repositories/LeadRepo');
 const { SupportRepo } = require('./repositories/SupportRepo');
 const { CategoryRepo } = require('./repositories/CategoryRepo');
 const { DeskSyncRepo } = require('./repositories/DeskSyncRepo');
+const { PendingItemRepo } = require('./repositories/PendingItemRepo');
 /** The register's audit trail (`staff.user_admin_log`) and the moderation log (`staff.review_log`), both moved
  *  here with the surfaces that write them. The schema prefixes stay: renaming either table would be a migration
  *  on a live database for a word, and would split the platform's history the moment one desk used the new name. */
@@ -43,6 +44,7 @@ const { LeadService } = require('./services/LeadService');
 const { SupportService } = require('./services/SupportService');
 const { ApplicationQueueService } = require('./services/ApplicationQueueService');
 const { DeskSyncService } = require('./services/DeskSyncService');
+const { InboxService } = require('./services/InboxService');
 /* The three administration surfaces that came over from the staff desk (roles brief §8): the member register, the
    provider board, listing moderation. Each is one service plus one controller, and each keeps the staff desk's
    split between what a reviewer may read and what only an administrator may change. */
@@ -68,6 +70,7 @@ const { UserAdminController } = require('./controllers/UserAdminController');
 const { ProviderController } = require('./controllers/ProviderController');
 const { ReviewController } = require('./controllers/ReviewController');
 const { AuditController } = require('./controllers/AuditController');
+const { InboxController } = require('./controllers/InboxController');
 
 /**
  * OpsPortal — composition root for services/ops (ops.accofinder.test).
@@ -114,6 +117,8 @@ class OpsPortal {
       categories: new CategoryRepo({ db: this.db }),
       /** The outbox behind a desk decision (`ops.desk_sync`), this schema's only table for it. */
       deskSync: new DeskSyncRepo({ db: this.db }),
+      /** The approvals inbox cache (`ops.pending_item`) — the only table the reconciler writes. */
+      pendingItems: new PendingItemRepo({ db: this.db }),
       /** The two administration logs, kept in the schema that created them — see repositories/AdminLogRepo.js. */
       adminLog: new AdminLogRepo({ db: this.db }),
       reviews: new ReviewRepo({ db: this.db }),
@@ -130,6 +135,22 @@ class OpsPortal {
       logger: this.logger, config: this.config,
     });
     this.deskSync = deskSync;
+
+    /**
+     * The approvals inbox (docs/ops-stage-2-approvals-inbox.md). It sits beside `deskSync` rather than inside it
+     * because the two timers answer opposite questions: the drain *pushes* a decision ops already made to a peer,
+     * the reconciler *pulls* what each desk is still waiting on and caches it here. Neither decides anything, and
+     * the inbox in particular has no route that could.
+     *
+     * `identity` goes in for the one source this host may not read with SQL — role applications live in the
+     * `account` schema, and the layering line above ("Identity is HTTP only … no query against the account
+     * schema") is what makes that source an HTTP read rather than a seventh query.
+     */
+    const inbox = new InboxService({
+      repo: this.repos.pendingItems, db: this.db, identity: this.identity,
+      logger: this.logger, config: this.config,
+    });
+    this.inbox = inbox;
 
     this.services = {
       membership: new MembershipService({
@@ -199,6 +220,12 @@ class OpsPortal {
         adminLog: this.repos.adminLog, reviews: this.repos.reviews,
         identity: this.identity, logger: this.logger,
       }),
+      /**
+       * The queue of everything the platform owes somebody. Registered as a service because the page and the
+       * timer are the same object on purpose: "recount now" runs the identical `reconcile()` the interval runs, so
+       * what a reviewer sees after clicking is what the schedule would have produced.
+       */
+      inbox,
     };
 
     this.scoped = new Scoped({ membership: this.services.membership });
@@ -229,6 +256,8 @@ class OpsPortal {
       providers: new ProviderController({ providerBoard: this.services.providerBoard }),
       review: new ReviewController({ review: this.services.listingReview }),
       audit: new AuditController({ audit: this.services.audit }),
+      /** The approvals inbox page. `config` goes in because the buttons it shows are a configured vocabulary. */
+      inbox: new InboxController({ inbox: this.services.inbox, config: this.config }),
     };
 
     this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });
@@ -249,6 +278,7 @@ class OpsPortal {
     this.router.register();
     this.server = await this.app.listen();
     this.startDeskSync();
+    this.startInboxSweep();
     this.onSignal();
     return this.server;
   }
@@ -285,6 +315,38 @@ class OpsPortal {
     return this.deskSyncTimers;
   }
 
+  /**
+   * The inbox rebuild — the same timer shape as `startDeskSync()`, for the same reasons, with one difference worth
+   * naming: this sweep only ever writes `ops.pending_item`, so switching it off costs freshness and nothing else.
+   * The queue stays readable during an outage of any peer, because the rows it shows are already here.
+   *
+   * `CF_INBOX_INTERVAL_MS=0` leaves the "recount now" button, which is what a reviewer needs while a peer desk is
+   * being restarted: six reads a minute against a service that is already struggling is not a fair price for a
+   * fresher number, and one pass by hand is worth ten that were skipped.
+   *
+   * The boot pass is deliberately slower to arrive than the drain's (15s against 5s): at restart every desk is
+   * dialling every other, and the inbox is the only timer whose absence for a quarter of a minute changes nothing
+   * for anybody.
+   */
+  startInboxSweep() {
+    const ms = this.config.inboxIntervalMs;
+    if (!ms) {
+      this.logger.info('inbox timer off (CF_INBOX_INTERVAL_MS=0) — the queue waits for the recount button');
+      return null;
+    }
+    const sweep = () => this.inbox.reconcile({ trigger: 'timer' })
+      .catch((err) => this.logger.error(`inbox sweep threw: ${err.message}`));
+    this.inboxTimers = [
+      setTimeout(sweep, Math.min(15000, ms)),
+      setInterval(sweep, ms),
+    ];
+    for (const timer of this.inboxTimers) {
+      if (timer && timer.unref) timer.unref();
+    }
+    this.logger.info(`inbox rebuilds every ${ms}ms (stale at ${this.config.inboxStaleHours}h, prune keeps ${this.config.inboxRetentionDays}d)`);
+    return this.inboxTimers;
+  }
+
   onSignal() {
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, async () => {
@@ -298,6 +360,10 @@ class OpsPortal {
   async stop() {
     for (const timer of this.deskSyncTimers || []) clearTimeout(timer);
     this.deskSyncTimers = null;
+    /* `clearTimeout` cancels an interval as well: both handles come from the same id space, and a pass that fired
+       while shutdown was running would otherwise hold a query open against a pool about to close. */
+    for (const timer of this.inboxTimers || []) clearTimeout(timer);
+    this.inboxTimers = null;
     if (this.server) await this.app.close();
     await this.db.close();
   }

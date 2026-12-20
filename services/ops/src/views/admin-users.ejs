@@ -77,7 +77,14 @@
         <% for (const row of result.rows) { %>
           <tr>
             <td class="muted"><%= row.id %></td>
-            <td><div class="cf-row-title"><%= row.full_name %></div></td>
+            <td>
+              <div class="cf-row-title"><%= row.full_name %></div>
+              <% if (row.is_platform) { %>
+                <% /* Published by account as `is_system`, never inferred from the role word: an administrator is a
+                       person, this is the company. See docs/ops-stage-1-base-account.md §2. */ %>
+                <div class="small"><span class="cf-chip">AccoFinder’s own account</span></div>
+              <% } %>
+            </td>
             <td class="small"><%= row.email %><% if (row.phone) { %><div class="muted"><%= row.phone %></div><% } %></td>
             <td><%= row.role %></td>
             <td>

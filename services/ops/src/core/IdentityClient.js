@@ -228,6 +228,56 @@ class IdentityClient {
     return name || `User #${id}`;
   }
 
+  /**
+   * GET /api/internal/system-account — the platform account's own state (Stage 1 §5).
+   *
+   * One secret, not two, and that is the whole design: `X-Ops-Bootstrap-Token` is meant to be *removed* from the
+   * environment once the account exists, so a console that needed it could not answer "does this estate have an
+   * un-removable account, and how much of the printed sheet is left?" on a page load. The door answers with
+   * `{exists:false}` before it looks at any second credential, and with the row plus kit *counts* after — never a
+   * code, never a digest.
+   *
+   * Never throws, like `user()`: this is a card on a page, and an identity service that is down must not turn the
+   * member register into an error screen. `null` means "the desk could not ask", and the view says so.
+   *
+   * @returns {Promise<{exists:boolean, user?:object, recovery?:object}|null>}
+   */
+  async systemAccount() {
+    try {
+      const { status, data } = await this.http.get('/api/internal/system-account', this.headers());
+      if (status >= 400 || !data || typeof data !== 'object') return null;
+      if (!data.exists) return { exists: false };
+      return {
+        exists: true,
+        user: IdentityClient.staffRecord(data.user),
+        recovery: data.recovery && typeof data.recovery === 'object' ? data.recovery : null,
+      };
+    } catch (err) {
+      this.logger.warn(`platform account state unavailable: ${err.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Whether a 401/403 from account was about *our credential* rather than about the request.
+   *
+   * `InternalController::guard()` answers a bad service secret with the code `bad_internal_token`
+   * (services/account/src/Controllers/InternalController.php:484), and an unauthenticated read with
+   * `unauthorised`. Anything else that reaches this client inside a 4xx is a decision about the account being
+   * acted on — `protected_account`, `last_admin`, `bootstrap_token_missing` — which is the reviewer's fact, not
+   * the deployment's, and has to travel to the screen and the audit row with its own words.
+   *
+   * `http_401`/`http_403` are the codes this file invents when a peer reply carries no code at all; those stay on
+   * the credential side, because an unexplained refusal is not one to put in front of a reviewer.
+   */
+  static isCredentialRejection(code) {
+    const value = String(code || '');
+    // No code at all is treated as ours. `admin()` above invents `http_403` when a reply carries no
+    // `error.code`, so this arm only answers for a caller that handed the helper nothing — and a refusal nobody
+    // can name is not a sentence to show a reviewer as though they caused it.
+    return value === '' || ['bad_internal_token', 'unauthorised', 'http_401', 'http_403'].includes(value);
+  }
+
   // ------------------------------------------------------- §4 user directory
 
   /**
@@ -286,6 +336,10 @@ class IdentityClient {
       role: String(raw.role || ''),
       is_verified: IdentityClient.flag(raw.is_verified),
       is_suspended: IdentityClient.flag(raw.is_suspended),
+      // Read straight through, because every console rule about the platform account starts here. The register
+      // hides a suspend button and a relabel button on the strength of this one key (brief §2.2) — account
+      // publishes it beside the desk tokens rather than inside them because it is not a grant anybody can give.
+      is_system: IdentityClient.flag(raw.is_system),
       // The admin console lists members to change their access, so a row that shows only `role` is a row that
       // hides the grants stacked underneath it (brief §8's fourth bullet).
       capabilities: IdentityClient.capabilities(raw),
@@ -350,6 +404,15 @@ class IdentityClient {
     const message = (data && data.error && data.error.message) || `Identity service replied ${status}`;
     if (status === 404) throw HttpError.notFound('user');
     if (status === 401 || status === 403) {
+      // Two different refusals arrive on the same line, and merging them is a bug rather than a shortcut. One
+      // says our own service credential was refused — a deployment fault, 500, nothing the reviewer did. The
+      // other says account answered and said no to *this* write: the platform row cannot be suspended, this is
+      // the last live administrator, the change needs the setup secret. Those carry a code and a sentence that
+      // names the cause, and they are what the audit row and the screen must show. Rewriting the second kind as
+      // "rejected our internal token" is how a designed refusal arrives as a mystery.
+      if (!IdentityClient.isCredentialRejection(code)) {
+        throw new HttpError(status, code, message, { status, action, target_user_id: String(user_id) });
+      }
       throw new HttpError(500, 'internal_token_rejected', `The identity service rejected our internal token (${code})`);
     }
     if (status === 422 && code === 'bad_action') {

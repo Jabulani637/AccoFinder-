@@ -109,6 +109,21 @@ class Config {
     this.deskSyncIntervalMs = Math.max(0, this.int('CF_DESK_SYNC_INTERVAL_MS', 60000));
     this.deskSyncBatch = Math.min(Math.max(this.int('CF_DESK_SYNC_BATCH', 10), 1), 50);
     this.deskSyncMaxAttempts = Math.max(1, this.int('CF_DESK_SYNC_MAX_ATTEMPTS', 12));
+    /**
+     * The approvals inbox reconciler (docs/ops-stage-2-approvals-inbox.md §5.1), on the same switch shape as
+     * `deskSyncIntervalMs` above: 0 leaves the queue to the "recount now" button. That is not a convenience —
+     * the inbox reads five neighbour schemas and the account service, so an operator under incident needs a way
+     * to stop this host polling its own peers, and the rows must stay readable while it is stopped.
+     *
+     * `staleHours` is the age at which an unnoticed item is promoted to `high` and a double age to `urgent`; it is
+     * the number a reviewer's expectation of "too long" turns into, and the page prints it rather than hiding it.
+     * `retentionDays` is how long a `done`/`void` row survives the prune button, which is manual by design (§8.5).
+     * `deskSyncMaxAttempts` doubles as the inbox's give-up ceiling, because a row the drain stopped pushing is
+     * stuck at exactly the number that makes it stuck.
+     */
+    this.inboxIntervalMs = Math.max(0, this.int('CF_INBOX_INTERVAL_MS', 60000));
+    this.inboxStaleHours = Math.max(1, this.int('CF_INBOX_STALE_HOURS', 48));
+    this.inboxRetentionDays = Math.max(1, this.int('CF_INBOX_RETENTION_DAYS', 90));
     this.storageDir = this.str('CF_STORAGE_DIR', path.join(this.rootDir, 'storage'));
     this.documentMaxBytes = this.int('CF_DOCUMENT_MAX_BYTES', 10 * 1024 * 1024);
 

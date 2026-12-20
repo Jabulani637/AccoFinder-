@@ -104,13 +104,35 @@ class UserAdminService {
   async profile(id) {
     const user = await this.find(id);
     if (!user) throw HttpError.notFound('user');
-    const history = await this.adminLog.forTarget(user.id, 15).catch(() => []);
+    const decorated = this.decorate(user);
+    const history = await this.adminLog.forTarget(decorated.id, 15).catch(() => []);
     const cards = await this.identity.users(history.map((row) => row.admin_id));
     return {
-      user: this.decorate(user),
-      applications: await this.applicationsFor(user.id),
+      user: decorated,
+      applications: await this.applicationsFor(decorated.id),
       history: history.map((row) => ({ ...row, admin_name: this.nameOf(cards, row.admin_id) })),
+      // Only the platform row costs this read, and it costs one: the register page of an ordinary member has no
+      // business asking how much of somebody's recovery sheet is left.
+      platform: decorated.is_platform ? await this.platformState() : null,
     };
+  }
+
+  /**
+   * The platform account's state for the console's own card: does it exist, and how many printed codes are left.
+   *
+   * Read-only, one secret, and never on a list page — see `IdentityClient.systemAccount()`. A null here means the
+   * identity service could not be asked, which the view renders as those words rather than as "no platform
+   * account": the two look identical on screen and mean opposite things to an operator deciding whether to run a
+   * bootstrap.
+   */
+  async platformState() {
+    if (!this.identity.systemAccount) return null;
+    try {
+      return await this.identity.systemAccount();
+    } catch (err) {
+      this.logger.warn(`platform account state read failed: ${err.message}`);
+      return null;
+    }
   }
 
   /**
@@ -174,6 +196,10 @@ class UserAdminService {
       holds_host: capabilities.includes('host'),
       holds_provider: capabilities.includes('provider'),
       is_back_office: capabilities.includes('staff') || capabilities.includes('admin'),
+      // The one key that changes what this desk is allowed to offer. Not `role === 'admin'`, and not a mailbox
+      // compared against a literal in a template: account publishes the fact that an account *is* the company, and
+      // the console reads the fact rather than guessing at it from a word somebody can change.
+      is_platform: !!row.is_system,
       is_verified: verified,
       is_suspended: suspended,
       state_label: suspended ? 'suspended' : (verified === false ? 'unverified' : 'active'),
@@ -188,6 +214,14 @@ class UserAdminService {
    * The audit row is written for the failure too. A reviewer's refused action is as much a fact about this
    * platform as an accepted one, and `ok = false` with the peer's own words is what makes "why did that account
    * not get suspended?" answerable a month later.
+   *
+   * **There is deliberately no local rule about the platform account here.** The view hides the buttons, because a
+   * button that is certain to be refused is a bad button; the write path does not re-implement the refusal, because
+   * the authority on whether an account may be suspended is `account.users` plus its trigger, and a second copy of
+   * that rule in a JavaScript file is a rule that can drift away from the database and quietly become the only
+   * thing standing between an operator and the platform's own account. What this layer guarantees instead is that
+   * the refusal account *does* return reaches the screen and the log with its own code and sentence — see
+   * `IdentityClient.admin()` and `isCredentialRejection()`.
    */
   async act({ admin, action, targetId, role = null, reason = '' }) {
     if (!UserAdminService.ACTIONS.includes(action)) {
