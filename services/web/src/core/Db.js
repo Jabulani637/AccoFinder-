@@ -22,12 +22,53 @@ class Db {
   /** @param {{dbConfig: object, logger?: {error: Function, warn: Function}}} deps */
   constructor({ dbConfig, logger }) {
     this.logger = logger;
+    /** Remembered so Db.explain() can tell a missing setting from a refused password. */
+    this.passwordUnset = !dbConfig.password;
+    this.dbUser = String(dbConfig.user || '');
     this.pool = new Pool(dbConfig);
     this.pool.on('error', (err) => {
       // An idle client died (server restart, network blip). pg keeps the pool
       // usable; log and let the next query surface any real problem.
-      if (this.logger) this.logger.error('idle client error', { message: err.message });
+      if (this.logger) this.logger.error('idle client error', { message: this.explain(err).message });
     });
+  }
+
+  /**
+   * A pooled client, with a configuration fault named before it reaches a log or a 500.
+   *
+   * @returns {Promise<import('pg').PoolClient>}
+   */
+  async connect() {
+    try {
+      return await this.pool.connect();
+    } catch (err) {
+      throw this.explain(err);
+    }
+  }
+
+  /**
+   * An unset CF_DB_PASSWORD does not announce itself as one.
+   *
+   * Since 2026-12-20 the setting has no compiled-in fallback, so a desk that loses its App Setting
+   * authenticates with nothing, and pg answers `SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be
+   * a string` — a sentence about a JavaScript type. Measured against this machine's cluster on the same
+   * day (services/web/test/db-config-error.test.js pins it), and it is the failure mode the estate has
+   * been misread by before: an error that names no setting sends you to the database, the network and the
+   * firewall instead of the one blank line. This prepends the setting's *name*. No value is ever printed,
+   * and an error that is not about credentials is passed through untouched, because a connection timeout
+   * must not be reported as a configuration fault.
+   *
+   * @template {{message?: string}} E
+   * @param {E} err
+   * @returns {E}
+   */
+  explain(err) {
+    const message = String((err && err.message) || '');
+    if (this.passwordUnset && /client password must be a string|password authentication failed|SASL/i.test(message)) {
+      const named = `CF_DB_PASSWORD is not set, so the pool cannot authenticate as ${this.dbUser}`;
+      if (!message.includes(named)) err.message = named + ' — ' + message;
+    }
+    return err;
   }
 
   /** @returns {Promise<{rows: any[], rowCount: number|null}>} */
@@ -39,6 +80,7 @@ class Db {
       if (ms > 500 && this.logger) this.logger.warn(`slow query ${ms}ms`, { text: Db.collapse(text) });
       return res;
     } catch (err) {
+      this.explain(err);
       if (this.logger) {
         this.logger.error(`query failed (${err.code || err.name})`, {
           message: err.message,
@@ -71,7 +113,7 @@ class Db {
 
   /** Runs fn inside a transaction on a dedicated client. */
   async transaction(fn) {
-    const client = await this.pool.connect();
+    const client = await this.connect();
     try {
       await client.query('BEGIN');
       const result = await fn(client);

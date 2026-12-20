@@ -22,7 +22,19 @@ class Config {
     CF_DB_PORT: '5433',
     CF_DB_NAME: 'accofinder',
     CF_DB_USER: 'acco_service',
-    CF_DB_PASSWORD: 'acco_service_dev',
+    /**
+     * No compiled-in password. The repository is public, so a literal here is published documentation of
+     * what to try against a deployed server. The one that sat on this line until 2026-12-20 was this
+     * machine's development login, shipped in the deploy tree of six services — and it was never the live
+     * value, because measured through ARM the same day every DB-connected app service carries its own
+     * 32-character `CF_DB_PASSWORD` (names and lengths only; no value read here or anywhere). That is
+     * exactly why nobody noticed it being shipped. Unset now means an empty password.
+     *
+     * The old value is deliberately not quoted, in this comment or in any commit message: it is still the
+     * password in every local `.env`, and `tools/deploy/scan-staged-secrets.mjs` matches staged content
+     * against those values by length and key name, so writing it would make a cleanup trip the gate.
+     */
+    CF_DB_PASSWORD: '',
     CF_DB_POOL_MAX: '8',
     // disable | require | no-verify | verify-full. Empty means "decide from the host": this
     // machine's cluster has no certificate, a server you reach over the internet must not be
