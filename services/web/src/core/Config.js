@@ -272,6 +272,16 @@ class Config {
   get ipStrategy() { return ClientAddress.normaliseStrategy(this.get('CF_IP_STRATEGY', 'walk')); }
   /** @returns {string[]} the trusted front ends; empty means the socket peer is the whole answer */
   get trustedProxies() { return ClientAddress.parseTrustList(this.get('CF_TRUSTED_PROXIES')); }
+  /**
+   * Which headers are read for the caller, most believed first (`CF_IP_HEADERS`).
+   *
+   * The default is `x-forwarded-for, x-client-ip`, and that second name is not decoration: measured on
+   * production on 2026-12-20 App Service writes a rotating front-end `address:port` into the first and the
+   * caller's real address into the second, so a reader limited to the first charges nobody in particular.
+   *
+   * @returns {string[]}
+   */
+  get ipHeaders() { return ClientAddress.parseHeaderList(this.get('CF_IP_HEADERS', ClientAddress.DEFAULT_HEADERS)); }
   get portalUrl() { return this.url('CF_PORTAL'); }
   /** Server-side origin of portal's internal API — the face an offer is asked of (brief §2). */
   get portalInternalUrl() { return this.url('CF_PORTAL_INTERNAL') || this.url('CF_PORTAL'); }

@@ -39,28 +39,54 @@ class ClientAddress {
 
   static STRATEGIES = [ClientAddress.STRATEGY_WALK, ClientAddress.STRATEGY_LAST, ClientAddress.STRATEGY_FIRST];
 
-  /** @type {{strategy: string, trusted: string[]}} set once at boot from Config */
-  static settings = { strategy: ClientAddress.STRATEGY_WALK, trusted: [] };
+  /**
+   * The candidate headers, most believed first, as one setting string.
+   *
+   * App Service is measured, not assumed, to write the caller into `X-Client-IP` and only a rotating
+   * front-end `address:port` into `X-Forwarded-For` (`docs/deploy-azure.md` §11X, 2026-12-20), so the
+   * walk needs a second header to walk. A platform that writes the caller under yet another name is
+   * added to `CF_IP_HEADERS` rather than coded in here.
+   */
+  static DEFAULT_HEADERS = 'x-forwarded-for, x-client-ip';
+
+  /** Every header name this desk knows claims an address, for the diagnostics that inventory a request. */
+  static ADDRESS_HEADERS = [
+    'x-forwarded-for', 'x-original-forwarded-for', 'x-cluster-client-ip', 'x-real-ip', 'x-arr-clientaddr',
+    'x-azure-clientip', 'azure-clientip', 'x-client-ip', 'client-ip', 'cf-connecting-ip', 'true-client-ip',
+    'fastly-client-ip', 'x-nocd-remote-addr',
+  ];
+
+  /** @type {{strategy: string, trusted: string[], headers: string[]}} set once at boot from Config */
+  static settings = {
+    strategy: ClientAddress.STRATEGY_WALK,
+    trusted: [],
+    headers: ['x-forwarded-for', 'x-client-ip'],
+  };
 
   /**
-   * Deployment settings, from `CF_IP_STRATEGY` and `CF_TRUSTED_PROXIES`.
+   * Deployment settings, from `CF_IP_STRATEGY`, `CF_TRUSTED_PROXIES` and `CF_IP_HEADERS`.
    *
    * Held on the class rather than read from `Config` inside the resolver because the resolver is a
    * pure function the tests drive directly, and a `Config` lookup would make a unit test's answer
    * depend on whichever `.env` happened to be on disk.
    *
-   * @param {string|null} [strategy] @param {string[]} [trusted]
+   * @param {string|null} [strategy] @param {string[]} [trusted] @param {string[]} [headers]
    */
-  static configure(strategy = null, trusted = null) {
+  static configure(strategy = null, trusted = null, headers = null) {
     if (strategy !== null && strategy !== undefined && strategy !== '') {
       ClientAddress.settings.strategy = ClientAddress.normaliseStrategy(String(strategy));
     }
     if (Array.isArray(trusted)) ClientAddress.settings.trusted = trusted.map((e) => String(e));
+    if (Array.isArray(headers)) ClientAddress.settings.headers = ClientAddress.normaliseHeaderList(headers);
   }
 
-  /** @returns {{strategy: string, trusted: string[]}} */
+  /** @returns {{strategy: string, trusted: string[], headers: string[]}} */
   static reset() {
-    ClientAddress.settings = { strategy: ClientAddress.STRATEGY_WALK, trusted: [] };
+    ClientAddress.settings = {
+      strategy: ClientAddress.STRATEGY_WALK,
+      trusted: [],
+      headers: ClientAddress.parseHeaderList(ClientAddress.DEFAULT_HEADERS),
+    };
   }
 
   /**
@@ -79,8 +105,62 @@ class ClientAddress {
   static fromRequest(req) {
     const peer = String((req && req.socket && req.socket.remoteAddress) || '');
     if (!peer) return String((req && req.ip) || '');
-    const forwarded = String((req.headers && req.headers['x-forwarded-for']) || '');
-    return ClientAddress.resolve(peer, forwarded);
+    const values = {};
+    for (const name of ClientAddress.ADDRESS_HEADERS) {
+      const raw = (req.headers && req.headers[name]);
+      const one = Array.isArray(raw) ? raw.join(', ') : raw;
+      if (one !== undefined && String(one).trim() !== '') values[name] = String(one);
+    }
+    return ClientAddress.select(peer, values);
+  }
+
+  /**
+   * The address to charge, given every candidate header the request carried.
+   *
+   * @param {string} peer @param {Record<string,string>} headers
+   * @param {string[]|null} [trusted] @param {string|null} [strategy] @param {string[]|null} [order]
+   * @returns {string}
+   */
+  static select(peer, headers, trusted = null, strategy = null, order = null) {
+    return ClientAddress.trace(peer, headers, trusted, strategy, order).address;
+  }
+
+  /**
+   * The same answer with the reason attached, because "which header won" is the question a deployment
+   * has to be able to ask afterwards. `source` is a header name, or `'peer'` when no header was read or
+   * none of them held an address.
+   *
+   * @param {string} peer @param {Record<string,string>} headers
+   * @param {string[]|null} [trusted] @param {string|null} [strategy] @param {string[]|null} [order]
+   * @returns {{address: string, source: string}}
+   */
+  static trace(peer, headers, trusted = null, strategy = null, order = null) {
+    const list = trusted === null ? ClientAddress.settings.trusted : trusted;
+    const reading = strategy === null ? ClientAddress.settings.strategy : ClientAddress.normaliseStrategy(strategy);
+    const candidates = order === null ? ClientAddress.settings.headers : ClientAddress.normaliseHeaderList(order);
+
+    const near = ClientAddress.normalise(peer);
+    // Any of these headers could have been written by whoever is connected; only the peer says who that
+    // was. An unverified peer's claims are not read, in any header, at any strategy.
+    if (!ClientAddress.isProxyPeer(near, list)) return { address: near, source: 'peer' };
+
+    for (const name of candidates) {
+      const key = String(name).toLowerCase();
+      const hops = ClientAddress.hops((headers && headers[key]) || '');
+      if (hops.length === 0) continue;
+
+      let answer;
+      if (reading === ClientAddress.STRATEGY_FIRST) answer = ClientAddress.normalise(hops[0]);
+      else if (reading === ClientAddress.STRATEGY_LAST) answer = ClientAddress.normalise(hops[hops.length - 1]);
+      else answer = ClientAddress.#walk(hops, list, '');
+
+      // Not an address ends this header's claim, and only this header's. Continuing leftwards would walk
+      // into the part the caller wrote — which is how a limit becomes a suggestion. The peer is the
+      // fallback, exactly as it was before any header existed.
+      if (answer !== '' && ClientAddress.classOf(answer) !== 'invalid') return { address: answer, source: key };
+    }
+
+    return { address: near, source: 'peer' };
   }
 
   /**
@@ -281,6 +361,33 @@ class ClientAddress {
   static normaliseStrategy(strategy) {
     const value = String(strategy || '').trim().toLowerCase();
     return ClientAddress.STRATEGIES.includes(value) ? value : ClientAddress.STRATEGY_WALK;
+  }
+
+  /**
+   * `CF_IP_HEADERS` as written. A blank box means the default order, not "read no header": a desk that
+   * reads no header is finding F11 with the settings panel closed. Order is kept because the order is
+   * the answer, and a header listed twice would be walked twice.
+   *
+   * @returns {string[]}
+   */
+  static parseHeaderList(raw) {
+    const parsed = ClientAddress.normaliseHeaderList(String(raw || '').split(/[,\s]+/));
+    return parsed.length > 0
+      ? parsed
+      : ClientAddress.normaliseHeaderList(ClientAddress.DEFAULT_HEADERS.split(','));
+  }
+
+  /**
+   * @param {Array<string|null|undefined>} headers
+   * @returns {string[]} lower-cased, de-duplicated, blanks dropped, order kept
+   */
+  static normaliseHeaderList(headers) {
+    const seen = [];
+    for (const header of Array.isArray(headers) ? headers : []) {
+      const name = String(header === null || header === undefined ? '' : header).trim().toLowerCase();
+      if (name !== '' && !seen.includes(name)) seen.push(name);
+    }
+    return seen;
   }
 
   /**

@@ -160,7 +160,9 @@ test('the boot-time settings are what the resolver answers with', (t) => {
   ClientAddress.configure(null, null);
   assert.deepEqual(ClientAddress.settings.trusted, FRONT_ENDS, 'a missing half of a call leaves the other half alone');
   ClientAddress.reset();
-  assert.deepEqual(ClientAddress.settings, { strategy: 'walk', trusted: [] }, 'and reset returns the class to its shipped state');
+  assert.deepEqual(ClientAddress.settings, {
+    strategy: 'walk', trusted: [], headers: ['x-forwarded-for', 'x-client-ip'],
+  }, 'and reset returns the class to its shipped state, header order included — the pair is a default, not an unset lever');
   t.after(() => ClientAddress.reset());
 });
 

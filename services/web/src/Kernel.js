@@ -77,13 +77,15 @@ class Kernel {
      * Which address the per-caller budgets are charged to, set before anything that reads it.
      *
      * A deployment property, resolved once, exactly like `services/account/src/Core/App.php` does it:
-     * `CF_TRUSTED_PROXIES` names the machines whose `x-forwarded-for` may be read and `CF_IP_STRATEGY`
-     * says how to read it. Unset, the walk runs with an empty list, which means the socket peer is the
-     * answer — the conservative reading, and the one that made the local gateway behave identically
-     * before and after. Finding F11 was a *deployment* misreading, so it gets a deployment lever here
-     * too rather than a guess baked into the code. See `src/core/ClientAddress.js`.
+     * `CF_TRUSTED_PROXIES` names the machines whose forwarding headers may be read, `CF_IP_STRATEGY` says
+     * how to read one, and `CF_IP_HEADERS` says which headers are worth reading at all. Unset, the walk
+     * runs with an empty proxy list, which means the socket peer is the answer — the conservative reading,
+     * and the one that made the local gateway behave identically before and after. Finding F11 was a
+     * *deployment* misreading, so it gets deployment levers here rather than a guess baked into the code,
+     * and the third lever is the one production needed: App Service does not put the caller in
+     * `X-Forwarded-For`, it puts it in `X-Client-IP`. See `src/core/ClientAddress.js`.
      */
-    ClientAddress.configure(this.config.ipStrategy, this.config.trustedProxies);
+    ClientAddress.configure(this.config.ipStrategy, this.config.trustedProxies, this.config.ipHeaders);
 
     // ---- core
     this.db = new Db({ dbConfig: this.config.db, logger: this.logger });
