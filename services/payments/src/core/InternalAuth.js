@@ -29,8 +29,24 @@ class InternalAuth {
     return (req, res, next) => {
       const given = String(req.get('x-internal-token') || '');
       if (!this.secret || !InternalAuth.matches(given, this.secret)) {
+        // The caller's address is deliberately absent. `trust proxy = 1` (core/App.js) makes `req.ip`
+        // the right-most `X-Forwarded-For` hop, which on App Service is the rotating ARR front end
+        // (release report F11): the line would carry a machine's address that identifies nobody, and a
+        // single bad peer would look like a swarm. `X-Acting-Service` is what names the integration
+        // that is misconfigured, and it is already on these calls.
+        //
+        // One cause per line, in three shapes. The caller still gets the same uniform answer either way
+        // (docblock above), because that is the property that stops the endpoint probing the secret; the
+        // log is read by the operator who owns the secret and may be specific. "bad or missing" named
+        // two causes and hid a third — an unset `CF_INTERNAL_SECRET` refuses every call including a
+        // correctly signed one, and it is a server fault dressed up as a caller fault here would send
+        // someone looking for a broken client.
         if (this.logger) {
-          this.logger.warn(`rejected internal call ${req.method} ${req.originalUrl} from ${req.ip} (bad or missing X-Internal-Token)`);
+          this.logger.warn(!this.secret
+            ? `refusing every internal call to ${req.method} ${req.originalUrl}: this service has no CF_INTERNAL_SECRET configured`
+            : `rejected internal call ${req.method} ${req.originalUrl} (${given
+              ? 'the X-Internal-Token it sent does not match'
+              : 'no X-Internal-Token header was sent'})`);
         }
         return next(HttpError.badInternalToken());
       }

@@ -36,7 +36,13 @@ class WebhookController {
       res.json(result);
     } catch (err) {
       if (err && err.code === 'signature_invalid') {
-        this.logger.warn(`unsigned delivery from ${req.ip} rejected`);
+        // Address-free on purpose, twice over. `req.ip` here is the rotating ARR hop rather than the
+        // sender (release report F11), so one replay source would spread across a hundred lines; and
+        // every field of an *unverified* body is attacker-typed text, which has no business in a log
+        // line at all. The refusal and its timestamp are the signal — a signed delivery that fails
+        // verification is a secret-rotation problem, and a delivery is traced through the reference
+        // inside the verified payload and the ledger row it writes, not through a peer address.
+        this.logger.warn('unsigned webhook delivery rejected');
       }
       next(err);
     }

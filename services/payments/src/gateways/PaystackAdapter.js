@@ -224,12 +224,19 @@ class PaystackAdapter extends GatewayAdapter {
    * digits and the brand are the only PAN-derived fields Paystack itself returns, and
    * the authorization code is kept (that IS the saved card) but nothing else from
    * `authorization` survives.
+   *
+   * `ip_address` is dropped deliberately, though Paystack returns it. It is the payer's
+   * position on the network, it is retained for as long as the receipt is, and no line of
+   * this codebase reads it — nothing in the dispute, reconciliation or refund path asks the
+   * question an IP would answer. Paystack keeps it on their side for the same dispute a
+   * chargeback would raise, so the copy here buys a liability and no capability. Existing
+   * rows are untouched; only new receipts stop carrying it.
    */
   static sanitise(data) {
     if (!data || typeof data !== 'object') return {};
     const out = {};
     for (const key of ['id', 'domain', 'status', 'message', 'reference', 'amount', 'currency',
-      'channel', 'ip_address', 'metadata', 'paid_at', 'created_at', 'transferred_at',
+      'channel', 'metadata', 'paid_at', 'created_at', 'transferred_at',
       'authorization_url', 'access_code', 'gateway', 'settlement_expiry_date', 'plan',
       'interval', 'next_bill_date', 'reason', 'refund_status', 'last_process_at']) {
       if (data[key] !== undefined) out[key] = data[key];
