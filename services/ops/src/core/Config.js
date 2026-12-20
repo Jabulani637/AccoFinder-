@@ -31,7 +31,13 @@ class Config {
       port: this.int('CF_DB_PORT', 5433),
       database: this.str('CF_DB_NAME', 'accofinder'),
       user: this.str('CF_DB_USER', 'acco_service'),
-      password: this.str('CF_DB_PASSWORD', 'acco_service_dev'),
+      // No compiled-in password. The literal that stood here was this repository's development login: in a
+      // public repo it is published documentation of what to try as `acco_service`, and it shipped in six
+      // service deploy trees until 2026-12-20. It was never the live value — every DB-connected app service
+      // carries its own 32-character CF_DB_PASSWORD, measured through ARM by name and length, values never
+      // read — which is why nobody noticed. Its value is not quoted here because it is still the password
+      // in the local `.env` files and tools/deploy/scan-staged-secrets.mjs matches staged text against it.
+      password: this.str('CF_DB_PASSWORD', ''),
       max: this.int('CF_DB_POOL_MAX', 8),
       application_name: 'accofinder-ops',
       ssl: Config.dbSsl(this.str('CF_DB_SSL', ''), this.str('CF_DB_HOST', '127.0.0.1')),
