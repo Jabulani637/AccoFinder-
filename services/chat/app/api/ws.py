@@ -64,8 +64,10 @@ async def chat_socket(websocket: WebSocket) -> None:
         await websocket.close(code=WS_CLOSE_IDENTITY_DOWN, reason=exc.code)
         return
     if user is None:
-        log.info("ws rejected: no valid %s cookie from %s", auth.config.cookie_name,
-                 websocket.client.host if websocket.client else "?")
+        # No peer address: behind App Service's front end `client.host` is a rotating ARR machine
+        # rather than the member (release report F11), so printing it names nobody and copies an
+        # address into a log that outlives the handshake. The cookie it looked for is the useful half.
+        log.info("ws rejected: no valid %s cookie", auth.config.cookie_name)
         await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason="authentication required")
         return
 
