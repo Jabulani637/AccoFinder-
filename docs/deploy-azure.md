@@ -3849,7 +3849,9 @@ the staged set for `27405e7`: `clean: 4 file(s) scanned`.
   core that §11W's thrash says must be one per pass. The cheaper route is the same middleware change per desk.
 - `chat.accofinder.com` serves `/docs`, `/openapi.json` and `/redoc` to an unauthenticated caller and answers
   with `Server: uvicorn`; `account.accofinder.com` discloses `Server: Apache/2.4.72 (Debian)`, and its sign-in
-  page has neither a CSP nor `X-Frame-Options`.
+  page has neither a CSP nor `X-Frame-Options`. **[closed 2026-12-20, later the same day — see §11Z. The doors
+  are 404 on production, both desks now send the five headers, and the version banner is off account. The
+  `Server: uvicorn` line on chat is the part that is still open.]**
 - Which address sits inside F11's one bucket still needs the owner-run `tools/ip-chain-check.js` pass (§11X).
 
 ### The rule, for the next person who says "I pushed it and nothing changed"
@@ -3863,3 +3865,172 @@ the staged set for `27405e7`: `clean: 4 file(s) scanned`.
    tab is already running; the version rename in cause four is what forces it.
 5. Header changes need the process to recycle before they are visible. Re-probe a few minutes later rather than
    concluding the file is wrong.
+
+## 11Z · 2026-12-20 — the account desk took four green container deploys that changed nothing, and the fifth said why
+
+§11Y's open list left two desks bare: chat served its OpenAPI doors with no security headers, and account
+disclosed `Server: Apache/2.4.72 (Debian)` on every response while its sign-in page carried no CSP and no
+`X-Frame-Options`. Both are closed on production now. Chat closed in one push. Account took five, and the
+four wasted ones are the reason this section is longer than the fix.
+
+The baseline, from `.scratch/qa/20-headers-probe.log` before anything was pushed:
+
+```
+account   code=405  hsts=0 xfo=0 csp=0 refpol=0 xcto=0 cache=0 server=Apache/2.4.72 (Debian)
+chat      code=405  hsts=0 xfo=0 csp=0 refpol=0 xcto=0 cache=0 server=uvicorn
+  /docs          200  1014 bytes
+  /openapi.json  200  9610 bytes
+  /redoc         200  896 bytes
+```
+
+### Why the usual instrument is missing on this desk
+
+Eight of the ten desks are zip-deployed Node or Python apps, and §11Y's rule three works there: read the
+file back over Kudu and compare its digest with `git show HEAD:<path>`. Account cannot be read that way. It
+is a custom container (`php:8.4-apache`), its image is built by `.github/workflows/account.yml` and tagged
+with the short commit sha, and the only thing the workflow does to Azure is point `linuxFxVersion` at that
+tag, then stop, start and wait for `/healthz`. Its Kudu endpoint is a sidecar process, so a digest read
+there describes a container that is not answering traffic. The whole proof therefore has to come from the
+response, which is what made round one's failure so easy to misread.
+
+### The five rounds
+
+| # | commit | what was changed | what the live desk answered |
+| --- | --- | --- | --- |
+| 1 | `251d362` | `deploy/apache-acco.conf` written with the header set inside `<VirtualHost *:8080>`, `a2enmod rewrite` + `headers`, `a2dissite 000-default` | no headers, `Server: Apache/2.4.72 (Debian)` — read as "the file is not live" |
+| 2 | `9846992` | split the `a2enmod` layer and added a build gate: `apache2ctl -M \| grep -q headers_module \|\| { apache2ctl -M; echo 'FAIL: mod_headers is not loaded…'; exit 1; }` | build **passed**, so mod_headers was loaded all along; still no headers — the module theory died here |
+| 3 | `dd4b8c6` | removed the `<IfModule mod_headers.c>` wrapper around the header set | still no headers — the guard theory died here |
+| 4 | `dcf1fc9` | header set lifted to server scope, plus a canary answering the only open question: `Header always set X-Acco-Scope "server"` at server scope and `Header always set X-Acco-Scope "vhost"` inside the VirtualHost | 19:17:37Z, `X-Acco-Scope: server` on `/login`, `/api/health` and `/static/` — the VirtualHost is **not** what serves production traffic |
+| 5 | `10f548f` | canary taken out, and the two `Require all denied` blocks moved to server scope for the same reason | canary gone, five headers on every path, `Server: Apache` with no version |
+
+Round four is the whole lesson of this section. Three theories had been disproved one deploy at a time
+(file not shipped, module not loaded, directive wrapped in a guard), and each green run had been read as
+supporting the next guess. A canary that tests the *variable* — config scope — settled it in one push, and
+it settled it against the reading written in the file's own comments.
+
+### What the canary actually proved
+
+App Service runs the container's Apache with the **main server** context: DocumentRoot `/var/www/html`,
+which is the service root, and `services/account/.htaccess` rewrites every URL into `public/`
+(`RewriteRule ^(.*)$ public/$1 [L]`), where `public/.htaccess` then rewrites anything that is not a real
+file to `public/index.php`. `<VirtualHost *:8080>` is never selected for that traffic, which means three
+things written inside it were inert:
+
+- its `DocumentRoot /var/www/html/public` is not the docroot in use — the `.htaccess` pair is what makes
+  `public/` the effective root, which is why the app worked at all;
+- its `AllowOverride All` for `/var/www/html/public` is not why `.htaccess` files are read;
+- its two `Require all denied` blocks did not deny anything.
+
+`ServerTokens Prod` and `ServerSignature Off` worked on the first push because they are core directives that
+Apache reads in server context only, and the file is `conf-enabled`, not `sites-enabled`. That was the
+clue round one should have taken and did not: the one directive that landed was the one that could not
+have been in the VirtualHost.
+
+The VirtualHost block is left in place, unwidened. Changing it to `<VirtualHost *:80 *:8080>` would install
+a second DocumentRoot against the base image's own default host on :80, and that needs its own measured
+round rather than a guess attached to a header fix. Recorded as open below.
+
+### Round five, measured
+
+Run 15 (`10f548f`) completed success at 19:22:06Z; `az webapp config show -g AccoFinder -n acco-account-588`
+returns `DOCKER|accoacr588.azurecr.io/acco-account-588:10f548f7d3be88dadb103f525fb065a5671cb512`.
+
+19:23:16Z, `GET https://account.accofinder.com/login` → 200:
+
+```
+Server: Apache
+Strict-Transport-Security: max-age=86400
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: strict-origin-when-cross-origin
+Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+```
+
+`/api/health` (200) and `/static/app.css` (404) answer the same five headers at 19:23:18Z and 19:23:19Z, and
+`X-Acco-Scope` is absent from all three. Two observations carry the proof, because neither is something the
+previous image could produce: the version banner is gone (`Apache/2.4.72 (Debian)` → `Apache`), and the
+canary that only round four's image ever set is gone.
+
+The access controls were checked against a control set, same host and same rewrite chain, at 19:25Z:
+
+| path | answer | who answered |
+| --- | --- | --- |
+| `/src/Core/App.php` | 403, `text/html; charset=iso-8859-1`, 239 bytes | Apache |
+| `/templates/login.phtml` | 403, same signature | Apache |
+| `/src/` | 403, same signature | Apache |
+| `/deploy/apache-acco.conf` | 404, `text/html; charset=utf-8`, 10,294 bytes | the app's own 404 page |
+| `/.env` | 404, 10,275 bytes | the app |
+| `/var/` | 404, 10,274 bytes | the app |
+
+Only the two directories named in a server-scope `Require all denied` block are refused at the web-server
+layer. Everything else falls through to the front controller. That is the discriminator the deny blocks
+needed, and it is why `.scratch/qa/20-static403.head` (a 239-byte Apache 403 captured at 19:11:06Z, before
+round five deployed) is *not* cited here as a before/after pair: I cannot recover which URL produced it, so
+it proves nothing about either image.
+
+### Sign-in still works, and one guard got a free test
+
+`GET /login` at 19:23:16Z → 200, 9,112 bytes, `<form id="login-form" autocomplete="on" novalidate>`, three
+inline `<script>` blocks, `type="password"` present. The CSP deliberately carries no `script-src` and no
+`default-src`: `git grep -cE "<script" -- services/account/templates` counts nine inline script blocks across
+eight templates (`login.phtml` has two), so a `script-src` would have to ship with a nonce or a hash and
+that is a different piece of work. `form-action 'self'` is written but untested here — none of the six
+`<form>` tags in those templates carries an `action` attribute, so there is nothing for it to act on.
+
+19:26Z, one probe of the credential path with an address that does not exist:
+
+- `POST /api/login` with no `X-Requested-With` → **403 `csrf_check_failed`** — "State-changing API calls must
+  send the header \"X-Requested-With: fetch\"." The guard is live.
+- `POST /api/login` with `X-Requested-With: fetch` → **401 `invalid_credentials`** — sign-in still reaches the
+  password check after five container rebuilds.
+
+### The chat half, read off the response rather than off a digest
+
+Chat closed on `e3e57d4` + `79424c1` (run 13, success), and the live reading at 19:27Z is better evidence
+than the digests:
+
+- `/docs`, `/openapi.json`, `/redoc` → **404** each, against the baseline's 200 / 200 / 200.
+- `/` → 200 and `/api/health` → 200, both with the same five headers quoted above.
+- `Server: uvicorn` is **still there**. That one needs `--no-server-header` (or `--header` disabled) in the
+  live `/home/site/startup.sh`, which sits above `wwwroot` and so is never replaced by a zip deploy — it is
+  deliberately the last thing in this brief, because editing it means a Kudu write to the file that starts
+  the desk.
+
+The suite for the chat change: 59 passed. Its negative control is on the record because the first attempt
+at it was worthless — deleting the assertion bodies gave `ImportError: cannot import name 'SECURITY_HEADERS'
+from 'app.main'` instead of failures, which proved the import was the only thing under test. The second
+attempt removed the header set and the docs gate from the source and produced **8 failed / 4 passed**.
+
+### A probe that finds nothing is usually the probe
+
+The first sweep of chat's URLs printed no security headers on any of the five paths, which reads as "the
+deploy did not land". It had. `curl -D -` output is CRLF on this machine, so the field separator was
+`"x-frame-options\r"` and every equality test missed. `| tr -d '\r'` before matching turned the same
+requests into the five-header reading above. Any header probe written into these notes goes through `tr -d
+'\r'` now.
+
+### The rule for a desk you cannot read files from
+
+1. Before the first push, name the response you expect to change and confirm the desk cannot produce it
+   today. Round one had two candidates (`Server:` without the version, and any header at all) and neither
+   was written down in advance, which is why three rounds were spent guessing at a file that was being read
+   correctly the whole time.
+2. On a container desk, "green run + pinned tag + `/healthz` 200" is a deploy, not a change. The pin
+   (`linuxFxVersion`) and the health check both pass with the old behaviour intact.
+3. When config *scope* is the variable, put the same directive in both scopes with different values and let
+   the answer name the node. One push replaces three rounds of theory.
+4. Comments in a config file, including the ones I wrote myself, are a claim, not a measurement.
+
+### Still open after this pass
+
+- `Server: uvicorn` on chat — needs the startup-command change described above.
+- `<VirtualHost *:8080>` on account is dead config. Either widen it with its own measured round or delete it
+  and move `public/`'s `AllowOverride All` to server scope; leaving it is the option that keeps misleading
+  the next reader.
+- HSTS is one day, no `includeSubDomains`, no `preload`, for §11Y's reason: the http-scheme defect is still
+  open on some hostnames.
+- The eight non-header desks still send no `Strict-Transport-Security`, and the F11 address question still
+  needs the owner-run `tools/ip-chain-check.js` pass (§11X).
+
+No App Settings were written in this pass. One desk was deploying at a time, and account stayed reachable
+through all five stop/start cycles.
