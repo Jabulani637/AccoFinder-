@@ -24,7 +24,10 @@ use AccoFinder\Services\RoleApplicationService;
  *   GET  /api/internal/session/step-up   brief §4: has this session answered the host second factor lately?
  *   GET  /api/internal/users            §4 staff directory
  *   GET  /api/internal/users/:user_id   §4 staff directory, one record
- *   POST /api/internal/admin/:user_id   §4 suspend|unsuspend|set_role|set_verified
+ *   POST /api/internal/admin/:user_id   §4 suspend|unsuspend|set_role|set_verified|set_email
+ *   POST /api/internal/system-account   Stage 1: mint the platform account (two secrets)
+ *   GET  /api/internal/system-account   Stage 1: does it exist, and how much of its kit is left
+ *   POST /api/internal/system-account/recovery-kit  Stage 1: void the sheet, print a new one
  *   GET  /api/internal/applications     §4 role-application queue (brief §5)
  *   GET  /api/internal/applications/:id · /document · POST …/decide
  *   GET  /api/internal/users/:user_id/applications
@@ -169,7 +172,7 @@ final class InternalController
         return Response::json(['user' => $user->toStaffRecord()]);
     }
 
-    /** POST /api/internal/admin/:user_id {action, role?, admin_id, reason} → {ok, user} (§4). */
+    /** POST /api/internal/admin/:user_id {action, role?, email?, admin_id, reason} → {ok, user} (§4). */
     public function admin(Request $request): Response
     {
         $this->guard($request);
@@ -186,10 +189,118 @@ final class InternalController
             'unsuspend' => $this->auth->adminSetSuspended($userId, false, $adminId),
             'set_role' => $this->auth->adminSetRole($userId, (string) $request->input('role', ''), $adminId),
             'set_verified' => $this->auth->adminSetVerified($userId, self::isTrue($request->input('verified', true)), $adminId),
-            default => throw new HttpException(422, 'bad_action', 'action must be suspend|unsuspend|set_role|set_verified.'),
+            // Brief §3's "controlled email update". A separate action rather than a field on the others, because
+            // it is the one write that also resets verification and drops sessions, and an operator has to be
+            // able to see that in the action name they clicked.
+            'set_email' => $this->auth->adminSetEmail(
+                $userId,
+                (string) $request->input('email', ''),
+                $adminId,
+                // Forwarded raw: whether this row needs the second secret at all is the service's call, since it
+                // is the only layer that knows which account is the protected one.
+                (string) ($request->header('x-ops-bootstrap-token') ?? ''),
+            ),
+            default => throw new HttpException(422, 'bad_action', 'action must be suspend|unsuspend|set_role|set_verified|set_email.'),
         };
 
         return Response::json(['ok' => true, 'user' => $user->toStaffRecord()]);
+    }
+
+    // ------------------------------------------- the platform account (Stage 1)
+    // docs/ops-stage-1-base-account.md §5. Three doors, and the split between them is the security model:
+    // anything that *mints a credential* needs the bootstrap token on top of X-Internal-Token, and anything that
+    // only reads needs the one secret every desk already holds. That matters because the bootstrap token is
+    // meant to be removed from the environment once the account exists — a console that could not show "8 of 10
+    // recovery codes left" after that point would be a console that finds out the kit is empty at the worst
+    // possible moment.
+
+    /**
+     * POST /api/internal/system-account {email, password, full_name, phone?} → the account plus its printed kit.
+     *
+     * Two secrets, and the header names them both: X-Internal-Token says a known desk asked,
+     * X-Ops-Bootstrap-Token says whoever asked is setting up the estate rather than wiring a feature. The
+     * response carries the only copy of the recovery codes that will ever exist — they are stored as digests, so
+     * there is no second read to fall back on and no way to recover a lost sheet other than rotating the kit.
+     */
+    public function bootstrapSystemAccount(Request $request): Response
+    {
+        $this->guard($request);
+
+        return Response::json($this->auth->createSystemAccount(
+            [
+                'email' => $request->input('email', ''),
+                'password' => (string) $request->input('password', ''),
+                'full_name' => $request->input('full_name', ''),
+                'phone' => $request->input('phone', ''),
+            ],
+            $this->bootstrapToken($request),
+        ), 201);
+    }
+
+    /**
+     * GET /api/internal/system-account → {exists, user, recovery} | {exists: false}
+     *
+     * Answers whether the bootstrap has run without needing the bootstrap token, which is the whole point of the
+     * door: the ops console has to be able to say "this estate has no un-removable account yet" on a page load.
+     * No code, no digest and no hint of one leaves here — kit counts and the row as the staff directory sees it.
+     */
+    public function systemAccountState(Request $request): Response
+    {
+        $this->guard($request);
+
+        $user = $this->auth->systemAccount();
+        if ($user === null) {
+            return Response::json([
+                'exists' => false,
+                'next_step' => ['action' => 'bootstrap', 'via' => 'POST /api/internal/system-account'],
+            ]);
+        }
+
+        return Response::json([
+            'exists' => true,
+            'user' => $user->toStaffRecord(),
+            'recovery' => $this->auth->recoveryKitState($user),
+        ]);
+    }
+
+    /**
+     * POST /api/internal/system-account/recovery-kit → a fresh sheet, and the old ones voided.
+     *
+     * Guarded by both secrets for the obvious reason: this endpoint hands out working credentials for the
+     * account that cannot be deleted. Rotation is the only answer to a lost sheet, so it has to be one call an
+     * operator can make deliberately — not a side effect of signing in, and not a cron that silently replaces a
+     * printed page somebody is holding. The secret is checked inside the service, next to the rule about which
+     * account it applies to; this method only reads the header and prints the sheet.
+     */
+    public function rotateRecoveryKit(Request $request): Response
+    {
+        $this->guard($request);
+
+        $kit = $this->auth->rotateRecoveryKit($this->bootstrapToken($request));
+
+        return Response::json([
+            'ok' => true,
+            'recovery_kit' => [
+                'kit_id' => $kit['kit_id'],
+                'codes' => array_map([AuthService::class, 'formatRecoveryCode'], $kit['codes']),
+                'count' => count($kit['codes']),
+                'voided_previous' => $kit['voided'],
+                'written' => $kit['written'],
+                'expires_at' => $kit['expires_at'],
+                'warning' => 'The previous sheet is voided. Print this one; these codes are shown once.',
+            ],
+        ], 201);
+    }
+
+    /**
+     * The second secret, read off the request. Compared nowhere here: AuthService::guardBootstrapToken() owns
+     * the check, so a controller that forwarded the value cannot be mistaken for one that accepted it — and a
+     * new door that mints credentials gets the rule by calling the service, not by remembering to copy a
+     * hash_equals line.
+     */
+    private function bootstrapToken(Request $request): string
+    {
+        return trim((string) ($request->header('x-ops-bootstrap-token') ?? ''));
     }
 
     /**

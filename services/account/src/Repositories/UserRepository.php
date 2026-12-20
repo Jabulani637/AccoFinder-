@@ -20,13 +20,19 @@ final class UserRepository
      * can_host / can_provider / last_desk are named here because every read that builds a session has to
      * see them: User::capabilities() derives the desk list from the two flags, and a projection that left a
      * column out would silently mint a session with no host portal for somebody who has one.
+     *
+     * `is_system` joins them for the same reason and with a different consequence: the console's remove,
+     * suspend and demote controls are drawn from it, and a projection that omitted it would offer a "delete
+     * this admin" button on the one account the platform cannot delete. It is *not* the guard — account.users
+     * has a trigger that refuses the write whoever asks — it is the difference between a button that says the
+     * truth and one that fails with a database error.
      */
     private const COLUMNS = 'id, email, phone, password_hash, full_name, role, is_verified, is_suspended, '
-        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at';
+        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at, is_system';
 
     /** search() projection: everything a back-office read needs, credential column left out. */
     private const STAFF_COLUMNS = 'id, email, phone, full_name, role, is_verified, is_suspended, '
-        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at';
+        . 'can_host, can_provider, last_desk, avatar_seed, created_at, last_login_at, is_system';
 
     /**
      * How many ids an `ids` filter honours. It matches the §4 directory's own `per_page` ceiling on purpose:
@@ -77,15 +83,16 @@ final class UserRepository
     }
 
     /**
-     * @param array{email: string, phone: ?string, password_hash: string, full_name: string, role: string, is_verified: bool} $data
+     * @param array{email: string, phone: ?string, password_hash: string, full_name: string, role: string, is_verified: bool, is_system?: bool} $data
      * @throws DuplicateUserException when the email or phone is already registered
+     * @throws PlatformAccountExistsException when the single platform account already exists
      */
     public function create(array $data): User
     {
         try {
             $row = $this->db->fetchOne(
-                'INSERT INTO account.users (email, phone, password_hash, full_name, role, is_verified)
-                 VALUES (:email, :phone, :password_hash, :full_name, :role, :is_verified)
+                'INSERT INTO account.users (email, phone, password_hash, full_name, role, is_verified, is_system)
+                 VALUES (:email, :phone, :password_hash, :full_name, :role, :is_verified, :is_system)
                  RETURNING ' . self::COLUMNS,
                 [
                     'email' => $data['email'],
@@ -94,9 +101,20 @@ final class UserRepository
                     'full_name' => $data['full_name'],
                     'role' => $data['role'],
                     'is_verified' => $data['is_verified'],
+                    // Named in every INSERT rather than left to the column default, because the one caller that
+                    // sets it true is the bootstrap and a caller that forgets the key must not be able to create
+                    // a platform account by accident. `is_system` has no UPDATE path anywhere in this class: the
+                    // account arrives as this or not at all, which is what the trigger then holds open.
+                    'is_system' => (bool) ($data['is_system'] ?? false),
                 ],
             );
         } catch (PDOException $error) {
+            if (str_contains((string) $error->getMessage(), 'users_one_system')) {
+                // Not DuplicateUserException: its message would be a lie, and the caller has a different answer
+                // to give — a taken email is fixed by editing the form, an existing platform account is fixed by
+                // signing in to it.
+                throw new PlatformAccountExistsException(previous: $error);
+            }
             if (Database::isUniqueViolation($error)) {
                 throw new DuplicateUserException(
                     str_contains(strtolower($error->getMessage()), 'phone') ? 'phone' : 'email',
@@ -109,6 +127,67 @@ final class UserRepository
 
         // row cannot be null (RETURNING always yields the inserted row) but keep static analysis honest
         return User::fromRow($row ?? []);
+    }
+
+    /**
+     * The one platform account, or null while nobody has bootstrapped it.
+     *
+     * Reads the partial index (users_one_system WHERE is_system) rather than scanning: the predicate is exactly
+     * the index, and the LIMIT 1 is belt-and-braces for a database whose index was dropped by hand — an
+     * unguarded read of `is_system` must still answer with at most one account, because every caller treats a
+     * non-null answer as "the bootstrap door is shut".
+     */
+    public function findSystem(): ?User
+    {
+        $row = $this->db->fetchOne(
+            'SELECT ' . self::COLUMNS . ' FROM account.users WHERE is_system LIMIT 1',
+        );
+
+        return $row === null ? null : User::fromRow($row);
+    }
+
+    /**
+     * Accounts that can still administer identities. This is the number the last-administrator guard reads, so
+     * it counts *usable* ones: a suspended admin cannot sign in to undo anything, and treating one as a way back
+     * in is how a platform ends up with nobody holding the keys.
+     *
+     * The base account is counted rather than excluded — it is exactly the reason the guard may refuse to
+     * demote the last ordinary admin, and a query that hid it would make the guard fire when there is still
+     * somebody who cannot be removed.
+     *
+     * `$requireVerified` closes the one hole in that sentence, and a test found it rather than a reading
+     * (Stage 1.17, 2026-12-20): a bootstrapped base account is born `PENDING_VERIFICATION`, and on a deployment
+     * that requires verification at the login door — the default here, and the value production actually runs
+     * (`CF_REQUIRE_VERIFIED_LOGIN=true`, settings backup 20261214 and docs/deploy-azure.md) — an unconfirmed row
+     * cannot sign in at all. Counting it released the guard for an administrator who could not open the console,
+     * which is the lockout brief §3 forbids, arriving one step after the bootstrap that exists to prevent it.
+     * The caller passes the same flag `guardUnverifiedLogin()` reads, so the guard and the login door cannot
+     * disagree about who is able to sign in.
+     */
+    public function countAdmins(bool $requireVerified = false): int
+    {
+        $row = $this->db->fetchOne(
+            "SELECT count(*) AS n FROM account.users WHERE role = 'admin' AND is_suspended = false"
+                . ($requireVerified ? ' AND is_verified = true' : ''),
+        );
+
+        return (int) ($row['n'] ?? 0);
+    }
+
+    /**
+     * The only write that moves a mailbox. It clears the verification flag and its timestamp in the same
+     * statement, because an address nobody has proved cannot be described as verified: the account goes back to
+     * PENDING_VERIFICATION and `guardUnverifiedLogin()` closes sign-in until a code is answered at the new
+     * address. That is what makes an email change safe to allow at all, and it is the inverse of setEmailVerified().
+     */
+    public function setEmail(int $id, string $email): void
+    {
+        $this->db->execute(
+            'UPDATE account.users
+                SET email = :email, is_verified = false, email_verified_at = NULL
+              WHERE id = :id',
+            ['email' => $email, 'id' => $id],
+        );
     }
 
     public function setVerified(int $id, bool $verified = true): void

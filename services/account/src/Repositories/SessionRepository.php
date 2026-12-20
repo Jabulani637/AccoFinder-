@@ -85,8 +85,14 @@ final class SessionRepository
             // mailbox and said it had chosen email — a silent downgrade of a channel the account does have, and
             // a screen that hid an option the member could use. `toSessionArray()` still omits it, so the number
             // stops in this process and never reaches a desk.
+            // `is_system` joins the grant columns for the reason the comment above gives for `phone`, and not the
+            // one it gives for the grants: this is the projection every desk's signed-in actor comes from
+            // (ops/core/SessionAuth.js reads the same payload), so a base account left out of the SELECT would
+            // reach the console as an ordinary admin and be offered its own demote button. It cannot do damage —
+            // the users trigger refuses the write — but "the console asked and the database said no" is the
+            // failure mode docs/ops-stage-1-base-account.md §5 exists to avoid.
             'SELECT u.id, u.email, u.phone, u.full_name, u.role, u.is_verified, u.is_suspended,
-                    u.can_host, u.can_provider, u.last_desk,
+                    u.can_host, u.can_provider, u.last_desk, u.is_system,
                     s.token_hash, COALESCE(s.family_token_hash, s.token_hash) AS family_token_hash,
                     s.expires_at, s.mfa_verified_at
              FROM account.sessions s

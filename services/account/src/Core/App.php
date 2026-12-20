@@ -18,6 +18,7 @@ use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
+use AccoFinder\Repositories\RecoveryCodeRepository;
 use AccoFinder\Repositories\RoleApplicationRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\SigninTicketRepository;
@@ -93,6 +94,7 @@ final class App
             $transports->mailer,
             $transports->sms,
             $logger,
+            new RecoveryCodeRepository($db),
         );
 
         // Which desk a member lands on is a decision, and it is made here rather than in a template so that
@@ -204,6 +206,13 @@ final class App
         $this->router->post('/api/internal/users', [$internal, 'createUser']);
         $this->router->get('/api/internal/users/:user_id', [$internal, 'user']);
         $this->router->post('/api/internal/admin/:user_id', [$internal, 'admin']);
+        // Stage 1 of the ops console (docs/ops-stage-1-base-account.md): the platform account — the one row the
+        // database refuses to delete, suspend, demote or un-flag. Minting it and re-printing its kit need a
+        // second secret on top of X-Internal-Token (AuthService::guardBootstrapToken); the read below does not,
+        // so the console can still report "no platform account yet" after the setup key has left the host.
+        $this->router->post('/api/internal/system-account', [$internal, 'bootstrapSystemAccount']);
+        $this->router->get('/api/internal/system-account', [$internal, 'systemAccountState']);
+        $this->router->post('/api/internal/system-account/recovery-kit', [$internal, 'rotateRecoveryKit']);
         // which hop the address reader believed, for the F11 re-test; classes and fingerprints only
         $this->router->get('/api/internal/ip-shape', [$internal, 'ipShape']);
         // the reviewers' side of brief §5/§6: ops reads the queue and decides it, and the applicant is named

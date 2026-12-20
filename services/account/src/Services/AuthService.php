@@ -21,7 +21,9 @@ use AccoFinder\Repositories\DuplicateUserException;
 use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
+use AccoFinder\Repositories\PlatformAccountExistsException;
 use AccoFinder\Repositories\ProfileRepository;
+use AccoFinder\Repositories\RecoveryCodeRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\SigninTicketRepository;
 use AccoFinder\Repositories\UserMfaRepository;
@@ -85,6 +87,12 @@ final class AuthService
         private readonly MailerInterface $mailer,
         private readonly SmsInterface $sms,
         private readonly Logger $logger,
+        /**
+         * The printed kit for the platform account. Appended after $logger because every construction site passes
+         * the list positionally (src/Core/App.php, tests/harness.php) and a required parameter inserted in the
+         * middle is a fatal error at boot rather than a compile-time one in a codebase with no build step.
+         */
+        private readonly RecoveryCodeRepository $recovery,
     ) {
     }
 
@@ -1051,6 +1059,18 @@ final class AuthService
         string $requestHost = '',
     ): array {
         $code = is_string($code) ? trim($code) : '';
+
+        // A recovery code is the other credential that answers this challenge, and it is *shape-detected* rather
+        // than tried-and-then-fallen-through: six digits can never read as sixteen hex characters, so every
+        // ordinary code takes exactly the path it took before this line existed. Nothing here asks whether the
+        // account is the platform one — the kit table is the authority, and only a minted kit can be spent —
+        // which keeps the rule "whoever holds a live code from that table has a way back in" true for any
+        // account ever given a kit, not just the row the bootstrap created.
+        $recovery = self::normalizeRecoveryCode($code);
+        if ($recovery !== '') {
+            return $this->spendRecoveryCode($user, $recovery, $userAgent, $requestHost);
+        }
+
         if (!CodeHash::isWellFormed($code)) {
             throw new ValidationException(['code' => 'Enter the 6-digit code from your email or SMS.']);
         }
@@ -1947,7 +1967,14 @@ final class AuthService
 
     public function adminSetSuspended(int $userId, bool $suspended, int $adminId): User
     {
-        $this->userById($userId);
+        $target = $this->userById($userId);
+        if ($suspended) {
+            // Both guards answer before anything is written: suspending the platform account is refused by the
+            // trigger and would otherwise surface as a 500, and suspending the only live admin is allowed by
+            // the database and would leave the console unopenable.
+            $this->guardNotProtectedAccount($target, 'suspended');
+            $this->guardNotLastAdmin($target, 'suspended');
+        }
         $this->users->setSuspended($userId, $suspended);
         if ($suspended) {
             // suspension means "no service will take you": drop every live session now
@@ -1964,7 +1991,17 @@ final class AuthService
         if (!in_array($role, User::ROLES, true)) {
             throw new ValidationException(['role' => 'Unknown role ' . $role . ' — expected one of ' . implode(', ', User::ROLES) . '.']);
         }
-        $this->userById($userId);
+        $target = $this->userById($userId);
+        // The role column is the legacy mirror of the capability grants, so this is not the way a desk is given
+        // or withdrawn — brief §3. It still has to answer to both guards, because a word is what the old
+        // screens read: `admin` -> `seeker` on the base account is a demotion, and on the only live admin it is
+        // a lockout. An *upgrade* to admin needs neither guard, so it is not refused.
+        if ($target->isSystem && $role !== User::SYSTEM_ROLE) {
+            $this->guardNotProtectedAccount($target, 'demoted');
+        }
+        if ($target->role === 'admin' && $role !== 'admin') {
+            $this->guardNotLastAdmin($target, 'demoted');
+        }
         $this->users->setRole($userId, $role);
         $this->logger->info('admin=' . $adminId . ' set role of user=' . $userId . ' to ' . $role);
 
@@ -1977,11 +2014,581 @@ final class AuthService
      */
     public function adminSetVerified(int $userId, bool $verified, int $adminId): User
     {
-        $this->userById($userId);
+        $target = $this->userById($userId);
+        // Only the revocation is refused. Verification is not what protects the platform account — `is_system`
+        // is — but an unverified base account cannot sign in at all while CF_REQUIRE_VERIFIED_LOGIN is on, so
+        // ticking this box off would build a lockout out of a setting nobody meant as one. Granting it stays
+        // open, because the bootstrap leaves the row unverified on purpose and an operator is how a mailbox
+        // that would not accept a code gets marked proved.
+        if (!$verified) {
+            $this->guardNotProtectedAccount($target, 'un-verified');
+        }
         $this->users->setVerified($userId, $verified);
         $this->logger->info('admin=' . $adminId . ($verified ? ' verified' : ' revoked verification of') . ' user=' . $userId);
 
         return $this->userById($userId);
+    }
+
+    // -------------------------------------------------- the platform account
+    // docs/ops-stage-1-base-account.md §3, §4, §7. One account in the estate is not a member record: it is
+    // the login the console falls back on when every administrator has been locked out, and it is the only
+    // row the database itself refuses to delete, suspend, demote or strip its flag from
+    // (db/migrations/2026-12-20-base-account.sql). Putting that guarantee in Postgres rather than here is the
+    // point — a bug in any desk, or in this service, cannot walk it back. What lives in this section is the
+    // door the account is born through, and the four rules that door keeps:
+    //
+    //   - Two secrets, not one. X-Internal-Token (InternalController::guard) AND CF_OPS_BOOTSTRAP_TOKEN. The
+    //     first is a service-to-service credential every Node desk already holds, so on its own it would mean
+    //     any desk could mint the un-removable account — which is requirement §3's "no self-promotion"
+    //     defeated at the front door.
+    //   - One call can ever succeed. A second answers 410 whether the first row was made here or by hand,
+    //     because findSystem() reads the same unique index the database enforces.
+    //   - The mailbox is proved before the account is usable: the row is written *unverified* and a
+    //     verify_email code goes out, so a mistyped company address cannot strand the last-resort login in a
+    //     mailbox nobody can open. That costs the bootstrapper one extra step, and the step is the point.
+    //   - The factor and the printed kit are minted in the same call. An account that can be locked out of
+    //     and cannot be recovered from is worse than no account, and 42501 says it cannot be deleted.
+
+    /** The one row the estate cannot lose, or null when the bootstrap has not run yet. */
+    public function systemAccount(): ?User
+    {
+        return $this->users->findSystem();
+    }
+
+    /**
+     * POST /api/internal/system-account — the bootstrap, and the only supported way this row comes into being.
+     *
+     * Deliberately *not* reachable from /api/register: public registration writes `is_system => false` and the
+     * unique index forbids a second platform account, so the flag can only arrive through a door that two
+     * secrets open. It is also not reachable through an INSERT: the trigger's UPDATE branch refuses to set the
+     * flag on a row that was born without it, which is what stops an existing administrator from promoting
+     * themselves into it (brief §3).
+     *
+     * Nothing here returns a session, and nothing here logs the password, the codes or the token. The account
+     * lands unverified on purpose: whoever ran this has one more thing to prove — that the mailbox opens.
+     *
+     * @param array<string, mixed> $input email, password, full_name, phone?
+     * @return array<string, mixed> the row as a desk sees it, the factor state, and the one-time kit
+     */
+    public function createSystemAccount(array $input, string $presentedToken): array
+    {
+        if ($this->users->findSystem() !== null) {
+            // Asked before the token, because this answer is true for anybody at all and says nothing they can
+            // use: the console has to be able to say "the estate already has its platform account" to a caller
+            // whose second secret has simply been removed from the environment after the bootstrap ran. If the
+            // token came first, every desk that still holds X-Internal-Token would read a 503 or a 403 and be
+            // unable to tell "already set up" from "your configuration is wrong" — which is how a finished
+            // deployment ends up being bootstrapped twice by hand.
+            //
+            // What it does not leak is the address: the 410 body carries no row, and the flag is not secret
+            // policy. A wrong token still gets the refusal below and creates nothing either way.
+            $this->logger->error('system-account bootstrap refused: a platform account already exists');
+            throw new PlatformAccountExistsException();
+        }
+
+        $this->guardBootstrapToken($presentedToken);
+
+        $errors = User::validateSystemAccount($input);
+        if ($errors !== []) {
+            throw new ValidationException($errors);
+        }
+
+        $email = strtolower(trim((string) $input['email']));
+        $phone = User::normalizePhone((string) ($input['phone'] ?? ''));
+        // Hashed before the transaction rather than inside it: argon2id is the slow part of this call by orders of
+        // magnitude and needs no lock, so doing it under an open write transaction would hold every other writer
+        // out of `account` while the CPU works. The comment about the scheme belongs to the value, so it moves
+        // with it.
+        //
+        // This is the one place a platform password becomes a digest, and it is the same place every other password
+        // becomes one: Argon2id on a build that has it, the scheme passwordScheme() picked otherwise. A separate
+        // bootstrap hash would be a second thing to keep current — and the last-resort login is the row that must
+        // not be left on a stale scheme.
+        $digest = $this->hashPassword((string) $input['password']);
+        $fullName = trim((string) $input['full_name']);
+
+        // §4 of docs/ops-stage-1-base-account.md promises one unit, and this is the call that needs it more than
+        // any other in the service: a platform row that exists *without* its factor or its kit is a lockout with a
+        // 410 on the front door, because the endpoint refuses to run twice and the row cannot be deleted to try
+        // again. Only the writes are inside. The mailed code stays outside on purpose — it is a message, not a
+        // row, and a code that is queued after the commit is a code that cannot describe an account which does
+        // not exist.
+        [$user, $mfa, $kit] = $this->db->transaction(function () use ($email, $phone, $digest, $fullName): array {
+            $user = $this->users->create([
+                'email' => $email,
+                'phone' => $phone !== '' ? $phone : null,
+                'password_hash' => $digest,
+                'full_name' => $fullName,
+                'role' => User::SYSTEM_ROLE,
+                'is_verified' => false,
+                'is_system' => true,
+            ]);
+            $this->profiles->ensure($user->id);
+
+            // The factor is enrolled before anything is handed back, so there is no window in which the account
+            // exists and can be signed into on a password alone. Email is the channel because the mailbox is the
+            // thing this call is proving; SMS joins only if a number was supplied and this deployment dials at all.
+            $mfa = $this->enableMfa(
+                $user,
+                'email',
+                $phone !== '' && $this->config->bool('CF_MFA_SMS_ENABLED', true),
+            );
+
+            return [$user, $mfa, $this->mintRecoveryKit($user->id)];
+        });
+
+        $code = $this->queueEmailVerification($user);
+
+        $this->logger->info('platform account bootstrapped user_id=' . $user->id
+            . ' kit=' . $kit['kit_id'] . ' recovery_codes=' . count($kit['codes']));
+
+        return [
+            'ok' => true,
+            'created' => true,
+            'user' => $user->toStaffRecord(),
+            'mfa' => $mfa,
+            // Returned once and stored only as digests: RecoveryCodeRepository has no read that can print them
+            // again, so this array is the only copy that will ever exist. Print it, then leave the page.
+            'recovery_kit' => [
+                'kit_id' => $kit['kit_id'],
+                'codes' => array_map([self::class, 'formatRecoveryCode'], $kit['codes']),
+                'count' => count($kit['codes']),
+                'expires_at' => $kit['expires_at'],
+                'warning' => 'These codes are shown once and are not recoverable. Print them and store them'
+                    . ' somewhere physical; each one spends itself, and the account cannot be deleted if they'
+                    . ' are all gone.',
+            ],
+            'verification' => [
+                'email_pending' => true,
+                'entered_at' => $this->verifyPageUrl(),
+                // Gated by the same two settings as every other live code in this service, and for the same
+                // reason: printing a working confirmation code in a production response answers "is this
+                // address real" and hands over a credential in one field.
+                'dev_code' => $this->revealsDevCodes() ? $code : null,
+            ],
+            'next_step' => [
+                'action' => 'verify_and_sign_in',
+                'instructions' => 'Enter the emailed code at ' . $this->verifyPageUrl() . ', then sign in at'
+                    . ' the account service. The first sign-in will ask for a second factor; that is the'
+                    . ' enrolment above working.',
+            ],
+        ];
+    }
+
+    /**
+     * The second of the two secrets, checked here rather than in the controller so that no other route can
+     * reach the bootstrap by calling the service directly.
+     *
+     * A missing CF_OPS_BOOTSTRAP_TOKEN closes the door instead of leaving it open against an empty expectation
+     * — the same rule CF_INTERNAL_SECRET follows, and the reason there is no committed default here either.
+     */
+    private function guardBootstrapToken(string $presented): void
+    {
+        $expected = $this->config->string('CF_OPS_BOOTSTRAP_TOKEN', '');
+        if ($expected === '') {
+            $this->logger->error('system-account bootstrap unavailable: CF_OPS_BOOTSTRAP_TOKEN is not set');
+            throw new HttpException(503, 'bootstrap_disabled',
+                'The bootstrap door is closed: the account service has no CF_OPS_BOOTSTRAP_TOKEN configured.'
+                . ' Set it, then retry. Nothing was created.');
+        }
+        // A bootstrap token shorter than 32 characters is not a secret, it is a word. Refusing it rather than
+        // honouring it is the cheaper of the two failures: this credential mints the one account that cannot
+        // be removed, and it is checked by a comparison that never leaks its length.
+        if (strlen($expected) < 32) {
+            throw new HttpException(503, 'bootstrap_weak',
+                'CF_OPS_BOOTSTRAP_TOKEN is set but only ' . strlen($expected) . ' characters long; the bootstrap'
+                . ' door needs at least 32. Generate one with `openssl rand -hex 32` and set it again.'
+                . ' Nothing was created.');
+        }
+        if (trim($presented) === '') {
+            $this->logger->error('system-account bootstrap refused: no bootstrap token was presented');
+            throw HttpException::forbidden(
+                'No bootstrap token was presented. Send the X-Ops-Bootstrap-Token header as well as'
+                . ' X-Internal-Token.',
+                'bootstrap_token_missing',
+            );
+        }
+        if (!hash_equals($expected, $presented)) {
+            $this->logger->error('system-account bootstrap refused: the bootstrap token did not match');
+            throw HttpException::forbidden('The bootstrap token is wrong.', 'bad_bootstrap_token');
+        }
+    }
+
+    /**
+     * Issues a fresh printed kit: voids whatever is outstanding, so a lost sheet stops being a key, and returns
+     * the new codes once. |$voidExisting| is false only for a deployment that wants two sheets live at handover.
+     *
+     * @return array{kit_id: string, codes: list<string>, voided: int, written: int, expires_at: string|null}
+     */
+    public function mintRecoveryKit(int $userId, bool $voidExisting = true): array
+    {
+        $voided = $voidExisting ? $this->recovery->voidAll($userId) : 0;
+
+        $codes = [];
+        $digests = [];
+        // Duplicates are impossible at 2^64 and fatal if they happen (code_hash is UNIQUE), so no dedupe
+        // dance: a collision would surface as an INSERT error rather than as a silently short kit.
+        for ($i = 0; $i < RecoveryCodeRepository::KIT_SIZE; $i++) {
+            $code = self::newRecoveryCode();
+            $codes[] = $code;
+            $digests[] = RecoveryCodeRepository::digest($code);
+        }
+
+        $kitId = RecoveryCodeRepository::newKitId();
+        $validForDays = max(0, $this->config->int('CF_RECOVERY_CODE_VALID_DAYS', 0));
+        $written = $this->recovery->mint($userId, $digests, $kitId, $validForDays);
+        if ($written !== count($digests)) {
+            // Loud, because a short kit is a sheet with blank squares on it: the printed page would promise
+            // ten ways back in and the table would hold eight.
+            $this->logger->error('recovery kit incomplete user_id=' . $userId . ' kit=' . $kitId
+                . ' written=' . $written . ' of ' . count($digests));
+        }
+
+        $this->logger->info('recovery kit minted user_id=' . $userId . ' kit=' . $kitId
+            . ' codes=' . $written . ' voided=' . $voided);
+
+        return [
+            'kit_id' => $kitId,
+            'codes' => $codes,
+            'voided' => $voided,
+            'written' => $written,
+            'expires_at' => $validForDays > 0
+                ? (new \DateTimeImmutable('now'))->add(new \DateInterval('P' . $validForDays . 'D'))->format('c')
+                : null,
+        ];
+    }
+
+    /**
+     * Rotates the platform account's sheet: the old codes stop working, a new one is minted, and both halves
+     * happen behind the same secret that minted the first kit.
+     *
+     * A separate method rather than a flag on the controller, because "who may print new credentials for the
+     * un-deletable account" is a rule, and a rule the transport enforces is a rule the next transport forgets.
+     *
+     * @return array{kit_id: string, codes: list<string>, voided: int, written: int, expires_at: string|null}
+     */
+    public function rotateRecoveryKit(string $presentedToken): array
+    {
+        $this->guardBootstrapToken($presentedToken);
+
+        $user = $this->users->findSystem();
+        if ($user === null) {
+            throw new HttpException(409, 'no_system_account',
+                'There is no platform account to rotate a kit for. Run the bootstrap first.');
+        }
+
+        return $this->mintRecoveryKit($user->id);
+    }
+
+    /**
+     * The kit as an operator can safely read it: which sheets exist, how much of each is left, and whether
+     * somebody has been spending codes lately. Never a code.
+     *
+     * @return array<string, mixed>
+     */
+    public function recoveryKitState(User $user): array
+    {
+        $kits = $this->recovery->kits($user->id);
+
+        return [
+            'user_id' => $user->id,
+            'valid' => $this->recovery->countValid($user->id),
+            'spent_last_24h' => $this->recovery->countUsedWithin($user->id, 86400),
+            'kits' => $kits,
+            'exhausted' => $kits !== [] && ($kits[0]['valid'] ?? 0) === 0,
+        ];
+    }
+
+    /**
+     * One recovery code, as it is generated: 16 lowercase hex characters, 64 bits of CSPRNG.
+     *
+     * Longer than an OTP on purpose. A six-digit code is delivered to a channel the owner already holds and
+     * dies in ten minutes, so its guessing budget is paid for by expiry; a recovery code sits in a drawer for a
+     * year, so it has to be paid for in length. The alphabet is hex rather than base32 because the sheet is
+     * copied by hand and every character of `0123456789abcdef` has one shape, unlike O and 0.
+     */
+    public static function newRecoveryCode(): string
+    {
+        return bin2hex(random_bytes(8));
+    }
+
+    /** The same code as it is printed: four groups of four, so a hand can copy it without losing a digit. */
+    public static function formatRecoveryCode(string $code): string
+    {
+        $canonical = self::normalizeRecoveryCode($code);
+
+        return $canonical === '' ? $code : implode('-', str_split($canonical, 4));
+    }
+
+    /**
+     * Accepts either spelling — typed with the dashes or without them — and returns canonical hex, or '' when
+     * the string cannot be a recovery code. That '' is what makes the login door safe to extend: a six-digit OTP
+     * is never read as one of these, so the path every existing test walks is untouched.
+     */
+    public static function normalizeRecoveryCode(string $raw): string
+    {
+        $candidate = strtolower(str_replace([' ', '-', "\t", "\n"], '', trim($raw)));
+
+        return preg_match('/^[0-9a-f]{16}$/', $candidate) === 1 ? $candidate : '';
+    }
+
+    /**
+     * Turns in one recovery code and completes the sign-in it stands in for.
+     *
+     * Three things happen, and the order is the design: the spend is a single UPDATE whose WHERE clause carries
+     * "still valid, not expired", so two concurrent requests cannot both land; the session is minted only after
+     * it returns true; and a wrong code is charged to the account's throttle bucket, because a code nobody can
+     * guess is still a door worth not standing at forever.
+     *
+     * What it deliberately does *not* do is stamp `user_mfa.last_verified_at`. That column is the record that the
+     * enrolled channel worked, and a code read out of a drawer is evidence that it did not. The session still
+     * carries the factor marker (markStepUp), so the consoles open; the account's own history stays honest.
+     *
+     * @return array<string, mixed> the same shape verifyMfaChallenge() returns, plus the kit's remaining count
+     */
+    private function spendRecoveryCode(User $user, string $code, string $userAgent, string $requestHost): array
+    {
+        $bucket = $this->throttle->accountBucket($user->email);
+        $wait = $this->throttle->retryAfter($bucket);
+        if ($wait > 0) {
+            throw new HttpException(429, 'too_many_attempts', self::CODE_LOCKED_MESSAGE, [
+                'retry_after' => $wait,
+                'next_step' => ['action' => 'wait', 'retry_after_seconds' => $wait],
+            ]);
+        }
+
+        if (!$this->recovery->consume($user->id, RecoveryCodeRepository::digest($code))) {
+            $window = max(60, $this->config->int('CF_LOGIN_WINDOW_MINUTES', 15) * 60);
+            $block = max(1, $this->config->int('CF_LOGIN_BLOCK_MINUTES', 15)) * 60;
+            $charge = $this->throttle->registerFailure(
+                $bucket,
+                $window,
+                max(1, $this->config->int('CF_RECOVERY_MAX_ATTEMPTS', 5)),
+                $block,
+            );
+            $left = $charge['retry_after'];
+            $this->logger->warn('recovery code rejected user_id=' . $user->id
+                . ' attempts=' . $charge['attempts'] . ' blocked=' . ($left > 0 ? 'yes' : 'no'));
+            if ($left > 0) {
+                throw new HttpException(429, 'too_many_attempts', self::CODE_LOCKED_MESSAGE, [
+                    'retry_after' => $left,
+                    'next_step' => ['action' => 'wait', 'retry_after_seconds' => $left],
+                ]);
+            }
+
+            // The same words a wrong OTP gets. "That is not a recovery code" versus "that recovery code is
+            // spent" would tell a holder of one dead sheet that the account has a live one.
+            throw new HttpException(400, 'invalid_mfa_code', self::CODE_WRONG_MESSAGE);
+        }
+
+        $this->throttle->clear($bucket);
+        // The emailed challenge this code replaces is spent as well: leaving it open would leave a second,
+        // shorter credential sitting in the table for the same sign-in.
+        $this->otps->cancelAll($user->id, 'login_2fa');
+
+        [$rawToken, $cookie] = array_values($this->mintSession($user, $userAgent, $requestHost));
+        $this->sessions->markStepUp(SessionToken::hash($rawToken));
+        $this->users->touchLastLogin($user->id);
+
+        $left = $this->recovery->countValid($user->id);
+        // Error rather than info: a recovery code spent is the last-resort door used, and the remaining count is
+        // the number somebody needs in front of them before the kit runs out with no way back in.
+        $this->logger->error('recovery code spent user_id=' . $user->id . ' codes_left=' . $left);
+
+        // The log line is only evidence after the fact, and nobody reads it at the moment it would matter. Tell a
+        // human, on the way out, that the drawer key was used.
+        $this->notifyRecoverySpend($user, $left);
+
+        return [
+            'user' => $user->toSessionArray(),
+            'token' => $rawToken,
+            'cookie' => $cookie,
+            'recovery' => [
+                'code_spent' => true,
+                'codes_left' => $left,
+                'rotate_kit' => $left === 0,
+            ],
+        ];
+    }
+
+    /**
+     * Announces a spent recovery code to the account's own address, and to `CF_RECOVERY_ALERT_EMAIL` as well when
+     * the deployment sets one.
+     *
+     * Two copies rather than one, because the two readers fail differently. The holder of the sheet is the person
+     * who can act on it, but for the platform account the scenario the kit exists for is precisely a mailbox nobody
+     * can open — so a notice that only ever reaches that mailbox is a control that goes quiet exactly when it is
+     * wanted. The alert address is the second pair of eyes, and it is deliberately optional with no committed
+     * value: an operator who has not chosen one gets one message, not a bounce and not a silent nothing.
+     *
+     * Same rule as the password-change notice at `resetPassword()`: the sign-in has already happened, the code is
+     * already spent, so a failed delivery is an ERROR line and never an undo. The body carries no link, no token,
+     * no code and no digest — a case asserts that — because the message may be read on a phone, and a recovery
+     * code is worth nothing to anybody who receives a mail about one.
+     */
+    private function notifyRecoverySpend(User $user, int $left): void
+    {
+        $alert = trim($this->config->string('CF_RECOVERY_ALERT_EMAIL', ''));
+        $subject = 'A recovery code was used on your AccoFinder account';
+        $body = 'A recovery code was used to sign in to the AccoFinder account ' . $user->email . ".\n\n"
+            . $left . ' of ' . RecoveryCodeRepository::KIT_SIZE . ' codes on the printed sheet are still live.'
+            . " Each one spends itself, and the database holds only digests, so a sheet cannot be read back out.\n\n"
+            . 'If this was you: nothing more is needed, though a low count is the moment to rotate the kit from a'
+            . ' session you trust and print the new page.\n'
+            . 'If this was not you: the printed page is in someone else\'s hands. Change the password, reset the'
+            . ' second factor, and rotate the recovery kit. Rotation voids every outstanding code and signs every'
+            . ' device out.\n';
+
+        $targets = $alert === '' ? [$user->email] : array_values(array_unique([$user->email, $alert]));
+        foreach ($targets as $address) {
+            if ($this->mailer->send($address, $subject, $body, [
+                'purpose' => 'recovery_code_spent',
+                'user_id' => $user->id,
+                'codes_left' => $left,
+            ])) {
+                continue;
+            }
+
+            $this->logger->error('recovery-code notice undeliverable user_id=' . $user->id
+                . ' copy=' . (strcasecmp($address, $alert) === 0 ? 'alert' : 'account')
+                . ' — the code was spent and the sign-in stands; nobody was told by mail');
+        }
+    }
+
+    /**
+     * Refuses an admin write that would break the one account the estate cannot afford to lose.
+     *
+     * The trigger is the guarantee; this is the *answer*. Without it a console operator sees SQLSTATE 42501
+     * echoed as a 500 with no row and no rule named, which is how an operator concludes the console is broken
+     * and reaches for raw SQL — the exact path the whole design exists to close.
+     */
+    private function guardNotProtectedAccount(User $target, string $action): void
+    {
+        if (!$target->isSystem) {
+            return;
+        }
+
+        $this->logger->error('refused ' . $action . ' on the platform account user_id=' . $target->id);
+
+        throw new HttpException(403, 'protected_account', 'The platform account cannot be ' . $action
+            . '. It is the console\'s last-resort login: the database itself refuses its demotion, suspension'
+            . ' and deletion, and this service refuses any change that would lock it out of itself.'
+            . ' Its email, password and verification can be updated — what it cannot do is stop being the'
+            . ' account nobody may remove.'
+            . ' To change what this account can reach, change the permissions it is given, not its existence.');
+    }
+
+    /**
+     * Refuses the write that would leave the console with nobody able to use it.
+     *
+     * Counted from `role = 'admin' AND NOT is_suspended AND is_verified` — when this deployment asks for a
+     * verified address before it hands out a session — rather than from a caller's claim, and the platform
+     * account is inside that count: once the bootstrap has run *and its mailbox has been confirmed* there are at
+     * least two live administrators and this guard stops binding ordinary ones, which is the right behaviour —
+     * the base account is the reason lockout stopped being fatal. On a deployment that has not run the bootstrap
+     * it is the only thing standing between a misclick and an unrecoverable console, which is why it is on by
+     * default and why the switch exists at all (a fixture host that wants to demote its single seeded admin can
+     * turn it off).
+     *
+     * The verification arm is not decoration. A bootstrapped base account sits in `PENDING_VERIFICATION` until
+     * somebody opens the mailbox, and while it sits there it cannot sign in, so counting it would mean the
+     * protection arrived on the day of the bootstrap and the estate was still one misclick from an unopenable
+     * console. The row joins the count when it can actually be used.
+     */
+    private function guardNotLastAdmin(User $target, string $action): void
+    {
+        if ($target->isSystem || $target->role !== 'admin') {
+            return;
+        }
+        if (!$this->config->bool('CF_GUARD_LAST_ADMIN', true)) {
+            return;
+        }
+        if ($this->users->countAdmins($this->requiresVerifiedLogin()) > 1) {
+            return;
+        }
+
+        $this->logger->error('refused ' . $action . ' for the last live administrator user_id=' . $target->id);
+
+        // Two different estates reach this line, and they need two different instructions. Before the bootstrap
+        // the answer is to run it. After a bootstrap whose confirmation mail was never opened, the platform
+        // account already exists, so telling an operator to create it sends them at a door that answers 410 —
+        // what they have to do is confirm the mailbox, which takes the two minutes the message below asks for.
+        $system = $this->users->findSystem();
+        $wayOut = $system !== null && !$system->isVerified
+            ? 'The platform account exists but is still PENDING_VERIFICATION, so it cannot sign in yet: confirm'
+                . ' its mailbox (user_id ' . $system->id . '), and this refusal goes away.'
+            : 'or bootstrap the platform account, which is what this guard is a stopgap for.';
+
+        throw new HttpException(403, 'last_admin', 'This is the only live administrator, so ' . $action
+            . ' would leave the console with nobody who can sign in to it. Promote or un-suspend another'
+            . ' account first — ' . $wayOut);
+    }
+
+    /**
+     * POST /api/internal/admin/:user_id {action: 'set_email'} — a controlled address change.
+     *
+     * Brief §3 asks for "controlled email and password updates" on the protected account, and this is the
+     * update rather than a repair: the address moves, and nothing else about the identity does.
+     *
+     * Two things are deliberately lost and both are the price of the change being real. Verification goes,
+     * because `is_verified` is a statement about *this* mailbox and nobody has proved it yet — a flag carried
+     * across an address change would let a typo become a verified platform account. And every live session is
+     * dropped, because the email is the channel the second factor is sent over: signing someone in at the old
+     * address while the recovery path now points elsewhere is a session nobody can re-challenge. A password
+     * reset already kills sessions for the same reason, so the pair is consistent rather than novel.
+     *
+     * The new address is never told "you are now the platform account" — the member simply has a pending code,
+     * exactly like a sign-up, so an address typed by mistake gets no information about what it was added to.
+     *
+     * On the platform account the move needs the bootstrap secret as well as the internal token, and that is the
+     * one place where the two secrets are not interchangeable. `email` is the channel the second factor is sent
+     * to, so rewriting it re-points the recovery path of the account that cannot be deleted. An operator who can
+     * edit users must not be able to do that; an operator who holds the setup credential can, and every session
+     * dies while they do it, so the takeover window the change would otherwise open is closed before the new
+     * mailbox has even been proved.
+     */
+    public function adminSetEmail(int $userId, string $email, int $adminId, string $presentedToken = ''): User
+    {
+        $target = $this->userById($userId);
+
+        // guardBootstrapToken() is the same comparison the bootstrap runs, and it is reached only for this row:
+        // an ordinary member's address change is an ordinary admin action, while moving the platform account's
+        // re-points the recovery channel of the account that cannot be deleted. Checked here rather than in the
+        // controller because this is the layer that knows which row is protected, and a header the controller
+        // merely forwards cannot be mistaken for a decision.
+        if ($target->isSystem) {
+            $this->guardBootstrapToken($presentedToken);
+        }
+
+        $email = strtolower(trim($email));
+        if (preg_match('/^[^\s@]+@[a-z0-9.\-]+\.[a-z]{2,}$/i', $email) !== 1) {
+            throw new ValidationException(['email' => 'Enter a valid email address.']);
+        }
+        if ($email === strtolower((string) $target->email)) {
+            return $target;
+        }
+        $taken = $this->users->findByEmail($email);
+        if ($taken !== null && $taken->id !== $target->id) {
+            throw new DuplicateUserException('email');
+        }
+        if ($target->isSystem) {
+            $fixtureLike = User::validateSystemAccount(['email' => $email, 'password' => 'x', 'full_name' => $target->fullName]);
+            if (isset($fixtureLike['email'])) {
+                throw new ValidationException(['email' => $fixtureLike['email']]);
+            }
+        }
+
+        $this->users->setEmail($target->id, $email);
+        $dropped = $this->sessions->deleteAllForUser($target->id);
+        $fresh = $this->users->findById($target->id) ?? $target;
+        $this->queueEmailVerification($fresh);
+
+        // No address and no code, because this response is read by a desk rather than by the mailbox's owner,
+        // and the log is read by whoever comes after. `sessions=` is the number that proves the change bit.
+        $this->logger->info('admin=' . $adminId . ' changed the address of user=' . $target->id
+            . ', verification reset, sessions dropped=' . $dropped);
+
+        return $this->userById($target->id);
     }
 
     /**

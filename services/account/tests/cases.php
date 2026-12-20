@@ -11,6 +11,7 @@ use AccoFinder\Core\Request;
 use AccoFinder\Core\Response;
 use AccoFinder\Core\SessionToken;
 use AccoFinder\Repositories\AuthThrottleRepository;
+use AccoFinder\Repositories\RecoveryCodeRepository;
 use AccoFinder\Repositories\UserMfaRepository;
 use AccoFinder\Repositories\UserRepository;
 use AccoFinder\Services\AuthService;
@@ -50,6 +51,121 @@ function resetToken(string $body): string
 function caseFor(string $spec, string $name, Closure $body): array
 {
     return ['spec' => $spec, 'name' => $name, 'body' => $body];
+}
+
+/**
+ * The second secret, as the Stage 1 cases present it. Pinned rather than generated, because a case that minted a
+ * random token would be asserting only that two copies of the same random string matched — which is true of any
+ * comparison and proves nothing about which side of the door the check is on.
+ */
+const BASE_TOKEN = 'stage1-bootstrap-token-0123456789abcdef';
+
+/**
+ * The mailbox the Stage 1 cases bootstrap into. `.invalid` is RFC 2606's reserved, never-deliverable domain, and
+ * that is the whole reason it is used here rather than a plausible address: §4 of the approval leaves the real
+ * company mailbox to be confirmed, so nothing in this file may read as though the platform's address had been
+ * decided. The code takes the address from the request and from CF_OPS_BASE_EMAIL, never from a constant.
+ */
+function baseEmail(string $tag = 'ops'): string
+{
+    return $tag . '-base@accofinder.invalid';
+}
+
+/** @return array<string, mixed> a payload that satisfies User::validateSystemAccount */
+function baseInput(string $tag = 'ops', string $password = 'Platform-Base-2026-key'): array
+{
+    return [
+        'email' => baseEmail($tag),
+        'full_name' => 'AccoFinder Platform Account',
+        'password' => $password,
+    ];
+}
+
+/**
+ * Bootstraps through the service and returns the payload, so the shape of one successful call is written once
+ * and the seventeen cases below are about what the door does rather than about how to open it.
+ *
+ * @param array<string, string> $overrides
+ * @return array<string, mixed>
+ */
+function bootstrapBase(Harness $h, array $overrides = [], string $tag = 'ops'): array
+{
+    return $h->service(array_merge(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN], $overrides))
+        ->createSystemAccount(baseInput($tag), BASE_TOKEN);
+}
+
+/**
+ * Reads the platform row straight out of the table, bypassing every model default. The Stage 1 cases assert
+ * against the column rather than against `User::$isSystem` because the point of the exercise is what a
+ * `psql` session would see — a model that filled in a default would hide a migration that failed to add it.
+ *
+ * @return array<string, mixed>|null
+ */
+function systemRow(Harness $h): ?array
+{
+    return $h->fetchOne(
+        'SELECT id, email, role, is_verified, is_suspended, is_system, password_hash, status,
+                email_verified_at, last_login_at
+           FROM account.users WHERE is_system LIMIT 1',
+    );
+}
+
+/**
+ * Runs one statement the way an operator at a psql prompt would, and returns the SQLSTATE it failed with, or ''
+ * when it succeeded. The protection cases need exactly this: the guarantee is a trigger firing on a write that
+ * no application code performed, so it cannot be exercised through a repository. A statement that succeeds is
+ * reported as '' rather than as an error so that the case asserts the refusal instead of dying on the exception.
+ */
+function sqlState(Harness $h, string $statement, array $bindings = []): string
+{
+    return sqlFailure($h, $statement, $bindings)['state'];
+}
+
+/**
+ * The same run, with the driver's words as well as the SQLSTATE. Needed wherever several constraints can
+ * answer with the same code — `23505` is what a duplicate user_id and a duplicate work mailbox both raise, and
+ * only the constraint name in the message says which one the case actually exercised.
+ *
+ * @param array<string, mixed> $bindings
+ * @return array{state: string, message: string}
+ */
+function sqlFailure(Harness $h, string $statement, array $bindings = []): array
+{
+    try {
+        $h->sql($statement, $bindings);
+    } catch (PDOException $error) {
+        return [
+            'state' => (string) ($error->errorInfo[0] ?? ''),
+            'message' => (string) $error->getMessage(),
+        ];
+    }
+
+    return ['state' => '', 'message' => ''];
+}
+
+/**
+ * A platform account that is usable: bootstrapped, then taken through its own confirmation code, which is also
+ * the moment the sign-in challenge is issued. Returns the service, the row and the challenge handle, because
+ * every case that needs to reach the MFA door needs all three and none of them may be assumed.
+ *
+ * @param array<string, string> $overrides
+ * @return array{service: AuthService, user_id: int, challenge: string}
+ */
+function bootstrappedAndConfirmed(Harness $h, array $overrides = []): array
+{
+    $service = $h->service(array_merge(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN], $overrides));
+    $out = $service->createSystemAccount(baseInput(), BASE_TOKEN);
+    $userId = (int) $out['user']['id'];
+
+    $confirmed = $service->confirmVerification(baseEmail(), $h->mailer->lastCode(), 'stage1-agent', 'account.accofinder.test');
+    assertSame(true, (bool) ($confirmed['challenge_required'] ?? false),
+        'Stage 1 fixture: the enrolled factor is already holding the door');
+
+    return [
+        'service' => $service,
+        'user_id' => $userId,
+        'challenge' => (string) $confirmed['mfa']['challenge'],
+    ];
 }
 
 return [
@@ -2409,7 +2525,1418 @@ return [
                 'and a development box is not lectured about the address every one of its requests comes from: '
                     . 'a warning that is always wrong is a warning that gets switched off in the first week');
         }),
+
+    /* ── Stage 1 · the platform base account ──────────────────────────────────────────────────────
+     *
+     * The fifteen things §5 of the implementation approval asks for evidence of, plus two the approval's §3
+     * demands that are not in that list (self-promotion, and the last-administrator guard). Every case here runs
+     * against the migrated schema: run.php replays db/migrations/2026-12-20-base-account.sql and refuses to start
+     * at all if the trigger or the unique index is not present, so a case that finds `42501` is finding the
+     * trigger rather than a missing table.
+     *
+     * Nothing in this block sends mail or SMS, and no case reads a code out of a return value that a member could
+     * not read the same way — except the recovery kit, which is *designed* to be returned once and printed, and
+     * where that is exactly the behaviour under test.
+     */
+
+    caseFor('Stage 1.1', 'the bootstrap creates one platform account, and no other route can',
+        static function (Harness $h): void {
+            $service = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+            $out = $service->createSystemAccount(baseInput(), BASE_TOKEN);
+
+            $row = systemRow($h);
+            assertTruthy($row !== null, 'a row carries the platform flag');
+            assertSame(baseEmail(), strtolower((string) $row['email']), 'at the address the request named');
+            assertSame('admin', (string) $row['role'], 'with the administrator word the console lists on');
+            assertSame(true, (bool) $row['is_system'], 'and the flag in the column, not in a model default');
+            assertSame(false, (bool) $row['is_verified'],
+                'born unverified, so the mailbox has to answer before the account is usable (§4)');
+            assertSame(1, $h->count('users'), 'nothing else was written');
+            assertSame(10, $h->count('recovery_code'), 'the kit exists, as ten rows — one per code, each its own digest');
+            assertSame(1, $h->count('otp_codes'), 'and exactly one code is outstanding: the confirmation');
+            assertSame(0, $h->count('sessions'), 'while no session was minted by creating the account');
+
+            $kit = $out['recovery_kit'];
+            assertSame(10, count($kit['codes']), 'a sheet of ten codes');
+            assertTruthy(preg_match('/^[0-9a-f]{4}(-[0-9a-f]{4}){3}$/', (string) $kit['codes'][0]) === 1,
+                'printed as four groups of four, which is what a hand can copy without losing a character');
+            $digests = json_encode(array_column(
+                $h->db->fetchAll('SELECT code_hash, status, kit_id FROM account.recovery_code'),
+                'code_hash',
+            ));
+            assertSame(64, strlen((string) json_decode((string) $digests, true)[0]), 'stored as sha256 hex');
+            foreach ($kit['codes'] as $printed) {
+                assertTruthy(!str_contains((string) $digests, str_replace('-', '', (string) $printed)),
+                    'and the printed value appears nowhere in the table — a dump is not a bag of keys');
+            }
+            assertTruthy(!str_contains((string) json_encode($out), BASE_TOKEN),
+                'the payload repeats the token nowhere');
+
+            $mail = $h->mailer->last();
+            assertSame(1, $h->mailer->count(), 'one message, to the address just registered');
+            assertSame(baseEmail(), $mail['to'], 'and it went to that address');
+            assertContains($mail['subject'], 'Confirm', 'worded as a confirmation');
+            assertTruthy(!str_contains($h->log->text(), 'Platform-Base-2026-key'), 'the password never reaches the log');
+            assertTruthy(!str_contains($h->log->text(), BASE_TOKEN), 'nor does the bootstrap token');
+            assertTruthy(!str_contains($h->log->text(), (string) $kit['codes'][0]), 'nor a recovery code');
+
+            // §3's "never created through an unauthenticated public registration route". The public door ignores
+            // the field rather than refusing it — role words are no longer a sign-up declaration — so what has to
+            // be proven is that the flag cannot ride in on a registration payload.
+            $public = $h->service();
+            $member = $public->register($h->seekerPayload('stage1pub') + ['is_system' => true, 'role' => 'admin']);
+            $memberRow = $h->fetchOne('SELECT is_system, role FROM account.users WHERE id = :id', ['id' => (int) $member['user_id']]);
+            assertSame(false, (bool) $memberRow['is_system'], 'a register payload naming is_system does not get it');
+            assertSame('seeker', (string) $memberRow['role'], 'and the role word it names is not trusted either');
+            assertSame(2, $h->count('users'), 'so the sign-up added an ordinary member beside the platform row, not a second platform row');
+            assertSame(1, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.users WHERE is_system')['n'],
+                'and the count of them is exactly one, which is what users_one_system exists to hold');
+        }),
+
+    caseFor('Stage 1.2', 'a call without both secrets is refused, and each refusal names its own cause',
+        static function (Harness $h): void {
+            $armed = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+
+            $missing = $h->expectHttp(
+                static fn (): array => $armed->createSystemAccount(baseInput(), ''),
+                403,
+                'bootstrap_token_missing',
+            );
+            assertContains($missing->getMessage(), 'X-Ops-Bootstrap-Token',
+                'a header that was not sent is described as the header that was not sent — not as a wrong value');
+
+            $wrong = $h->expectHttp(
+                static fn (): array => $armed->createSystemAccount(baseInput(), 'stage1-bootstrap-token-fedcba9876543210'),
+                403,
+                'bad_bootstrap_token',
+            );
+            assertContains($wrong->getMessage(), 'is wrong', 'and a value that does not match is described as that');
+            assertTruthy(!str_contains($wrong->getMessage(), BASE_TOKEN), 'while the expected token is not echoed back');
+
+            $unconfigured = $h->expectHttp(
+                static fn (): array => $h->service()->createSystemAccount(baseInput(), BASE_TOKEN),
+                503,
+                'bootstrap_disabled',
+            );
+            assertContains($unconfigured->getMessage(), 'CF_OPS_BOOTSTRAP_TOKEN',
+                'an environment that forgot the setting says which setting it forgot');
+            assertContains($unconfigured->getMessage(), 'Nothing was created', 'and says so in the same sentence');
+
+            $weak = $h->expectHttp(
+                static fn (): array => $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => 'short'])->createSystemAccount(baseInput(), 'short'),
+                503,
+                'bootstrap_weak',
+            );
+            assertContains($weak->getMessage(), '5 characters',
+                'a token too short to be a secret is refused with the length that was measured, not a rule');
+
+            assertSame(0, $h->count('users'), 'four refusals, no rows');
+            assertSame(0, $h->count('recovery_code'), 'and no codes minted behind any of them');
+        }),
+
+    caseFor('Stage 1.3', 'the second bootstrap attempt is refused at the door and inside the table',
+        static function (Harness $h): void {
+            $out = bootstrapBase($h);
+            $firstId = (int) $out['user']['id'];
+
+            // A different address, so the refusal can only have come from the one-platform-account rule and not
+            // from the UNIQUE(email) every registration also hits.
+            $again = $h->expectHttp(
+                static fn (): array => $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN])
+                    ->createSystemAccount(baseInput('ops-second'), BASE_TOKEN),
+                410,
+                'already_bootstrapped',
+            );
+            assertContains($again->getMessage(), 'created once', 'the answer explains that this is finished, not retryable');
+            assertContains($again->getMessage(), 'recovery', 'and points at the way in that does still exist');
+
+            assertSame(1, $h->count('users'), 'the second call wrote no account');
+            assertSame(10, $h->count('recovery_code'), 'and no second kit');
+            assertSame($firstId, (int) systemRow($h)['id'], 'the original row is untouched');
+
+            // The mounted door, end to end: both headers, the real Request, the real failure. Called directly,
+            // so the HttpException is what comes back — the same object App::run() turns into the 410 body a
+            // desk reads, which is why `status()` and `errorCode()` are the two things asserted.
+            $controller = $h->internals(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+            $internalSecret = $h->config()->string('CF_INTERNAL_SECRET', '');
+            $headers = [
+                'x-internal-token' => $internalSecret,
+                'x-ops-bootstrap-token' => BASE_TOKEN,
+            ];
+            $again = $h->expectHttp(
+                static fn (): Response => $controller->bootstrapSystemAccount(
+                    postRequest('/api/internal/system-account', baseInput(), $headers),
+                ),
+                410,
+                'already_bootstrapped',
+            );
+            assertSame($firstId, (int) systemRow($h)['id'], 'and the HTTP layer minted no rival');
+
+            $noSecondSecret = $h->expectHttp(
+                static fn (): Response => $controller->bootstrapSystemAccount(postRequest(
+                    '/api/internal/system-account',
+                    baseInput('ops-x'),
+                    ['x-internal-token' => $internalSecret],
+                )),
+                410,
+                'already_bootstrapped',
+            );
+            assertSame(410, $noSecondSecret->status(),
+                'an existing platform account answers "already bootstrapped" before it answers "wrong token", which '
+                    . 'is what lets a console whose setup key has been removed still tell that its work is done');
+
+            // The state read is the one Stage 1 door that needs no second secret, so the token that is always
+            // present is the only credential it is given. $_SERVER is set around the request builder rather than
+            // passed to it, because getPage() reads the headers the way the kernel does.
+            $server = $_SERVER;
+            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $internalSecret;
+            try {
+                $state = json_decode((string) $controller->systemAccountState(
+                    getPage('/api/internal/system-account', [], [], 'account.accofinder.test')
+                )->body(), true);
+            } finally {
+                $_SERVER = $server;
+            }
+            assertSame(true, (bool) $state['exists'], 'the read answers with the row and no token at all');
+            assertSame(10, (int) $state['recovery']['valid'], 'and how many codes are left');
+            assertSame(baseEmail(), strtolower((string) $state['user']['email']), 'address, role and flag, not a credential');
+            assertSame(true, (bool) $state['user']['is_system'], 'which is how a desk learns not to offer a remove button');
+            assertTruthy(!str_contains((string) json_encode($state), BASE_TOKEN), 'while the secret stays out of it');
+            assertTruthy(!str_contains((string) json_encode($state), 'code_hash'), 'and no digest either');
+            assertTruthy(preg_match('/^kit-\d{8}-\d{6}-[0-9a-f]{6}$/', (string) ($state['recovery']['kits'][0]['kit_id'] ?? '')) === 1,
+                'a kit id is a date and a random tail: it names the sheet on the desk without carrying anything '
+                    . 'that opens a door');
+        }),
+
+    caseFor('Stage 1.4', 'the password is hashed with the service scheme and the account signs in',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            $hash = (string) $h->userRow($userId)['password_hash'];
+            assertTruthy(str_starts_with($hash, '$argon2id$'),
+                'the digest is Argon2id, written by AuthService::hashPassword() rather than a bootstrap shortcut');
+            assertTruthy(!str_contains($hash, 'Platform-Base-2026-key'), 'and the password is not in it');
+            assertTruthy(password_verify('Platform-Base-2026-key', $hash), 'and it verifies against what was sent');
+            assertTruthy(!is_null($h->userRow($userId)['email_verified_at']), 'the confirmation stamped the mailbox');
+
+            $bad = $h->expectHttp(
+                static fn (): array => $service->login(baseEmail(), 'Platform-Base-2026-wrong', '', 'account.accofinder.test', '127.0.0.1'),
+                401,
+                'invalid_credentials',
+            );
+            assertContains($bad->getMessage(), 'Email or password', 'a wrong password is the same answer as a wrong address');
+            assertSame(0, $h->count('sessions'), 'and minted nothing');
+
+            $held = $service->login(baseEmail(), 'Platform-Base-2026-key', 'stage1-agent', 'account.accofinder.test', '127.0.0.1');
+            assertSame(true, (bool) $held['challenge_required'], 'the enrolled factor holds the door at sign-in');
+            $answered = $service->verifyMfaChallengeByHandle(
+                (string) $held['mfa']['challenge'],
+                $h->mailer->lastCode(),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            $token = (string) $answered['token'];
+            assertTruthy(strlen($token) >= 32, 'a session token was minted');
+            assertSame(1, $h->count('sessions'), 'one row, hashed rather than stored in the clear');
+            assertTruthy(!str_contains((string) $h->fetchOne('SELECT token_hash FROM account.sessions')['token_hash'], $token),
+                'the cookie value never lands in the table');
+            assertTruthy(!is_null($h->userRow($userId)['last_login_at']), 'and the login was stamped');
+
+            $who = $service->authenticate($token);
+            assertTruthy($who !== null, 'the token validates');
+            assertSame(true, $who->isSystem, 'the model carries the flag');
+            assertSame(true, $who->toSessionArray()['is_system'],
+                'and the payload every desk reads says it — which is what makes the row distinguishable from an '
+                    . 'ordinary administrator rather than merely shaped like one');
+
+            // /api/session/validate is the read the ops console actually calls. The projection has to agree with
+            // the model or the console would render the base account as somebody's admin and offer a delete button.
+            $internal = $h->internals();
+            $server = $_SERVER;
+            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $h->config()->string('CF_INTERNAL_SECRET', '');
+            $_SERVER['HTTP_X_SESSION_TOKEN'] = $token;
+            try {
+                $payload = json_decode((string) $internal->validateSession(
+                    getPage('/api/session/validate', [], [], 'account.accofinder.test')
+                )->body(), true);
+            } finally {
+                $_SERVER = $server;
+            }
+            assertSame(true, (bool) $payload['user']['is_system'], 'the internal read publishes it too');
+            assertTruthy(!array_key_exists('password_hash', $payload['user']), 'and still no digest');
+        }),
+
+    caseFor('Stage 1.5', 'the passkey door is measured rather than assumed: enrolment stores, sign-in refuses',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+            $user = $service->userById($fixture['user_id']);
+
+            // The default is off, and a case that skipped this would let a deployment "have passkeys" by
+            // forgetting a setting.
+            $off = $h->expectHttp(
+                static fn (): array => $service->registerPasskey($user, 'cred-stage1', 'pubkey-stage1', 'account.accofinder.test'),
+                403,
+                'passkeys_disabled',
+            );
+            assertContains($off->getMessage(), 'not enabled', 'the refusal says which switch is missing');
+            assertSame(0, $h->count('passkeys'), 'and stored nothing');
+
+            $armed = $h->service(['CF_PASSKEYS_ENABLED' => 'true']);
+            $armed->registerPasskey($user, 'cred-stage1', 'pubkey-stage1', 'account.accofinder.test', ['internal']);
+            assertSame(1, $h->count('passkeys'), 'with the flag on, the credential is stored');
+            $listed = $armed->listPasskeys($user);
+            assertSame('cred-stage1', (string) $listed[0]['credential_id'], 'and reads back as the account\'s own key');
+
+            $refused = $h->expectHttp(
+                static fn (): array => $armed->verifyPasskeyLogin('cred-stage1', 'pubkey-stage1'),
+                501,
+                'passkey_login_unavailable',
+            );
+            assertContains($refused->getMessage(), 'not available yet',
+                'sign-in on that credential refuses, because nothing verifies a WebAuthn assertion yet — '
+                    . 'docs/ops-stage-1-base-account.md §6 records this as the unresolved decision, not as done work');
+            assertSame(0, $h->count('sessions'), 'and the refusal minted no session, which is the entire point: a '
+                . 'credential id is not a secret, so honouring one here would turn every stored key into a '
+                . 'password anybody could replay');
+            assertSame(1, $h->count('passkeys'), 'the credential row itself is untouched — the refusal is about '
+                . 'verifying an assertion, not about the registration that this deployment can already store');
+            assertTruthy(!str_contains($h->log->text(), 'pubkey-stage1'),
+                'and the public key stays out of the log line, so the reason for refusing cannot be argued '
+                    . 'from anything the service printed');
+        }),
+
+    caseFor('Stage 1.6', 'the emailed code proves the mailbox, once',
+        static function (Harness $h): void {
+            $service = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+            $out = $service->createSystemAccount(baseInput(), BASE_TOKEN);
+            $userId = (int) $out['user']['id'];
+
+            $pending = $h->otpRow($userId, 'verify_email');
+            assertTruthy($pending !== null, 'a confirmation code is open');
+            assertSame('email', (string) $pending['channel'], 'on the mailbox, not the number');
+            assertTruthy(!str_contains((string) $pending['code_hash'], $h->mailer->lastCode()),
+                'stored as a keyed digest rather than the digits');
+
+            $code = $h->mailer->lastCode();
+            $mistake = $h->expectHttp(
+                static fn (): array => $service->confirmVerification(baseEmail(), $h->wrongCode($code), 'stage1-agent', 'account.accofinder.test'),
+                400,
+                'invalid_code',
+            );
+            assertContains($mistake->getMessage(), 'wrong or has expired', 'a wrong code is the neutral answer');
+            assertSame(1, (int) $h->otpRow($userId, 'verify_email')['attempts'], 'and it was charged');
+            assertSame(false, (bool) $h->userRow($userId)['is_verified'], 'while the account stays pending');
+
+            $shape = $h->expectHttp(
+                static fn (): array => $service->confirmVerification(baseEmail(), 'not-a-code', '', ''),
+                422,
+                'validation_failed',
+            );
+            assertKeys($shape->details()['fields'] ?? [], ['code'], 'a non-numeric entry is a field error, not a guess');
+
+            $confirmed = $service->confirmVerification(baseEmail(), $code, 'stage1-agent', 'account.accofinder.test');
+            assertSame(true, (bool) $confirmed['ok'], 'the right code verifies');
+            assertSame('verify_email', (string) $confirmed['verified_via'], 'and says which channel did it');
+            assertSame(true, (bool) $h->userRow($userId)['is_verified'], 'the flag moved');
+            assertTruthy(!is_null($h->userRow($userId)['email_verified_at']), 'with its timestamp, in the same write');
+            assertSame(true, (bool) ($confirmed['challenge_required'] ?? false),
+                'and the second factor is still asked of the account that has one');
+
+            $replay = $h->expectHttp(
+                static fn (): array => $service->confirmVerification(baseEmail(), $code, '', ''),
+                400,
+                'invalid_code',
+            );
+            assertContains($replay->getMessage(), 'wrong or has expired',
+                'the same code, spent, answers exactly as a wrong one would — no "already verified" tell');
+        }),
+
+    caseFor('Stage 1.7', 'a recovery code opens the door once, and a rotated sheet closes the old one',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            $sheet = $h->db->fetchAll('SELECT kit_id, status, code_hash FROM account.recovery_code ORDER BY id');
+            assertSame(10, count($sheet), 'the printed sheet is ten rows in the table');
+            assertSame(10, count(array_filter($sheet, static fn (array $row): bool => $row['status'] === 'valid')),
+                'none of them spent, on a kit that has never been used');
+            assertSame(1, count(array_unique(array_column($sheet, 'kit_id'))), 'and all ten came from one kit');
+            assertSame(10, count(array_unique(array_column($sheet, 'code_hash'))),
+                'with ten distinct digests, so the sheet is ten ways in rather than one way ten times');
+            // The raw values exist only in the payload the mint returned, so this case works from a mint rather
+            // than trying to read them back — which is the property under test, not an obstacle to it.
+
+            // Regenerate nothing: spend a code that was minted for THIS account by re-running the mint through
+            // the service, which is also what rotation does, so the case exercises that path too.
+            $fresh = $service->mintRecoveryKit($userId);
+            assertSame(10, count($fresh['codes']), 'a fresh sheet mints ten codes');
+            assertSame(10, $fresh['voided'], 'and retires the ten it replaces, in one statement');
+            assertSame(10, (int) $h->fetchOne("SELECT count(*)::int AS n FROM account.recovery_code WHERE status = 'valid'")['n'],
+                'so exactly one sheet is live at any moment');
+
+            $answer = $service->verifyMfaChallenge(
+                $service->userById($userId),
+                AuthService::formatRecoveryCode($fresh['codes'][0]),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($answer['token']), 'the formatted code opens the sign-in');
+            assertSame(9, (int) $answer['recovery']['codes_left'], 'and the count moves');
+            assertSame(true, (bool) $h->fetchOne(
+                "SELECT status = 'used' AS spent FROM account.recovery_code WHERE code_hash = :h",
+                ['h' => RecoveryCodeRepository::digest($fresh['codes'][0])],
+            )['spent'], 'the row is marked used rather than deleted, so the audit trail can count it');
+
+            $twice = $h->expectHttp(
+                static fn (): array => $service->verifyMfaChallenge($service->userById($userId), $fresh['codes'][0], '', '', ''),
+                400,
+                'invalid_mfa_code',
+            );
+            assertContains($twice->getMessage(), 'wrong or has expired', 'spent, it answers as a wrong code does');
+
+            $unknown = $h->expectHttp(
+                static fn (): array => $service->verifyMfaChallenge($service->userById($userId), '0000000000000000', '', '', ''),
+                400,
+                'invalid_mfa_code',
+            );
+            assertSame($twice->getMessage(), $unknown->getMessage(),
+                'a well-formed code that is nobody\'s gets the same words as one that was spent, so a stolen '
+                    . 'sheet cannot be walked to find the square that still works');
+
+            // The door an operator uses when a sheet is lost: rotate, and the codes on the printed page —
+            // including the ones never spent — stop opening anything.
+            $h->sql('DELETE FROM account.auth_throttle');
+            $rotated = $service->rotateRecoveryKit(BASE_TOKEN);
+            assertSame(10, count($rotated['codes']), 'the new sheet has ten codes on it');
+            assertSame(9, $rotated['voided'], 'and the nine still-live ones it replaces are voided — the tenth was '
+                . 'spent a moment ago and is already accounted for');
+            assertSame(3, count(array_unique(array_column(
+                $h->db->fetchAll('SELECT kit_id FROM account.recovery_code'), 'kit_id',
+            ))), 'so the table now holds three sheets: the bootstrapped one, the rotation the spend came from, and this one');
+            assertSame(10, (int) $h->fetchOne("SELECT count(*)::int AS n FROM account.recovery_code WHERE status = 'valid'")['n'],
+                'while only the new ten are usable');
+            assertTruthy($rotated['kit_id'] !== $fresh['kit_id'], 'a rotation is a new sheet, named as one');
+
+            $dead = $h->expectHttp(
+                static fn (): array => $service->verifyMfaChallenge($service->userById($userId), $fresh['codes'][1], '', '', ''),
+                400,
+                'invalid_mfa_code',
+            );
+            assertContains($dead->getMessage(), 'wrong or has expired',
+                'and a code that was live a moment ago but never spent answers as a wrong one: a lost sheet is a '
+                    . 'closed door rather than a pile of maybe-keys');
+            $alive = $service->verifyMfaChallenge(
+                $service->userById($userId),
+                AuthService::formatRecoveryCode($rotated['codes'][0]),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($alive['token']), 'while the sheet that was printed last opens the account');
+            assertSame(9, (int) $alive['recovery']['codes_left'], 'counted from the new kit, not the old one');
+
+            $h->sql('DELETE FROM account.auth_throttle');
+            $storm = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN, 'CF_RECOVERY_MAX_ATTEMPTS' => '2']);
+            $base = $storm->userById($userId);
+            $h->expectHttp(static fn (): array => $storm->verifyMfaChallenge($base, '1111111111111111', '', '', ''), 400, 'invalid_mfa_code');
+            $locked = $h->expectHttp(
+                static fn (): array => $storm->verifyMfaChallenge($base, '2222222222222222', '', '', ''),
+                429,
+                'too_many_attempts',
+            );
+            assertTruthy((int) ($locked->details()['retry_after'] ?? 0) > 0,
+                'the guesses are charged to a counter with a clock, so a drawer is not a brute-force budget');
+            assertTruthy(!str_contains($h->log->text(), '1111111111111111'), 'and no attempted code is written to the log');
+        }),
+
+    caseFor('Stage 1.8', 'the platform account cannot be deleted — by the service, by SQL, or by a cascade',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $userId = $fixture['user_id'];
+
+            // Give the row a live session too, so the delete is attempted against a table with something to lose
+            // and the cascade has a second shape to fail on.
+            $answered = $fixture['service']->verifyMfaChallenge(
+                $fixture['service']->userById($userId),
+                $h->mailer->lastCode(),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($answered['token']), 'fixture: the account is signed in');
+            assertSame(1, $h->count('sessions'), 'with one live session row to cascade from');
+
+            assertSame('42501', sqlState($h, 'DELETE FROM account.users WHERE is_system'),
+                'the trigger answers the statement an operator would type');
+            assertSame('42501', sqlState($h, 'DELETE FROM account.users WHERE id = :id', ['id' => $userId]),
+                'and the same answer whichever way the row is named');
+            assertTruthy(!is_null(systemRow($h)), 'the row is still there');
+
+            // Child rows are the second way a "protected" account dies: every FK on account.users is
+            // ON DELETE CASCADE, so a DELETE that reached the row would take the profile, the whole kit and
+            // every session with it. Asserting the children survive is asserting the trigger fired first.
+            assertSame(1, (int) $h->fetchOne(
+                'SELECT count(*)::int AS n FROM account.profiles WHERE user_id = :id', ['id' => $userId],
+            )['n'], 'the profile row is present — that is the cascade the delete was aiming at');
+            assertSame(10, (int) $h->fetchOne(
+                'SELECT count(*)::int AS n FROM account.recovery_code WHERE user_id = :id', ['id' => $userId],
+            )['n'], 'the printed sheet is intact');
+            assertSame(1, $h->count('sessions'), 'and nothing was cascaded, because nothing was deleted');
+
+            // The control that makes the assertion above mean something: an ordinary account is deletable.
+            $clerk = $h->service()->createInvitedUser([
+                'email' => 'clerk-stage1-8@accofinder.invalid',
+                'full_name' => 'Clerk Eight',
+                'password' => 'Clerk-Password-99',
+                'role' => 'manager',
+            ]);
+            assertSame(1, $h->sql(
+                'DELETE FROM account.users WHERE id = :id',
+                ['id' => (int) $clerk['user']['id']],
+            ), 'while an ordinary employee row deletes with no complaint');
+
+            $kit = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN])->rotateRecoveryKit(BASE_TOKEN);
+            assertSame(10, count($kit['codes']), 'the kit survives the attempt to remove its owner');
+        }),
+
+    caseFor('Stage 1.9', 'the platform account cannot be demoted, by an admin action or by an UPDATE',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            $refused = $h->expectHttp(
+                static fn (): array => $service->adminSetRole($userId, 'seeker', 1),
+                403,
+                'protected_account',
+            );
+            assertContains($refused->getMessage(), 'cannot be demoted', 'the answer names the action and the account');
+            assertContains($refused->getMessage(), 'database', 'and says where the rule lives, so nobody hunts for a setting');
+            assertSame('admin', (string) systemRow($h)['role'], 'the role did not move');
+
+            assertSame('42501', sqlState($h, 'UPDATE account.users SET role = :role WHERE is_system', ['role' => 'seeker']),
+                'and the same refusal reaches a psql session that never loaded a line of PHP');
+            assertSame('admin', (string) systemRow($h)['role'], 'still admin');
+
+            // Granting is not the problem; losing the account is. A promotion of an ordinary row is its own case
+            // (Stage 1.16), and setting the same word again is a no-op rather than a locked door.
+            $service->adminSetRole($userId, 'admin', 1);
+            assertSame('admin', (string) systemRow($h)['role'], 'a no-op write is allowed, because nothing changed');
+        }),
+
+    caseFor('Stage 1.10', 'the platform account cannot be suspended, and it can still sign in afterwards',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            $refused = $h->expectHttp(
+                static fn (): array => $service->adminSetSuspended($userId, true, 1),
+                403,
+                'protected_account',
+            );
+            assertContains($refused->getMessage(), 'cannot be suspended', 'the admin action says what it refused');
+            assertSame(0, $h->count('sessions'),
+                'and it refused before writing, so it did not even drop the sessions a suspension would take');
+
+            assertSame('42501', sqlState($h, 'UPDATE account.users SET is_suspended = true WHERE is_system'),
+                'the raw write gets the same answer');
+            assertSame(false, (bool) systemRow($h)['is_suspended'], 'the flag did not move');
+            assertSame('ACTIVE', (string) systemRow($h)['status'],
+                'and neither did the generated status, which is the column the desks actually read');
+
+            $held = $service->login(baseEmail(), 'Platform-Base-2026-key', 'stage1-agent', 'account.accofinder.test', '127.0.0.1');
+            assertSame(true, (bool) $held['challenge_required'], 'the account is still usable, factor and all');
+
+            // Un-verifying is refused for the same reason it would be a lockout rather than a change: with
+            // CF_REQUIRE_VERIFIED_LOGIN on, an unverified base account cannot sign in at all.
+            $unverify = $h->expectHttp(
+                static fn (): array => $service->adminSetVerified($userId, false, 1),
+                403,
+                'protected_account',
+            );
+            assertContains($unverify->getMessage(), 'un-verified', 'and the refusal is specific about which write it was');
+            $service->adminSetVerified($userId, true, 1);
+            assertSame(true, (bool) systemRow($h)['is_verified'], 'granting verification remains possible, as §3 requires');
+        }),
+
+    caseFor('Stage 1.11', 'the platform flag cannot be removed, and it cannot be given away',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $userId = $fixture['user_id'];
+
+            assertSame('42501', sqlState($h, 'UPDATE account.users SET is_system = false WHERE is_system'),
+                'stripping the status from the base row is refused — that is §3\'s "no mechanism that can remove '
+                    . 'its protected status", enforced where no application bug can reach it');
+            assertTruthy(systemRow($h) !== null, 'so the row is still the platform account');
+
+            $clerk = $h->service()->createInvitedUser([
+                'email' => 'clerk-stage1-11@accofinder.invalid',
+                'full_name' => 'Clerk Eleven',
+                'password' => 'Clerk-Password-99',
+                'role' => 'manager',
+            ]);
+            $clerkId = (int) $clerk['user']['id'];
+
+            assertSame('23505', sqlState($h, 'UPDATE account.users SET is_system = true WHERE id = :id', ['id' => $clerkId]),
+                'and promoting an ordinary row is refused with the same message the unique index gives, so the two '
+                    . 'paths cannot be told apart by whoever is guessing at them');
+            assertSame(false, (bool) $h->fetchOne('SELECT is_system FROM account.users WHERE id = :id', ['id' => $clerkId])['is_system'],
+                'the clerk is still a clerk');
+
+            // The application-level route to the same write: the repository names is_system on exactly one
+            // statement, an INSERT, and the index is what answers a second one.
+            $duplicate = $h->expectHttp(
+                static fn (): array => (new UserRepository($h->db))->create([
+                    'email' => 'second-base@accofinder.invalid',
+                    'phone' => null,
+                    'password_hash' => '$argon2id$v=19$m=1024,t=1,p=1$aaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                    'full_name' => 'Would-be second',
+                    'role' => 'admin',
+                    'is_verified' => true,
+                    'is_system' => true,
+                ]),
+                410,
+                'already_bootstrapped',
+            );
+            assertContains($duplicate->getMessage(), 'already been created', 'a direct repository call gets the same answer as the endpoint');
+            assertSame(1, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.users WHERE is_system')['n'],
+                'one platform row, however the write was attempted');
+        }),
+
+    caseFor('Stage 1.12', 'its email and password can be updated, controlled and in order',
+        static function (Harness $h): void {
+            // The raised resend budget is about the fixture, not about the rule. This case signs the account in
+            // four times — the bootstrap confirmation, before the password change, after it, and after the
+            // address change — because "the account still works" has to be measured at each step rather than
+            // assumed. CF_OTP_MAX_PER_WINDOW=3 is a policy about a person hammering the resend button, and it is
+            // proved by its own case (§13.x); letting it decide the outcome here would mean this case fails for
+            // the wrong reason. Everything else about the service is left exactly as shipped.
+            $fixture = bootstrappedAndConfirmed($h, ['CF_OTP_MAX_PER_WINDOW' => '12']);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            // A live session first. Both of the controlled updates claim they sign the account out everywhere,
+            // and that claim is worth nothing against an account that was never signed in.
+            $signedIn = $service->verifyMfaChallenge(
+                $service->userById($userId),
+                $h->mailer->lastCode(),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            $firstToken = (string) $signedIn['token'];
+            assertSame(1, $h->count('sessions'), 'fixture: the account is signed in on one device');
+
+            // Password, through the member-facing reset door: §3 asks for controlled updates, and the existing
+            // reset path is the controlled one — single-use link, digest replaced, sessions revoked.
+            $service->forgotPassword(baseEmail(), '127.0.0.1');
+            $token = resetToken($h->mailer->last()['body']);
+            $rotated = $service->resetPassword([
+                'token' => $token,
+                'password' => 'Rotated-Base-2026-key',
+                'password_confirm' => 'Rotated-Base-2026-key',
+            ]);
+            assertSame(true, (bool) $rotated['ok'], 'the password changed');
+            assertSame(1, (int) $rotated['sessions_revoked'], 'and the one device was signed out by the change');
+            assertTruthy(str_starts_with((string) $h->userRow($userId)['password_hash'], '$argon2id$'),
+                'under the same scheme as the bootstrap, not a weaker one');
+            assertTruthy($service->authenticate($firstToken) === null, 'the old cookie validates against nothing');
+            $h->expectHttp(
+                static fn (): array => $service->login(baseEmail(), 'Platform-Base-2026-key', '', 'account.accofinder.test', '127.0.0.1'),
+                401,
+                'invalid_credentials',
+            );
+            assertTruthy(password_verify('Rotated-Base-2026-key', (string) $h->userRow($userId)['password_hash']),
+                'and the new one is what the stored digest answers to');
+
+            // Signed back in under the new password, so the address change below has something to revoke as well,
+            // and so "the account still works" is measured rather than assumed.
+            $again = $service->login(baseEmail(), 'Rotated-Base-2026-key', 'stage1-agent', 'account.accofinder.test', '127.0.0.1');
+            $secondSignIn = $service->verifyMfaChallengeByHandle(
+                (string) $again['mfa']['challenge'],
+                $h->mailer->lastCode(),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            $secondToken = (string) $secondSignIn['token'];
+            assertSame(1, $h->count('sessions'), 're-signed-in under the rotated password: one live session again');
+
+            // Email: needs the second secret, because the address is where the second factor goes.
+            $unauthorised = $h->expectHttp(
+                static fn (): array => $service->adminSetEmail($userId, 'hijacked@accofinder.invalid', 1, ''),
+                403,
+                'bootstrap_token_missing',
+            );
+            assertContains($unauthorised->getMessage(), 'X-Ops-Bootstrap-Token',
+                'and the refusal says which credential was missing rather than that something was wrong');
+            assertSame(baseEmail(), strtolower((string) systemRow($h)['email']), 'nothing moved');
+            assertSame(1, $h->count('sessions'), 'and nothing was signed out by a refusal — the write did not start');
+
+            $fixtureLike = $h->expectHttp(
+                static fn (): array => $service->adminSetEmail($userId, 'somebody@accofinder.test', 1, BASE_TOKEN),
+                422,
+                'validation_failed',
+            );
+            assertContains($fixtureLike->fields()['email'] ?? '', 'test fixture',
+                'the reserved fixture domain is refused by name: the permanent account must not be pointed at a '
+                    . 'mailbox nobody can open, and it cannot be repaired by deleting the row');
+            assertSame(baseEmail(), strtolower((string) systemRow($h)['email']), 'and that refusal wrote nothing either');
+
+            $before = $h->mailer->count();
+            $moved = $service->adminSetEmail($userId, 'ops-new-base@accofinder.invalid', 1, BASE_TOKEN);
+            assertSame('ops-new-base@accofinder.invalid', strtolower((string) $moved->email), 'the address moved');
+            assertSame(false, (bool) $moved->isVerified,
+                'verification went with it — the flag is a statement about this mailbox and nobody has proved it');
+            assertTruthy(is_null($h->userRow($userId)['email_verified_at']), 'and its timestamp cleared in the same write');
+            assertSame(0, $h->count('sessions'), 'every live session ended, because the recovery channel changed');
+            assertTruthy($service->authenticate($secondToken) === null, 'including the one that was thirty seconds old');
+            assertSame(true, (bool) systemRow($h)['is_system'],
+                'and the row is still the platform account: an address change moved it, it did not replace it');
+
+            $afterMove = array_slice($h->mailer->sent, $before);
+            assertSame(1, count($afterMove), 'exactly one message for the move: the code that proves the new mailbox');
+            assertSame('ops-new-base@accofinder.invalid', (string) $afterMove[0]['to'], 'sent to the new address');
+            assertTruthy(!str_contains((string) json_encode($afterMove), baseEmail()),
+                'and the address that just lost the account is told nothing about what it used to be — the leak an '
+                    . 'email change usually is, closed by sending the old mailbox nothing at all');
+            assertSame(10, (int) $h->fetchOne("SELECT count(*)::int AS n FROM account.recovery_code WHERE status = 'valid'")['n'],
+                'the printed sheet still opens it: codes are keyed to the id, not to the mailbox');
+
+            $reproved = $service->confirmVerification('ops-new-base@accofinder.invalid', $h->mailer->lastCode(), 'stage1-agent', 'account.accofinder.test');
+            assertSame(true, (bool) $reproved['ok'], 'the new mailbox proves itself with the code it was sent');
+            assertSame(true, (bool) systemRow($h)['is_verified'], 'and only then is the account verified again');
+
+            $held = $service->login('ops-new-base@accofinder.invalid', 'Rotated-Base-2026-key', 'stage1-agent', 'account.accofinder.test', '127.0.0.1');
+            assertSame(true, (bool) $held['challenge_required'],
+                'both updates together leave a working account: new address, new password, factor still asked');
+            $h->expectHttp(
+                static fn (): array => $service->login(baseEmail(), 'Rotated-Base-2026-key', '', 'account.accofinder.test', '127.0.0.1'),
+                401,
+                'invalid_credentials',
+            );
+            assertSame(1, $h->count('users'), 'still exactly one row in the identity table');
+        }),
+
+    caseFor('Stage 1.13', 'ordinary employees are created, suspended and deleted by the same console',
+        static function (Harness $h): void {
+            // A *confirmed* bootstrap, and the case had to change when the guard did. Under the earlier count a
+            // desk could suspend the only administrator able to pass the login door, as long as an unconfirmed
+            // platform row existed somewhere to be counted; now the row joins the count when its mailbox has been
+            // proved, which is what a finished bootstrap looks like (docs/ops-stage-1-base-account.md §6) and what
+            // this case's "same console" claim is really about. Stage 1.17 holds the unconfirmed half.
+            $fixture = bootstrappedAndConfirmed($h);
+            $service = $fixture['service'];
+
+            $controller = $h->internals();
+            $server = $_SERVER;
+            $_SERVER['HTTP_X_INTERNAL_TOKEN'] = $h->config()->string('CF_INTERNAL_SECRET', '');
+            try {
+                $answer = $controller->createUser(postRequest('/api/internal/users', [
+                    'email' => 'desk-13@accofinder.invalid',
+                    'full_name' => 'Desk Thirteen',
+                    'password' => 'Desk-Password-99',
+                    'role' => 'manager',
+                ]));
+            } finally {
+                $_SERVER = $server;
+            }
+            assertSame(201, $answer->status(), 'the §4 door still creates staff');
+            $created = json_decode((string) $answer->body(), true);
+            assertSame(false, (bool) $created['user']['is_system'], 'and what it creates is ordinary');
+
+            $clerkId = (int) $created['user']['id'];
+            $service->adminSetRole($clerkId, 'admin', 1);
+            assertSame('admin', (string) $h->fetchOne('SELECT role FROM account.users WHERE id = :id', ['id' => $clerkId])['role'],
+                'promoting a colleague to administrator is an ordinary admin action');
+
+            $suspended = $service->adminSetSuspended($clerkId, true, 1);
+            assertSame('SUSPENDED', $suspended->status(), 'and suspending one works');
+            assertSame('42501', sqlState($h, 'UPDATE account.users SET role = :role WHERE is_system', ['role' => 'seeker']),
+                'while the platform row still refuses the same statement');
+            assertSame(1, $h->sql('DELETE FROM account.users WHERE id = :id', ['id' => $clerkId]),
+                'and an employee row deletes when the console asks');
+            assertSame(1, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.users WHERE is_system')['n'],
+                'the platform account is the only one left, and it was never in scope');
+        }),
+
+    caseFor('Stage 1.14', 'a staff permission set is assigned and revoked without waiting for a cache',
+        static function (Harness $h): void {
+            $fixture = bootstrappedAndConfirmed($h);
+            $clerk = $h->service()->createInvitedUser([
+                'email' => 'clerk-stage1-14@accofinder.invalid',
+                'full_name' => 'Clerk Fourteen',
+                'password' => 'Clerk-Password-99',
+                'role' => 'manager',
+            ]);
+            $clerkId = (int) $clerk['user']['id'];
+
+            // wipe() truncates the account schema only, so the console's own table is emptied by the case that
+            // writes it. Saying so here is better than discovering it as an order-dependent failure later.
+            $h->sql('DELETE FROM ops.staff_account');
+            $h->sql(
+                "INSERT INTO ops.staff_account (user_id, full_name, work_email, title, department, role_bundle, permissions, status)
+                 VALUES (:id, 'Clerk Fourteen', 'clerk-stage1-14@accofinder.invalid', 'Support', 'Ops', 'support',
+                         ARRAY['users:read','approvals:read'], 'active')",
+                ['id' => $clerkId],
+            );
+            // Compared inside Postgres: a TEXT[] arrives over PDO as the literal `{users:read,approvals:read}`,
+            // so a PHP array comparison would be testing this file's parser rather than the column.
+            $granted = $h->fetchOne(
+                "SELECT (permissions = ARRAY['users:read','approvals:read']) AS exact,
+                        (role_bundle = 'support') AS bundle,
+                        (status = 'active') AS live
+                   FROM ops.staff_account WHERE user_id = :id",
+                ['id' => $clerkId],
+            );
+            assertTruthy($granted !== null, 'the person is on the register');
+            assertSame(true, (bool) $granted['exact'], 'the tokens read back exactly as assigned');
+            assertSame(true, (bool) $granted['bundle'], 'beside the bundle they were hired under');
+            assertSame(true, (bool) $granted['live'], 'and marked active rather than invited');
+            assertSame($fixture['user_id'], (int) systemRow($h)['id'],
+                'and granting a desk to an employee left the platform account alone — permissions and existence are '
+                    . 'two different tables, which is the whole point of keeping them apart');
+
+            $h->sql("UPDATE ops.staff_account SET permissions = '{}'::text[] WHERE user_id = :id", ['id' => $clerkId]);
+            assertSame(true, (bool) $h->fetchOne(
+                "SELECT (permissions = '{}'::text[]) AS empty FROM ops.staff_account WHERE user_id = :id",
+                ['id' => $clerkId],
+            )['empty'],
+                'and revocation is one write to one row that the next read sees: the authority lives in the ops '
+                    . 'schema rather than inside the identity payload, precisely so it does not have to wait out the '
+                    . '60-second identity cache every desk keeps');
+
+            assertSame('23514', sqlState($h,
+                "INSERT INTO ops.staff_account (user_id, full_name, work_email, role_bundle)
+                 VALUES (:id, 'Owner Wanna-be', 'owner-14@accofinder.invalid', 'owner')",
+                ['id' => $clerkId]),
+                'there is no owner bundle to grant: `owner` is refused by the CHECK, so no grant write can '
+                    . 'promote an employee into the permanent account by way of the staff register');
+            assertSame('23514', sqlState($h, "UPDATE ops.staff_account SET role_bundle = 'owner' WHERE user_id = :id", ['id' => $clerkId]),
+                'and the same check closes the edit path, not just the insert: the word never existed, so there is '
+                    . 'nothing to promote anybody to');
+
+            // A second clerk, so the only constraint a duplicated mailbox can trip is the mailbox one:
+            // staff_account's UNIQUE(user_id) answers 23505 too, and reusing the first clerk would have proven
+            // nothing about the partial index at all.
+            $other = $h->service()->createInvitedUser([
+                'email' => 'clerk-stage1-14b@accofinder.invalid',
+                'full_name' => 'Clerk Fourteen B',
+                'password' => 'Clerk-Password-99',
+                'role' => 'manager',
+            ]);
+            $duplicate = sqlFailure($h,
+                "INSERT INTO ops.staff_account (user_id, full_name, work_email, role_bundle, status)
+                 VALUES (:id, 'Duplicate Mailbox', 'CLERK-STAGE1-14@ACCOFINDER.INVALID', 'support', 'active')",
+                ['id' => (int) $other['user']['id']],
+            );
+            assertSame('23505', $duplicate['state'],
+                'two live staff may not share a work mailbox, and the guard folds case the way the identity table does');
+            assertContains($duplicate['message'], 'staff_account_work_email_live',
+                'by name, on the index that was meant — not on the one id constraint that would have said the same word');
+
+            // An ended person frees the mailbox for their replacement, which is why the index is partial.
+            $h->sql("UPDATE ops.staff_account SET status = 'ended', end_date = CURRENT_DATE WHERE user_id = :id", ['id' => $clerkId]);
+            assertSame('', sqlFailure($h,
+                "INSERT INTO ops.staff_account (user_id, full_name, work_email, role_bundle, status)
+                 VALUES (:id, 'The Replacement', 'clerk-stage1-14@accofinder.invalid', 'support', 'invited')",
+                ['id' => (int) $other['user']['id']],
+            )['state'],
+                'and the register keeps the departed row rather than deleting it, because the audit history still '
+                    . 'has to be able to name who granted what');
+
+            assertSame(3, $h->count('users'), 'base account, two clerks: the platform row is one of three and '
+                . 'distinguished from them by a column no grant write can touch');
+            assertSame(1, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.users WHERE is_system')['n'],
+                'exactly one of them is the platform account');
+        }),
+
+    caseFor('Stage 1.15', 'the rollback file runs, and an undone transaction leaves the protection intact',
+        static function (Harness $h): void {
+            $migration = (string) file_get_contents(dirname(__DIR__, 3) . '/db/migrations/2026-12-20-base-account.sql');
+            $rollback = (string) file_get_contents(dirname(__DIR__, 3) . '/db/migrations/2026-12-20-base-account.rollback.sql');
+            assertTruthy($migration !== '' && $rollback !== '', 'both files are readable from the repository root');
+
+            // A protected row has to exist for any of this to mean anything: the rollback's promise is that it
+            // reverts the *mechanism* and leaves the account alone, and there is nothing to check that against
+            // on an estate that was never bootstrapped.
+            $base = bootstrapBase($h);
+            $baseId = (int) $base['user']['id'];
+
+            // An ordinary row as well, and it earns its place at the very end of this case. The last assertion is
+            // that the *promotion* refusal still fires once the rollback has been undone; on an estate whose only
+            // account is the protected one, `WHERE NOT is_system` matches zero rows and the UPDATE reports
+            // success — a green line that proved nothing (measured on the 2026-12-20 run: state "", not 23505).
+            $ordinary = $h->service()->createInvitedUser([
+                'email' => 'desk-15@accofinder.invalid',
+                'full_name' => 'Desk Fifteen',
+                'password' => 'Desk-Password-99',
+                'role' => 'manager',
+            ]);
+            $ordinaryId = (int) $ordinary['user']['id'];
+
+            // Every object the migration creates has to appear in the rollback, or the revert leaves a half
+            // schema behind — which is worse than either state, because the next apply would find it. Derived
+            // from the file rather than listed here, so an object added to the migration without a revert line
+            // fails this case instead of joining the list quietly. Comment lines are dropped first: the header
+            // prose names objects too, and matching it would be matching an essay.
+            $body = implode("\n", array_filter(
+                preg_split('/\R/', $migration) ?: [],
+                static fn (string $line): bool => !str_starts_with(trim($line), '--'),
+            ));
+            $created = [];
+            preg_match_all('/CREATE TABLE IF NOT EXISTS ([\w.]+)/i', $body, $tables);
+            preg_match_all('/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)/i', $body, $indexes);
+            preg_match_all('/CREATE OR REPLACE FUNCTION ([\w.]+)/i', $body, $functions);
+            preg_match_all('/CREATE TRIGGER (\w+)/i', $body, $triggers);
+            preg_match_all('/ADD COLUMN IF NOT EXISTS (\w+)/i', $body, $columns);
+            $created = array_merge($tables[1], $indexes[1], $functions[1], $triggers[1], $columns[1]);
+            assertTruthy(count($created) >= 9, 'the migration names at least the nine objects the design has: found ' . implode(', ', $created));
+            foreach ($created as $object) {
+                assertContains($rollback, $object, 'the rollback names ' . $object);
+            }
+            assertTruthy(!str_contains(strtolower($rollback), 'delete from account.users'),
+                'and it never deletes the base row: reverting the protection must not destroy the account, which '
+                    . 'is the one thing this whole design is built to prevent');
+
+            // The real proof, and it is safe because Postgres DDL is transactional: run the rollback, look at
+            // the catalog while it is applied, then ROLLBACK the transaction and the file has never happened.
+            $h->sql('BEGIN');
+            try {
+                foreach (split_sql_statements($rollback) as $statement) {
+                    $h->sql($statement);
+                }
+
+                assertSame(0, (int) $h->fetchOne(
+                    "SELECT count(*)::int AS n FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname = 'account' AND c.relname = 'users'
+                        AND t.tgname = 'account_users_protect_system' AND NOT t.tgisinternal",
+                )['n'], 'the trigger is gone while the rollback is applied');
+                assertSame(0, (int) $h->fetchOne(
+                    "SELECT count(*)::int AS n FROM pg_indexes WHERE schemaname = 'account' AND indexname = 'users_one_system'",
+                )['n'], 'with the unique index');
+                assertSame(0, (int) $h->fetchOne(
+                    "SELECT count(*)::int AS n FROM information_schema.columns
+                      WHERE table_schema = 'account' AND table_name = 'users' AND column_name = 'is_system'",
+                )['n'], 'and the column itself');
+                assertSame(0, (int) $h->fetchOne(
+                    "SELECT count(*)::int AS n FROM information_schema.tables
+                      WHERE table_schema IN ('account','ops') AND table_name IN ('recovery_code','staff_account')",
+                )['n'], 'and both new tables — which is also the line that proves the rollback header\'s warning '
+                    . 'that a reverted kit is unrecoverable from the database: the digests live in recovery_code, '
+                    . 'and asking for rows there now would be asking for a table that is not in the catalog. '
+                    . '(A count against it is not even possible: Postgres answers 42P01, so the catalog is the '
+                    . 'only honest way to look at a dropped relation.)');
+                assertSame(1, (int) $h->fetchOne(
+                    "SELECT count(*)::int AS n FROM account.users WHERE id = :id AND role = 'admin'", ['id' => $baseId],
+                )['n'],
+                    'while the account itself is still there with its role word: reverting the protection costs '
+                        . 'the guarantee, not the login, which is the difference between a rollback and an outage');
+                assertSame(2, $h->count('users'), 'and no identity row was lost anywhere on the way — the base account '
+                    . 'and the ordinary desk both survive a revert, which is the difference between losing the '
+                    . 'protection and losing the estate');
+            } finally {
+                $h->sql('ROLLBACK');
+            }
+
+            assertSame(1, (int) $h->fetchOne(
+                "SELECT count(*)::int AS n FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'account' AND c.relname = 'users'
+                    AND t.tgname = 'account_users_protect_system' AND NOT t.tgisinternal",
+            )['n'], 'after ROLLBACK the trigger is back, so the case that follows this one still has a protected table');
+            assertSame(true, (bool) systemRow($h)['is_system'], 'with the column, and the flag on the same row it was on');
+            assertSame(10, (int) $h->fetchOne("SELECT count(*)::int AS n FROM account.recovery_code WHERE status = 'valid'")['n'],
+                'and the sheet came back too, because nothing was ever committed');
+            assertSame('42501', sqlState($h, 'DELETE FROM account.users WHERE is_system'),
+                'and it still fires, which is the difference between "the object exists" and "the protection works"');
+            assertSame('23505', sqlState($h, 'UPDATE account.users SET is_system = true WHERE id = :id', ['id' => $ordinaryId]),
+                'and the promotion refusal came back with it, aimed at the ordinary row this case created for '
+                    . 'exactly that purpose: the transaction that was undone is protected in both directions, just '
+                    . 'like the one that was never undone');
+            assertSame(false, (bool) $h->fetchOne('SELECT is_system FROM account.users WHERE id = :id', ['id' => $ordinaryId])['is_system'],
+                'and the desk is still an ordinary account, so running and un-running the rollback left the ladder '
+                    . 'on the floor rather than half-extended');
+        }),
+
+    caseFor('Stage 1.16', 'an administrator cannot promote themselves into the permanent account',
+        static function (Harness $h): void {
+            bootstrapBase($h);
+            $admin = $h->service()->createInvitedUser([
+                'email' => 'manager-16@accofinder.invalid',
+                'full_name' => 'Ordinary Administrator',
+                'password' => 'Ordinary-Admin-99',
+                'role' => 'manager',
+            ]);
+            $adminId = (int) $admin['user']['id'];
+            $h->service()->adminSetRole($adminId, 'admin', 1);
+
+            // The service path first, and it is measured rather than asserted: the admin door is offered every
+            // action a desk can ask for, so the way to prove none of them writes the flag is to ask for one and
+            // watch the door say it has never heard of it. A promotion would have to be a verb, and there is no
+            // verb — which is a stronger statement than the list being short.
+            $controller = $h->internals(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+            $headers = ['x-internal-token' => $h->config()->string('CF_INTERNAL_SECRET', '')];
+            $door = static function (string $action, array $fields = []) use ($controller, $adminId, $headers): Response {
+                return $controller->admin(
+                    postRequest('/api/internal/admin/' . $adminId, array_merge(['action' => $action, 'admin_id' => 1], $fields), $headers)
+                        ->withParams(['user_id' => (string) $adminId]),
+                );
+            };
+            $messages = [];
+            foreach (['set_system', 'promote', 'make_base', 'grant_owner'] as $action) {
+                $unknown = $h->expectHttp(static fn (): Response => $door($action), 422, 'bad_action');
+                // The opposite of the obvious claim, and the one worth having. A door that echoed the word back
+                // ("set_system is not allowed") would be telling an attacker that the verb is real and merely
+                // guarded; this one says it has never heard of it. So the assertion is that the name appears
+                // *nowhere* in the reply: there is no promotion verb here to hide.
+                assertTruthy(!str_contains($unknown->getMessage(), $action),
+                    'the refusal for "' . $action . '" never repeats it, so it cannot confirm a verb exists: '
+                        . $unknown->getMessage());
+                $messages[] = $unknown->getMessage();
+            }
+            assertSame(1, count(array_unique($messages)),
+                'and all four guesses get one identical sentence, which is what a closed vocabulary looks like from '
+                    . 'outside: no oracle that separates a misspelling from a guarded action');
+            $vocabulary = $h->expectHttp(static fn (): Response => $door(''), 422, 'bad_action');
+            assertContains($vocabulary->getMessage(), 'suspend|unsuspend|set_role|set_verified|set_email',
+                'and prints the whole list it does have: four identity writes and an address change, none of which '
+                    . 'is a way to become the account nobody can remove');
+
+            $service = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN]);
+            $h->expectHttp(
+                static fn (): array => $service->createSystemAccount(baseInput('ops-16b'), BASE_TOKEN),
+                410,
+                'already_bootstrapped',
+            );
+
+            // An administrator editing their own role is allowed up to `admin` and no further; the word `admin`
+            // is what the legacy screens read, and the capability it used to imply is gone (#64).
+            $service->adminSetRole($adminId, 'admin', 1);
+            assertSame(false, (bool) $h->fetchOne('SELECT is_system FROM account.users WHERE id = :id', ['id' => $adminId])['is_system'],
+                'self-administration stops at the role word, without touching the flag');
+
+            // The SQL path, which is the one an operator with the owner login actually has.
+            assertSame('23505', sqlState($h, 'UPDATE account.users SET is_system = true WHERE id = :id', ['id' => $adminId]),
+                'turning an existing row into the platform account is refused, whatever role that row already holds');
+            assertSame(false, (bool) $h->fetchOne('SELECT is_system FROM account.users WHERE id = :id', ['id' => $adminId])['is_system'],
+                'so the ordinary administrator stayed one');
+
+            // On an estate that has *not* been bootstrapped, the same door with one secret is a 403, not a mint.
+            // That state cannot be reached by deleting the row — §3 is precisely that it cannot be deleted, by the
+            // application or at a psql prompt — so the case reaches it the only way a deployment could have avoided
+            // it: by taking the trigger off and putting it back. Doing it that way is also the sharpest proof in
+            // this file that the guarantee lives in the trigger rather than in a privilege, because with the
+            // trigger disabled the identical statement succeeds.
+            $h->sql('ALTER TABLE account.users DISABLE TRIGGER account_users_protect_system');
+            try {
+                assertSame(1, $h->sql('DELETE FROM account.users WHERE is_system'),
+                    'with the trigger off, the delete goes through: it was the trigger answering every time, and '
+                        . 'not a permission, a column default or a rule in this file');
+                assertSame(0, (int) $h->fetchOne('SELECT count(*)::int AS n FROM account.users WHERE is_system')['n'],
+                    'so the estate is back to having no platform account, which is what the bootstrap is for');
+                assertSame(0, $h->count('recovery_code'), 'and its sheet went with it, by the FK cascade');
+
+                $oneSecret = $h->expectHttp(
+                    static fn (): Response => $controller->bootstrapSystemAccount(postRequest(
+                        '/api/internal/system-account',
+                        baseInput('ops-16d'),
+                        ['x-internal-token' => $headers['x-internal-token']],
+                    )),
+                    403,
+                    'bootstrap_token_missing',
+                );
+                assertContains($oneSecret->getMessage(), 'X-Ops-Bootstrap-Token',
+                    'so on a fresh estate too, a desk holding only its service credential cannot mint the '
+                        . 'un-removable account: the second secret is what the bootstrap is, not a formality');
+                assertSame(1, $h->count('users'), 'and nothing was created: the ordinary administrator is the only row left');
+
+                $wrongSecret = $h->expectHttp(
+                    static fn (): Response => $controller->bootstrapSystemAccount(postRequest(
+                        '/api/internal/system-account',
+                        baseInput('ops-16e'),
+                        [
+                            'x-internal-token' => $headers['x-internal-token'],
+                            'x-ops-bootstrap-token' => 'not-the-token-at-all-not-the-token-at-all',
+                        ],
+                    )),
+                    403,
+                    'bad_bootstrap_token',
+                );
+                assertTruthy(!str_contains($wrongSecret->getMessage(), BASE_TOKEN),
+                    'the refusal for a wrong secret does not print the right one, which is the difference between '
+                        . 'a comparison and a hint');
+                assertSame(1, $h->count('users'), 'and it minted nothing either');
+            } finally {
+                $h->sql('ALTER TABLE account.users ENABLE TRIGGER account_users_protect_system');
+            }
+
+            assertSame('23505', sqlState($h, 'UPDATE account.users SET is_system = true WHERE id = :id', ['id' => $adminId]),
+                'with the trigger back on, promotion is refused again — the case ends in the state a deployment is in');
+            assertSame(1, (int) $h->fetchOne(
+                "SELECT count(*)::int AS n FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'account' AND c.relname = 'users'
+                    AND t.tgname = 'account_users_protect_system' AND t.tgenabled = 'O'",
+            )['n'], 'enabled, not merely present, so the cases that follow are still protected');
+        }),
+
+    caseFor('Stage 1.17', 'the last live administrator cannot be locked out of the console',
+        static function (Harness $h): void {
+            $admin = $h->service()->createInvitedUser([
+                'email' => 'manager-17@accofinder.invalid',
+                'full_name' => 'Only Administrator',
+                'password' => 'Ordinary-Admin-99',
+                'role' => 'manager',
+            ]);
+            $adminId = (int) $admin['user']['id'];
+            $service = $h->service();
+            $users = new UserRepository($h->db);
+            $service->adminSetRole($adminId, 'admin', 1);
+            assertSame(1, $users->countAdmins(), 'one live admin, no platform account yet');
+
+            $suspend = $h->expectHttp(
+                static fn (): array => $service->adminSetSuspended($adminId, true, $adminId),
+                403,
+                'last_admin',
+            );
+            assertContains($suspend->getMessage(), 'only live administrator', 'the refusal says what would be lost');
+            assertContains($suspend->getMessage(), 'bootstrap', 'and points at the fix that makes the guard stop binding');
+            assertSame(false, (bool) $h->fetchOne('SELECT is_suspended FROM account.users WHERE id = :id', ['id' => $adminId])['is_suspended'],
+                'and it refused before writing: the console still has its administrator');
+
+            $demote = $h->expectHttp(
+                static fn (): array => $service->adminSetRole($adminId, 'seeker', $adminId),
+                403,
+                'last_admin',
+            );
+            assertContains($demote->getMessage(), 'demoted', 'the demotion is refused for the same reason, and says which');
+            assertSame('admin', (string) $h->fetchOne('SELECT role FROM account.users WHERE id = :id', ['id' => $adminId])['role'],
+                'and the row is unchanged');
+
+            // The documented escape hatch, pinned so it stays an escape hatch rather than rotting into the
+            // default: a fixture host that wants to demote its single seeded admin can turn the guard off. It
+            // changes this service's behaviour only — the database still refuses everything about the base row,
+            // which is why turning this one off is a supportable thing to write in an app setting.
+            $loose = $h->service(['CF_GUARD_LAST_ADMIN' => 'false']);
+            $loose->adminSetRole($adminId, 'seeker', $adminId);
+            assertSame('seeker', (string) $h->fetchOne('SELECT role FROM account.users WHERE id = :id', ['id' => $adminId])['role'],
+                'with the switch off the demotion is allowed, which is exactly why the switch ships on');
+            assertSame(0, $users->countAdmins(), 'and the estate is now one sign-in away from an unopenable console — the state the guard exists to prevent');
+            $service->adminSetRole($adminId, 'admin', 1);
+            assertSame(1, $users->countAdmins(), 'promoted again, so the rest of this case is about the guard binding');
+
+            // A second administrator releases it, which is the property that makes the guard usable rather than
+            // obstructive: the rule is "never leave zero", not "never touch an admin".
+            $second = $h->service()->createInvitedUser([
+                'email' => 'manager-17b@accofinder.invalid',
+                'full_name' => 'Second Administrator',
+                'password' => 'Second-Admin-99',
+                'role' => 'manager',
+            ]);
+            $service->adminSetRole((int) $second['user']['id'], 'admin', 1);
+            assertSame(2, $users->countAdmins(), 'two live admins now');
+            assertSame('SUSPENDED', $service->adminSetSuspended($adminId, true, (int) $second['user']['id'])->status(),
+                'and now the suspension goes through');
+
+            // A bootstrapped base account is born PENDING_VERIFICATION — the mailbox has not been proved — and on
+            // a deployment that requires verification before it hands out a session (the default, and what
+            // production runs) that row cannot sign in. So the guard must keep binding until somebody opens the
+            // mail. This is the hole the case found rather than the one it was written to look for: the count the
+            // guard reads and the count the table holds are deliberately different numbers, and the second one is
+            // printed here so the difference is visible instead of assumed.
+            $service->adminSetSuspended($adminId, false, (int) $second['user']['id']);
+            $base = bootstrapBase($h);
+            $baseId = (int) $base['user']['id'];
+            assertSame('PENDING_VERIFICATION', (string) systemRow($h)['status'], 'the fresh base account has not proved its mailbox');
+            assertSame(3, $users->countAdmins(), 'three rows hold the admin word');
+            assertSame(2, $users->countAdmins(true), 'but the guard counts two, because one of them cannot sign in');
+
+            // Suspend one ordinary administrator: allowed, two are still usable. Suspend the *second*: refused,
+            // because what would be left is a row that cannot pass the login door. That refusal is the whole
+            // point of §3's "cannot be locked out", and it is exactly the write the naive count would have waved
+            // through on the day the bootstrap ran.
+            assertSame('SUSPENDED', $service->adminSetSuspended($adminId, true, (int) $second['user']['id'])->status(),
+                'the first suspension is ordinary');
+            $held = $h->expectHttp(
+                static fn (): array => $service->adminSetSuspended((int) $second['user']['id'], true, $baseId),
+                403,
+                'last_admin',
+            );
+            assertContains($held->getMessage(), 'PENDING_VERIFICATION',
+                'and the refusal names the state that is actually in the way, rather than telling an operator to '
+                    . 'bootstrap an account this estate already has — the 410 they would get is the reason the '
+                    . 'message had to change');
+            assertContains($held->getMessage(), (string) $baseId, 'it even says which row to confirm');
+            assertSame(false, (bool) $h->fetchOne('SELECT is_suspended FROM account.users WHERE id = :id', ['id' => $second['user']['id']])['is_suspended'],
+                'so the console still has a sign-in-able administrator');
+
+            // The way out is the step the bootstrap always asked for. Confirm the mailbox and the *same* write
+            // that was refused a moment ago goes through — the door did not move, the count became true.
+            $confirmed = $service->confirmVerification(
+                (string) systemRow($h)['email'],
+                $h->mailer->lastCode(),
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertSame(true, (bool) $confirmed['ok'], 'the base mailbox proves itself with its own code');
+            assertSame('ACTIVE', (string) systemRow($h)['status'], 'and the row can sign in from now on');
+            assertSame(2, $users->countAdmins(true), 'two usable administrators: the confirmed base row plus one ordinary');
+            assertSame('SUSPENDED', $service->adminSetSuspended((int) $second['user']['id'], true, $baseId)->status(),
+                'the refused write is accepted now, and that is the difference between a guard and a wall');
+            assertSame(1, $users->countAdmins(true),
+                'one live administrator left, and it is the platform account — the guard released because the '
+                    . 'protected row can be used, not because it stopped looking');
+
+            $h->expectHttp(
+                static fn (): array => $service->adminSetSuspended($baseId, true, $adminId),
+                403,
+                'protected_account',
+            );
+            assertSame(false, (bool) $h->fetchOne('SELECT is_suspended FROM account.users WHERE id = :id', ['id' => $baseId])['is_suspended'],
+                'and the account that made the guard unnecessary cannot be suspended by the console that no longer needs it');
+
+            // The same write at the psql prompt, with the console down to its last administrator. §3's promise is
+            // not a promise about this service, so the test cannot be either: whoever holds the owner login gets
+            // the identical refusal, and the estate keeps an administrator it cannot lose.
+            assertSame('42501', sqlState($h, 'UPDATE account.users SET is_suspended = true WHERE is_system'),
+                '42501 for a raw suspend as well, so the final administrator cannot be locked out by somebody '
+                    . 'with a database prompt and no application in the way');
+            assertSame(1, $users->countAdmins(true), 'and the count this whole case turns on is unchanged by the attempt');
+        }),
+
+    caseFor('Stage 1.18', 'a bootstrap that dies halfway leaves no platform row at all',
+        static function (Harness $h): void {
+            /*
+             * §4 of docs/ops-stage-1-base-account.md promises the creation is one unit, and this is the call that
+             * needs the promise more than any other in the service. A platform row written without its factor and
+             * its printed sheet is a lockout with a 410 on the front door: the endpoint refuses to run a second
+             * time, the trigger refuses to delete the row, and §6 of the same document is honest that there is no
+             * support path back in. So the four writes have to stand or fall together — and the case has to break
+             * the last one to show that the first three fall with it.
+             *
+             * The fault goes on the *last* write, the kit mint, because that is the position that strands the
+             * account; a failure on the first INSERT is harmless with or without a transaction.
+             * RecoveryCodeRepository is final and the harness wires its collaborators positionally, so the way to
+             * make that one INSERT fail without touching product code is to make the database refuse it — which is
+             * also how the failure arrives in the field: a revoked grant, a lost connection, a tablespace that
+             * filled up at three in the morning.
+             */
+            $inject = <<<'SQL'
+CREATE OR REPLACE FUNCTION account.tests_reject_kit() RETURNS trigger LANGUAGE plpgsql AS $tag$
+BEGIN
+  RAISE EXCEPTION 'injected: recovery_code refused the insert';
+END
+$tag$
+SQL;
+            $withdrawn = [
+                'DROP TRIGGER IF EXISTS tests_reject_kit_insert ON account.recovery_code',
+                'DROP FUNCTION IF EXISTS account.tests_reject_kit()',
+            ];
+
+            try {
+                $h->sql($inject);
+                $h->sql('CREATE TRIGGER tests_reject_kit_insert BEFORE INSERT ON account.recovery_code'
+                    . ' FOR EACH ROW EXECUTE FUNCTION account.tests_reject_kit()');
+
+                $crash = null;
+                try {
+                    bootstrapBase($h);
+                } catch (Throwable $error) {
+                    $crash = $error;
+                }
+
+                assertTruthy($crash instanceof PDOException, 'the bootstrap died instead of returning, and on the driver rather'
+                    . ' than on a validation rule: ' . ($crash === null ? 'nothing was thrown' : $crash::class));
+                assertContains((string) ($crash?->getMessage() ?? ''), 'recovery_code refused the insert',
+                    'it died on the injected fault, not on something else that happened to be in scope');
+                assertSame('P0001', (string) ($crash->errorInfo[0] ?? ''),
+                    'the SQLSTATE a RAISE EXCEPTION arrives with — deliberately not 42501 or 23505, so this case'
+                        . ' cannot be satisfied by the base-account protection firing instead');
+
+                assertSame(0, $h->count('users'), 'the row that was written first is not there either');
+                assertSame(0, $h->count('profiles'), 'nor its profile row');
+                assertSame(0, $h->count('user_mfa'), 'nor the factor that was enrolled several statements earlier');
+                assertSame(0, $h->count('recovery_code'), 'and the table that refused wrote nothing, as it should');
+                assertSame(0, $h->count('otp_codes'), 'no confirmation code exists for an account that does not');
+                assertSame(0, $h->mailer->count(), 'and no mail left the service describing it — the code is queued after'
+                    . ' the commit precisely so it cannot promise a mailbox for a row that was rolled back');
+                assertTruthy(systemRow($h) === null, 'read the way the endpoint reads it the estate is unbootstrapped, so the'
+                    . ' same call is available again rather than refused forever by its own 410');
+                assertMissing($h->log->text(), 'platform account bootstrapped',
+                    'the success line is not written for a call that failed, so a log read cannot report a bootstrap'
+                        . ' the database does not have');
+
+                // The fault withdrawn, the identical call goes through. Without this half the case would only have
+                // proved that the fixture was broken.
+                foreach ($withdrawn as $statement) {
+                    $h->sql($statement);
+                }
+
+                $out = bootstrapBase($h);
+                assertSame(1, $h->count('users'), 'same payload, same service, one platform row');
+                assertSame(1, $h->count('user_mfa'), 'with its factor enrolled');
+                assertSame(10, $h->count('recovery_code'), 'and the sheet that can now be printed');
+                assertSame(1, $h->mailer->count(), 'and the confirmation mail belongs to the attempt that committed');
+                assertSame(baseEmail(), strtolower((string) systemRow($h)['email']), 'at the address the request named');
+                assertSame(true, (bool) ($out['ok'] ?? false), 'and the payload comes back whole');
+            } finally {
+                /*
+                 * wipe() truncates the tables and does not drop objects, so a trigger left standing here would
+                 * fire in every case that follows and blame the code under test for the fixture. Both statements
+                 * are IF EXISTS, and their own failure is not worth a second complaint: if the drop did not
+                 * happen, the next case fails loudly, which is the right place to discover it.
+                 */
+                foreach ($withdrawn as $statement) {
+                    try {
+                        $h->sql($statement);
+                    } catch (Throwable) {
+                        // already gone
+                    }
+                }
+            }
+        }),
+
+    caseFor('Stage 1.19', 'a spent recovery code tells a human, and the telling cannot undo the spend',
+        static function (Harness $h): void {
+            /* §10 of docs/ops-stage-1-evidence.md recorded this as the gap Stage 1 left open: the spend wrote one
+             * ERROR line inside the box and sent nothing, so the only way to learn the drawer key had been used was
+             * to read a log after the night it mattered. A spend now sends mail. What this case proves is the shape
+             * of that mail — who gets it, what it says, and above all what it must not contain: a message about a
+             * spent credential that itself carried a credential would be the second copy of the sheet, in the one
+             * mailbox an attacker who spent a code can already read.
+             *
+             * The count is measured as a delta rather than from zero, because the fixture has already mailed twice
+             * (the confirmation, the factor's own code) and an absolute number here would be a fact about the
+             * fixture rather than about this write.
+             */
+            $watch = 'watch@accofinder.invalid';
+            $fixture = bootstrappedAndConfirmed($h, ['CF_RECOVERY_ALERT_EMAIL' => $watch]);
+            $service = $fixture['service'];
+            $userId = $fixture['user_id'];
+
+            $before = $h->mailer->count();
+            $fresh = $service->mintRecoveryKit($userId);
+            assertSame($before, $h->mailer->count(),
+                'minting a sheet mails nothing: the codes live in the response and in no message');
+
+            $answer = $service->verifyMfaChallenge(
+                $service->userById($userId),
+                AuthService::formatRecoveryCode($fresh['codes'][0]),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($answer['token']), 'the sign-in opened');
+            assertSame(9, (int) $answer['recovery']['codes_left'], 'nine left');
+
+            $copies = array_slice($h->mailer->sent, $before);
+            assertSame(2, count($copies), 'two copies: the account the code belongs to, and the watching mailbox');
+            assertSame([baseEmail(), $watch], array_column($copies, 'to'),
+                'in that order, and to different addresses — a notice that only ever reaches the account itself is '
+                    . 'a control that goes quiet on the night the account mailbox is the thing in question');
+            foreach ($copies as $mail) {
+                assertContains((string) $mail['subject'], 'recovery code', 'the subject names what happened');
+                assertContains((string) $mail['body'], '9 of 10 codes', 'the body carries the count, which is the '
+                    . 'number that decides whether to rotate tonight');
+                assertContains((string) $mail['body'], 'rotate', 'and the one action a stranger forces');
+                assertSame('recovery_code_spent', (string) $mail['context']['purpose'], 'context is the spend');
+                foreach ($fresh['codes'] as $raw) {
+                    assertTruthy(!str_contains((string) $mail['body'], (string) $raw),
+                        'no code from the sheet is in the body');
+                    assertTruthy(!str_contains((string) $mail['body'], AuthService::formatRecoveryCode((string) $raw)),
+                        'nor is any of it in the printed grouping a copy-paste would find');
+                }
+                assertTruthy(!str_contains((string) $mail['body'], BASE_TOKEN), 'nor the bootstrap token');
+                assertTruthy(!str_contains((string) $mail['body'], (string) $answer['token']), 'nor the session token');
+                assertTruthy(preg_match('#https?://#', (string) $mail['body']) !== 1,
+                    'and it carries no link, because a mail about an account compromise is the most trusted '
+                        . 'phishing subject there is');
+            }
+            assertSame(1, count(array_unique(array_column($copies, 'body'))),
+                'both copies carry the same words: the alert mailbox is told which account, not given a different '
+                    . 'message to interpret');
+
+            // No alert configured is the state a fresh deployment ships in, and the answer must be one message and
+            // not an error about an empty setting.
+            $plain = $h->service(['CF_OPS_BOOTSTRAP_TOKEN' => BASE_TOKEN, 'CF_RECOVERY_ALERT_EMAIL' => '']);
+            $quiet = $h->mailer->count();
+            $second = $plain->mintRecoveryKit($userId);
+            $again = $plain->verifyMfaChallenge(
+                $plain->userById($userId),
+                AuthService::formatRecoveryCode($second['codes'][0]),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($again['token']), 'the spend still opens the door');
+            $oneself = array_slice($h->mailer->sent, $quiet);
+            assertSame(1, count($oneself), 'with no alert mailbox, exactly one copy goes out');
+            assertSame(baseEmail(), (string) $oneself[0]['to'], 'to the account, and nowhere else');
+            assertSame(9, (int) $oneself[0]['context']['codes_left'],
+                'nine again, not eight: a mint voids the outstanding sheet, so the count is always against the page in hand');
+
+            // The failure rule, taken from the password-change notice: the write has already happened, so a bounce
+            // costs a log line and nothing else.
+            $h->mailer->failNext = true;
+            $third = $plain->mintRecoveryKit($userId);
+            $bounced = $plain->verifyMfaChallenge(
+                $plain->userById($userId),
+                AuthService::formatRecoveryCode($third['codes'][0]),
+                'email',
+                'stage1-agent',
+                'account.accofinder.test',
+            );
+            assertTruthy(isset($bounced['token']), 'an undeliverable notice does not take the session back');
+            assertSame(9, (int) $bounced['recovery']['codes_left'], 'and the code is still spent, against a fresh sheet');
+            assertTruthy($h->fetchOne("SELECT status = 'used' AS spent FROM account.recovery_code WHERE code_hash = :h",
+                ['h' => RecoveryCodeRepository::digest($third['codes'][0])])['spent'], 'the row is marked used');
+            assertContains($h->log->text(), 'recovery-code notice undeliverable user_id=' . $userId,
+                'the refusal is logged, with no address in the line');
+            assertContains($h->log->text(), 'recovery code spent user_id=' . $userId,
+                'beside the spend itself, so one log entry per event rather than one carrying both');
+        }),
 ];
+
+/**
+ * Splits a migration or rollback file into the statements a caller would run, so a case can execute a file that
+ * is checked into the repository rather than a copy retyped into the test. Comments and the file's own
+ * BEGIN/COMMIT are dropped: the caller owns the transaction, because the point of most of these cases is to undo
+ * what the file did.
+ *
+ * @return list<string>
+ */
+function split_sql_statements(string $sql): array
+{
+    $lines = [];
+    foreach (preg_split('/\R/', $sql) ?: [] as $line) {
+        if (str_starts_with(trim($line), '--')) {
+            continue;
+        }
+        if (preg_match('/^\s*(BEGIN|COMMIT)\s*;\s*$/i', $line) === 1) {
+            continue;
+        }
+        $lines[] = $line;
+    }
+
+    $statements = [];
+    foreach (explode(';', implode("\n", $lines)) as $chunk) {
+        $statement = trim($chunk);
+        if ($statement !== '') {
+            $statements[] = $statement;
+        }
+    }
+
+    return $statements;
+}
 
 /**
  * §13.16 needs the two answers compared with nothing else in scope: the register payload of the

@@ -21,6 +21,7 @@ use AccoFinder\Repositories\OtpRepository;
 use AccoFinder\Repositories\PasskeyRepository;
 use AccoFinder\Repositories\PasswordResetRepository;
 use AccoFinder\Repositories\ProfileRepository;
+use AccoFinder\Repositories\RecoveryCodeRepository;
 use AccoFinder\Repositories\RoleApplicationRepository;
 use AccoFinder\Repositories\SessionRepository;
 use AccoFinder\Repositories\SigninTicketRepository;
@@ -374,6 +375,7 @@ final class Harness
             $this->mailer,
             $this->sms,
             $this->log->logger(),
+            new RecoveryCodeRepository($this->db),
         );
     }
 

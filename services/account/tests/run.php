@@ -125,6 +125,19 @@ echo 'database ' . $where['db'] . ' on ' . $where['addr'] . ':' . $where['port']
 // --keep skips the drop for a slow debugging loop, and the shape checks below then catch a stale one.
 $keepSchema = in_array('--keep', $argv, true);
 
+/* --only=<text> narrows the sweep to one block of cases, for the case where re-running sixty identity
+ * cases to watch one trigger assertion says nothing about the guarantee. It matches the `spec` label, so
+ * `--only=Stage` runs the Stage 1 block and `--only=§13.7` runs one case. Nothing about it makes a
+ * filtered run look like a whole one: the last line names the filter, and the full sweep stays the thing
+ * that has to pass before a change is reported as done.
+ */
+$only = null;
+foreach ($argv as $argument) {
+    if (str_starts_with((string) $argument, '--only=')) {
+        $only = substr((string) $argument, 7);
+    }
+}
+
 $hasUsers = $db->fetchOne(
     "SELECT 1 AS x FROM information_schema.tables WHERE table_schema = 'account' AND table_name = 'users'",
 ) !== null;
@@ -186,8 +199,14 @@ if ($keepSchema && $hasUsers) {
     // Replayed even though db/schema.sql already carries the same shape: that is the point, it is how
     // the suite proves the two files agree on an install that ran them in deployment order.
     $handoffSeconds = applySqlFile($db, $repoRoot . '/db/migrations/2026-10-27-signin-handoff.sql');
+    // Same argument for the base-account migration: db/schema.sql carries is_system, the trigger, the
+    // recovery kit and ops.staff_account, and a database that ran schema.sql only must end up identical
+    // to one that also ran the migration. Applying it over the schema is the test of that claim — an
+    // object that disagrees between the two files fails here rather than in production at 03:00.
+    $baseSeconds = applySqlFile($db, $repoRoot . '/db/migrations/2026-12-20-base-account.sql');
     echo 'schema rebuilt from the files on disk: db/schema.sql (' . $schemaSeconds . 's) + the auth-hardening migration ('
-        . $migrationSeconds . 's) + the sign-in handoff migration (' . $handoffSeconds . "s)\n";
+        . $migrationSeconds . 's) + the sign-in handoff migration (' . $handoffSeconds . 's) + the base-account migration ('
+        . $baseSeconds . "s)\n";
 }
 
 // Checked in both branches, because the suite's whole claim is about this shape. These are the facts
@@ -201,6 +220,7 @@ foreach ($columns as $row) {
     $have[$row['table_name'] . '.' . $row['column_name']] = true;
 }
 foreach (['users.email_normalized', 'users.status', 'users.email_verified_at', 'users.password_changed_at',
+    'users.is_system', 'recovery_code.code_hash', 'recovery_code.status',
     'otp_codes.code_hash', 'otp_codes.attempts', 'otp_codes.max_attempts', 'password_resets.attempts'] as $expected) {
     if (!isset($have[$expected])) {
         $missing[] = $expected;
@@ -250,6 +270,48 @@ foreach (['owner_insert', 'owner_update', 'service_read'] as $privilege) {
     }
 }
 
+// The base-account guarantee is the one shape in this repository that a green application test cannot
+// notice. If the trigger is absent — an older db/schema.sql, a --keep over a pre-migration database, a
+// restore that dropped it — every case below still passes, because the PHP refusals would be the only
+// thing standing, and the whole point of the trigger is that PHP is not trusted with it. So the database
+// is asked directly whether it is enforcing, before any case runs.
+$guard = $db->fetchOne(
+    "SELECT (SELECT count(*) FROM pg_trigger t
+               JOIN pg_class c ON c.oid = t.tgrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'account' AND c.relname = 'users'
+                AND t.tgname = 'account_users_protect_system' AND NOT t.tgisinternal) AS trigger_rows,
+            (SELECT count(*) FROM pg_indexes
+              WHERE schemaname = 'account' AND tablename = 'users'
+                AND indexname = 'users_one_system') AS unique_rows",
+);
+if ($guard === null) {
+    abort('the database answered nothing about the base-account guard');
+}
+if ((int) $guard['trigger_rows'] !== 1) {
+    abort('account.users has no account_users_protect_system trigger; the protected-account guarantee would be unenforced — apply db/migrations/2026-12-20-base-account.sql without --keep');
+}
+if ((int) $guard['unique_rows'] !== 1) {
+    abort('account.users has no users_one_system partial unique index, so a second platform account could be inserted — apply db/migrations/2026-12-20-base-account.sql without --keep');
+}
+
+// Both new tables are created by the migration *after* tools/db-apply.js has run its grant pass, and
+// GRANT … ON ALL TABLES only covers what exists at that moment, so the migration owes its own grants and
+// this is where that debt is collected. services/account connects as acco_owner and every Node desk
+// connects as acco_service; a missing name here is a permission-denied on the first recovery-code mint.
+$baseGrants = $db->fetchOne(
+    "SELECT has_table_privilege('acco_owner','account.recovery_code','INSERT') AS owner_recovery_insert,
+            has_table_privilege('acco_service','account.recovery_code','SELECT') AS service_recovery_read,
+            has_table_privilege('acco_owner','ops.staff_account','INSERT') AS owner_staff_insert,
+            has_table_privilege('acco_service','ops.staff_account','SELECT') AS service_staff_read,
+            has_table_privilege('acco_service','ops.staff_account','UPDATE') AS service_staff_update",
+);
+foreach (['owner_recovery_insert', 'service_recovery_read', 'owner_staff_insert', 'service_staff_read', 'service_staff_update'] as $privilege) {
+    if ($baseGrants[$privilege] !== true) {
+        abort('the base-account tables are missing the ' . $privilege . ' grant the migration states; apply the GRANT lines of db/migrations/2026-12-20-base-account.sql');
+    }
+}
+
 $harness = new Harness($db, $dbValues, $codeSecret);
 
 // ── 4 · run the cases ─────────────────────────────────────────────────────────────────────────
@@ -257,12 +319,18 @@ $harness = new Harness($db, $dbValues, $codeSecret);
 $cases = require $serviceRoot . '/tests/cases.php';
 
 $passed = 0;
+$skipped = 0;
 $failures = [];
 $started = microtime(true);
 
 foreach ($cases as $index => $case) {
     $label = sprintf('%02d', $index + 1);
     $caseStarted = microtime(true);
+
+    if ($only !== null && !str_contains($case['spec'], $only)) {
+        $skipped++;
+        continue;
+    }
 
     try {
         $harness->wipe();
@@ -293,9 +361,10 @@ if ($failures !== []) {
 }
 
 printf(
-    "\n%d passed, %d failed in %.1f s (database %s, %d queries)\n",
+    "\n%d passed, %d failed%s in %.1f s (database %s, %d queries)\n",
     $passed,
     count($failures),
+    $skipped > 0 ? ', ' . $skipped . ' not run (--only=' . $only . ')' : '',
     $total,
     $where['db'],
     $db->queryCount(),

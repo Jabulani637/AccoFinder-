@@ -29,6 +29,14 @@ final class User
      */
     public const DEFAULT_ROLE = 'seeker';
 
+    /**
+     * The word the one platform account carries. Fixed, and fixed here rather than in a column default, so the
+     * bootstrap and the guard read the same answer: `is_system` says the account *is* the company, and the only
+     * role word that means "may do anything to an identity" is admin. Changing it would need a migration, a
+     * trigger that names it, and every gate in nine services, which is a different kind of decision than this one.
+     */
+    public const SYSTEM_ROLE = 'admin';
+
     public function __construct(
         public readonly int $id,
         public readonly string $email,
@@ -52,6 +60,17 @@ final class User
         public readonly ?bool $canHost = null,
         public readonly ?bool $canProvider = null,
         public readonly string $lastDesk = 'web',
+        /**
+         * The platform base account (db/migrations/2026-12-20-base-account.sql §1). Appended rather than inserted
+         * because every caller above passes positionally.
+         *
+         * Not nullable, and the default is load-bearing: a projection that did not read the column produces an
+         * ordinary account, which is the safe direction for the two things this flag is used for — showing a
+         * "cannot be removed" badge and turning a database error into a friendly 403. The guarantee itself is not
+         * here to keep: account.users carries a trigger that refuses the same writes whoever asks, so a caller
+         * that forgets to select this column can be rude about the base account but cannot unmake it.
+         */
+        public readonly bool $isSystem = false,
     ) {
     }
 
@@ -73,6 +92,8 @@ final class User
             self::tribool($row, 'can_host'),
             self::tribool($row, 'can_provider'),
             (string) ($row['last_desk'] ?? 'web'),
+            // `?? false` rather than tribool(): an unread column must not claim platform status it cannot prove.
+            self::tribool($row, 'is_system') ?? false,
         );
     }
 
@@ -213,6 +234,12 @@ final class User
             'can_provider' => $this->provides(),
             'capabilities' => $this->capabilities(),
             'last_desk' => $this->lastDesk,
+            // Published beside the desk tokens rather than folded into them, because it is not a desk: it is the
+            // fact that this account *is* the company. `capabilities()` deliberately does not carry it — a token
+            // is something an operator can grant, and this is the one thing nobody can (see ops.staff_account,
+            // which has no 'owner' role_bundle for exactly that reason). Every desk that renders a remove or
+            // demote control reads this key instead of comparing role words.
+            'is_system' => $this->isSystem,
         ];
     }
 
@@ -297,6 +324,54 @@ final class User
         $value = $input[$key] ?? '';
 
         return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    /**
+     * Rules for the one account the platform is not allowed to lose.
+     *
+     * Stricter than `validateRegistration()` on purpose, and the difference is one number: eight characters is
+     * the floor for a member who has an email-reset path, and this account's password is the only thing between
+     * the company and whoever guesses best. Twelve is not a clever figure either — it is where a human-typed
+     * passphrase stops being guessable offline at argon2id's cost, and this is a credential that gets typed
+     * rather than pasted.
+     *
+     * The ceiling is 72 bytes, not 200 like the member path. A deployment that falls back to bcrypt
+     * (AuthService::passwordScheme) silently checks the first 72 bytes of anything longer, so a passphrase of
+     * 200 characters would work and would be *weaker than it looks* — the digest would only ever commit to its
+     * own prefix. Refusing the length is the honest answer; the member path's 200 is a bug this one declines to
+     * copy.
+     *
+     * No phone rule: the base account's second factor is its mailbox (email OTP) and the printed kit, and a
+     * number here would only make the bootstrap depend on an SMS transport.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, string> field => first error message (empty = valid)
+     */
+    public static function validateSystemAccount(array $input): array
+    {
+        $errors = self::validateRegistration($input);
+        unset($errors['phone']);
+
+        $password = (string) ($input['password'] ?? '');
+        $length = strlen($password);
+        if ($length < 12) {
+            $errors['password'] = 'The platform account needs a password of at least 12 characters.';
+        } elseif ($length > 72) {
+            $errors['password'] = 'The platform account\'s password must be 72 characters or fewer — a longer'
+                . ' one would be hashed as its first 72 bytes on any build without Argon2id.';
+        }
+
+        $email = strtolower(trim((string) ($input['email'] ?? '')));
+        if ($email !== '' && (preg_match('/^[^\s@]+@[a-z0-9.\-]+\.[a-z]{2,}$/i', $email) === 1)
+            && (str_ends_with($email, '@accofinder.test') || str_starts_with($email, 'noreply@'))) {
+            // Refusing the fixture domain here is not a style rule. Every test in the repository signs up
+            // @accofinder.test, so an operator who pasted a fixture address into the bootstrap would create the
+            // permanent account at a mailbox nobody can open — and it cannot be repaired by deleting the row.
+            $errors['email'] = 'That looks like a test fixture address. The platform account must be registered'
+                . ' to a mailbox the company controls.';
+        }
+
+        return $errors;
     }
 
     /**

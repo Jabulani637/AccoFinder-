@@ -109,7 +109,11 @@ final class PasskeyRepository
             return [];
         }
 
-        $parts = str_getcsv($inner, ',', '"');
+        // The fourth argument is the escape character, and it is spelled out because PHP 8.4 deprecates relying
+        // on its default: `str_getcsv(): the $escape parameter must be provided as its default value will change`.
+        // '\\' is today's default, so this is a silence, not a behaviour change — and a Postgres text array does
+        // use backslash escapes, which is why the empty string would have been the wrong value to pass.
+        $parts = str_getcsv($inner, ',', '"', '\\');
 
         return array_values(array_filter(array_map('trim', $parts), static fn (string $part): bool => $part !== ''));
     }
