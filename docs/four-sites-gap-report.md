@@ -1,7 +1,8 @@
 # Four sites — gap report and phase plan
 
-23 December 2026. Measured in the local working copy only. No code changed, no service
-restarted, nothing pushed, nothing read from production.
+23 December 2026. Measured in the local working copy only. Written as a read-only report; **P0 has
+since been carried out** — it added `.gitattributes`, one `.gitignore` rule, two commits and a tag.
+Nothing was pushed, deployed or run against production, and no service of yours was restarted.
 
 ## 1. The four sites, as the repository has them today
 
@@ -171,10 +172,19 @@ All in `services/payments/src/core/Router.js` unless named.
 Every phase ends with `docs/release-desk-model.md` §1-§11 written up, then stops.
 Migration ⇒ rollback file beside it. Tests ⇒ the refusing attempt is asserted, not just the allowed one.
 
-- **P0 Baseline.** Review and commit the 13 local commits + 45 untracked paths (Stage 1-3 objects,
-  another author's lease desk) so the reorganisation starts from a tag. No migration, no behaviour
-  change. Proof: `git log --oneline origin/main..HEAD` reviewed by name; ops 273/273 and account 63/0
-  still hold. Needs a plain chat go-ahead (commit only, not push).
+- **P0 Baseline — DONE 23 December 2026.** Two commits and a tag, nothing pushed.
+  `293e346` declares line endings and normalises `tools/deploy/make-settings-plan.mjs` (its 879/872
+  diff was line endings; `git diff -w` = 7 real lines, the `CF_OPS_API` setting).
+  `57aa157` = **tag `pre-four-sites-baseline`**, 294 paths, 21,469 insertions, 251 new + 43 modified,
+  one commit because `ops/src/core/Router.js`, `db/schema.sql`, `Config.js`, `App.js`,
+  `SessionAuth.js` and the ops header/footer carry this programme's edits and the lease desk's edits
+  in the same hunks. Working tree clean after. Proof on this tree: ops `npm test` **273 / 273 pass,
+  0 fail (7 749 ms)**, `npm run check` exit 0, account `tests/run.php` **63 passed, 0 failed in
+  310.9 s** (database `accofinder_authtest`, 3 405 queries).
+  Found and fixed on the way: `jar-landlord.txt` and `jar-member.txt` were sitting untracked at the
+  repository root carrying live `cf_session` values — now ignored by a new `.gitignore` rule, and
+  `git log --all -- jar-*.txt` confirms they never entered history. Eleven secret shapes were
+  scanned across the staged set; every one returned zero files.
 - **P1 Access.** Grants table (several roles per account) read by `capabilities()`; invites land
   unverified; the grant attached to an email and released only by `confirmVerification`; ops pre-
   registers host / agency / agency owner against an unverified email; root MFA demanded at sign-in on
@@ -214,7 +224,8 @@ Migration ⇒ rollback file beside it. Tests ⇒ the refusing attempt is asserte
 
 ## 8. Decisions I need before P1
 
-- **D1 baseline** — commit P0 now (recommended) or work from a dirty tree.
+- **D1 baseline** — **answered and done 23 December**: one commit + tag, whole tree except the
+  cookie jars, and the line-ending file as its own commit. See §7 P0.
 - **D2 money** — hard stop vs wind-down (recommend wind-down through the `collect` flag).
 - **D3 production data** — may I read counts of open bills, live consents and unpaid payouts?
   Recommended yes; without it the wind-down is guesswork. No values in the transcript.
@@ -231,8 +242,12 @@ Migration ⇒ rollback file beside it. Tests ⇒ the refusing attempt is asserte
 ## 9. What this report does not claim
 
 - Nothing was run against production; "works" means locally measured or read in code.
-- Suite totals (ops 273, portal 493, web 464, payments 199, provider 123, staff 39, account 63/0) are
-  the declared case counts measured 21 December, not a run from today.
-- The working tree moved while I measured it, and another author is writing to it. Re-measure
-  `git status` before P0.
-- This document is the only file written. No code, migration, config or route was changed.
+- The environment had been reset between sessions: on 23 December every app service was stopped
+  (ports 8000, 3700, 3100, 3200, 3020, 3311 all had no listener) and the dev Postgres cluster on
+  5433 was down with a stale `postmaster.pid`. It was started for the account suite and is running
+  now; **the app services were not started** — no desk has been proven in a browser on this tree.
+- Suite totals other than the two above (portal 493, web 464, payments 199, provider 123 declared
+  cases) are the 21 December measurement, not a run from today.
+- The lease-signing desk in the baseline was written by another author. It is committed because the
+  tree cannot be split, not because I tested it — I read it, and did not exercise it.
+- D2 through D10 below are still unanswered, so P1 has not begun.
