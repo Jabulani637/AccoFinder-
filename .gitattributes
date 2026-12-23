@@ -1,0 +1,32 @@
+# Line endings and binary guards, added with the 23 December 2026 baseline.
+#
+# This repository is mixed. 34 tracked files are stored with CRLF because they were written on
+# Windows, and `core.autocrlf` is false, so an editor that saves LF rewrites the entire file into
+# the next diff. `tools/deploy/make-settings-plan.mjs` arrived exactly that way on 2026-12-23: it
+# reported 879 insertions and 872 deletions, and `git diff -w` reduced that to 7 real lines.
+#
+# Only `.mjs` is normalised, because every tracked `.mjs` is already LF — declaring it costs
+# nothing and stops the next rewrite. `* text=auto` is deliberately NOT used: it would normalise
+# `db/schema.sql`, `services/ops/src/core/Router.js` and `services/ops/src/server.js` into
+# whole-file diffs on their next commit and bury the change that matters. Normalising the other 33
+# is its own decision, with its own commit and its own `-w` proof.
+*.mjs text eol=lf
+
+# Vendored and binary bytes. A line-ending pass corrupts these, and the signing desk now carries
+# 208 files of pdf.js plus one font, so the rule is stated rather than left to content sniffing.
+*.ttf -text
+*.otf -text
+*.woff -text
+*.woff2 -text
+*.eot -text
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.gif -text
+*.ico -text
+*.pdf -text
+*.bcmap -text
+*.wasm -text
+*.zip -text
+*.gz -text
+*.node -text

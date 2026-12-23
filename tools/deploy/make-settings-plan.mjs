@@ -286,6 +286,13 @@ const MAP = {
     // ...and browser (the links and redirects the desk's own pages embed):
     CF_PROVIDER_WEB_URL: origin('provider', domain),
     CF_NOTIFY_WEB_URL: origin('notify', domain),
+    // The lease desk's engine, and the one key here that has no browser door (docs/ops-lease-signing.md §6).
+    // portal's `/leases` pages proxy every write to ops over the internal contract, and the code default of
+    // `CF_OPS_API` is loopback (`services/portal/src/core/Config.js:203`), so an app setting that never
+    // arrives leaves the host's desk pointed at a machine that does not exist on Azure: the page renders and
+    // every action on it fails upstream. `--check` reports this class as DEV-HOST and it is fatal here, which
+    // is the only reason it was caught before a deploy rather than after one. Machine door only, so internal().
+    CF_OPS_API: internal('ops'),
     CF_OPS_WEB_URL: origin('ops', domain),
     CF_WEB: origin('', domain),
   }),
