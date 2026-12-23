@@ -8,8 +8,12 @@ const { ProviderClient } = require('./core/ProviderClient');
 const { PortalClient } = require('./core/PortalClient');
 const { NotifyClient } = require('./core/NotifyClient');
 const { SessionAuth } = require('./core/SessionAuth');
+const { InternalAuth } = require('./core/InternalAuth');
 const { Scoped } = require('./core/Scoped');
 const { Documents } = require('./core/Documents');
+const { SigningFiles } = require('./core/SigningFiles');
+const { PdfDesk } = require('./core/PdfDesk');
+const { ClientAddress } = require('./core/ClientAddress');
 const { App } = require('./core/App');
 const { Router } = require('./core/Router');
 
@@ -31,6 +35,11 @@ const { PendingItemRepo } = require('./repositories/PendingItemRepo');
  *  on a live database for a word, and would split the platform's history the moment one desk used the new name. */
 const { AdminLogRepo } = require('./repositories/AdminLogRepo');
 const { ReviewRepo } = require('./repositories/ReviewRepo');
+/** The platform's own employee register (`ops.staff_invite`, `ops.staff_account`), Stage 3's surface. The schema
+ *  prefixes stay as they are: `staff_account` lives in `ops` and its audit rows in `staff`, which is the shape the
+ *  migration created and the audit feed already reads. */
+const { StaffInviteRepo } = require('./repositories/StaffInviteRepo');
+const { StaffAccountRepo } = require('./repositories/StaffAccountRepo');
 
 const { MembershipService } = require('./services/MembershipService');
 const { DashboardService } = require('./services/DashboardService');
@@ -52,6 +61,26 @@ const { UserAdminService } = require('./services/UserAdminService');
 const { ProviderBoardService } = require('./services/ProviderBoardService');
 const { ListingReviewService } = require('./services/ListingReviewService');
 const { AuditFeedService } = require('./services/AuditFeedService');
+/**
+ * The staff register (docs/ops-stage-3-staff-register.md). One service, two jobs that must not disagree: the desk
+ * an operator works, and the answer (`gate()`) every protected route asks. It is built here rather than inside the
+ * door because the door is constructed before the repositories — `SessionAuth` has no database in its future — so
+ * `server.js` hands it over below with `useStaffRegister()`.
+ */
+const { StaffRegisterService } = require('./services/StaffRegisterService');
+/**
+ * Lease signing (docs/ops-lease-signing.md).
+ *
+ * Three objects that only this surface uses, and one dependency pair that explains the ordering. `SigningFiles`
+ * cannot share `Documents` because a signed lease is evidence rather than a compliance upload — see the header of
+ * core/SigningFiles.js. `LeaseTemplate` and `AgreementService` are built from the same `PdfDesk` on purpose: the
+ * template prints a signature block whose rule is at a measured y, and the desk stamps into that block using the
+ * same coordinate model, so two instances of the geometry would be two chances for the paper and the stamp to
+ * disagree.
+ */
+const { AgreementRepo } = require('./repositories/AgreementRepo');
+const { LeaseTemplate } = require('./services/LeaseTemplate');
+const { AgreementService } = require('./services/AgreementService');
 
 const { AuthController } = require('./controllers/AuthController');
 const { DashboardController } = require('./controllers/DashboardController');
@@ -71,6 +100,10 @@ const { ProviderController } = require('./controllers/ProviderController');
 const { ReviewController } = require('./controllers/ReviewController');
 const { AuditController } = require('./controllers/AuditController');
 const { InboxController } = require('./controllers/InboxController');
+const { StaffRegisterController } = require('./controllers/StaffRegisterController');
+/** The two lease-signing controllers: the desk behind the host's session, and the ceremony behind a signer's link. */
+const { AgreementController } = require('./controllers/AgreementController');
+const { SignController } = require('./controllers/SignController');
 
 /**
  * OpsPortal — composition root for services/ops (ops.accofinder.test).
@@ -87,6 +120,21 @@ class OpsPortal {
   constructor(overrides = {}) {
     this.config = overrides.config || new Config();
     this.logger = overrides.logger || new Logger(this.config.serviceName);
+
+    /**
+     * Set the address rule before anything can take a request.
+     *
+     * `ClientAddress` holds module-level settings, so the boot call is the only chance to make the evidence trail
+     * match the deployment. The two lists are parsed here rather than passed straight through: `Config` carries the
+     * App Setting as the string an operator typed, and `configure()` ignores anything that is not an array, so
+     * handing it `CF_TRUSTED_PROXIES` as text would have left the platform walking an empty proxy list while the
+     * setting looked perfectly applied.
+     */
+    ClientAddress.configure(
+      this.config.ipStrategy,
+      ClientAddress.parseTrustList(this.config.trustedProxies),
+      ClientAddress.parseHeaderList(this.config.ipHeaders),
+    );
 
     this.db = new Db(this.config.db, this.logger, 'ops');
 
@@ -122,8 +170,25 @@ class OpsPortal {
       /** The two administration logs, kept in the schema that created them — see repositories/AdminLogRepo.js. */
       adminLog: new AdminLogRepo({ db: this.db }),
       reviews: new ReviewRepo({ db: this.db }),
+      /** The register's two tables: what waits for an account, and what one produced. */
+      staffInvites: new StaffInviteRepo({ db: this.db }),
+      staffSeats: new StaffAccountRepo({ db: this.db }),
+      /** The signing desk's four `signing.*` tables — see repositories/AgreementRepo.js. */
+      agreements: new AgreementRepo({ db: this.db }),
     };
     this.files = new Documents({ config: this.config, logger: this.logger });
+
+    /**
+     * The two objects the lease desk owns, and why they are not the two the vault owns.
+     *
+     * `signingFiles` is a second storage root beside the compliance vault on purpose: a signed lease is evidence, it
+     * has to outlive the property it was written about, and a sweep that clears a property's documents must not be
+     * able to destroy it (core/SigningFiles.js). `pdfDesk` is one instance shared by the template and the service so
+     * the printed signature block and the stamp that lands in it are measured by the same geometry — two instances
+     * would be two chances for the paper and the ink to disagree.
+     */
+    this.signingFiles = new SigningFiles({ config: this.config, logger: this.logger });
+    this.pdfDesk = new PdfDesk({ config: this.config, logger: this.logger });
 
     /**
      * The peer sync behind the approval queue (brief §6). Built before the services map because the queue takes it
@@ -151,6 +216,47 @@ class OpsPortal {
       logger: this.logger, config: this.config,
     });
     this.inbox = inbox;
+
+    /**
+     * The staff register, and the gate the doors consult (docs/ops-stage-3-staff-register.md §6).
+     *
+     * Built here rather than inside `SessionAuth` for the layering reason the file states at the top: identity is
+     * HTTP, repositories come after the door, and the door must be constructible without a database for the tests
+     * that build it bare. `pendingItems` goes in for §3.2's offboarding promise — ending a seat releases the inbox
+     * claims it held — which is the one place the register and the queue touch each other, and it is a write against
+     * this host's own cache rather than a decision about a desk it does not own.
+     */
+    const staffRegister = new StaffRegisterService({
+      invites: this.repos.staffInvites, seats: this.repos.staffSeats,
+      adminLog: this.repos.adminLog, identity: this.identity, pendingItems: this.repos.pendingItems,
+      config: this.config, logger: this.logger,
+    });
+    this.staffRegister = staffRegister;
+    // Now the door can ask it. `SessionAuth` was built above with no register, and every door treats that as
+    // `off`, so an exception here would leave the console serving the pre-Stage-3 answers rather than none.
+    this.auth.useStaffRegister(staffRegister);
+
+    /**
+     * The lease desk and the signing ceremony, in one service (docs/ops-lease-signing.md).
+     *
+     * One object holds both halves because they are the same state machine seen from two sides: `send()` on the desk
+     * is what `open()` on the ceremony is answering, and `sign()` has to know what the desk was promised about order,
+     * fields and the certificate. Splitting them would put the rule "every party in sequence has signed" in two
+     * places, and a signing platform whose two halves disagree about completion is worse than one with no platform.
+     *
+     * `identity` goes in for the one thing this host may not read with SQL — a party who is also an account should
+     * have their name and email prefilled from the register rather than typed by the host who invited them. `notify`
+     * is the four `agreement.*` kinds (CONTRACTS §6); it is optional on the constructor, and the desk still works
+     * without it, because an unreachable notify must not be able to stop a lease that is already in front of a
+     * signer.
+     */
+    const agreements = new AgreementService({
+      config: this.config, logger: this.logger,
+      repo: this.repos.agreements, files: this.signingFiles, pdf: this.pdfDesk,
+      notify: this.notify, identity: this.identity,
+      template: new LeaseTemplate({ config: this.config, logger: this.logger }),
+    });
+    this.agreements = agreements;
 
     this.services = {
       membership: new MembershipService({
@@ -226,9 +332,30 @@ class OpsPortal {
        * what a reviewer sees after clicking is what the schedule would have produced.
        */
       inbox,
+      /**
+       * The employee register. Registered as a service because the page and the door ask it the same questions —
+       * `overview()` for the operator, `gate()` for every protected route — and two objects answering that pair is
+       * how a page comes to advertise a desk its own middleware refuses.
+       */
+      staffRegister,
+      /**
+       * The lease desk and the ceremony. Registered because the page, the API and the timer are one object: a desk
+       * that showed a completion bar computed somewhere else is a desk that would be wrong on the day it mattered.
+       */
+      agreements,
     };
 
-    this.scoped = new Scoped({ membership: this.services.membership });
+    /**
+     * The two halves of the door a peer service comes through, split the same way portal splits its own
+     * (`services/portal/src/Portal.js:840`): one guard proves the machine, the other resolves the person the caller
+     * named. `identity` goes into `Scoped` for that second half — an internal request carries an id, not a session,
+     * and only account can say who that id is — and `logger` because a refused acting-user is the one thing an
+     * operator needs to see in the log during a portal outage.
+     */
+    this.internalAuth = new InternalAuth({ config: this.config, logger: this.logger });
+    this.scoped = new Scoped({
+      membership: this.services.membership, identity: this.identity, logger: this.logger,
+    });
 
     this.controllers = {
       auth: new AuthController({
@@ -258,11 +385,28 @@ class OpsPortal {
       audit: new AuditController({ audit: this.services.audit }),
       /** The approvals inbox page. `config` goes in because the buttons it shows are a configured vocabulary. */
       inbox: new InboxController({ inbox: this.services.inbox, config: this.config }),
+      /** The staff register page, its seat page, and the public offer page. */
+      staffRegister: new StaffRegisterController({
+        register: this.services.staffRegister, config: this.config,
+      }),
+      /**
+       * The two halves of lease signing, deliberately two controllers rather than one.
+       *
+       * `agreements` works behind a host's session and its scope; `sign` works behind a stranger's token and has no
+       * session to ask. They share a service and nothing else — not a guard, not a redirect, not an error shape — and
+       * one controller holding both is how a public page ends up reading `req.user` by accident.
+       * `files` goes to the desk for the upload route's multer instance (core/SigningFiles.js `uploader()`).
+       */
+      agreements: new AgreementController({
+        agreements: this.services.agreements, config: this.config, files: this.signingFiles,
+      }),
+      sign: new SignController({ agreements: this.services.agreements, config: this.config }),
     };
 
     this.app = new App({ config: this.config, logger: this.logger, auth: this.auth });
     this.router = new Router({
       app: this.app, auth: this.auth, scoped: this.scoped, config: this.config, controllers: this.controllers,
+      internalAuth: this.internalAuth,
     });
   }
 
@@ -279,6 +423,7 @@ class OpsPortal {
     this.server = await this.app.listen();
     this.startDeskSync();
     this.startInboxSweep();
+    this.startSigningSweep();
     this.onSignal();
     return this.server;
   }
@@ -347,6 +492,43 @@ class OpsPortal {
     return this.inboxTimers;
   }
 
+  /**
+   * The expiry sweep for unsigned lease requests.
+   *
+   * This is the third timer and the only one that writes nothing outside its own schema, which is the reason it is
+   * allowed to exist at all: `expireOverdue()` flips `signing.agreement.status` to `expired`, closes that request's
+   * open signer rows and appends one `signing.event` line. It does not dial a peer, and it does not delete a byte —
+   * the paper and the evidence trail stay for the retention period whether anybody signed or not.
+   *
+   * It is also not the security boundary, and the comment on `CF_SIGNING_SWEEP_MS` says so: every desk and ceremony
+   * read re-checks `expires_at` against the clock, so a stopped timer leaves the platform refusing expired links.
+   * What it costs is truthfulness — the row would keep saying `sent` while behaving as closed, and a status column
+   * that lies is the thing an operator sorts by.
+   *
+   * `CF_SIGNING_ENABLED=0` switches the surface off, so the sweep goes off with it: an expiry pass for a desk nobody
+   * can reach would still be writing event rows, which is noise in the one table that has to stay readable.
+   */
+  startSigningSweep() {
+    const ms = this.config.signingSweepMs;
+    if (!ms || this.config.signingEnabled === false) {
+      this.logger.info('signing expiry timer off (CF_SIGNING_SWEEP_MS=0 or CF_SIGNING_ENABLED=0)');
+      return null;
+    }
+    const sweep = () => this.services.agreements.expireOverdue({ limit: 50 })
+      .catch((err) => this.logger.error(`signing sweep threw: ${err.message}`));
+    this.signingTimers = [
+      // Boot pass shortly after the socket opens: a lease that expired while ops was being redeployed should read as
+      // expired the moment the desk does, not an hour into the next host's shift.
+      setTimeout(sweep, Math.min(8000, ms)),
+      setInterval(sweep, ms),
+    ];
+    for (const timer of this.signingTimers) {
+      if (timer && timer.unref) timer.unref();
+    }
+    this.logger.info(`signing expiry sweeps every ${ms}ms (links live ${this.config.signingLinkDays}d)`);
+    return this.signingTimers;
+  }
+
   onSignal() {
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, async () => {
@@ -364,6 +546,8 @@ class OpsPortal {
        while shutdown was running would otherwise hold a query open against a pool about to close. */
     for (const timer of this.inboxTimers || []) clearTimeout(timer);
     this.inboxTimers = null;
+    for (const timer of this.signingTimers || []) clearTimeout(timer);
+    this.signingTimers = null;
     if (this.server) await this.app.close();
     await this.db.close();
   }

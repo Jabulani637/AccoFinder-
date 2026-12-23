@@ -6,7 +6,27 @@
   <title><%= title %> · AccoFinder ops</title>
   <link rel="stylesheet" href="/static/accofinder.css">
   <link rel="stylesheet" href="/assets/ops.css">
+  <% /* A page may bring its own sheet (the lease desk brings /static/signing/signing.css). Rendered here rather
+         than in
+         the body so the stylesheet is applied before first paint: a lease page that paints unstyled and reflows
+         a second later is a page whose boxes move under a finger that is already down. */ %>
+  <% for (const href of [].concat(typeof extraStyles === 'undefined' ? [] : (extraStyles || []))) { %>
+    <link rel="stylesheet" href="<%= href %>">
+  <% } %>
 </head>
 <body>
-  <div id="cf-nav" data-app="ops" data-signin-url="<%= config.accountUrl %>/login"></div>
+  <% /* The navbar is the signed-in furniture. A signing ceremony is reached by a person with no account, and
+         `bareChrome` leaves the sign-in prompt off their lease; the ceremony's own header carries the wordmark
+         instead. Views that do not say otherwise get the bar they always got. */ %>
+  <% if (!(typeof bareChrome !== 'undefined' && bareChrome)) { %>
+    <div id="cf-nav" data-app="ops" data-signin-url="<%= config.accountUrl %>/login"></div>
+  <% } else { %>
+    <% /* A bare page still says who wrote it. A signing page with no mark on it is indistinguishable from a
+           screenshot of one, and the whole value of the ceremony is that the person signing knows whose document
+           they are signing. */ %>
+    <header class="cf-brandbar">
+      <span class="cf-brand">AccoFinder</span>
+      <span class="small muted">document signing</span>
+    </header>
+  <% } %>
   <main class="cf-container">

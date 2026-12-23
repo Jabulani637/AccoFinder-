@@ -1773,6 +1773,21 @@ CREATE TABLE IF NOT EXISTS user_admin_log (
 -- Databases created before the outcome was logged gain the column on the next db-init run.
 ALTER TABLE user_admin_log ADD COLUMN IF NOT EXISTS ok BOOLEAN NOT NULL DEFAULT true;
 
+-- Mirrors db/migrations/2026-12-20-staff-register.sql §2. Every writer this table had before the staff register
+-- describes an act with a member account on the end of it, so NOT NULL was correct for all of them. An invitation
+-- to the register is an act about a *mailbox* that may not be an account yet — the obstacle that table exists to
+-- get around — so its target is permitted to be absent. Idempotent, catalog-only, and read tolerantly by
+-- construction (`AuditFeedService.nameOf` answers '—' for a falsy id, and admin-audit.ejs prints '—' and hides the
+-- Open button under `if (row.target_id)`), so the constraint was the only thing disagreeing with the view.
+ALTER TABLE user_admin_log ALTER COLUMN target_id DROP NOT NULL;
+
+-- Mirrors db/migrations/2026-12-20-staff-register.sql §3. Two of this table's readers key on target_id and had
+-- nothing but the primary key to do it with: `AdminLogRepo.forTarget` (the history box on a member's page) and the
+-- per-seat `last_action` subqueries on the staff register page, which measured 4.4ms against 500 rows with
+-- `Rows Removed by Filter: 477` per seat. Ordered the way both queries read it, and not partial, because every
+-- audit row stays a lookup candidate for the rest of its life.
+CREATE INDEX IF NOT EXISTS user_admin_log_target_idx ON user_admin_log (target_id, at DESC, id DESC);
+
 -- staff's own outbox (§3.4): consumers tail it through GET /api/events behind X-Internal-Token.
 CREATE TABLE IF NOT EXISTS events (
   id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -2850,6 +2865,52 @@ CREATE TABLE IF NOT EXISTS pending_item (
 CREATE INDEX IF NOT EXISTS pending_item_open_idx ON pending_item (kind, age_anchor)
   WHERE state IN ('open','claimed');
 
+-- AccoFinder's own staff, invited but not yet attached (docs/ops-stage-3-staff-register.md §4; mirrors
+-- db/migrations/2026-12-20-staff-register.sql). Why this exists next to staff_account above rather than
+-- inside it: `user_id` there is NOT NULL REFERENCES account.users(id) (:2779), and identity will not mint a
+-- platform seat — User::INVITED_ROLES is manager|housekeeper|agency (services/account/src/Models/User.php:21).
+-- So the register attaches accounts and this table is the thing that waits for one: a token, a mailbox and
+-- the seat as offered. `permissions` is copied into staff_account.permissions on accept and never the other
+-- way round, so editing a live seat cannot rewrite an outstanding invitation.
+--
+-- `expires_at` is NOT NULL with no precedent anywhere in this schema — no invite here has ever expired —
+-- because a stale landlord-manager invite opens a building and a stale staff invite opens the back office.
+-- `expired` is a state and not a deletion, and no sweep writes it: the service reads
+-- `state = 'pending' AND expires_at < now()` as expired and records the transition when somebody acts.
+-- No foreign key on `accepted_user_id`, no CHECK on the permission words, and `invited_name` denormalised
+-- beside `invited_by`, all three for the reasons the two blocks above give for `subject_id`, the vocabulary
+-- and `claimed_name`.
+CREATE TABLE IF NOT EXISTS staff_invite (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  work_email    TEXT   NOT NULL,
+  full_name     TEXT   NOT NULL,
+  title         TEXT   NOT NULL DEFAULT '',
+  department    TEXT   NOT NULL DEFAULT '',
+  role_bundle   TEXT   NOT NULL DEFAULT 'support'
+                CHECK (role_bundle IN ('moderator','support','accounts')),
+  permissions   TEXT[] NOT NULL DEFAULT '{}',
+  token         TEXT   NOT NULL,
+  invited_by    BIGINT,
+  invited_name  TEXT   NOT NULL DEFAULT '',
+  expires_at    TIMESTAMPTZ NOT NULL,
+  state         TEXT   NOT NULL DEFAULT 'pending'
+                CHECK (state IN ('pending','accepted','cancelled','expired')),
+  accepted_user_id BIGINT,
+  accepted_at   TIMESTAMPTZ,
+  cancel_reason TEXT   NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (token)
+);
+-- Two live invitations may not share a mailbox; a cancelled one must not block a re-invite, hence the
+-- predicate. Folded for the reason staff_account_work_email_live and users_email_normalized are folded.
+CREATE UNIQUE INDEX IF NOT EXISTS staff_invite_live_email
+  ON staff_invite (lower(work_email)) WHERE state = 'pending';
+-- The expiry list the register page shows. Partial for the standing reason in this schema
+-- (desk_sync_due_idx, pending_item_open_idx): settled rows become the bulk of the table within a quarter.
+CREATE INDEX IF NOT EXISTS staff_invite_expiry
+  ON staff_invite (expires_at) WHERE state = 'pending';
+
 RESET search_path;
 
 -- ============ support (platform customer support — master prompt §15) ============
@@ -2928,5 +2989,227 @@ CREATE TABLE IF NOT EXISTS follow_up (
 );
 CREATE INDEX IF NOT EXISTS follow_up_ticket_idx ON follow_up (ticket_id, done_at);
 CREATE INDEX IF NOT EXISTS follow_up_due_idx ON follow_up (due_on) WHERE done_at IS NULL;
+
+RESET search_path;
+
+-- ============ signing (embedded lease signing — the host/agency desk) ============
+-- Mirrors db/migrations/2026-12-20-lease-signing.sql. Four tables, one per question the desk
+-- answers: what is the document, who signs it, where does each mark go, and what happened when
+-- they did. Owned by services/ops, whose scope already resolves a host, an agency principal and an
+-- agency staff member to the same landlordId; the reasoning for each column is in that file.
+-- Privileges are granted by tools/db-apply.js for every schema it applies.
+CREATE SCHEMA IF NOT EXISTS signing;
+SET search_path TO signing;
+
+-- ---------------------------------------------------------------------------
+-- The document, its parties and their positions
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS agreement (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ref            TEXT NOT NULL
+                   GENERATED ALWAYS AS ('AF-L-' || lpad(id::text, 6, '0')) STORED,
+  -- Whose desk this sits on. For a host it is the host; for an agency's member it is the agency
+  -- principal, resolved by the scope (`scope.landlordId`) rather than by whoever clicked, so a
+  -- housekeeper's upload is still the owner's document.
+  owner_user_id  BIGINT NOT NULL REFERENCES account.users(id),
+  created_by     BIGINT REFERENCES account.users(id),
+  property_id    BIGINT REFERENCES listings.property(id) ON DELETE SET NULL,
+  listing_id     BIGINT,
+  application_id BIGINT,
+  title          TEXT NOT NULL,
+  kind           TEXT NOT NULL DEFAULT 'lease'
+                   CHECK (kind IN ('lease','additional_terms','condition_report','mandate','guarantee','other')),
+  origin         TEXT NOT NULL DEFAULT 'upload' CHECK (origin IN ('upload','template')),
+  template_code  TEXT NOT NULL DEFAULT '',
+  status         TEXT NOT NULL DEFAULT 'draft'
+                   CHECK (status IN ('draft','in_review','sent','completed','void','expired')),
+  -- The unsigned paper. `source_sha256` is what the first party was shown: if the bytes the host
+  -- uploaded are not the bytes the parties signed, the audit trail would be describing a document
+  -- nobody saw.
+  source_key     TEXT NOT NULL DEFAULT '',
+  source_sha256  TEXT NOT NULL DEFAULT '',
+  source_name    TEXT NOT NULL DEFAULT '',
+  page_count     INT NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+  -- [{page,width,height}] in PDF points, read once at intake. Fractions are stored per field; this
+  -- is what turns them back into points, and it is kept rather than re-read from the file so a
+  -- placement survives a corrupt or replaced byte store.
+  pages          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  -- The signed paper. Empty until every required field is stamped.
+  final_key      TEXT NOT NULL DEFAULT '',
+  final_sha256   TEXT NOT NULL DEFAULT '',
+  -- The certificate page appended to `final_key`, as data first: a page the parties can read, and
+  -- the same facts the desk can query without opening a PDF.
+  certificate    JSONB NOT NULL DEFAULT '{}'::jsonb,
+  -- The commercial facts, copied from the application where one is attached and editable by the
+  -- host where it is not. They are what the generated template fills and what a dispute reads
+  -- first, so they belong to the agreement rather than to a field.
+  rent_zar       NUMERIC(12,2) CHECK (rent_zar IS NULL OR rent_zar >= 0),
+  deposit_zar    NUMERIC(12,2) CHECK (deposit_zar IS NULL OR deposit_zar >= 0),
+  starts_on      DATE,
+  ends_on        DATE,
+  lease_id       BIGINT,
+  signed_count   SMALLINT NOT NULL DEFAULT 0,
+  signer_count   SMALLINT NOT NULL DEFAULT 0,
+  -- Ask the parties in `signer.position` order, or let any of them sign today. True is the default
+  -- because the safe rule should be the one you get by forgetting to set anything: an out-of-order
+  -- lease has a tenant bound to a document the landlord could still replace. An agency working a
+  -- mandate for three co-tenants sets it false, since one absent person would otherwise stall it.
+  in_order       BOOLEAN NOT NULL DEFAULT true,
+  -- The sentence the host wants under the parties' names — "Rent is payable by the 1st", a pet
+  -- allowance, whatever this deal adds. `send()` turns it into one ordinary text field at the foot of
+  -- the last page, which the host can move before sending: so it is part of the paper the parties were
+  -- shown and stamped, not a note beside it. 160 characters, because it is one line of one field.
+  offer_note     TEXT NOT NULL DEFAULT '',
+  -- sha256 of the read-only credential for the executed document, minted when the last mark is drawn.
+  -- It exists because the signing links are hashes and cannot be read back out: without this, the
+  -- "your lease is ready" notice has nowhere to point. It opens the signed PDF and its certificate and
+  -- nothing else — not the ceremony, not the unsigned paper. Empty until completion.
+  copy_token_hash TEXT NOT NULL DEFAULT '',
+  expires_at     TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at        TIMESTAMPTZ,
+  completed_at   TIMESTAMPTZ,
+  void_at        TIMESTAMPTZ,
+  void_note      TEXT NOT NULL DEFAULT '',
+  CHECK (ends_on IS NULL OR starts_on IS NULL OR ends_on > starts_on)
+);
+
+CREATE INDEX IF NOT EXISTS agreement_owner_idx ON agreement (owner_user_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS agreement_property_idx ON agreement (property_id, status);
+CREATE INDEX IF NOT EXISTS agreement_application_idx ON agreement (application_id) WHERE application_id IS NOT NULL;
+-- The sweep that expires an unanswered request needs to find open ones by their deadline without
+-- walking every agreement a host has ever drafted.
+CREATE INDEX IF NOT EXISTS agreement_expiry_idx ON agreement (expires_at, id)
+  WHERE status IN ('draft','in_review','sent');
+-- The copy page looks a document up by its credential alone, so the digest needs an index.
+CREATE UNIQUE INDEX IF NOT EXISTS agreement_copy_idx ON agreement (copy_token_hash)
+  WHERE copy_token_hash <> '';
+
+-- ---------------------------------------------------------------------------
+-- A party, their credential, and what their signature was
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS signer (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agreement_id  BIGINT NOT NULL REFERENCES agreement(id) ON DELETE CASCADE,
+  -- 1..n. `position` is the order the parties are asked, and the reason it exists: a tenant who
+  -- signs first is signing a document the host has not yet bound, and both of them want to know
+  -- whose name went on first. A single-signer agreement is position 1 like any other.
+  position      SMALLINT NOT NULL DEFAULT 1 CHECK (position >= 1),
+  role          TEXT NOT NULL DEFAULT 'tenant'
+                  CHECK (role IN ('tenant','co_tenant','host','agency','witness','guarantor','landlord_agent','other')),
+  full_name     TEXT NOT NULL,
+  email         TEXT NOT NULL DEFAULT '',
+  phone         TEXT NOT NULL DEFAULT '',
+  -- The member, when the signer holds an account. Identity is read over HTTP (account §1) and never
+  -- joined, so this is a plain id and a signer without one is signed for by link and code alone.
+  user_id       BIGINT,
+  -- How the request can reach this person at all: `member` means notify can deliver email and an
+  -- in-app card, `link_only` means the host has to carry it themselves (WhatsApp, their own inbox),
+  -- because notify can only write a notification against a real account (schema.sql:2203). `unknown`
+  -- is "we have not looked yet". Recorded, not derived, so the certificate can say what was verified
+  -- and when.
+  delivery      TEXT NOT NULL DEFAULT 'unknown'
+                  CHECK (delivery IN ('unknown','member','link_only')),
+  -- A guest's second factor, standing in for the code notify cannot send them: the identity number the
+  -- host recorded when adding them. Stored as a digest for matching plus four characters for display,
+  -- never the number itself — it carries a date of birth, POPIA treats it as personal information, and
+  -- a signing log has no use for it. The number belongs on the lease, where the parties put it.
+  id_number_hash TEXT NOT NULL DEFAULT '',
+  id_number_hint TEXT NOT NULL DEFAULT '',
+  -- sha256 of the 48-hex link credential. Looked up by digest; never printed anywhere after the
+  -- link is shown to the host.
+  token_hash    TEXT NOT NULL,
+  -- sha256 of the current email/SMS code plus the token, so a code is only worth anything inside
+  -- one ceremony. NULL until a code is issued. A member who is not at their own desk still signs
+  -- through the link, and a link is one thing a browser can carry off; this is the second thing.
+  code_hash     TEXT,
+  code_sent_at  TIMESTAMPTZ,
+  code_expires_at TIMESTAMPTZ,
+  code_attempts SMALLINT NOT NULL DEFAULT 0,
+  -- When this party last proved who they are. A timestamp rather than another bearer token, because
+  -- the secret is already the link and this only says the second half of the pair was answered
+  -- recently: `sign()` requires it inside fifteen minutes and clears it the moment a signature lands,
+  -- so the browser cannot claim it signed anything on its own word.
+  unlocked_at   TIMESTAMPTZ,
+  status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','delivered','viewed','signed','declined','revoked')),
+  -- How the name was made a mark: a drawn path or a typed name set in the script face. Both are
+  -- the signer's own declaration; the difference is only what the page shows.
+  signature_kind TEXT CHECK (signature_kind IS NULL OR signature_kind IN ('drawn','typed')),
+  signature_key  TEXT,
+  -- The sentence they ticked, in the words it had at the time. Consent wording changes; a signature
+  -- must be readable against the consent that stood under it.
+  consent_text   TEXT NOT NULL DEFAULT '',
+  ip_class       TEXT NOT NULL DEFAULT '',
+  ip_fingerprint TEXT NOT NULL DEFAULT '',
+  user_agent     TEXT NOT NULL DEFAULT '',
+  viewed_at      TIMESTAMPTZ,
+  signed_at      TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (agreement_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS signer_agreement_idx ON signer (agreement_id, position);
+CREATE UNIQUE INDEX IF NOT EXISTS signer_token_idx ON signer (token_hash);
+CREATE INDEX IF NOT EXISTS signer_user_idx ON signer (user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS signer_email_idx ON signer (lower(email)) WHERE email <> '';
+-- The desk prints "send this one yourself" next to every guest, so it asks for them as a group.
+CREATE INDEX IF NOT EXISTS signer_delivery_idx ON signer (agreement_id, delivery);
+
+-- ---------------------------------------------------------------------------
+-- Where each mark goes
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS field (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agreement_id BIGINT NOT NULL REFERENCES agreement(id) ON DELETE CASCADE,
+  signer_id    BIGINT NOT NULL REFERENCES signer(id) ON DELETE CASCADE,
+  page         SMALLINT NOT NULL CHECK (page >= 1),
+  kind         TEXT NOT NULL CHECK (kind IN ('signature','initials','date','text','checkbox')),
+  label        TEXT NOT NULL DEFAULT '',
+  -- Left/bottom/top/height as fractions of the page (0..1). `y` is measured from the TOP of the
+  -- page, because that is what a person clicking a picture of a page means; the PDF's bottom-left
+  -- origin is PdfDesk's problem, not the desk's or the browser's.
+  x            NUMERIC(9,6) NOT NULL CHECK (x >= 0 AND x <= 1),
+  y            NUMERIC(9,6) NOT NULL CHECK (y >= 0 AND y <= 1),
+  w            NUMERIC(9,6) NOT NULL CHECK (w > 0 AND w <= 1),
+  h            NUMERIC(9,6) NOT NULL CHECK (h > 0 AND h <= 1),
+  required     BOOLEAN NOT NULL DEFAULT true,
+  -- The value a text/date/checkbox field carries when it is not the signer's own answer: a name,
+  -- an address, a rent copied from the application. Stamped at send, so a party reads a filled
+  -- document rather than a form.
+  preset       TEXT NOT NULL DEFAULT '',
+  value        TEXT NOT NULL DEFAULT '',
+  font_size    SMALLINT NOT NULL DEFAULT 12 CHECK (font_size BETWEEN 6 AND 36),
+  stamped_at   TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS field_agreement_idx ON field (agreement_id, page);
+CREATE INDEX IF NOT EXISTS field_signer_idx ON field (signer_id);
+
+-- ---------------------------------------------------------------------------
+-- The evidence trail
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS event (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agreement_id   BIGINT NOT NULL REFERENCES agreement(id) ON DELETE CASCADE,
+  signer_id      BIGINT,
+  actor_user_id  BIGINT,
+  kind           TEXT NOT NULL,
+  detail         JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ip_class       TEXT NOT NULL DEFAULT '',
+  ip_fingerprint TEXT NOT NULL DEFAULT '',
+  user_agent     TEXT NOT NULL DEFAULT '',
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS event_agreement_idx ON event (agreement_id, id);
+CREATE INDEX IF NOT EXISTS event_signer_idx ON event (signer_id, id) WHERE signer_id IS NOT NULL;
 
 RESET search_path;

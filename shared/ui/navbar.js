@@ -116,11 +116,18 @@
     // would be a 403 page with a label on it. The word for the property team's own page became **Team**, because
     // in the merged console "Staff" is the name of the *grant*, not of the people who work a property (§8's second
     // bullet — rename it before it collides with the old desk's name a second time).
+    //
+    // **Leases** goes on every line that already carries `Documents`, and on no others. `/agreements` is scoped by
+    // the property's landlord, so the desk roles that work a property's paperwork reach it. It is left off the
+    // housekeeper line because signing a lease is not a task the board ever asks of them — and the tab is a
+    // convenience, not the boundary: `AgreementService.mayWorkDesk()` refuses the same scope on every desk read and
+    // write, in the service rather than in a controller, because a word typed into the address bar has to be refused
+    // too. The flag it reads (`isHousekeeper`) is the one the vault, the till and the front desk already use.
     ops: {
-      landlord: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/agencies', 'Agencies']],
-      manager: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team']],
-      admin: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/support', 'Support'], ['/admin/applications', 'Applications'], ['/admin/agencies', 'Agencies']],
-      agency: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/agencies', 'Agencies'], ['/agencies/leads', 'Recruitment']],
+      landlord: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/agreements', 'Leases'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/agencies', 'Agencies']],
+      manager: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/agreements', 'Leases'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team']],
+      admin: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/agreements', 'Leases'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/staff', 'Team'], ['/support', 'Support'], ['/admin/applications', 'Applications'], ['/admin/agencies', 'Agencies']],
+      agency: [['/', 'Dashboard'], ['/bookings', 'Front desk'], ['/housekeeping', 'Housekeeping'], ['/documents', 'Documents'], ['/agreements', 'Leases'], ['/cashup', 'Cash-up'], ['/reports', 'Reports'], ['/agencies', 'Agencies'], ['/agencies/leads', 'Recruitment']],
       housekeeper: [['/', 'Dashboard'], ['/housekeeping', 'Housekeeping']],
       // A member carrying none of the desk words — the plain account + `ops` grant this brief creates, or a platform
       // reviewer whose mirror says `staff` — used to get an empty bar, because the rows above are keyed on the desk
@@ -131,8 +138,15 @@
         // The inbox leads both tiers because it is the only page that answers "what is owed to anybody, tonight" —
         // and it is the read tier's own door, so a reviewer who cannot void anything can still see the queue and
         // put their name on an item. `/admin/*` stays keyed on the platform grant rather than the property role.
-        staff: [['/admin/inbox', 'Inbox'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
-        admin: [['/admin/inbox', 'Inbox'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+        //
+        // `Staff register` follows it for the same reason and with the same caveat the bar cannot solve: this file
+        // knows which *door* an account holds, and the register answers a second question the door payload does not
+        // carry — whether the account's seat holds `people.read`. So the tab is offered to every holder of the
+        // platform grant, and a seat that lacks the word gets the refusal page, which names the token it needed and
+        // the seat it was read from rather than a bare 403. Hiding the tab instead would leave an operator with no
+        // route to the page that tells them who to ask.
+        staff: [['/admin/inbox', 'Inbox'], ['/admin/staff', 'Staff register'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
+        admin: [['/admin/inbox', 'Inbox'], ['/admin/staff', 'Staff register'], ['/admin/users', 'Members'], ['/admin/review', 'Review queue'], ['/admin/providers', 'Service providers'], ['/admin/audit', 'Audit log']],
       },
     },
     chat: { '*': [['/', 'Messages']] },

@@ -449,6 +449,17 @@ class Config {
   get applicationTimeoutMs() { return this.getInt('CF_APPLICATION_TIMEOUT_MS', 60000); }
 
   /**
+   * How long a desk application may sit with a reviewer before it is overdue.
+   *
+   * One clock, two audiences: the member's own `/desk-applications` card prints "decision expected by 14:30"
+   * from it, and ops' approvals queue sorts the same rows by the same deadline (`CF_ROLE_SLA_HOURS` is set on
+   * both apps). The softer sentence in the member-facing copy — "usually within 2-3 hours" — describes the
+   * usual case; this number is the point at which an application counts as late, which is why it is the top of
+   * that range rather than a second promise.
+   */
+  get roleSlaHours() { return this.getInt('CF_ROLE_SLA_HOURS', 3); }
+
+  /**
    * The ceiling on an issue report's photos and clips as they pass through this service to provider.
    *
    * Same rule as `applicationMaxBytes`: this service is a pipe, not the owner of the limit. The number is

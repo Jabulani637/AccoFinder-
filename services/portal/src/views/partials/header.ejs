@@ -1,0 +1,34 @@
+<%- include('partials/head') %>
+<%- include('partials/nav') %>
+<%
+  /*
+    The chrome a shared page wears in this service.
+
+    `shared/ui/views/leases/*.ejs` is rendered by two consoles — ops at `/agreements` and this desk at `/leases` —
+    and each of them resolves `include('partials/header')` to its own file, because EJS looks in the including
+    template's directory first and then walks the `views` array (`core/App.js` installs two roots for exactly this
+    reason). So one markup can carry a property lease table in ops' green and this console's rail, and neither
+    service owns a copy that the other has to remember to update.
+
+    That fall-through is the whole contract, and it has two consequences worth stating before somebody edits a
+    partial:
+
+      - This file must open whatever the shared views assume is open. They write a `cf-page-head` and a `cf-desk`
+        at the top level and close nothing, so `cf-container` and `main` are opened here and closed in
+        `partials/footer.ejs`. Ops' partial pair is the same shape, and the desk is only proven by rendering it
+        through both.
+      - Everything else the views reach for is a local, not markup: `fmt` (`core/App.js`, including the
+        `qs`/`scriptJson`/`dateTime` the desk needs), `extraStyles` (`partials/head`), `me` and `signinUrl`
+        (`core/SessionAuth.attach`), `active` (the controller, matching `partials/sidebar`), and the surface —
+        `deskBase`, `deskApi`, `verifyUrl`, `deskScript`, `pdfjsBase` — which the controller passes because it is
+        the only thing that differs between the two consoles.
+
+    The flash band is deliberately absent. A portal page normally includes `partials/flash` inside `main`, but every
+    message this desk carries arrives in a query parameter (`?notice=`, `?error=`) because a 303 has no body to flash
+    into, and `leases/desk.ejs` prints those two bands itself. Including the partial here would put a second,
+    permanently empty strip above the one that works.
+  */
+%>
+<div class="cf-container cf-columns-2">
+  <%- include('partials/sidebar') %>
+  <main>

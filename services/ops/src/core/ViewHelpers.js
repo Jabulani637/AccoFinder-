@@ -100,6 +100,32 @@ class ViewHelpers {
     }
   }
 
+  /**
+   * JSON for a `<script type="application/json">` block that the page's own JavaScript reads back.
+   *
+   * This is the one place `<%=` must not be used: inside a script element the browser takes the text raw and
+   * does not decode entities, so EJS's escaping would reach `JSON.parse` as an ampersand-quot sequence and
+   * throw. What does have to happen is neutralising the characters that can end the element early - a lease
+   * title carrying a closing script tag would otherwise close the block and run the rest of the page as code.
+   *
+   * `<` and `>` become their JSON unicode escapes, which parse back into the original characters, so
+   * the data is unchanged and the markup cannot be escaped. U+2028 and U+2029 go the same way: legal in JSON,
+   * illegal in a JavaScript string literal before ES2019, and an engine that still reads them as a line break
+   * reports the whole block as a syntax error instead of handing over data.
+   */
+  scriptJson(value) {
+    let out = '';
+    try {
+      out = JSON.stringify(value === undefined ? null : value);
+    } catch (e) {
+      return 'null';
+    }
+    return out
+      .replace(/[<>]/g, (c) => (c === '<' ? '\\u003c' : '\\u003e'))
+      .split(String.fromCharCode(0x2028)).join('\\u2028')
+      .split(String.fromCharCode(0x2029)).join('\\u2029');
+  }
+
   count(value) {
     const n = Number(value || 0);
     return Number.isFinite(n) ? n.toLocaleString('en-ZA') : '0';

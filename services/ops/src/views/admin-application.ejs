@@ -13,6 +13,7 @@
       <span class="cf-status cf-status-<%= a.pill %>"><%= a.statusWord %></span>
       <span class="cf-chip">account &num;<%= a.userId %></span>
       <% if (a.submittedAt) { %><span class="cf-chip">submitted <%= fmt.dateTime(a.submittedAt) %></span><% } %>
+      <% if (a.due) { %><span class="cf-chip cf-due<%= a.due.late ? ' cf-due-late' : '' %>"><%= a.due.label %> (by <%= fmt.dateTime(a.due.at) %>)</span><% } %>
       <% if (a.holdsDesk) { %><span class="cf-status cf-status-live">desk open</span><% } %>
       <a class="cf-btn cf-btn-sm" href="<%= back %>">&larr; Queue</a>
     </div>

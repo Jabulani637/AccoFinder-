@@ -3,7 +3,7 @@
 <div class="cf-auth-wrap">
   <div class="cf-auth-card">
     <div class="cf-card">
-      <h1><%= reason === 'suspended' ? 'Account suspended' : (reason === 'support' || reason === 'admin' || reason === 'board' ? 'Platform staff only' : 'Operations access only') %></h1>
+      <h1><%= reason === 'suspended' ? 'Account suspended' : (reason === 'desk' ? 'Not your desk' : (reason === 'support' || reason === 'admin' || reason === 'board' ? 'Platform staff only' : 'Operations access only')) %></h1>
       <% /* #59: a refusal has to say what the account actually holds. `role` is a mirror that may name one desk while
              the grants say two, so quoting only the word can tell an administrator "you are a landlord" while the door
              that shut was the register's. The word is printed as well, because when it disagrees with the grants that
@@ -24,6 +24,44 @@
         <p class="muted">This action changes another member's account — a desk they hold, a listing's fate, an
           approval. Only an administrator of AccoFinder may do it. You are signed in as
           <strong><%= user ? (user.full_name || user.email) : '—' %></strong> (<%= who %>).</p>
+      <% } else if (reason === 'desk') { %>
+        <% /* Stage 3's second question. The tier door already passed — this account is in the back office — so the
+               sentence has to name the desk and the word, not the role: "Platform staff only" would be a lie about a
+               reviewer who is platform staff and simply does not hold this token. The mode is printed because
+               `enforce` is a setting somebody turned on, and the person refused is entitled to know that. */ %>
+        <p class="muted">Your account is in the AccoFinder back office, but the seat it holds does not open
+          <strong><%= gate && gate.desk ? gate.desk.label : 'this desk' %></strong>.</p>
+        <% if (gate && gate.verb) { %>
+          <p class="muted"><%= gate.verb %> is an owner action. No permission token buys it: the register cannot
+            grant its own authority, which is the rule that stops an employee promoting themselves.</p>
+        <% } else if (gate && gate.missing) { %>
+          <% /* A token refusal always names a seat: `gate()` has no opinion about an account the register holds no
+                 row for (plan §6), so a closed desk here means there is a seat to point at. What changes is the
+                 sentence. `paused` and `ended` are not missing a token — their seat may already hold every word in
+                 the vocabulary — and telling an operator to add `money.act` to a paused seat would send them to
+                 widen a list that is already correct. The repair differs too, and only the paused case has a
+                 control: `resume` refuses an ended seat, because §3.2 keeps an ended row as history. */ %>
+          <% if (gate.seatStatus === 'active') { %>
+            <p class="muted">It needs <code><%= gate.missing %></code>. Your seat is
+              <strong>#<%= gate.seatId %></strong>, and it does not hold that token. An owner of AccoFinder can add it
+              on <a href="/admin/staff">the staff register</a>.</p>
+          <% } else { %>
+            <p class="muted">Your seat is <strong>#<%= gate.seatId %></strong> and it is
+              <strong><%= gate.seatStatus %></strong>, which opens no desk at all. This is not a missing token.</p>
+            <% if (gate.seatStatus === 'paused') { %>
+              <p class="muted">An owner of AccoFinder can resume the seat on
+                <a href="/admin/staff">the staff register</a>.</p>
+            <% } else { %>
+              <p class="muted">An ended seat keeps its history and stays ended; the register offers no control that
+                turns it back on.</p>
+            <% } %>
+          <% } %>
+        <% } else if (gate && gate.unreadable) { %>
+          <p class="muted"><%= gate.reason %> The gate is in <code><%= gate.mode %></code> mode, and a desk that
+            cannot be checked is a desk kept closed.</p>
+        <% } else if (gate) { %>
+          <p class="muted"><%= gate.reason %> The gate is in <code><%= gate.mode %></code> mode.</p>
+        <% } %>
       <% } else { %>
         <p class="muted">You are signed in as <strong><%= user ? (user.full_name || user.email) : '—' %></strong>
           (<%= who %>). This portal is for the property teams of AccoFinder and for platform staff.</p>

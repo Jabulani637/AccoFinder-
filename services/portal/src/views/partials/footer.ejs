@@ -1,0 +1,17 @@
+<%
+  /*
+    Closes what `partials/header.ejs` opened: `main`, then the two-column container.
+
+    The pair is a contract with templates this service does not own. `shared/ui/views/leases/desk.ejs` ends with its
+    own `<script>` and a footer include and never emits a closing `</div>`, so if this file dropped one the desk
+    would still render — a browser repairs the tree silently — and the layout would only break at a width nobody
+    tested. That is why the pairing is written down rather than left to be inferred from the indentation.
+
+    No script tag for the desk itself lives here. `leases/desk.ejs` loads `deskScript` at its own foot, so the page
+    that needs pdf.js is the page that asks for it: a rent screen never downloads a signing console's JavaScript, and
+    the local cannot be misspelled into a page that has no `.cf-doc` to drive.
+  */
+%>
+  </main>
+</div>
+<%- include('partials/foot') %>

@@ -370,6 +370,51 @@ class IdentityClient {
     return data && data.tenant ? data : null;
   }
 
+  // ------------------------------------------- what the door was refused for
+
+  /**
+   * The host desk's own application record, read with the member's session.
+   *
+   * `denialFor()` answers "does this account hold the host grant", which is a true answer and a useless one to a
+   * member who applied an hour ago: what they want to know is that a reviewer has it. The state lives in
+   * `account.role_application` and account publishes it to the owner of the row at `GET /api/applications`,
+   * cookie-authenticated and with no `user_id` in the path, so this call cannot be pointed at somebody else's
+   * application (brief §5).
+   *
+   * Everything about the call is fail-soft, and that is deliberate: the 403 page already renders without this
+   * answer, so an account service that is slow, down or already breaker-open must cost the door a sentence rather
+   * than turn a 403 into a 503. Hence no throw, no cache, and no internal token — the member's own cookie is the
+   * whole credential, the same one `sharedProfile()` forwards.
+   *
+   * @param {string} token raw cf_session cookie value
+   * @param {string} [cookieHeader] the caller's full Cookie header, forwarded verbatim
+   * @returns {Promise<{state: string, submittedAt: string|null, reason: string, requestedItem: string}|null>}
+   *   null when there is nothing to say — signed out, account unreachable, or a payload without a host desk.
+   */
+  async hostApplication(token, cookieHeader = null) {
+    if (!IdentityClient.looksLikeToken(token)) return null;
+    try {
+      const { status, data } = await this.http.get('/api/applications', {
+        Cookie: cookieHeader || `${this.config.cookie.name}=${token}`,
+      });
+      if (status !== 200) return null;
+      const desk = data && data.applications && data.applications.host;
+      if (!desk || !desk.state) return null;
+      const application = desk.application || null;
+      return {
+        state: String(desk.state),
+        submittedAt: (application && application.submitted_at) || null,
+        reason: (application && application.reason) || '',
+        requestedItem: (application && application.requested_item) || '',
+      };
+    } catch (err) {
+      // A refused door must not depend on a peer. Logged at warn because the difference between "no application"
+      // and "cannot tell" is worth seeing in a log when a member reports an empty page.
+      Logger.warn(`host application state unavailable: ${err.message}`);
+      return null;
+    }
+  }
+
   // ----------------------------------------------------------------- logout
 
   /**

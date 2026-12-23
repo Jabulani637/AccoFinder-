@@ -216,6 +216,35 @@ class PendingItemRepo {
     );
   }
 
+  /**
+   * Release everything a person held, when their register seat ends (brief §3.2: "reassign their … claimed
+   * inbox items"; docs/ops-stage-3-staff-register.md §7).
+   *
+   * Released rather than reassigned, and that is the honest reading of the sentence. The brief's verb needs a
+   * target, and this desk has no basis for choosing one: a claim says who was on an item, not who should be, and
+   * picking a successor would be the queue deciding who works a desk it knows nothing about. An item the moment it
+   * is released is back in the open list with its age intact, which is what "reassigned" would have to become
+   * anyway once somebody chooses.
+   *
+   * The same two arms `unclaim` needs, for the same shipped reason: a claim taken before the register had a
+   * writer carries `claimed_by IS NULL` and only a name, so an id-only match would leave every one of those
+   * claims held by a person who no longer works here. The name arm is bounded by `claimed_by IS NULL`, so it
+   * cannot reach into a claim that has a stronger key.
+   * @returns {Promise<number>} claims released — the number the redirect notice names
+   */
+  async releaseClaimsHeldBy({ staffId = null, name = '' }) {
+    const holder = staffId === null || staffId === undefined ? null : Number(staffId);
+    const moved = await this.db.exec(
+      `UPDATE ops.pending_item
+          SET state = 'open', claimed_by = NULL, claimed_name = '', claimed_at = NULL, updated_at = now()
+        WHERE state = 'claimed'
+          AND (($1::bigint IS NOT NULL AND claimed_by = $1)
+               OR (claimed_by IS NULL AND coalesce(claimed_name, '') = $2))`,
+      [holder, String(name || '')],
+    );
+    return Number(moved) || 0;
+  }
+
   /** A person's judgement that the queue should not be showing this. Writes only this table. */
   async voidItem(id, reason) {
     return this.db.one(

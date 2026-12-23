@@ -256,6 +256,12 @@ class NotifyService {
 
   /** Attempt every queued premium channel, then persist the outcomes. */
   async #dispatch({ plan, request, copy, ownerUserId, targets }) {
+    /* Read here, not from `trigger()`: line 311 below asks this same question and this method is a separate scope,
+       so the word was never in hand and every accepted premium send died in the catch at the end of this block —
+       "post-dispatch bookkeeping failed: transactional is not defined", which the shadow notify threw on
+       2026-12-21 while delivering a signing request. The message still left, and the response stayed honest, which
+       is why nothing upstream ever noticed; what was missing was the usage row. */
+    const transactional = Templates.transactional(request.kind);
     const queued = plan.deliveries.filter((d) => d.status === 'queued');
     if (!queued.length) return plan.deliveries;
 

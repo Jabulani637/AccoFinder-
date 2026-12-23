@@ -1,0 +1,527 @@
+<%- include('partials/header', { title, user, active: 'staff' }) %>
+
+<%
+  /*
+    The staff register (docs/ops-stage-3-staff-register.md §7, brief §3): who holds a platform desk, what each seat
+    is allowed to touch, what offers are waiting for an account, and who has left.
+
+    Three things this page has to say that a directory normally does not:
+      * which tokens a seat holds, because the gate reads *that* list and not the role word;
+      * which words in the vocabulary open nothing, so an operator cannot mistake a dormant token for a withdrawn
+        desk (plan §2.2's measured worry, from Stage 1's harness storing `approvals:read`);
+      * and which four verbs the register cannot grant to anybody, because §3 of the Stage 1 approval says no
+        employee may promote themselves and the only durable spelling of that is the one that also explains itself.
+  */
+  const statusTone = { active: 'cf-status-approved', paused: 'cf-status-rejected', ended: 'cf-status-pending', invited: 'cf-status-pending' };
+  const inviteTone = { pending: 'cf-status-approved', expired: 'cf-status-rejected', cancelled: 'cf-status-pending', accepted: 'cf-status-pending' };
+  const heldBy = (row) => (row.permissions || []);
+  const seatLink = (id) => `/admin/staff/${id}`;
+  const seatFilter = (value) => `/admin/staff${fmt.qs({ seats: value === 'all' ? '' : value, invites: inviteState === 'pending' ? '' : inviteState })}`;
+  const inviteFilter = (value) => `/admin/staff${fmt.qs({ seats: seatStatus === 'all' ? '' : seatStatus, invites: value === 'pending' ? '' : value })}`;
+  const ended = seats.filter((row) => row.status === 'ended');
+  const live = seats.filter((row) => row.status !== 'ended');
+  const dormantWords = dormant.map((row) => `${row.token}.read/${row.token}.act`);
+  /*
+    The submitted token list, read back for the checkbox grid. `form` exists only after a *refused* invite, and its
+    whole purpose is that an operator who ticked nine boxes and was told `unknown_token` should not have to tick
+    them again to find out which one was misspelt — so the check state is derived from what they sent, not from the
+    bundle radio that happens to sit beside it.
+  */
+  const ticked = (form && form.tokens) || [];
+  const checkedFor = (word) => (ticked.includes(word) ? 'checked' : '');
+  /* An OWNER_ONLY pattern, spelled the way a person reads a route: `/admin/staff/{id}/tokens`. */
+  const pathish = (re) => String(re.source)
+    .replace(/^[\^#]*/, '').replace(/\$*$/, '')
+    .replace(/\\\//g, '/')
+    .replace(/\\d\+/g, '{id}');
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Staff register</h1>
+    <p class="muted small">
+      The platform's own employees, the desks each one may work, and the offers that are waiting for an account.
+      This is a second question asked after the door opens: an account that may stand in the back office may still
+      not be allowed to touch the listing queue. Nothing here changes an AccoFinder <em>account</em> — its role,
+      password, suspension and sessions belong to <a href="/admin/users">the member register</a>, and a seat ending
+      does not sign anybody out.
+      <span class="cf-chip">gate: <%= mode %></span>
+    </p>
+  </div>
+  <div class="row">
+    <a class="cf-btn cf-btn-sm" href="/admin/inbox">Approvals inbox</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/users">Members</a>
+    <a class="cf-btn cf-btn-sm" href="/admin/audit">Audit log</a>
+  </div>
+</div>
+
+<% if (error) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+<% } %>
+<% if (notice) { %>
+  <div class="cf-card cf-flash" role="status"><%= notice %></div>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">The register, in numbers</div>
+  <div class="cf-card-sub">
+    <%= fmt.count(seatCounts.total || 0) %> seat row(s): <%= fmt.count(seatCounts.active || 0) %> active,
+    <%= fmt.count(seatCounts.paused || 0) %> paused, <%= fmt.count(seatCounts.invited || 0) %> invited,
+    <%= fmt.count(seatCounts.ended || 0) %> ended.
+    <%= fmt.count(inviteCounts.open || 0) %> offer(s) open<%= inviteCounts.expiring
+      ? `, ${fmt.count(inviteCounts.expiring)} expiring within a week` : '' %>,
+    <%= fmt.count(inviteCounts.expired || 0) %> lapsed, <%= fmt.count(inviteCounts.cancelled || 0) %> withdrawn,
+    <%= fmt.count(inviteCounts.accepted || 0) %> turned into seats.
+    <% /* `open_seats_without_tokens` is the row that answers "did nobody tick anything, or did the word change?"
+           — plan §4. A seat with an empty list is a person who can reach no platform desk, and it is a state the
+           register can legitimately be in during a suspension, so it is counted rather than hidden. */ %>
+    <% if (seatCounts.open_seats_without_tokens) { %>
+      <span class="cf-status cf-status-rejected"><%= fmt.count(seatCounts.open_seats_without_tokens) %> open seat(s)
+        hold no tokens</span>
+    <% } %>
+  </div>
+  <div class="cf-card-sub">
+    <% if (mode === 'enforce') { %>
+      <strong>Enforcing.</strong> A seat's tokens decide whether a protected route opens, and a refusal names the
+      desk and the token it lacked.
+    <% } else if (mode === 'shadow') { %>
+      <strong>Shadow.</strong> The register is consulted and every would-be refusal is logged as
+      <code>staff_gate shadow refuse</code>, but nothing is refused. Read that log before switching this on.
+    <% } else { %>
+      <strong>Off</strong> — the shipped default. The register is not consulted: the standing tiers in
+      <code>core/Grants.js</code> still decide every route, exactly as they did before Stage 3 landed, so
+      <code>people.read</code> on a seat changes nothing until <code>CF_STAFF_GATE</code> is set. The tokens below
+      are recorded and read, and they open no door yet.
+    <% } %>
+    <% /* The sentence has to stay true if an operator ever raises the TTL, because the TTL is a real setting and the
+           claim underneath it is a security promise. Every write to a seat — grant, pause, resume, end, accept —
+           drops that account's cached read, so the next click is decided by the row as it is now. */ %>
+    Every write to a seat clears its cached read (<code>CF_STAFF_SEAT_TTL_MS=<%= config.staffSeatTtlMs %></code>),
+    so withdrawing a token takes effect on the next click.
+  </div>
+</section>
+
+<% if (openInvite && openInviteUrl) { %>
+  <section class="cf-card cf-ops-section" id="copy-link">
+    <div class="cf-card-title">Copy this link — nothing was mailed</div>
+    <div class="cf-card-sub">
+      An AccoFinder platform invitation is never sent by this console. The mail engine is a shared service with its
+      own delivery rules (<code>controllers/StaffController.js:8-11</code>), and an operator who was told "we mailed
+      it" and cannot prove it has less than one who can paste a link into their own mail client.
+    </div>
+    <div class="cf-card-sub">
+      <code style="word-break:break-all"><%= openInviteUrl %></code>
+    </div>
+    <div class="cf-card-sub">
+      For <strong><%= openInvite.work_email %></strong> · expires <%= fmt.date(openInvite.expires_at) %>
+      (<%= Number(openInvite.days_left) %> day(s)) · <%= heldBy(openInvite).length %> token(s).
+      The link stops working when it is used, withdrawn, or passes its deadline, and it is shown on this row only
+      while the offer is open.
+      <% /* Said out loud because the offers table below does not repeat it: an operator who meant to paste this a
+             week from now needs to know the panel is the only copy, and that a lost link costs a re-invite rather
+             than a hunt. */ %>
+      This panel is the only place the link is printed, so copy it now — losing it means withdrawing the offer and
+      issuing a fresh one.
+    </div>
+  </section>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Who holds a platform desk</div>
+  <div class="cf-card-sub">
+    <% if (myDesk) { %>
+      You are reading this because your seat holds <code><%= myDesk %>.<%= myWant || 'read' %></code><%= mySeat
+        ? ` (seat #${mySeat})` : '' %>.
+    <% } else { %>
+      You are reading this on the standing tier: the owner tier bypasses the register, which is what keeps the
+      permanent account from being locked out by a table it is not in.
+    <% } %>
+    A seat's chips are its <em>stored</em> tokens, not its bundle's defaults: an operator's removal has to be able to
+    stick, so <code>role_bundle</code> records what a person was hired to do and nothing else.
+  </div>
+  <div class="cf-card-sub" style="margin-top:.6rem">
+    <% for (const value of seatStates) { %>
+      <a class="cf-btn cf-btn-sm <%= seatStatus === value ? 'cf-btn-primary' : '' %>" href="<%= seatFilter(value) %>">
+        <%= value %><%= value === 'all' ? ` (${fmt.count(seatCounts.total || 0)})` : '' %>
+      </a>
+    <% } %>
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr>
+          <th>Seat</th><th>Account</th><th>Hired as</th><th>Tokens</th><th>Status</th>
+          <th>Started</th><th>Last write about them</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!live.length) { %>
+          <tr><td colspan="8" class="cf-empty">
+            <% /* The honest empty state. "No seats" is true of a fresh install and of a database this console cannot
+                   read, and only the first one means nobody works the platform. */ %>
+            No seat matches <strong><%= seatStatus %></strong>. Nothing here has ever been written unless the numbers
+            above say otherwise: an empty register is not a permission problem, and every account that holds no seat
+            row keeps the answer the door already gave it.
+          </td></tr>
+        <% } %>
+        <% for (const row of live) { %>
+          <% const words = heldBy(row); %>
+          <tr>
+            <td class="cf-num"><a href="<%= seatLink(row.id) %>">#<%= row.id %></a></td>
+            <td>
+              <div class="cf-row-title"><a href="<%= seatLink(row.id) %>"><%= row.full_name %></a></div>
+              <div class="small muted">
+                <code><%= row.work_email %></code> · account
+                <% /* The member register is `/admin/users/:id`, which is its own desk (`people` too, so the same
+                       seat that reads this can read that). A seat that cannot reach it gets the id, not a link it
+                       would be refused by. */ %>
+                <% if (mayReadMembers) { %>
+                  <a href="/admin/users/<%= row.user_id %>">#<%= row.user_id %></a>
+                <% } else { %>
+                  #<%= row.user_id %>
+                <% } %>
+              </div>
+              <% if (row.title || row.department) { %>
+                <div class="small muted"><%= row.title %><%= row.title && row.department ? ' · ' : '' %><%= row.department %></div>
+              <% } %>
+            </td>
+            <td class="small">
+              <%= row.role_bundle %>
+              <% const bundle = (bundles.find((b) => b.key === row.role_bundle) || {}).tokens || []; %>
+              <% const missing = bundle.filter((word) => !words.includes(word)); %>
+              <% if (missing.length) { %>
+                <div class="small muted">edited: <%= missing.length %> bundle token(s) not on the seat</div>
+              <% } %>
+            </td>
+            <td>
+              <div class="row wrap">
+                <% for (const word of words) { %><span class="cf-chip"><%= word %></span><% } %>
+                <% if (!words.length) { %><span class="cf-chip">none</span><% } %>
+                <% /* A word the vocabulary no longer knows is printed as what it is, because dropping it silently is
+                       how "this seat holds nothing" gets said about a seat that holds `users:read`. */ %>
+                <% if ((row.unknown || []).length) { %>
+                  <span class="cf-status cf-status-rejected">unrecognised: <%= row.unknown.join(', ') %></span>
+                <% } %>
+              </div>
+              <div class="small muted"><%= fmt.count(row.token_count || words.length) %> stored</div>
+            </td>
+            <td><span class="cf-status <%= statusTone[row.status] || '' %>"><%= row.status %></span></td>
+            <td class="small muted"><%= row.start_date ? fmt.date(row.start_date) : '—' %></td>
+            <td class="small">
+              <% if (row.last_action) { %>
+                <code><%= row.last_action %></code>
+                <div class="muted"><%= row.last_action_at ? fmt.ago(row.last_action_at) : '' %></div>
+              <% } else { %>
+                <span class="muted">no audit row names this account</span>
+              <% } %>
+            </td>
+            <td class="cf-num">
+              <a class="cf-btn cf-btn-sm" href="<%= seatLink(row.id) %>">Open</a>
+              <% if (mayNarrow) { %>
+                <form method="post" action="/admin/staff/<%= row.id %>/pause" class="cf-form"
+                      onsubmit="return confirm('Pause seat #<%= row.id %>? Their tokens stay on the row and their account keeps working — a paused seat reaches no platform desk until an owner resumes it.')">
+                  <input type="hidden" name="reason" value="paused from the register">
+                  <button class="cf-btn cf-btn-sm" type="submit">Pause</button>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+  <% if (!mayNarrow && live.length) { %>
+    <div class="cf-card-sub">
+      Pausing a seat is a narrowing write, so your seat may not make it: this console shows you the register without
+      offering controls it would refuse a click later.
+    </div>
+  <% } %>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Offers waiting for an account</div>
+  <div class="cf-card-sub">
+    The register attaches accounts, it does not mint them: identity will not create a <code>staff</code> or
+    <code>admin</code> role, so an offer sits here until a signed-in account whose mailbox matches turns it in. A row
+    that says <em>waiting</em> is not a failure — it is a person who has not opened an AccoFinder account yet.
+  </div>
+  <div class="cf-card-sub" style="margin-top:.6rem">
+    <% for (const value of inviteStates) { %>
+      <a class="cf-btn cf-btn-sm <%= inviteState === value ? 'cf-btn-primary' : '' %>" href="<%= inviteFilter(value) %>">
+        <%= value %>
+      </a>
+    <% } %>
+    <span class="muted small">
+      open <%= fmt.count(inviteCounts.open || 0) %> · lapsed <%= fmt.count(inviteCounts.expired || 0) %> ·
+      withdrawn <%= fmt.count(inviteCounts.cancelled || 0) %> · used <%= fmt.count(inviteCounts.accepted || 0) %>
+    </span>
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead>
+        <tr><th>#</th><th>Invited</th><th>As</th><th>Tokens</th><th>State</th><th>Deadline</th><th>Offered by</th><th></th></tr>
+      </thead>
+      <tbody>
+        <% if (!invites.length) { %>
+          <tr><td colspan="8" class="cf-empty">
+            <% if (inviteState === 'pending') { %>
+              No open offers. <%= fmt.count(inviteCounts.accepted || 0) %> have become seats and
+              <%= fmt.count(inviteCounts.cancelled || 0) %> were withdrawn — switch the filter above to read them.
+            <% } else { %>
+              Nothing in this state. That is an answer about <code><%= inviteState %></code> rows only.
+            <% } %>
+          </td></tr>
+        <% } %>
+        <% for (const row of invites) { %>
+          <tr>
+            <td class="cf-num">#<%= row.id %></td>
+            <td>
+              <div class="cf-row-title"><%= row.full_name %></div>
+              <div class="small muted"><code><%= row.work_email %></code></div>
+              <% /* §3's promise — "waiting for an account" — is printed on the *notice* rather than in this column,
+                     because answering it per row means one HTTP call to services/account for every open offer on
+                     every render of a table this page reads constantly (identity cannot be joined: `server.js`'s
+                     layering line). The invite write already made that one lookup to refuse a seat that exists, so
+                     the sentence comes free there and costs a page load here. */ %>
+              <% if (row.live_state === 'pending') { %>
+                <div class="small muted">
+                  waiting for the invited mailbox to sign in and turn it in — this console cannot create an account.
+                </div>
+              <% } else if (row.live_state === 'expired') { %>
+                <div class="small muted">nobody turned it in before <%= fmt.date(row.expires_at) %></div>
+              <% } %>
+            </td>
+            <td class="small">
+              <%= row.role_bundle %>
+              <% if (row.title) { %><div class="muted"><%= row.title %></div><% } %>
+            </td>
+            <td>
+              <div class="row wrap">
+                <% for (const word of heldBy(row)) { %><span class="cf-chip"><%= word %></span><% } %>
+              </div>
+            </td>
+            <td><span class="cf-status <%= inviteTone[row.live_state] || '' %>"><%= row.live_state %></span></td>
+            <td class="small muted">
+              <%= fmt.date(row.expires_at) %>
+              <% if (row.live_state === 'pending') { %>
+                <div><%= Number(row.days_left) > 0 ? `${Math.round(Number(row.days_left))} day(s) left` : 'past its deadline' %></div>
+              <% } else if (row.live_state === 'cancelled' && row.cancel_reason) { %>
+                <div><%= fmt.truncate(row.cancel_reason, 60) %></div>
+              <% } %>
+            </td>
+            <td class="small muted">
+              <%= row.invited_name || '—' %>
+              <% if (row.accepted_user_id) { %><div>as account #<%= row.accepted_user_id %></div><% } %>
+            </td>
+            <td class="cf-num">
+              <% if (row.live_state === 'pending') { %>
+                <%
+                  /* The token is deliberately absent from this table. Every other cell here is a fact about the
+                     offer; the link is the offer, and a page whose read is itself a token (`people.read`) would put
+                     a live credential into a screenshot, a browser history and an access log the moment it is listed
+                     per row. So it is printed once — in the panel above, on the render the invite redirects to
+                     (`?invited=<id>`) — and a lost link is recovered by withdrawing the offer and issuing a new one,
+                     which is also the only way to change the mailbox it was sent to. */
+                %>
+                <% if (openInvite && Number(openInvite.id) === Number(row.id) && openInviteUrl) { %>
+                  <a class="cf-btn cf-btn-sm" href="#copy-link">Link shown above</a>
+                <% } else { %>
+                  <span class="small muted">shown once when created</span>
+                <% } %>
+              <% } else { %>
+                <span class="small muted">link retired</span>
+              <% } %>
+              <% if (mayNarrow && row.live_state === 'pending') { %>
+                <form method="post" action="/admin/staff/invite/<%= row.id %>/cancel" class="cf-form"
+                      onsubmit="return confirm('Withdraw invitation #<%= row.id %> for <%= row.work_email %>? The link stops working immediately.')">
+                  <input type="hidden" name="reason" value="withdrawn from the register">
+                  <button class="cf-btn cf-btn-sm" type="submit">Withdraw</button>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<% if (ended.length) { %>
+  <section class="cf-card cf-ops-section">
+    <div class="cf-card-title">Ended seats</div>
+    <div class="cf-card-sub">
+      Kept, never deleted (§3.2): the audit rows a person wrote go on naming them, and the register's history is the
+      reason only the base account is permanent. An ended seat holds no tokens and cannot be reopened by the console —
+      the row stays ended, and a return means a new offer to the same mailbox.
+    </div>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead><tr><th>#</th><th>Person</th><th>Ended</th><th>Reason recorded</th><th>Account</th></tr></thead>
+        <tbody>
+          <% for (const row of ended) { %>
+            <tr>
+              <td class="cf-num"><a href="<%= seatLink(row.id) %>">#<%= row.id %></a></td>
+              <td><%= row.full_name %><div class="small muted"><code><%= row.work_email %></code></div></td>
+              <td class="small muted"><%= row.end_date ? fmt.date(row.end_date) : '—' %></td>
+              <td class="small"><%= row.ended_reason ? fmt.truncate(row.ended_reason, 120) : 'no reason recorded' %></td>
+              <td class="small">
+                <% if (mayReadMembers) { %>
+                  <a href="/admin/users/<%= row.user_id %>">#<%= row.user_id %></a>
+                <% } else { %>
+                  #<%= row.user_id %>
+                <% } %>
+                <div class="muted">their sessions were never this page&rsquo;s business</div>
+              </td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+<% } %>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">Hire somebody into the register</div>
+  <div class="cf-card-sub">
+    <% if (!mayOwner) { %>
+      <% /* §7's rule: a missing control says why. A button that posts and comes back refused teaches nobody
+             anything, and a hidden one leaves an operator concluding the feature does not exist. */ %>
+      <span class="cf-status cf-status-pending">owner tier only</span>
+      Inviting a person and choosing their tokens is one of the four verbs no permission token buys —
+      <%= ownerRule ? ownerRule.verb : 'granting a role' %> is an owner action, so the form is not rendered here.
+      Your seat can still read the register and pause a desk it may reach.
+    <% } else { %>
+      Tick the desks this person works, or start from a bundle and edit it. Choosing a bundle and leaving the grid
+      closed writes that bundle&rsquo;s words onto the seat, so the list the gate reads is never empty by accident.
+      The bundle is otherwise a hiring note only: the gate reads the token list, so an operator removing a word from
+      a seat later is believed.
+      <form method="post" action="/admin/staff/invite" class="cf-form" style="margin-top:.6rem">
+        <div class="cf-form-grid">
+          <label>Work email
+            <input class="cf-input" type="email" name="email" required maxlength="190"
+                   value="<%= (form && form.email) || '' %>" placeholder="they must already hold an AccoFinder account">
+          </label>
+          <label>Full name
+            <input class="cf-input" type="text" name="full_name" required minlength="2" maxlength="120"
+                   value="<%= (form && form.full_name) || '' %>">
+          </label>
+          <label>Job title
+            <input class="cf-input" type="text" name="title" maxlength="120" value="<%= (form && form.title) || '' %>">
+          </label>
+          <label>Department
+            <input class="cf-input" type="text" name="department" maxlength="120"
+                   value="<%= (form && form.department) || '' %>">
+          </label>
+        </div>
+        <div class="cf-form-actions">
+          <% for (const bundle of bundles) { %>
+            <label class="small"><input type="radio" name="role_bundle" value="<%= bundle.key %>"
+              <%= ((form && form.role_bundle) || 'support') === bundle.key ? 'checked' : '' %>>
+              <%= bundle.label %> <span class="muted">(<%= bundle.tokens.length %> tokens)</span></label>
+          <% } %>
+        </div>
+        <% /* The gap sentences, printed rather than swallowed. §3.1's Support row asks for "resend an OTP" and
+               "unlock a throttle", neither of which exists on this host, and honouring the row literally would mean
+               granting `people.act` — which is suspensions — to reach verbs that have no route to reach. An operator
+               deserves to be told which cell could not be reproduced. */ %>
+        <div class="cf-card-sub">
+          <% for (const bundle of bundles) { %>
+            <div class="small muted"><strong><%= bundle.label %></strong>: <%= bundle.tokens.join(', ') %></div>
+            <% if (bundle.gap) { %><div class="small muted">&mdash; <%= bundle.gap %></div><% } %>
+          <% } %>
+        </div>
+        <details style="margin-top:.6rem" <%= ticked.length ? 'open' : '' %>>
+          <summary class="small">Choose the tokens explicitly (<%= vocabCount %> words)</summary>
+          <div class="cf-table-wrap">
+            <table class="cf-table">
+              <thead><tr><th>Desk</th><th>read</th><th>act</th><th>What it opens</th></tr></thead>
+              <tbody>
+                <% for (const row of vocabulary) { %>
+                  <tr>
+                    <td><%= row.label %><div class="small muted"><code><%= row.token %></code></div></td>
+                    <td><input type="checkbox" name="tokens" value="<%= row.read %>" <%= checkedFor(row.read) %>></td>
+                    <td><input type="checkbox" name="tokens" value="<%= row.act %>" <%= checkedFor(row.act) %>></td>
+                    <td class="small muted">
+                      <%= row.blurb %>
+                      <% if (row.state === 'none') { %><span class="cf-chip">no route yet</span><% } %>
+                      <% if (row.state === 'thin') { %><span class="cf-chip">one route</span><% } %>
+                      <% if (row.state === 'scoped') { %><span class="cf-chip">a landlord&rsquo;s team, not platform</span><% } %>
+                      <% if (row.route_words !== 'nothing') { %><div><code><%= row.route_words %></code></div><% } %>
+                    </td>
+                  </tr>
+                <% } %>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <label class="small" style="display:block;margin-top:.6rem">Note for the audit row
+          <input class="cf-input" type="text" name="reason" maxlength="200"
+                 placeholder="why this person, and who approved it">
+        </label>
+        <div class="cf-form-actions">
+          <button class="cf-btn cf-btn-primary" type="submit">Create the invitation</button>
+        </div>
+      </form>
+    <% } %>
+  </div>
+</section>
+
+<section class="cf-card cf-ops-section">
+  <div class="cf-card-title">What no token can buy</div>
+  <div class="cf-card-sub">
+    The four verbs §3.1 puts above every desk, as the paths that refuse them. They are listed here because a rule that
+    only exists in a route table is a rule that ends the day somebody adds a route, and because the register page has
+    to be able to say why a control is missing.
+  </div>
+  <div class="cf-table-wrap">
+    <table class="cf-table">
+      <thead><tr><th>Verb</th><th>The control</th><th>Refused on</th></tr></thead>
+      <tbody>
+        <% for (const rule of ownerOnly) { %>
+          <tr>
+            <td><%= rule.verb %></td>
+            <td class="small"><%= rule.label %></td>
+            <% /* Readable, not the regex literal: the pattern is `^\/admin\/staff\/\d+\/tokens$` and an operator
+                   reading a backslash off a back-office page has learned nothing about the rule. */ %>
+            <td class="small"><code><%= pathish(rule.re) %></code></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+  <div class="cf-card-sub">
+    Two of these name a route this console has not built yet — releasing a payout batch is Stage 4, and erasing an
+    account&rsquo;s data belongs to services/account. They stay listed on the same reasoning the dormant tokens do:
+    an owner-only verb that quietly disappears from the table is a verb that becomes a token by accident the day
+    somebody mounts it.
+  </div>
+  <div class="cf-card-sub">
+    <% /* plan §9: a token the vocabulary knows and no route consults. Printing the list is the difference between
+           "this desk was withdrawn from them" and "this desk does not exist yet". */ %>
+    Words that open nothing on this console today:
+    <% if (!dormantWords.length) { %>
+      none — every token in the vocabulary governs at least one mounted route.
+    <% } else { %>
+      <% for (const word of dormantWords) { %><span class="cf-chip"><%= word %></span><% } %>
+      They stay in the vocabulary so an operator can record the intent, and the seat page marks them rather than
+      leaving a blank.
+    <% } %>
+  </div>
+  <div class="cf-card-sub">
+    <%
+      /* Counted off the same rows the grid above renders, so the sentence cannot describe a table the page is not
+         showing: a hard-coded "9 live, 1 thin…" is true until the thirteenth token lands. */
+      const byState = (want) => vocabulary.filter((row) => row.state === want).length;
+    %>
+    The gate&rsquo;s own vocabulary is <%= vocabCount %> words over <%= tokenCount %> tokens
+    (<%= byState('live') %> live, <%= byState('thin') %> thin, <%= byState('scoped') %> scoped,
+    <%= byState('none') %> with no route).
+    <% if ((seatCounts.total || 0) === 0) { %>
+      Nothing has ever been written to this table from this console — the first invitation makes the first seat.
+    <% } else if (seatCounts.last_write) { %>
+      Last write <%= fmt.ago(seatCounts.last_write) %>.
+    <% } %>
+  </div>
+</section>
+
+<%- include('partials/footer') %>

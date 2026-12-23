@@ -1750,6 +1750,9 @@ h1.cf-post-byline { margin: 0; font-weight: 700; letter-spacing: 0; }
 .cf-desk-state-approved { border-left-color: var(--cf-green); }
 .cf-desk-state-declined, .cf-desk-state-suspended { border-left-color: var(--cf-red); }
 .cf-desk-state-action_required { border-left-color: var(--cf-amber); }
+/* The confirmation a member sees the second their application lands. Green, because nothing else on this page
+   is a promise kept rather than a state reported. */
+.cf-desk-sent { border-left: 4px solid var(--cf-green); padding-left: var(--cf-space-3, 12px); }
 .cf-desk-state-note { margin: 0 0 8px; font-size: var(--af-type-supporting-size); color: var(--cf-text-2); }
 .cf-desk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .cf-desk-summary { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 12px 0; font-size: var(--af-type-supporting-size); }

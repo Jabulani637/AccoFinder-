@@ -1,12 +1,27 @@
 <%- include('../partials/head') %>
 <%- include('../partials/nav') %>
+<%
+/*
+ * The door of the Host Portal, answered to the person standing at it.
+ *
+ * Two very different people reach this page and used to read the same sentence: one who has never applied, and one
+ * whose application has been with a reviewer for an hour. The second is the one a platform loses by telling them
+ * "apply" a second time — so when account will say, this page says it (brief §7: a state, a time, a next step).
+ * `application` is null when the account service would not answer, and then the page falls back to the plain door
+ * rather than inventing a state.
+ */
+const app = (typeof application !== 'undefined' && application) ? application : null;
+const doorLead = (typeof lead !== 'undefined' && lead) || (typeof reason !== 'undefined' && reason === 'suspended' ? 'suspended' : 'apply');
+const wait = (typeof decisionWindow !== 'undefined' && decisionWindow) ? String(decisionWindow) : '';
+const REFUSED = ['declined', 'withdrawn', 'desk_suspended'];
+%>
 <div class="cf-container cf-columns-2">
   <%- include('../partials/sidebar') %>
   <main>
     <%- include('../partials/flash') %>
     <div class="cf-card">
       <div class="cf-card-head">
-        <h1>Accommodation Provider access only</h1>
+        <h1><%= typeof title !== 'undefined' && title ? title : 'Accommodation Provider access only' %></h1>
         <div class="small muted">403 · <%= String(selfUrl).replace(/^https?:\/\//, '').replace(/\/+$/, '') %></div>
       </div>
       <div class="cf-card-body">
@@ -15,21 +30,62 @@
         <% } else { %>
           <p>This browser is not signed in, so there is nothing for this page to show you.</p>
         <% } %>
-        <% if (typeof reason !== 'undefined' && reason === 'suspended') { %>
+
+        <% if (doorLead === 'suspended') { %>
           <p>This account is suspended, so no desk on it is open — including this portal. Speak to the AccoFinder
             staff team and they will tell you what happens next.</p>
-        <% } else { %>
+
+        <% } else if (doorLead === 'apply') { %>
           <p>Every AccoFinder account is one plain account, and this portal only opens for an account that has been
             approved to host. Applying takes a few minutes: your South African ID, a document that shows you may let
             the place, and a phone number. A reviewer reads it and you get an email either way.</p>
           <p class="small muted">Approval is once per account. When it comes through, every property you list uses
             this portal, and you do not apply again for the next one.</p>
-        <% } %>
-        <div class="row wrap">
-          <% if (typeof applyUrl !== 'undefined' && applyUrl && reason !== 'suspended') { %>
-            <a class="cf-btn cf-btn-primary" href="<%= applyUrl %>">Apply to be an accommodation provider</a>
+
+        <% } else if (doorLead === 'pending') { %>
+          <p>Your host application is <strong>with a reviewer</strong>. Nothing is wrong: a person reads each one,
+            and this portal opens the moment they approve it.</p>
+          <% if (wait) { %><p class="cf-portal-window"><%= wait %></p><% } %>
+          <p class="small muted">There is nothing to send twice — a second application joins the same queue rather
+            than moving up it. The decision comes to your inbox, and this page starts working on its own.</p>
+
+        <% } else if (doorLead === 'approved') { %>
+          <p>Your host application has been <strong>approved</strong>. This portal has not caught up with it yet: it
+            checks who you are against an answer it holds for a minute, and approving a desk does not wait for that.</p>
+          <p class="small muted">Reloading in a moment opens the desk. If it is still shut after a minute, sign out
+            and back in — that asks the account service again instead of reading the cached answer.</p>
+
+        <% } else if (doorLead === 'draft') { %>
+          <p>Your host application is saved but not sent, so no reviewer has seen it. Open the form and press
+            <strong>Submit</strong> — until you do, the desk stays closed.</p>
+
+        <% } else if (doorLead === 'action_required') { %>
+          <p>A reviewer has your application and needs one more thing before they can decide
+            <% if (app && app.requestedItem) { %>: <strong><%= app.requestedItem %></strong><% } %>.</p>
+          <% if (wait) { %><p class="cf-portal-window"><%= wait %></p><% } %>
+
+        <% } else if (REFUSED.includes(doorLead)) { %>
+          <p>
+            <% if (doorLead === 'declined') { %>We could not approve this host application.
+            <% } else if (doorLead === 'withdrawn') { %>You closed this host application.
+            <% } else { %>AccoFinder staff closed the host desk on this account.<% } %>
+          </p>
+          <% if (app && app.reason) { %>
+            <p><strong>What the reviewer said:</strong> <%= app.reason %></p>
           <% } %>
-          <a class="cf-btn" href="<%= loginUrl %>">Sign in with another account</a>
+
+        <% } else { %>
+          <p>This portal only opens for an account that has been approved to host.</p>
+        <% } %>
+
+        <div class="row wrap">
+          <% if (doorLead === 'pending' || doorLead === 'approved') { %>
+            <a class="cf-btn cf-btn-primary" href="<%= loginUrl %>">Check again now</a>
+            <a class="cf-btn" href="<%= (typeof webUrl !== 'undefined' ? webUrl : '') + '/desk-applications' %>" rel="nofollow">Where does my application stand?</a>
+          <% } else if (doorLead !== 'suspended') { %>
+            <% if (applyUrl) { %><a class="cf-btn cf-btn-primary" href="<%= applyUrl %>">Apply to be an accommodation provider</a><% } %>
+            <a class="cf-btn" href="<%= loginUrl %>">Sign in with another account</a>
+          <% } %>
         </div>
         <hr class="cf-divider">
         <p class="small muted">

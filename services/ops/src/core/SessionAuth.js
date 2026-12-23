@@ -9,17 +9,36 @@ const { Grants } = require('./Grants');
  * calling IdentityClient (HTTP + a 60 s in-process cache), never by reading the
  * account schema.
  *
- * The gate here is only "may you stand in this portal at all", and since #59 the three tier questions are one
+ * The gate here was only "may you stand in this portal at all", and since #59 the three tier questions are one
  * expression each: `Grants` over the vocabularies in `core/Config.js`, so the door a route uses and the check a
  * service re-runs cannot drift apart. WHICH property you may see is decided by an active ops.member row (or
  * ownership), per request, in MembershipService — a manager of one guesthouse must not see another landlord's
  * numbers.
+ *
+ * Since Stage 3 each of the six doors asks one further question, and it is a different one: *may this seat reach
+ * this desk* (`#deskGate`, docs/ops-stage-3-staff-register.md §6). `Grants` still answers the standing question and
+ * nothing about it changes — brief §3.1 requires that, and an account with no register row keeps exactly the answer
+ * it had before this file grew a line. The second question is additive and can only narrow, in three modes, one of
+ * which (`off`) is the shipped default and returns before it reads anything.
  */
 class SessionAuth {
-  constructor({ identity, config, logger }) {
+  constructor({ identity, config, logger, register = null }) {
     this.identity = identity;
     this.config = config;
     this.logger = logger;
+    /**
+     * The staff register, and by default there is none (`server.js` builds identity before services, so it hands
+     * this one over afterwards with `useStaffRegister()`). Every door below treats a missing register as `off`:
+     * the tests that construct `SessionAuth` with three collaborators keep their exact answers, and a console whose
+     * register is unreachable fails the way an outage should — on the register page, not on every page.
+     */
+    this.register = register;
+  }
+
+  /** Attached after composition, because the gate needs a service and the service needs the database. */
+  useStaffRegister(register) {
+    this.register = register || null;
+    return this;
   }
 
   static looksLikeToken(token) {
@@ -123,6 +142,54 @@ class SessionAuth {
     return req.user || null;
   }
 
+  /**
+   * The desk question, asked after the tier question has already passed — so it can only narrow an answer, which is
+   * the property `docs/ops-stage-3-staff-register.md` §6 is built on.
+   *
+   * `null` means "the register has no objection", and there are four distinct ways to reach it, three of which are
+   * the point rather than an accident:
+   *
+   *   * `CF_STAFF_GATE=off` (the shipped default) returns before any read, so a console that has not opted in pays
+   *     zero queries for this file existing.
+   *   * A path that maps to no platform desk is not objected to. That is the landlord case: `/bookings/12/action`
+   *     is somebody's own front desk, and putting a platform token over it is how a host gets refused their own
+   *     building.
+   *   * `shadow` logs the refusal and returns null, because the only way to learn what `enforce` would do to the
+   *     people already working is to run it and watch. The log line is the deliverable of that mode.
+   *   * An account with no seat row keeps the standing tier's answer, and the permanent account is never asked at
+   *     all — `StaffRegisterService.gate()` returns for owner-tier before it reads the register, which is what makes
+   *     "no employee can lock out the base account" true by construction rather than by care.
+   *
+   * A verdict that refuses is returned for the caller to render, because a page and an API cannot say no in the same
+   * shape. If the gate itself throws — a bug in the vocabulary, not a refusal — it is treated as unreadable:
+   * `enforce` closes, every other mode lets the request through and shouts.
+   *
+   * @returns {Promise<object|null>} the refusing verdict, or null
+   */
+  async #deskGate(req, user) {
+    if (!this.register) return null;
+    req.staffGate = null;
+    let verdict;
+    try {
+      verdict = await this.register.gate({ user, path: req.path, method: req.method });
+    } catch (err) {
+      this.logger.error(`staff_gate threw on ${req.method} ${req.path}: ${err.message}`);
+      return this.config && this.config.staffGate === 'enforce'
+        ? { allow: false, mode: 'enforce', reason: 'the register could not be consulted, so the desk is closed',
+          token: '', desk: null, unreadable: true }
+        : null;
+    }
+    req.staffGate = verdict;
+    if (verdict.allow) return null;
+    if (verdict.mode !== 'enforce') {
+      this.logger.warn(`staff_gate shadow refuse ${req.method} ${req.path} user=${(user && user.id) || '—'}`
+        + ` desk=${verdict.token || '—'} need=${verdict.token ? `${verdict.token}.${verdict.want}` : '—'}`
+        + ` — ${verdict.reason}`);
+      return null;
+    }
+    return verdict;
+  }
+
   requireOpsPage() {
     return async (req, res, next) => {
       try {
@@ -139,6 +206,10 @@ class SessionAuth {
           return res.status(403).render('forbidden', {
             title: 'Operations access only', reason: 'role', user,
           });
+        }
+        const refused = await this.#deskGate(req, user);
+        if (refused) {
+          return res.status(403).render('forbidden', { title: 'Not your desk', reason: 'desk', user, gate: refused });
         }
         req.isOps = true;
         return next();
@@ -159,6 +230,8 @@ class SessionAuth {
         if (!this.isOps(user)) {
           throw HttpError.forbidden('This portal is for property teams');
         }
+        const refused = await this.#deskGate(req, user);
+        if (refused) throw new HttpError(403, 'not_your_desk', refused.reason);
         req.user = user;
         req.isOps = true;
         return next();
@@ -189,6 +262,10 @@ class SessionAuth {
         if (!this.isBackOffice(user)) {
           return res.status(403).render('forbidden', { title: 'Platform staff only', reason: 'board', user });
         }
+        const refused = await this.#deskGate(req, user);
+        if (refused) {
+          return res.status(403).render('forbidden', { title: 'Not your desk', reason: 'desk', user, gate: refused });
+        }
         req.isBoard = true;
         req.isAdmin = this.isAdministrator(user);
         return next();
@@ -209,6 +286,8 @@ class SessionAuth {
         if (!this.isBackOffice(user)) {
           throw HttpError.forbidden('The AccoFinder register is for platform staff');
         }
+        const refused = await this.#deskGate(req, user);
+        if (refused) throw new HttpError(403, 'not_your_desk', refused.reason);
         req.user = user;
         req.isBoard = true;
         req.isAdmin = this.isAdministrator(user);
@@ -240,6 +319,11 @@ class SessionAuth {
         if (!this.isAdministrator(user)) {
           return res.status(403).render('forbidden', { title: 'Administrator only', reason: 'admin', user });
         }
+        /* No #deskGate on this door, and the omission is provable rather than an oversight: the gate returns for
+         * `Grants.administrator` before it reads the register (so the permanent account cannot be locked out of it),
+         * and this door admits exactly that tier. A call here could only ever answer null. The owner-only verbs are
+         * therefore enforced by *which door a route is registered on* — invite, tokens, resume and end sit here;
+         * pause and cancel-a-invite are narrowing writes on the board door, where the gate does apply. */
         req.isBoard = true;
         req.isAdmin = true;
         return next();
@@ -260,6 +344,8 @@ class SessionAuth {
         if (!this.isAdministrator(user)) {
           throw HttpError.forbidden('Only an AccoFinder administrator can change an account');
         }
+        // The JSON twin of `requireAdminPage()`, and the same provable absence of a desk question: this tier is the
+        // one the gate exempts, so `not_your_desk` can never be this route's answer.
         req.user = user;
         req.isBoard = true;
         req.isAdmin = true;

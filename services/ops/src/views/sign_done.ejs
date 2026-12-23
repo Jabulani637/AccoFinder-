@@ -1,0 +1,81 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The calm end of a signing link (docs/ops-lease-signing.md §4).
+
+    `SignController.#deadEnd()` renders this for every stage that is not the ceremony itself — an unknown or spent
+    token, a voided document, an expired window, a document still being filled in, a mark already declined — plus the
+    page a party sees once everybody has signed. They are one view because they are one job: say what happened, say
+    what it means for the person holding the link, and give them the one action that follows.
+
+    A dead token answers 404 rather than 401, and the words here are deliberately the same shape whichever it is:
+    "does a lease exist for this person?" is not a question a stranger gets an answer to, and a page that says
+    "expired" for a live id and "not found" for a wrong one would answer it anyway.
+  */
+  const rows = Array.isArray(parties) ? parties : [];
+  const doc = document || null;
+  const tone = stage === 'invalid' ? 'cf-dead-strip'
+    : (stage === 'declined' ? 'cf-warn-strip' : (stage === 'done' ? 'cf-done-strip' : 'cf-live-strip'));
+%>
+
+<div class="cf-ceremony">
+  <div class="cf-card <%= tone %>">
+    <h1 class="cf-card-title cf-title-gap"><%= heading %></h1>
+    <div class="cf-note">
+      <p><%= message %></p>
+      <% if (stage === 'done') { %>
+        <p class="small muted">
+          Every party has signed, so the document is executed. Nothing more is needed from you.
+        </p>
+      <% } %>
+    </div>
+
+    <% if (doc && (doc.ref || doc.title)) { %>
+      <div class="cf-facts">
+        <% if (doc.ref) { %><div><dt>Reference</dt><dd><%= doc.ref %></dd></div><% } %>
+        <% if (doc.kindLabel) { %><div><dt>Type</dt><dd><%= doc.kindLabel %></dd></div><% } %>
+        <% if (doc.status) { %><div><dt>Status</dt><dd><%= doc.status %></dd></div><% } %>
+        <% if (doc.expiresAt) { %><div><dt>Window closed</dt><dd><%= doc.expiresAt %></dd></div><% } %>
+      </div>
+    <% } %>
+
+    <% if (signedPdf) { %>
+      <p class="cf-note-actions"><a class="cf-btn cf-btn-success" href="<%= signedPdf %>">Download the signed PDF</a></p>
+    <% } else if (doc && doc.ref) { %>
+      <p class="cf-note-actions">
+        <a class="cf-btn cf-btn-ghost" href="/verify">Check a certificate</a>
+      </p>
+    <% } %>
+  </div>
+
+  <% if (rows.length) { %>
+    <div class="cf-card">
+      <div class="cf-card-title">Where each party stands</div>
+      <ol class="cf-queue">
+        <% for (const p of rows) { %>
+          <li data-status="<%= p.status %>" data-mine="<%= p.mine ? '1' : '0' %>">
+            <span class="cf-queue-n"><%= p.position %></span>
+            <span><%= p.name || p.full_name %> <span class="small muted"><%= p.roleLabel || '' %></span></span>
+            <span class="cf-chip cf-chip-muted"><%= p.status %></span>
+          </li>
+        <% } %>
+      </ol>
+    </div>
+  <% } %>
+
+  <div class="cf-card">
+    <div class="cf-card-title">If you were expecting to sign something</div>
+    <p class="cf-note small muted">
+      Ask the landlord or agent to send the link again — it takes them a click, and the old link stops working at
+      that moment, which is what makes a forwarded one safe to abandon.
+      <% if (supportEmail) { %>Or write to <strong><%= supportEmail %></strong> and quote the reference above.<% } %>
+    </p>
+    <p class="cf-note small muted">
+      You do not need an AccoFinder account to sign a document, and you will never be asked to make one. An account
+      only ever adds the option of a code instead of an identity number.
+    </p>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

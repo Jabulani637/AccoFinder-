@@ -1,0 +1,127 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    Opening a document (docs/ops-lease-signing.md §2).
+
+    The title is the only thing this form truly requires, because that is the order the work happens in: a host
+    knows what they are about to send long before they know which page the signature line falls on. Everything
+    else — the paper, the parties, the boxes — is done on the desk, where it can be seen.
+
+    `origin` is a radio pair rather than two separate forms so a refused create() brings the host back to this same
+    page with the choice still made (`#backToNew` carries it in the query).
+  */
+  const props = properties || [];
+  const money = (v) => (v === '' || v == null ? '' : String(v).replace(/[^0-9.]/g, ''));
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">New document for signing</h1>
+    <p class="muted">Only the title is needed to open a file. Attach the paper next.</p>
+  </div>
+  <a class="cf-btn" href="<%= deskBase %>">Back to documents</a>
+</div>
+
+<% if (error) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+<% } %>
+
+<form class="cf-card cf-ops-section cf-form cf-form-wide" method="post" action="<%= deskBase %>">
+  <fieldset class="cf-fieldset">
+    <legend>What is this document called?</legend>
+    <label>
+      Title
+      <input class="cf-input" name="title" required maxlength="160" value="<%= form.title %>"
+             placeholder="Lease — 12 Scott Street, Gardens">
+    </label>
+    <label>
+      Type
+      <select class="cf-select" name="kind">
+        <% for (const word of kinds) { %>
+          <option value="<%= word %>" <%= form.kind === word ? 'selected' : '' %>><%= kindLabels[word] || word %></option>
+        <% } %>
+      </select>
+    </label>
+    <p class="small muted">
+      A <strong>lease</strong> asks for the property, the rent and the term before it can be sent, because those
+      figures are printed into the document. The other types only need a paper and a party.
+    </p>
+  </fieldset>
+
+  <fieldset class="cf-fieldset cf-form-inline">
+    <legend>Where does the paper come from?</legend>
+    <label class="cf-form-check">
+      <input type="radio" name="origin" value="template" <%= origin === 'template' ? 'checked' : '' %>>
+      <span>
+        <strong><%= templateTitle %></strong>
+        <span class="small muted">
+          AccoFinder's built-in lease, drafted against the Rental Housing Act 35 of 1999, the CPA 61 of 2008,
+          PIE 19 of 1998 and the ECTA 25 of 2002. Signature boxes come pre-placed.
+        </span>
+      </span>
+    </label>
+    <label class="cf-form-check">
+      <input type="radio" name="origin" value="upload" <%= origin === 'upload' ? 'checked' : '' %>>
+      <span>
+        <strong>Upload a PDF</strong>
+        <span class="small muted">
+          Your own lease, an addendum, a condition report, a mandate — anything up to <%= maxMb %> MB and
+          <%= maxPages %> pages. You place the boxes on it yourself.
+        </span>
+      </span>
+    </label>
+  </fieldset>
+
+  <fieldset class="cf-fieldset cf-form-grid">
+    <legend>The commercial facts <span class="small muted">(editable later)</span></legend>
+    <label>
+      Property
+      <select class="cf-select" name="property_id">
+        <option value="0">— not chosen —</option>
+        <% for (const p of props) { %>
+          <option value="<%= p.id %>" <%= Number(form.propertyId) === Number(p.id) ? 'selected' : '' %>>
+            <%= p.name || p.address %><%= p.suburb ? ' · ' + p.suburb : '' %>
+          </option>
+        <% } %>
+      </select>
+    </label>
+    <label>
+      Monthly rent (ZAR)
+      <input class="cf-input" type="number" name="rent_zar" min="0" step="1" inputmode="numeric" value="<%= money(form.rentZar) %>">
+    </label>
+    <label>
+      Deposit (ZAR)
+      <input class="cf-input" type="number" name="deposit_zar" min="0" step="1" inputmode="numeric" value="<%= money(form.depositZar) %>">
+    </label>
+    <label>
+      Lease starts
+      <input class="cf-input" type="date" name="starts_on" value="<%= form.startsOn %>">
+    </label>
+    <label>
+      Lease ends
+      <input class="cf-input" type="date" name="ends_on" value="<%= form.endsOn %>">
+    </label>
+  </fieldset>
+
+  <p class="small muted">
+    A lease document is kept for <%= retentionYears %> years after the last signature, together with the audit trail
+    of who saw it, from what kind of network, and when. Nothing on this form is legally binding until every party
+    has signed.
+  </p>
+
+  <div class="cf-form-actions">
+    <button class="cf-btn cf-btn-primary" type="submit">Open the document</button>
+    <a class="cf-btn cf-btn-ghost" href="<%= deskBase %>">Cancel</a>
+  </div>
+
+  <% if (!props.length) { %>
+    <p class="small muted">
+      This desk has no property of its own to offer yet — a property team member works whatever the owner has
+      granted, and an agency account works its mandated list. Pick the property on the desk instead if the list above
+      is empty.
+    </p>
+  <% } %>
+</form>
+
+<%- include('partials/footer') %>

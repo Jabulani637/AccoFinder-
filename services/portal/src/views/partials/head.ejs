@@ -6,5 +6,12 @@
   <title><%= typeof title !== 'undefined' && title ? `${title} · AccoFinder portal` : 'AccoFinder portal' %></title>
   <link rel="stylesheet" href="/static/accofinder.css">
   <link rel="stylesheet" href="/assets/portal.css">
+  <%/* A page may bring its own sheet: the lease desk brings /static/signing/signing.css through `extraStyles`.
+      Rendered here rather than in the body so the sheet is applied before first paint — a desk that paints
+      unstyled and reflows a second later is a page whose signature boxes move under a finger already down.
+      Same contract ops' partials/header.ejs offers, because the shared desk view passes the local to both. */%>
+  <% for (const href of [].concat(typeof extraStyles === 'undefined' ? [] : (extraStyles || []))) { %>
+    <link rel="stylesheet" href="<%= href %>">
+  <% } %>
 </head>
 <body>

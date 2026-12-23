@@ -29,6 +29,22 @@ const WORDS = {
         so a host who is approved does not re-apply for a second property — the listing itself is reviewed when
         it is published.
       </p>
+      <% const sentDesk = sent ? desks.filter(function (k) { return k.kind === sent; })[0] : null; %>
+      <% if (sentDesk) { %>
+        <div class="cf-flash cf-flash-info cf-desk-sent" role="status">
+          <strong><% if (sentDesk.granted) { %>Approved — your <%= sentDesk.kind === 'host' ? 'host' : 'provider' %> desk is open<% } else { %>Sent — <%= sentDesk.kind === 'host' ? 'your host application' : 'your provider application' %> is with a reviewer<% } %></strong>
+          <p>
+            <% if (sentDesk.ref) { %>Reference <strong>#<%= sentDesk.ref %></strong><% } %><% if (sentDesk.submittedLabel) { %>, submitted at <%= sentDesk.submittedLabel %><% } %>.
+            <% if (sentDesk.granted) { %>
+              The answer has come through, so there is nothing left to wait for.
+            <% } else { %>
+              A decision usually lands within <%= sentDesk.slaWords %><% if (sentDesk.dueLabel) { %> &mdash; <%= sentDesk.dueLabel.charAt(0).toLowerCase() + sentDesk.dueLabel.slice(1) %><% } else { %>.<% } %>
+              We email you either way, and the card below updates itself. There is nothing else to send: applying twice
+              does not move a queue.
+            <% } %>
+          </p>
+        </div>
+      <% } %>
       <% if (!available) { %>
         <div class="cf-flash cf-flash-warn">
           <strong>Not loaded.</strong>
@@ -49,6 +65,7 @@ const WORDS = {
         <p class="small muted"><%= w.line %></p>
         <p class="cf-desk-state-note">
           <% if (desk.requestedItem) { %><strong>One thing to fix:</strong> <%= desk.requestedItem %><% } else { %><%= desk.note %><% } %>
+          <% if (desk.dueLabel) { %><br><span class="small"><%= desk.dueLabel %></span><% } %>
         </p>
         <% if (desk.reason) { %>
           <p class="cf-desk-state-note"><strong>What the reviewer said:</strong> <%= desk.reason %></p>

@@ -541,9 +541,11 @@ final class RoleApplicationService
         [$subject, $body] = match ($moment) {
             'submitted' => [
                 'We have your AccoFinder ' . $label . ' application',
-                'Thanks — your application to join AccoFinder as a ' . $label . ' is with us.'
-                . ' We review every one by hand, usually within a few working days. You can check the status'
-                . ' or add anything we are missing at ' . $link . '.',
+                'Thanks — your application to join AccoFinder as a ' . $label . ' is with us'
+                . ' (reference #' . $application->id . '). A reviewer decides it by hand, usually within '
+                . $this->slaWords() . ' of it arriving. Watch it at ' . $this->urls->url('web')
+                . '/desk-applications, or add anything we are missing from ' . $link
+                . '. You will hear by email either way.',
             ],
             'approve' => [
                 'You are approved as an AccoFinder ' . $label,
@@ -598,6 +600,24 @@ final class RoleApplicationService
             // A decision that never reached the applicant is the failure mode a queue has to be able to see.
             $this->logger->warn('decision mail not delivered for application ' . $application->id . ' (' . $moment . ')');
         }
+    }
+
+    /**
+     * The wait in the words a member reads, derived from the same setting the deadline is computed from, so the
+     * promise in an email cannot drift from the clock the reviewer's queue is sorted by. Three hours reads as
+     * "2-3 hours"; one reads as "the same hour".
+     */
+    private function slaWords(): string
+    {
+        $hours = $this->roleSlaHours();
+
+        return $hours <= 1 ? 'the same hour' : (int) max(1, round($hours * 0.66)) . '-' . $hours . ' hours';
+    }
+
+    /** Shared key with web and ops: one window, three services, no second source of truth. */
+    private function roleSlaHours(): int
+    {
+        return max(1, $this->config->int('CF_ROLE_SLA_HOURS', 3));
     }
 
     private function reapplyCooldownDays(): int

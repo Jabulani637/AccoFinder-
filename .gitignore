@@ -47,3 +47,12 @@ Desktop.ini
 
 # Auxly - AI Task Management (internal data)
 .auxly/
+
+# Session cookies. A curl -c jar is how these desks get probed, and the jar carries a live
+# cf_session for a real dev account: whoever reads the repository IS that person until it expires.
+# Two of them were sitting untracked at the root on 2026-12-23 (jar-landlord.txt, jar-member.txt),
+# one git add away from history, which is the failure this file's storage rule above already
+# describes for uploaded paper. Credential files join it.
+jar-*.txt
+*.cookiejar
+cookies.txt

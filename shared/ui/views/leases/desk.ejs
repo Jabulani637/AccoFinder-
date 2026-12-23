@@ -1,0 +1,446 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The signing desk (docs/ops-lease-signing.md §3).
+
+    Three rules shaped this page, and they are worth stating because they explain why things are where they are.
+
+    1. **It works with JavaScript off.** Every coarse act — attach, generate, add a party, send, remind, void, delete,
+       edit the figures — is a `<form method="post">` to a route of its own. What the desk script adds is the part a
+       form cannot do: rasterising the PDF and dragging a box to a fraction of a page. Without it the page list below
+       still says what is on every sheet, and the PDF itself is one link away.
+    2. **A signing link is printed once.** `revealed.url` exists only on the response that minted it. Nothing on this
+       page can show a link that was shown before, because only its digest is stored — so the button is labelled
+       "issue", not "show".
+    3. **Geometry goes to the API, not to a form.** Placing a box is a coordinate pair, which is a JSON body; that is
+       the whole reason the writes exist twice (see controllers/AgreementController.js).
+  */
+  const pagesArr = Array.isArray(agreement.pages) ? agreement.pages : [];
+  const pageNumbers = pagesArr.length
+    ? pagesArr.map((p) => Number(p.page))
+    : Array.from({ length: Number(agreement.page_count) || 0 }, (_, i) => i + 1);
+  const hasPaper = !!agreement.source_key;
+  const partyIds = new Set(links.map((l) => Number(l.signerId)));
+  const justAddedId = Number(justAdded) || 0;
+  const fieldWord = (n) => `${n} box${n === 1 ? '' : 'es'}`;
+  const bySigner = (id) => fields.filter((f) => Number(f.signer_id) === Number(id));
+  // A box is stored as a fraction of the sheet, so the style has to say the unit. It goes through a function rather
+  // than a literal percent sign after a closing EJS tag, because writing that tag's own terminator inside this
+  // comment ends the scriptlet early — which is exactly the bug this comment replaced.
+  const pct = (v) => `${(Number(v) * 100).toFixed(3)}%`;
+  const statusTone = { draft: 'cf-chip-muted', in_review: '', sent: '', completed: 'cf-chip-best', void: 'cf-chip-danger', expired: 'cf-chip-warn' };
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title"><%= agreement.title %></h1>
+    <p class="muted">
+      <code><%= agreement.ref %></code> · <%= kindLabels[agreement.kind] || agreement.kind %>
+      <% if (agreement.property_name) { %> · <%= agreement.property_name %><% } %>
+    </p>
+  </div>
+  <div class="row wrap">
+    <span class="cf-chip <%= statusTone[agreement.status] || '' %>"><%= statusLabels[agreement.status] || agreement.status %></span>
+    <a class="cf-btn" href="<%= deskBase %>">All documents</a>
+  </div>
+</div>
+
+<% if (error) { %><div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div><% } %>
+<% if (notice) { %><div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div><% } %>
+
+<% if (revealed && revealed.url) { %>
+  <div class="cf-link-card" role="status">
+    <strong>Signing link for <%= revealed.name %></strong>
+    <code><%= revealed.url %></code>
+    <div class="row wrap">
+      <button class="cf-btn cf-btn-sm" type="button" data-copy="<%= revealed.url %>">Copy</button>
+      <a class="cf-btn cf-btn-sm" href="<%= revealed.url %>" rel="nofollow noopener">Open it</a>
+    </div>
+    <p class="small muted">
+      This is the only time it appears anywhere. It is stored as a digest, so this desk cannot show it again — if it
+      is lost, issuing another one is a click, and the older link stops working at that moment.
+    </p>
+  </div>
+<% } %>
+
+<div class="cf-desk">
+  <div class="cf-desk-main">
+    <div class="cf-card cf-ops-section">
+      <div class="cf-card-title">The document</div>
+      <div class="cf-card-sub">
+        <% if (!hasPaper) { %>
+          No paper yet — attach a PDF or generate the AccoFinder lease, then the pages appear here.
+        <% } else if (canEdit) { %>
+          Pick a box type, then click where it belongs on the page. Boxes are placed as fractions of the sheet, so
+          they land in the same spot on a phone, a laptop and the printed copy.
+        <% } else { %>
+          This document has been sent, so its layout is frozen. Void it and raise a fresh one to move a box.
+        <% } %>
+      </div>
+
+      <% if (canEdit) { %>
+        <div class="cf-toolbar" id="cf-kinds" role="group" aria-label="Box type to place">
+          <% for (const word of fieldKinds) { %>
+            <button class="cf-kind" type="button" data-kind="<%= word %>" aria-pressed="<%= word === 'signature' ? 'true' : 'false' %>">
+              <%= word.charAt(0).toUpperCase() + word.slice(1) %>
+            </button>
+          <% } %>
+          <% /* Without JavaScript a box cannot be placed at all, so this select exists purely for the desk script.
+                 It is server-rendered rather than built from the JSON block so that a page whose script failed to
+                 load still shows who a box would be assigned to, and so the list cannot drift from the parties
+                 printed below it. */ %>
+          <label class="cf-target">Box belongs to
+            <select class="cf-select" id="cf-target">
+              <% for (const party of parties) { %>
+                <option value="<%= party.id %>" <%= party.status !== 'signed' ? '' : 'data-signed="1"' %>>
+                  <%= party.position %>. <%= party.full_name %>
+                </option>
+              <% } %>
+            </select>
+          </label>
+          <button class="cf-kind" type="button" data-tool="clear" <%= fields.length ? '' : 'disabled' %>>Clear all boxes</button>
+          <button class="cf-kind" type="button" data-tool="auto" <%= agreement.status === 'draft' && hasPaper ? '' : 'disabled' %>>Fit to signature lines</button>
+        </div>
+        <p class="cf-hint" id="cf-kind-hint">
+          <strong>Signature</strong> — <%= fieldKindHelp.signature %>
+        </p>
+      <% } %>
+
+      <% /* One line for one cause. The desk script writes the server's own sentence here — a clamped box, a document
+             at its limit, a party who has not been chosen — and it hides again on the next action. Empty in the
+             server's render, because the server had nothing to complain about. */ %>
+      <p class="cf-error" id="cf-desk-error" role="alert" hidden></p>
+
+      <div class="cf-doc" id="cf-pages"
+           data-source="<%= hasPaper ? `${deskApi}/${agreement.id}/source.pdf` : '' %>"
+           data-pdfjs="<%= pdfjsBase %>"
+           data-editable="<%= canEdit && hasPaper ? '1' : '0' %>"
+           data-agreement="<%= agreement.id %>">
+        <% if (!hasPaper) { %>
+          <p class="cf-note muted">Nothing to show yet.</p>
+        <% } %>
+        <% for (const n of pageNumbers) { %>
+          <% const onPage = fields.filter((f) => Number(f.page) === Number(n)); %>
+          <div class="cf-doc-page" data-page="<%= n %>">
+            <span class="cf-doc-num">Page <%= n %></span>
+            <% if (!onPage.length) { %>
+              <noscript><p class="cf-note small muted">Page <%= n %> — no boxes placed.</p></noscript>
+            <% } %>
+            <% for (const f of onPage) { %>
+              <div class="cf-box" data-field="<%= f.id %>" data-kind="<%= f.kind %>" data-signer="<%= f.signer_id %>"
+                   data-required="<%= f.required ? '1' : '0' %>"
+                   style="left:<%= pct(f.x) %>;top:<%= pct(f.y) %>;width:<%= pct(f.w) %>;height:<%= pct(f.h) %>">
+                <%= f.kind %><small><%= f.label || '' %></small>
+              </div>
+            <% } %>
+          </div>
+        <% } %>
+      </div>
+
+      <% if (hasPaper) { %>
+        <div class="cf-toolbar">
+          <a class="cf-btn cf-btn-sm" href="<%= deskApi %>/<%= agreement.id %>/source.pdf">Open the paper</a>
+          <% if (executed) { %>
+            <a class="cf-btn cf-btn-sm cf-btn-success" href="<%= deskBase %>/<%= agreement.id %>/executed.pdf">Download the signed PDF</a>
+          <% } %>
+          <% /* The box count is the one number on this page the desk script owns, so it gets its own element: the
+                 script rewrites a whole span, and it cannot be asked to keep the page count it was not given. */ %>
+          <span class="small muted">
+            <span id="cf-box-count"><%= fields.length ? fieldWord(fields.length) + ' placed' : 'no boxes placed' %></span>
+            · <%= pageNumbers.length %> page<%= pageNumbers.length === 1 ? '' : 's' %>
+          </span>
+        </div>
+      <% } %>
+    </div>
+
+    <% /* The inline styles above are the box geometry, which is data rather than design: x/y/w/h come from the row
+        and no stylesheet can know them. Everything else on this page is classed. */ %>
+  </div>
+
+  <aside class="cf-desk-side">
+    <div class="cf-card cf-ops-section">
+      <div class="cf-card-title">The paper</div>
+      <% if (hasPaper) { %>
+        <div class="cf-card-sub">
+          <%= agreement.source_name || 'Attached PDF' %> ·
+          <%= pageNumbers.length %> page<%= pageNumbers.length === 1 ? '' : 's' %>
+          <% if (agreement.origin === 'template') { %>(generated)<% } %>
+        </div>
+        <% if (canEdit) { %>
+          <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/document" enctype="multipart/form-data">
+            <label>Replace it with another PDF
+              <input class="cf-input" type="file" name="document" accept="application/pdf,.pdf" required>
+            </label>
+            <div class="cf-form-actions"><button class="cf-btn cf-btn-sm" type="submit">Attach</button></div>
+            <p class="small muted">Replacing the paper clears every box: a signature placed on page 3 of the old scan has no meaning on the new one.</p>
+          </form>
+        <% } %>
+      <% } else { %>
+        <div class="cf-card-sub">Two ways in. A generated lease already knows where its signature lines are.</div>
+        <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/generate">
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit">Generate the AccoFinder lease</button>
+          </div>
+          <p class="small muted">
+            <%= templateTitle %> (<code><%= templateCode %></code>), with the parties and the figures you have
+            already entered printed in, and <%= 'the' %> signature bands placed on the last page.
+          </p>
+        </form>
+        <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/document" enctype="multipart/form-data">
+          <label>…or attach your own PDF
+            <input class="cf-input" type="file" name="document" accept="application/pdf,.pdf" required>
+          </label>
+          <div class="cf-form-actions"><button class="cf-btn" type="submit">Attach</button></div>
+          <p class="small muted">Up to <%= maxMb %> MB and <%= maxPages %> pages.</p>
+        </form>
+      <% } %>
+    </div>
+
+    <div class="cf-card cf-ops-section">
+      <div class="cf-card-title">Who signs</div>
+      <div class="cf-card-sub"><%= parties.length %> part<%= parties.length === 1 ? 'y' : 'ies' %> · <%= progress.label %></div>
+      <% for (const party of parties) { %>
+        <div class="cf-party" data-party="<%= party.id %>"
+             data-open="<%= partyIds.has(Number(party.id)) || justAddedId === Number(party.id) ? '1' : '0' %>">
+          <div class="cf-party-head">
+            <span>
+              <span class="cf-party-name"><%= party.position %>. <%= party.full_name %></span>
+              <span class="small muted"><%= party.role_label %></span>
+            </span>
+            <span class="cf-chip <%= party.status === 'signed' ? 'cf-chip-best' : (party.status === 'declined' ? 'cf-chip-danger' : 'cf-chip-muted') %>">
+              <%= party.status %>
+            </span>
+          </div>
+          <div class="small muted">
+            <% if (party.email) { %><%= party.email %><% } %>
+            <% if (party.phone) { %> · <%= party.phone %><% } %>
+            <% if (party.id_number_hint) { %> · ID <%= party.id_number_hint %><% } %>
+            <% if (!party.email && !party.phone) { %> · no contact recorded — the link has to be handed over yourself<% } %>
+          </div>
+          <% /* Both lines exist whatever the count is. The desk script rebuilds these chips after every box it
+                 places, and a sentence the server decided once cannot be hidden by a browser that has since been
+                 told otherwise — which is how a host ends up reading "no boxes for this person yet" under three
+                 boxes they just drew. */ %>
+          <div class="cf-party-fields" <%= bySigner(party.id).length ? '' : 'hidden' %>>
+            <% for (const f of bySigner(party.id)) { %><span class="cf-chip cf-chip-muted"><%= f.kind %> p<%= f.page %></span><% } %>
+          </div>
+          <div class="small muted" data-no-boxes <%= bySigner(party.id).length ? 'hidden' : '' %>>no boxes for this person yet</div>
+          <% if (party.status !== 'signed' && canEdit) { %>
+            <div class="row wrap">
+              <form class="cf-inline-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/party/<%= party.id %>/link">
+                <button class="cf-btn cf-btn-sm" type="submit">Issue a link</button>
+              </form>
+              <form class="cf-inline-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/remind">
+                <input type="hidden" name="signer_id" value="<%= party.id %>">
+                <button class="cf-btn cf-btn-sm cf-btn-ghost" type="submit">Re-send notice</button>
+              </form>
+            </div>
+          <% } else if (party.status !== 'signed' && agreement.status === 'sent') { %>
+            <div class="row wrap">
+              <form class="cf-inline-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/remind">
+                <input type="hidden" name="signer_id" value="<%= party.id %>">
+                <button class="cf-btn cf-btn-sm cf-btn-ghost" type="submit">New link + notice</button>
+              </form>
+            </div>
+          <% } %>
+        </div>
+      <% } %>
+
+      <% if (canEdit) { %>
+        <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/party">
+          <label>Full name
+            <input class="cf-input" name="full_name" required maxlength="120" placeholder="Thandeka Mokoena">
+          </label>
+          <label>Role
+            <select class="cf-select" name="role">
+              <% for (const word of roles) { %><option value="<%= word %>"><%= roleLabels[word] || word %></option><% } %>
+            </select>
+          </label>
+          <label>Email <input class="cf-input" type="email" name="email" maxlength="200"></label>
+          <label>Phone (SMS code) <input class="cf-input" name="phone" maxlength="30" placeholder="082 555 0123"></label>
+          <label>ID or passport number <input class="cf-input" name="id_number" maxlength="20" inputmode="text"></label>
+          <p class="small muted">
+            The number is stored as a digest and shown only as its last four digits. It is a second factor for a
+            party who has no account, and nothing else.
+          </p>
+          <div class="cf-form-actions"><button class="cf-btn" type="submit">Add this party</button></div>
+        </form>
+      <% } %>
+    </div>
+
+    <div class="cf-card cf-ops-section">
+      <div class="cf-card-title">Before it can be sent</div>
+      <ul class="cf-check-list">
+        <% if (ready) { %>
+          <li data-ok="1"><span class="cf-check-mark" aria-hidden="true">✓</span><span>Everything is in place.</span></li>
+        <% } %>
+        <% for (const block of blockers) { %>
+          <li data-ok="0"><span class="cf-check-mark" aria-hidden="true">•</span><span><%= block %></span></li>
+        <% } %>
+      </ul>
+      <% if (agreement.status === 'draft' || agreement.status === 'in_review') { %>
+        <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/send">
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit" <%= ready ? '' : 'disabled' %>>
+              Send for signatures
+            </button>
+          </div>
+          <p class="small muted">
+            Sending freezes the layout, turns every fill-in token into literal text, and opens <%= parties.length %>
+            link<%= parties.length === 1 ? '' : 's' %> that expire in <%= linkDays %> days.
+          </p>
+        </form>
+      <% } else if (agreement.status === 'sent') { %>
+        <div class="cf-note">
+          <p class="small muted">
+            Awaiting <%= Math.max(0, Number(agreement.signer_count) - Number(agreement.signed_count)) %> signature<%= (Number(agreement.signer_count) - Number(agreement.signed_count)) === 1 ? '' : 's' %>.
+            <% if (agreement.expires_at) { %>Links stop working <%= fmt.date(agreement.expires_at) %>.<% } %>
+          </p>
+          <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/remind">
+            <div class="cf-form-actions"><button class="cf-btn cf-btn-sm" type="submit">Remind everyone</button></div>
+            <p class="small muted">This burns every link still outstanding and issues new ones.</p>
+          </form>
+        </div>
+      <% } %>
+    </div>
+
+    <details class="cf-card cf-ops-section">
+      <summary class="cf-card-title">The figures</summary>
+      <% /* Field names are the ones AgreementController.details() reads, not the ones that read nicest here: a
+             form that posts `rent` to a handler looking for `rent_zar` fails silently, saves the title, and tells
+             the host "Details saved." */ %>
+      <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/details">
+        <label>Title <input class="cf-input" name="title" maxlength="160" value="<%= agreement.title %>" <%= canEdit ? '' : 'readonly' %>></label>
+        <label>Property
+          <% if (canEdit) { %>
+            <select class="cf-select" name="property_id">
+              <option value="0">— none —</option>
+              <% for (const p of (scope.properties || [])) { %>
+                <option value="<%= p.id %>" <%= Number(agreement.property_id) === Number(p.id) ? 'selected' : '' %>><%= p.name || p.address %></option>
+              <% } %>
+            </select>
+          <% } else { %>
+            <% /* Sent documents keep their property. A disabled control is not submitted, and the handler writes
+                   whatever arrived, so the id travels as a hidden field instead: the label below is the same value
+                   the select would have shown. */ %>
+            <input type="hidden" name="property_id" value="<%= agreement.property_id || 0 %>">
+            <span class="cf-static"><%= agreement.property_name || agreement.property_address || '— none —' %></span>
+          <% } %>
+        </label>
+        <label>Monthly rent (ZAR) <input class="cf-input" type="number" min="0" step="1" name="rent_zar" value="<%= agreement.rent_zar || '' %>"></label>
+        <label>Deposit (ZAR) <input class="cf-input" type="number" min="0" step="1" name="deposit_zar" value="<%= agreement.deposit_zar || '' %>"></label>
+        <label>Starts <input class="cf-input" type="date" name="starts_on" value="<%= agreement.starts_on ? String(agreement.starts_on).slice(0, 10) : '' %>"></label>
+        <label>Ends <input class="cf-input" type="date" name="ends_on" value="<%= agreement.ends_on ? String(agreement.ends_on).slice(0, 10) : '' %>"></label>
+        <label>Note to every signer
+          <textarea class="cf-textarea" name="offer_note" maxlength="160" rows="2"><%= agreement.offer_note || '' %></textarea>
+        </label>
+        <label class="cf-form-check">
+          <input type="checkbox" name="in_order" <%= agreement.in_order ? 'checked' : '' %>>
+          <span>Sign in the order above (a later party is told who has to go first)</span>
+        </label>
+        <div class="cf-form-actions"><button class="cf-btn" type="submit">Save</button></div>
+        <p class="small muted">
+          Rent, deposit and dates stay editable after sending, because a landlord who spots a typo should not have to
+          void a lease for it. What changes is the paper: a completed document is never rewritten, so a figure moved
+          after signing is recorded in the audit trail as a change and the signed file keeps what was signed.
+        </p>
+      </form>
+    </details>
+
+    <div class="cf-card cf-ops-section">
+      <div class="cf-card-title">Audit trail</div>
+      <div class="cf-card-sub">Every read, code, signature and change. This list cannot be edited or cleared.</div>
+      <% if (!events.length) { %>
+        <p class="cf-note small muted">Nothing recorded yet.</p>
+      <% } else { %>
+        <ul class="cf-timeline">
+          <% for (const ev of events.slice(0, 40)) { %>
+            <li>
+              <strong><%= ev.kind_label %></strong>
+              <% if (ev.signer_name) { %> — <%= ev.signer_name %><% } %>
+              <span class="small muted"><%= fmt.dateTime(ev.created_at) %><% if (ev.ip_class) { %> · <%= ev.ip_class %><% } %></span>
+            </li>
+          <% } %>
+        </ul>
+        <% if (events.length > 40) { %><p class="cf-note small muted"><%= events.length - 40 %> earlier entries not shown.</p><% } %>
+      <% } %>
+    </div>
+
+    <% if (agreement.status === 'completed') { %>
+      <div class="cf-card cf-ops-section">
+        <div class="cf-card-title">Executed</div>
+        <div class="cf-kv">
+          <div><dt>Signed</dt><dd><%= fmt.date(agreement.completed_at) %></dd></div>
+          <div><dt>Parties</dt><dd><%= agreement.signed_count %> of <%= agreement.signer_count %></dd></div>
+          <% if (agreement.certificate && agreement.certificate.verifyCode) { %>
+            <div><dt>Verify code</dt><dd><code><%= agreement.certificate.verifyCode %></code></dd></div>
+          <% } %>
+        </div>
+        <div class="cf-note">
+          <a class="cf-btn cf-btn-success" href="<%= deskBase %>/<%= agreement.id %>/executed.pdf">Download the signed PDF</a>
+          <a class="cf-btn cf-btn-ghost" href="<%= verifyUrl %>?code=<%= encodeURIComponent((agreement.certificate && agreement.certificate.verifyCode) || '') %>">Check the certificate</a>
+          <p class="small muted">
+            <% if (hasCopyLink) { %>
+              A copy link was issued before. Issuing another one replaces it, and the older message stops opening.
+            <% } else { %>
+              A copy link lets somebody with no account read the executed document. It is issued once and replaced on
+              the next issue.
+            <% } %>
+          </p>
+        </div>
+      </div>
+    <% } %>
+
+    <% if (agreement.status !== 'completed') { %>
+      <details class="cf-card cf-ops-section cf-warn-strip">
+        <summary class="cf-card-title">If this has to be stopped</summary>
+        <% if (agreement.status !== 'void') { %>
+          <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/void">
+            <label>Why is it being voided?
+              <textarea class="cf-textarea" name="note" rows="2" required maxlength="400"
+                        placeholder="Tenant asked to withdraw; a new lease with different furniture follows."></textarea>
+            </label>
+            <div class="cf-form-actions"><button class="cf-btn cf-btn-danger" type="submit">Void this document</button></div>
+            <p class="small muted">
+              Every open link stops working. Anything already signed stays as it was — voiding is not deletion, and
+              the reason above is printed on the audit trail.
+            </p>
+          </form>
+        <% } %>
+        <% if (agreement.status === 'draft') { %>
+          <form class="cf-form" method="post" action="<%= deskBase %>/<%= agreement.id %>/delete"
+                onsubmit="return confirm('Delete this draft and its uploaded paper? Nothing has been signed.');">
+            <div class="cf-form-actions"><button class="cf-btn cf-btn-ghost" type="submit">Delete the draft</button></div>
+            <p class="small muted">Only an untouched draft can be deleted. Once anything is sent, it is voided instead.</p>
+          </form>
+        <% } %>
+      </details>
+    <% } %>
+  </aside>
+</div>
+
+<script id="cf-desk-data" type="application/json"><%- fmt.scriptJson({
+  agreement: {
+    id: agreement.id, ref: agreement.ref, title: agreement.title, status: agreement.status,
+    origin: agreement.origin, pageCount: agreement.page_count, hasPaper: hasPaper, canEdit: canEdit,
+    maxMarks: maxMarks,
+  },
+  pages: pagesArr,
+  parties: parties.map((p) => ({ id: p.id, name: p.full_name, role: p.role, roleLabel: p.role_label, status: p.status, position: p.position })),
+  fields: fields.map((f) => ({ id: f.id, signerId: f.signer_id, page: f.page, kind: f.kind, label: f.label, required: !!f.required, x: f.x, y: f.y, w: f.w, h: f.h })),
+  kindHelp: fieldKindHelp,
+  api: {
+    base: deskApi + '/' + agreement.id,
+    show: deskApi + '/' + agreement.id,
+    field: deskApi + '/' + agreement.id + '/field',
+    fieldMove: deskApi + '/' + agreement.id + '/field/',
+    fieldRemove: deskApi + '/' + agreement.id + '/field/',
+    clear: deskApi + '/' + agreement.id + '/fields/clear',
+    auto: deskApi + '/' + agreement.id + '/auto',
+    source: hasPaper ? `${deskApi}/${agreement.id}/source.pdf` : ''
+  }
+}) %></script>
+<script src="<%= deskScript %>" defer></script>
+
+<%- include('partials/footer') %>

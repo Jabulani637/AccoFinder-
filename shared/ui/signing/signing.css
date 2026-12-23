@@ -1,0 +1,256 @@
+/* AccoFinder lease signing — only what shared/ui and ops.css do not already have.
+   Every solid colour is a design-system variable; the only literals here are translucent `rgba()` fills, which
+   exist because the tokens carry no alpha variant and a placed box has to sit on top of a rendered page.
+   No inline styles on any signing page. docs/ops-lease-signing.md. */
+
+/* ---------- the desk's page canvas ----------
+   A page is a white sheet with the PDF painted into it, and the field boxes are absolutely positioned inside it
+   by fraction, not by pixel: `left: calc(var(--x) * 100%)`. That is what lets one set of numbers survive a
+   viewport change, a zoom and a phone rotation without the box drifting off the signature line it belongs to.
+   y is measured from the TOP, which is the browser's convention and the opposite of PDF's — the conversion lives
+   in core/PdfDesk.js and repositories/AgreementRepo.js, and the CSS is the one place it must not be repeated. */
+.cf-doc { display: grid; gap: 16px; }
+.cf-doc-page {
+  position: relative; background: var(--cf-surface); border: 1px solid var(--cf-line);
+  border-radius: var(--cf-radius); box-shadow: var(--cf-shadow); overflow: hidden;
+  /* A4 portrait by default, so an unrendered sheet still has a height and the server-rendered boxes inside it have
+     something to be positioned against. signing.js overwrites this with the page's own ratio once pdf.js reports
+     it, which is why scanned landscape pages do not come out squashed. */
+  aspect-ratio: 210 / 297;
+}
+.cf-doc-page canvas, .cf-doc-page img { display: block; width: 100%; height: 100%; }
+.cf-doc-page[data-active="1"] { border-color: var(--cf-primary); }
+.cf-doc-num {
+  position: absolute; top: 8px; left: 8px; z-index: 2; padding: 2px 8px; font-size: 12px; font-weight: 700;
+  background: var(--cf-canvas); color: var(--cf-text-2); border-radius: var(--cf-radius-pill);
+  border: 1px solid var(--cf-line); pointer-events: none;
+}
+.cf-page-wait {
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; justify-items: center;
+  background: var(--cf-canvas); color: var(--cf-text-2); font-size: 13px; text-align: center; padding: 24px;
+}
+.cf-layer { position: absolute; inset: 0; }
+
+/* ---------- a placed box ---------- */
+.cf-box {
+  position: absolute; box-sizing: border-box; display: grid; place-content: center; gap: 0;
+  border: 1.5px dashed var(--cf-primary); border-radius: 4px; background: rgba(13, 148, 136, .08);
+  font-size: 11px; font-weight: 700; color: var(--cf-primary); text-align: center; padding: 2px 4px;
+  cursor: pointer; overflow: hidden; line-height: 1.2;
+}
+.cf-box:hover { background: rgba(13, 148, 136, .16); }
+.cf-box[data-selected="1"] { border-style: solid; box-shadow: 0 0 0 3px var(--cf-focus, rgba(13, 148, 136, .35)); }
+.cf-box[data-kind="initials"] { border-color: var(--cf-amber); color: var(--cf-amber); background: rgba(180, 120, 20, .10); }
+.cf-box[data-kind="date"] { border-color: var(--cf-text-2); color: var(--cf-text-2); background: rgba(80, 90, 100, .08); }
+/* A text answer carries whatever the host asked for, so it gets the ink itself rather than a fourth hue: the
+   design system has primary, amber, green and red as its semantic set and inventing a violet here is exactly the
+   token drift those four words exist to prevent. The kind word printed inside the box is the real tell. */
+.cf-box[data-kind="text"] { border-style: solid; border-color: var(--cf-text); color: var(--cf-text); background: rgba(20, 24, 32, .06); }
+.cf-box[data-kind="checkbox"] { border-color: var(--cf-green); color: var(--cf-green); background: rgba(20, 130, 80, .10); }
+.cf-box[data-required="0"] { border-style: dotted; opacity: .82; }
+.cf-box[data-foreign="1"] { border-style: solid; border-color: var(--cf-line); background: rgba(120, 125, 135, .10); color: var(--cf-text-2); cursor: default; }
+.cf-box small { font-weight: 600; opacity: .85; display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-box .cf-box-x { position: absolute; top: -1px; right: -1px; border: 0; background: var(--cf-surface); color: var(--cf-red); font-size: 12px; line-height: 1; padding: 2px 4px; cursor: pointer; border-radius: 0 4px 0 4px; }
+.cf-box[data-locked="1"] .cf-box-x { display: none; }
+/* The desk script marks the boxes it built, and only those get a grip: a box the server printed on a page the script
+   never reached stays a picture of a box rather than a control nobody can operate. */
+.cf-box[data-live="1"] { cursor: grab; }
+.cf-box[data-live="1"]:active { cursor: grabbing; }
+.cf-box .cf-box-r {
+  position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; cursor: nwse-resize;
+  border-radius: 0 0 4px 0; background: linear-gradient(135deg, transparent 0 45%, currentColor 45% 100%);
+  opacity: .8;
+}
+.cf-box .cf-box-r:hover { opacity: 1; }
+
+/* A box the signer has already answered, on the ceremony page: solid, quiet, not clickable. */
+.cf-box[data-filled="1"] { border-style: solid; background: rgba(20, 130, 80, .12); border-color: var(--cf-green); color: var(--cf-green); cursor: default; }
+.cf-box[data-missing="1"] { border-color: var(--cf-red); color: var(--cf-red); background: rgba(190, 40, 40, .12); animation: cf-box-nudge var(--cf-motion, .18s) ease-out 2; }
+@keyframes cf-box-nudge { 50% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .cf-box[data-missing="1"] { animation: none; } }
+
+/* ---------- the signer's own inputs, laid over the page ---------- */
+.cf-cell { position: absolute; box-sizing: border-box; display: grid; }
+.cf-cell input, .cf-cell select {
+  width: 100%; height: 100%; border: 1.5px solid var(--cf-primary); border-radius: 4px;
+  background: var(--cf-surface); font: inherit; font-size: 13px; padding: 0 4px; color: var(--cf-text);
+}
+.cf-cell input:focus-visible { outline: 2px solid var(--cf-focus, var(--cf-primary)); outline-offset: 1px; }
+.cf-cell .cf-check { width: 18px; height: 18px; justify-self: start; align-self: center; }
+.cf-cell[data-locked="1"] input, .cf-cell .cf-static { border-color: var(--cf-line); color: var(--cf-text-2); background: var(--cf-canvas); }
+/* A preset answer is printed on the paper, not typed into it: `AgreementService.sign` substitutes it and ignores
+   whatever the browser sends, so the overlay shows text where it shows nothing else. */
+.cf-cell .cf-static {
+  display: grid; align-content: center; padding: 0 4px; font-size: 12px; border: 1.5px solid var(--cf-line);
+  border-radius: 4px; background: var(--cf-canvas); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cf-cell small { font-size: 10px; color: var(--cf-text-2); }
+
+/* ---------- desk chrome ---------- */
+.cf-desk { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.cf-desk-side { display: grid; gap: 16px; position: sticky; top: calc(var(--cf-nav-h, 64px) + 16px); }
+.cf-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--cf-line-faint); }
+.cf-kind { border: 1px solid var(--cf-border-control); background: var(--cf-surface); color: var(--cf-text); border-radius: var(--cf-radius-pill); padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; min-height: 34px; }
+.cf-kind:hover { border-color: var(--cf-primary); }
+.cf-kind[aria-pressed="true"] { background: var(--cf-primary); border-color: var(--cf-primary); color: var(--cf-on-primary); }
+.cf-hint { padding: 0 16px 12px; font-size: 13px; color: var(--cf-text-2); }
+.cf-hint strong { color: var(--cf-text); }
+.cf-target { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--cf-text-2); margin-left: auto; }
+.cf-target select { height: 32px; font-size: 13px; padding: 0 8px; }
+
+.cf-party { border-top: 1px solid var(--cf-line-faint); padding: 12px 16px; display: grid; gap: 8px; }
+.cf-party:first-of-type { border-top: 0; }
+.cf-party-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.cf-party-name { font-weight: 700; }
+.cf-party-fields { display: flex; flex-wrap: wrap; gap: 4px; }
+.cf-party-fields button { border: 1px solid var(--cf-border-control); background: var(--cf-canvas); border-radius: var(--cf-radius-pill); padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; color: var(--cf-text-2); }
+.cf-party-fields button:hover { border-color: var(--cf-primary); color: var(--cf-primary); }
+.cf-party[data-mine="1"] { background: var(--cf-tile, rgba(13, 148, 136, .07)); }
+
+.cf-link-card { border: 1px solid var(--cf-primary); border-radius: var(--cf-radius); padding: 12px; background: var(--cf-canvas); display: grid; gap: 8px; }
+.cf-link-card code { word-break: break-all; font-size: 12px; }
+
+/* ---------- the checklist ---------- */
+.cf-check-list { list-style: none; margin: 0; padding: 0 16px 14px; display: grid; gap: 7px; font-size: 14px; }
+.cf-check-list li { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; }
+.cf-check-mark { font-weight: 800; }
+.cf-check-list li[data-ok="1"] .cf-check-mark { color: var(--cf-green); }
+.cf-check-list li[data-ok="0"] .cf-check-mark { color: var(--cf-amber); }
+
+/* ---------- the queue of parties ---------- */
+.cf-queue { list-style: none; margin: 0; padding: 0 16px 14px; display: grid; gap: 6px; }
+.cf-queue li { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.cf-queue .cf-queue-n { display: grid; place-content: center; width: 26px; height: 26px; border-radius: var(--cf-radius-full); background: var(--cf-canvas); border: 1px solid var(--cf-line); font-size: 12px; font-weight: 700; color: var(--cf-text-2); }
+.cf-queue li[data-status="signed"] .cf-queue-n { background: var(--cf-green); border-color: var(--cf-green); color: var(--cf-on-primary); }
+.cf-queue li[data-status="declined"] .cf-queue-n { background: var(--cf-red); border-color: var(--cf-red); color: var(--cf-on-primary); }
+.cf-queue li[data-mine="1"] { font-weight: 700; }
+.cf-queue .cf-queue-when { font-size: 12px; color: var(--cf-text-2); }
+
+/* ---------- the signature pad ----------
+   Two tabs, one outcome. `drawn` produces a PNG data URL, `typed` produces a name the service compares to the
+   one the host recorded; the canvas is hidden rather than removed so the pointer handlers keep their state. */
+.cf-sign-pad { display: grid; gap: 10px; padding: 0 16px 16px; }
+.cf-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--cf-line-faint); padding: 0 16px; }
+.cf-tab { border: 0; border-bottom: 2px solid transparent; background: none; padding: 10px 12px; font: inherit; font-size: 14px; font-weight: 600; color: var(--cf-text-2); cursor: pointer; }
+.cf-tab[aria-selected="true"] { color: var(--cf-primary); border-bottom-color: var(--cf-primary); }
+.cf-pad-wrap { position: relative; border: 1.5px solid var(--cf-border-control); border-radius: var(--cf-radius); background: var(--cf-surface); overflow: hidden; }
+.cf-pad-wrap canvas { display: block; width: 100%; height: 168px; touch-action: none; cursor: crosshair; }
+.cf-pad-rule { position: absolute; left: 16px; right: 16px; bottom: 44px; border-bottom: 1px solid var(--cf-line); pointer-events: none; }
+.cf-pad-word { position: absolute; left: 18px; bottom: 26px; font-size: 11px; color: var(--cf-text-2); pointer-events: none; }
+.cf-pad-wrap[data-empty="1"]::after {
+  content: attr(data-empty-text); position: absolute; inset: 0; display: grid; place-content: center;
+  color: var(--cf-placeholder, var(--cf-text-2)); font-size: 13px; pointer-events: none; padding: 16px; text-align: center;
+}
+.cf-typed { display: grid; gap: 6px; }
+.cf-pad-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* ---------- the code step ---------- */
+.cf-code { padding: 0 16px 16px; display: grid; gap: 12px; }
+.cf-otp { gap: 6px; }
+.cf-otp input { font-size: 13px; letter-spacing: .1em; text-align: center; max-width: 200px; }
+.cf-code-where { font-size: 13px; color: var(--cf-text-2); }
+.cf-countdown { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--cf-text); }
+
+/* ---------- ceremony page shell ----------
+   No nav bar chrome beyond the shared one, a narrower measure than the desk, and the document pinned above the
+   fold so a signer on a phone reads before they scroll past the act. */
+.cf-ceremony { display: grid; gap: 16px; max-width: 900px; margin: 0 auto; }
+.cf-ceremony-side { display: grid; gap: 16px; }
+.cf-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding: 12px 16px; }
+.cf-facts div { background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 8px 10px; }
+.cf-facts dt { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--cf-text-2); font-weight: 700; }
+.cf-facts dd { margin: 2px 0 0; font-weight: 700; font-size: 15px; }
+.cf-consent { padding: 0 16px 12px; font-size: 13px; line-height: 1.55; color: var(--cf-text-2); }
+.cf-consent-box { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; padding: 0 16px 14px; font-size: 14px; }
+.cf-consent-box input { width: 20px; height: 20px; margin-top: 2px; }
+
+.cf-steps { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px 0; font-size: 13px; color: var(--cf-text-2); }
+.cf-step { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.cf-step[data-done="1"] { color: var(--cf-green); }
+.cf-step[data-now="1"] { color: var(--cf-primary); }
+.cf-step-sep { color: var(--cf-line); }
+
+/* ---------- certificate + verify ---------- */
+.cf-cert { padding: 0 16px 16px; display: grid; gap: 6px; }
+.cf-cert-row { display: grid; grid-template-columns: 150px 1fr; gap: 12px; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--cf-line-faint); }
+.cf-cert-row:last-child { border-bottom: 0; }
+.cf-cert-row dt { color: var(--cf-text-2); font-weight: 700; }
+.cf-cert-row dd { margin: 0; word-break: break-word; }
+.cf-code-big { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 22px; font-weight: 800; letter-spacing: .12em; text-align: center; padding: 12px; background: var(--cf-canvas); border-radius: var(--cf-radius); border: 1px dashed var(--cf-line); }
+.cf-hash { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; color: var(--cf-text-2); }
+
+/* ---------- the list page ---------- */
+.cf-progress { display: inline-grid; grid-template-columns: repeat(var(--cf-steps, 3), 12px); gap: 3px; }
+.cf-progress i { width: 12px; height: 6px; border-radius: 2px; background: var(--cf-line); }
+.cf-progress i[data-done="1"] { background: var(--cf-green); }
+.cf-progress i[data-now="1"] { background: var(--cf-primary); }
+
+.cf-note { padding: 12px 16px; }
+/* The two spacing rules the list page needs and ops.css does not already carry. */
+.cf-docs-bar { margin-bottom: 12px; }
+.cf-chip-row { gap: 6px; margin-bottom: 12px; }
+.cf-warn-strip { border-left: 3px solid var(--cf-amber); }
+.cf-live-strip { border-left: 3px solid var(--cf-primary); }
+.cf-done-strip { border-left: 3px solid var(--cf-green); }
+.cf-dead-strip { border-left: 3px solid var(--cf-red); }
+
+/* ---------- responsive ----------
+   Under the desk's two columns, the side panel drops below the document. That is the wrong order for a host
+   choosing a field kind, so the toolbar is pulled above the pages with `order`, and the panel follows. */
+@media (max-width: 1000px) {
+  .cf-desk { grid-template-columns: 1fr; }
+  .cf-desk-side { position: static; }
+  .cf-desk-main { order: 2; }
+  .cf-desk-side { order: 1; }
+  .cf-desk-side .cf-card:first-child { order: -1; }
+}
+@media (max-width: 620px) {
+  .cf-cert-row { grid-template-columns: 1fr; gap: 2px; }
+  .cf-pad-wrap canvas { height: 190px; }
+  .cf-queue li { grid-template-columns: 26px 1fr; }
+  .cf-queue .cf-queue-when { grid-column: 2; }
+}
+
+@media print {
+  .cf-desk-side, .cf-toolbar, .cf-tabs, .cf-pad-actions, .cf-steps, #cf-nav, .cf-brandbar, .cf-actions-end { display: none !important; }
+  .cf-doc-page { border: 0; box-shadow: none; }
+}
+
+/* ---------- the ceremony's own parts ----------
+   None of these exist in ops.css because the back office has no use for them: a desk has tables, a ceremony has a
+   sequence. The brand bar is the first one, and it is not decoration — see views/partials/header.ejs. */
+.cf-brandbar {
+  max-width: 900px; margin: 0 auto; padding: 14px 16px 0; display: flex; align-items: baseline;
+  justify-content: space-between; gap: 12px;
+}
+.cf-brand { font-size: 18px; font-weight: 800; letter-spacing: -.01em; color: var(--cf-primary); }
+.cf-kicker { padding: 12px 16px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--cf-text-2); }
+.cf-title-gap { padding-top: 14px; }
+.cf-note-in { margin: 0 16px 12px; border-radius: var(--cf-radius); background: var(--cf-canvas); }
+.cf-note-actions { padding: 4px 16px 14px; margin: 0; }
+.cf-note-line { padding: 0 16px 16px; }
+.cf-actions-end { padding: 0 16px 6px; }
+.cf-error { padding: 0 16px 12px; color: var(--cf-red); font-size: 14px; font-weight: 600; }
+/* The desk's one line of feedback carries both news and complaints, because a page that opened a second place for
+   good news is a page whose two lines can disagree. Only the colour changes, and it changes to the system's green. */
+.cf-error[data-kind="ok"] { color: var(--cf-green); }
+/* The waiting queue's own line, which the script also writes: signed, or the reason the button is still closed. */
+#cf-sign-note { padding: 0 16px 6px; }
+.cf-code-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; max-width: 240px; }
+
+/* The fill-in list is the ceremony's form. It duplicates what is drawn on the page because a signer on a small
+   screen cannot always reach a box that sits under paragraph text; the two are the same field, by id. */
+.cf-field-list { display: grid; gap: 12px; padding: 4px 16px 14px; }
+.cf-field-item { display: grid; gap: 4px; background: var(--cf-canvas); border-radius: var(--cf-radius); padding: 10px 12px; }
+.cf-field-item label { display: grid; gap: 6px; font-size: 13px; }
+.cf-field-item[data-locked="1"] { border-left: 3px solid var(--cf-line); }
+/* The same complaint the box gets, in the list: the party reads the list on a phone, where a box on an image of a
+   page is small and the line under it is the thing they can actually tap. */
+.cf-field-item[data-missing="1"] { box-shadow: inset 3px 0 0 var(--cf-red); background: rgba(190, 40, 40, .07); }
+.cf-field-item[data-missing="1"] .cf-field-label { color: var(--cf-red); }
+.cf-field-item[data-required="1"] .cf-field-label::after { content: ' · required'; color: var(--cf-amber); font-size: 11px; font-weight: 700; }
+.cf-field-label { font-weight: 700; color: var(--cf-text); }
+
+/* A read-only value where a control would have been, on a document that has already been sent. */
+.cf-static { font-weight: 600; padding: 6px 0; }
+

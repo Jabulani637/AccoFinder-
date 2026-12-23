@@ -1,0 +1,107 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The copy link (docs/ops-lease-signing.md §4).
+
+    `AgreementService.copy()` answers for a token that is not a signing token: the executed document, its
+    certificate, and nothing else. There is no way back into the ceremony from here, which is the property that lets
+    a party keep a copy link without it also being a way to sign.
+
+    The certificate is read from `signing.agreement.certificate` — the same object `PdfDesk.appendCertificate()`
+    printed onto the last page of the PDF. Showing the stored object rather than re-deriving it is what stops the
+    page on screen and the page in the file from ever disagreeing.
+  */
+  const cert = certificate || agreement.certificate || null;
+  const rows = (cert && Array.isArray(cert.signers)) ? cert.signers : [];
+  const partiesArr = Array.isArray(parties) ? parties : [];
+  const shown = rows.length ? rows : partiesArr.map((p) => ({
+    position: p.position, name: p.name, roleLabel: p.roleLabel,
+    statusLine: p.signedAt ? `Signed ${fmt.dateTime(p.signedAt)}` : `Closed as ${p.status}`,
+    contact: '—', consent: '—', identity: '—', network: '—', device: '—', signatureSha256: '—',
+  }));
+  const digest = agreement.final_sha256 || (cert && cert.docDigest) || '';
+%>
+
+<div class="cf-ceremony">
+  <div class="cf-card cf-done-strip">
+    <div class="cf-card-sub cf-kicker">Executed document · read-only copy</div>
+    <h1 class="cf-card-title"><%= agreement.title %></h1>
+    <p class="cf-card-sub">
+      <code><%= agreement.ref %></code>
+      <% if (agreement.property_name || agreement.property_address) { %> · <%= [agreement.property_name, agreement.property_address].filter(Boolean).join(', ') %><% } %>
+      · signed <%= fmt.dateTime(agreement.completed_at) %>
+    </p>
+
+    <dl class="cf-facts">
+      <% if (agreement.rent_zar) { %><div><dt>Monthly rent</dt><dd><%= fmt.money(agreement.rent_zar) %></dd></div><% } %>
+      <% if (agreement.deposit_zar) { %><div><dt>Deposit</dt><dd><%= fmt.money(agreement.deposit_zar) %></dd></div><% } %>
+      <% if (agreement.starts_on) { %><div><dt>Starts</dt><dd><%= fmt.date(agreement.starts_on) %></dd></div><% } %>
+      <% if (agreement.ends_on) { %><div><dt>Ends</dt><dd><%= fmt.date(agreement.ends_on) %></dd></div><% } %>
+      <div><dt>Pages</dt><dd><%= agreement.page_count %></dd></div>
+    </dl>
+
+    <div class="cf-note-actions row wrap">
+      <a class="cf-btn cf-btn-success" href="<%= documentUrl %>">Download the signed PDF</a>
+      <a class="cf-btn cf-btn-ghost" href="/verify?code=<%= encodeURIComponent(verifyCode || '') %>">Check this certificate</a>
+    </div>
+    <p class="cf-note small muted">
+      This link is read-only. It cannot be used to sign, and it is replaced the moment the host issues a new one —
+      which is also what makes an old, forwarded copy stop working.
+    </p>
+  </div>
+
+  <% /* ---------- the certificate, on screen ---------- */ %>
+  <div class="cf-card">
+    <div class="cf-card-title">Certificate of completion</div>
+    <div class="cf-card-sub">
+      The same page is printed at the end of the PDF. What follows is assembled from the audit trail, not typed in.
+    </div>
+
+    <div class="cf-code-big" aria-label="Verification code"><%= verifyCode || (cert && cert.verifyCode) || '—' %></div>
+
+    <dl class="cf-cert">
+      <div class="cf-cert-row"><dt>Document</dt><dd><%= agreement.title %><% if (cert && cert.kindLabel) { %> · <%= cert.kindLabel %><% } %></dd></div>
+      <div class="cf-cert-row"><dt>Reference</dt><dd><%= (cert && cert.ref) || agreement.ref %></dd></div>
+      <% if (cert && cert.property) { %><div class="cf-cert-row"><dt>Property</dt><dd><%= cert.property %></dd></div><% } %>
+      <% if (cert && cert.term) { %><div class="cf-cert-row"><dt>Tenancy</dt><dd><%= cert.term %></dd></div><% } %>
+      <% if (cert && cert.ownerName) { %><div class="cf-cert-row"><dt>Owner</dt><dd><%= cert.ownerName %></dd></div><% } %>
+      <div class="cf-cert-row"><dt>Completed</dt><dd><%= fmt.dateTime(agreement.completed_at) %></dd></div>
+      <% if (cert && cert.hostNote) { %><div class="cf-cert-row"><dt>Note from the host</dt><dd><%= cert.hostNote %></dd></div><% } %>
+      <div class="cf-cert-row"><dt>Original paper</dt><dd class="cf-hash"><%= (cert && cert.sourceSha256) || agreement.source_sha256 || 'not recorded' %></dd></div>
+      <div class="cf-cert-row"><dt>Signed document</dt><dd class="cf-hash"><%= digest || 'not recorded' %></dd></div>
+      <% if (cert && cert.retentionYears) { %>
+        <div class="cf-cert-row"><dt>Kept until</dt><dd><%= cert.retentionYears %> years after completion, then deleted with its trail</dd></div>
+      <% } %>
+    </dl>
+    <p class="cf-note small muted">
+      The two digests above are why the file can be checked later: recompute the SHA-256 of the PDF you are holding
+      and compare it to “signed document”. A single changed byte moves it completely.
+    </p>
+  </div>
+
+  <% /* ---------- one block per party ---------- */ %>
+  <% for (const s of shown) { %>
+    <div class="cf-card">
+      <div class="cf-card-title"><%= s.position %>. <%= s.name %> <span class="small muted"><%= s.roleLabel || '' %></span></div>
+      <dl class="cf-cert">
+        <div class="cf-cert-row"><dt>Signature</dt><dd><%= s.statusLine %></dd></div>
+        <div class="cf-cert-row"><dt>Contact on record</dt><dd><%= s.contact %></dd></div>
+        <div class="cf-cert-row"><dt>Identity</dt><dd><%= s.identity %></dd></div>
+        <div class="cf-cert-row"><dt>Network</dt><dd><%= s.network %></dd></div>
+        <div class="cf-cert-row"><dt>Device</dt><dd><%= s.device %></dd></div>
+        <div class="cf-cert-row"><dt>Mark digest</dt><dd class="cf-hash"><%= s.signatureSha256 %></dd></div>
+        <div class="cf-cert-row"><dt>Consent</dt><dd><%= s.consent %></dd></div>
+      </dl>
+    </div>
+  <% } %>
+
+  <% if (agreement.void_note) { %>
+    <div class="cf-card cf-warn-strip">
+      <div class="cf-card-title">Voided</div>
+      <p class="cf-note"><%= agreement.void_note %></p>
+    </div>
+  <% } %>
+</div>
+
+<%- include('partials/footer') %>

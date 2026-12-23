@@ -1,0 +1,92 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The platform seat's offer page (docs/ops-stage-3-staff-register.md §7). Public, because the 48-hex link is the
+    credential that was handed over — the same shape as `/invite/:token` and `/agency-invite/:token`.
+
+    What this page deliberately does not have is a name-and-password form. Shape 3 of plan §2 attaches an account
+    that already exists rather than minting one, because `User::INVITED_ROLES` is manager|housekeeper|agency and
+    widening it would let any service holding the shared `CF_INTERNAL_SECRET` create back-office staff. So a signed
+    out visitor is sent to sign in *with the invited mailbox* and come back, and the POST only ever runs against a
+    validated session: `StaffRegisterService.accept()` reads the account, never this page, for who the seat is for.
+  */
+  const bundleLabel = { moderator: 'a Moderator', support: 'a Support reviewer', accounts: 'an Accounts clerk' };
+  const who = user ? (user.full_name || user.email) : null;
+  const matches = user && String(user.email || '').toLowerCase() === String(invite.work_email || '').toLowerCase();
+%>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>Join the AccoFinder team</h1>
+      <p class="muted">
+        <strong><%= invite.invited_name || 'An owner of AccoFinder' %></strong> has invited
+        <strong><%= invite.full_name %></strong> (<code><%= invite.work_email %></code>) onto the platform's own
+        staff register as <%= bundleLabel[invite.role_bundle] || invite.role_bundle %>.
+        <% /* A tag opened inside an expression does not evaluate, so the two optional lines below are printed by
+               their own conditionals rather than by a template literal that embeds them. */ %>
+        <% if (invite.title) { %><span class="small"><%= invite.title %></span><br><% } %>
+        <% if (invite.department) { %><span class="small muted"><%= invite.department %></span><% } %>
+      </p>
+
+      <% if (error) { %>
+        <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+      <% } %>
+
+      <p class="small muted">
+        This invitation expires on <strong><%= fmt.date(invite.expires_at) %></strong>
+        (<%= Number(invite.days_left) %> day<%= Number(invite.days_left) === 1 ? '' : 's' %> left). It is not a job
+        offer and it is not a mail: the link you were given is the only copy, and nothing has been sent to you.
+      </p>
+
+      <section>
+        <div class="cf-card-title">The desks this invitation opens</div>
+        <p class="small muted">
+          Tokens, not a role word. An owner can change this list later, and pausing the seat closes all of it until
+          the seat is resumed.
+        </p>
+        <div class="row wrap">
+          <% for (const word of tokens) { %><span class="cf-chip"><%= word %></span><% } %>
+          <% if (!tokens.length) { %><span class="muted small">none recorded</span><% } %>
+        </div>
+      </section>
+
+      <hr class="cf-divider">
+
+      <% if (!user) { %>
+        <p class="muted">
+          Accepting takes an AccoFinder account. <strong>Sign in with <code><%= invite.work_email %></code></strong>
+          and return here — a seat is written for the account that accepts, and an invitation sent to the wrong
+          mailbox cannot become one for whoever happens to hold the link.
+        </p>
+        <div class="row wrap">
+          <a class="cf-btn cf-btn-primary" href="<%= loginUrl %>">Sign in and come back</a>
+          <a class="cf-btn" href="<%= config.martUrl %>/">Marketplace</a>
+        </div>
+      <% } else { %>
+        <p class="muted">
+          You are signed in as <strong><%= who %></strong>.
+          <% if (matches) { %>
+            That is the invited address, so the seat will be yours.
+          <% } else { %>
+            It is <em>not</em> the invited address (<code><%= invite.work_email %></code>), so accepting will be
+            refused. Switch account first.
+          <% } %>
+        </p>
+        <form method="post" action="/staff-invite/<%= invite.token %>" class="cf-form">
+          <div class="cf-form-actions">
+            <button class="cf-btn cf-btn-primary" type="submit">Accept and open my seat</button>
+            <a class="cf-btn" href="<%= config.accountUrl %>/login?next=<%= encodeURIComponent(config.selfUrl + '/staff-invite/' + invite.token) %>">Switch account</a>
+          </div>
+        </form>
+        <p class="small muted">
+          Accepting gives you a seat on the platform register. It does not grant you the permanent account's
+          authority: role changes, invitations, token lists and endings belong to the owner tier.
+        </p>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

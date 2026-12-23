@@ -40,7 +40,7 @@ class RoleApplicationController extends Controller {
       heading: 'Tell us about yourself and the place',
       blurb: 'AccoFinder is a small platform with a real person on the review end. Two things are asked for: an identity number, and one document that shows you may let the place. Approval is once per account — the listing itself is reviewed separately when you publish it.',
       privacy: 'The document is stored by the account service, not on this site, and is shown only to the reviewer comparing it against your name.',
-      success: 'Your application is with us. You will hear by email — usually within two working days.',
+      success: 'Your application is with us. A decision usually lands within %SLA%, and we email you either way.',
       draft: 'Saved. Nothing has been sent yet; come back to finish it whenever you like.',
       granted: 'You are approved: the hosting portal is open.',
     },
@@ -80,7 +80,11 @@ class RoleApplicationController extends Controller {
       activeNav: 'profile',
       available,
       user,
-      desks: ['host', 'provider'].map((kind) => RoleApplicationController.deskState(kind, (applications || {})[kind], user)),
+      // ?sent=host arrives from the submit redirect, and is the only thing that turns this page from a status
+      // read into the confirmation the member asked for. Anything else in the parameter is ignored, not echoed.
+      sent: ['host', 'provider'].includes(String(req.query.sent || '')) ? String(req.query.sent) : '',
+      desks: ['host', 'provider'].map((kind) => RoleApplicationController.deskState(
+        kind, (applications || {})[kind], user, this.config.roleSlaHours)),
     });
   }
 
@@ -112,7 +116,13 @@ class RoleApplicationController extends Controller {
       const result = await this.submitBoth(req);
       const status = (result.application || {}).status;
       const granted = status === 'approved' && !asDraft;
-      req.flash && req.flash('success', granted ? copy.granted : (asDraft ? copy.draft : copy.success));
+      const sent = !asDraft && status === 'pending';
+      req.flash && req.flash('success', granted ? copy.granted
+        : (asDraft ? copy.draft : copy.success.replace('%SLA%', RoleApplicationController.slaWords(this.config.roleSlaHours))));
+      // A submit that landed is not the same moment as a form reload. Sending the member to their own status
+      // page — which now prints "Sent, reference #123, decision expected by 14:30" — is the difference between
+      // "it went somewhere" and a page that looks exactly like the form they just filled in.
+      if (sent) return res.redirect(303, `/desk-applications?sent=${kind}`);
       // An approved host asked for the portal, so that is where the button goes. A provider's approved
       // destination is their own desk, and until the provider pages move (§10) that is still the mart.
       return res.redirect(303, granted ? RoleApplicationController.deskHref(kind, this.config) : copy.path);
@@ -219,7 +229,7 @@ class RoleApplicationController extends Controller {
       values: DeskApplication.values(kind, extra.values || application, { legal_name: user.fullName }),
       errors: extra.errors || {},
       sealed,
-      desk: RoleApplicationController.deskState(kind, desk, user),
+      desk: RoleApplicationController.deskState(kind, desk, user, this.config.roleSlaHours),
       applyUrl: `/api/desk-applications/${kind}`,
       formAction: copy.path,
       draftAction: `${copy.path}?save=draft`,
@@ -239,7 +249,11 @@ class RoleApplicationController extends Controller {
    * @returns {{kind: string, word: string, state: string, label: string, note: string, maySubmit: boolean,
    *   granted: boolean, open: boolean, requestedItem: string, reason: string, href: string}}
    */
-  static deskState(kind, desk, user) {
+  /**
+   * @param {number} slaHours the `CF_ROLE_SLA_HOURS` of the deployment, so the promise the member reads and
+   *        the deadline the reviewer sees are the same number rather than two copies of a guess.
+   */
+  static deskState(kind, desk, user, slaHours = 3) {
     const state = (desk && desk.state) || 'not_started';
     const application = (desk && desk.application) || null;
     const held = kind === 'host' ? Boolean(user && user.canHost) : Boolean(user && user.canProvide);
@@ -249,10 +263,16 @@ class RoleApplicationController extends Controller {
     // because one sentence printed in one place is the difference between "declined" and a refusal a member
     // can act on. `/desk-applications` promises it is on the card; this is where the promise is kept.
     const reason = (application && application.reason) || '';
+    const submittedAt = application && application.submitted_at ? new Date(application.submitted_at) : null;
+    // Only an open application has a deadline. A draft is waiting on the member, and a decided row has no
+    // reason to be counted against a clock it already met.
+    const dueAt = submittedAt && ['pending', 'action_required'].includes(state)
+      ? new Date(submittedAt.getTime() + Math.max(1, Number(slaHours) || 3) * 3600e3)
+      : null;
     const LABEL = {
       not_started: ['Not applied', 'Nobody has reviewed you for this yet.'],
       draft: ['Draft', 'Saved, not sent. Nothing is reviewed until you submit it.'],
-      pending: ['With a reviewer', 'We are looking at it. You will get an email either way.'],
+      pending: ['With a reviewer', `We are looking at it. A decision usually lands within ${RoleApplicationController.slaWords(slaHours)}; you will get an email either way.`],
       action_required: ['One thing missing', 'A reviewer asked for something before they can decide.'],
       approved: ['Approved', 'The desk is open on your account.'],
       declined: ['Declined', 'We could not approve this one.'],
@@ -278,11 +298,48 @@ class RoleApplicationController extends Controller {
       // through, and the button appears on its own a minute later. The flags stay in the test for the
       // accounts that hold a desk this record does not describe.
       granted: state === 'approved' || held,
+      // The wait made legible: the member's own reference, the hour it started, and the hour it is due. A
+      // pending application with no clock on it is the reason people submit the same form twice.
+      ref: application && application.id ? String(application.id) : '',
+      submittedLabel: RoleApplicationController.clockOf(submittedAt),
+      dueLabel: RoleApplicationController.dueOf(dueAt),
+      slaWords: RoleApplicationController.slaWords(slaHours),
       // The member's own record, for the screens that show what they sent. account already stripped the
       // sealed number from it (`toMemberArray`), so there is nothing here that was ever secret.
       application,
       href: RoleApplicationController.pathOf(kind),
     };
+  }
+
+  /** "14:30" in the browser's own zone, or '' when there is no timestamp to show. */
+  static clockOf(at) {
+    if (!(at instanceof Date) || Number.isNaN(at.getTime())) return '';
+    return at.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /**
+   * The due line on a member's own card: what is left while it is open, and the honest word once it is not.
+   * Saying "this one is late" beats letting a reviewer's silence read as a slow yes.
+   */
+  static dueOf(due) {
+    if (!(due instanceof Date) || Number.isNaN(due.getTime())) return '';
+    const mins = Math.round((due.getTime() - Date.now()) / 60000);
+    if (mins <= 0) return `This is taking longer than we promised — over due by ${mins <= -60 ? `${Math.round(-mins / 60)} h` : `${-mins} min`}. Email support@accofinder.com and we will chase it.`;
+    const left = mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
+    return `Decision expected by ${RoleApplicationController.clockOf(due)} (about ${left} from now).`;
+  }
+
+  /**
+   * The wait in a member's words, from the same number the reviewer's clock is built on.
+   *
+   * `CF_ROLE_SLA_HOURS` is a deadline, and a member is not promised a deadline. The lower bound is two thirds of
+   * it — the formula `services/account/src/Services/RoleApplicationService.php` already prints in its mail — so the
+   * form's flash, the desk card, the portal door and the inbox say one sentence about one wait instead of four.
+   */
+  static slaWords(hours) {
+    const h = Math.max(1, Number(hours) || 3);
+    if (h <= 1) return 'the same hour';
+    return `${Math.max(1, Math.round(h * 0.66))}-${h} hours`;
   }
 
   /** Where an approved member goes next. Portal for a host; the provider desk is still on the mart (§10). */

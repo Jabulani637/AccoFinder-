@@ -7,6 +7,13 @@
     { href: '/listings', label: 'Listings', key: 'listings', hint: 'manage & submit' },
     { href: '/listings/new', label: 'New listing', key: 'new', hint: 'create a draft' },
     { href: '/applications', label: 'Applications', key: 'applications', hint: 'accept or decline' },
+    /* Lease signing sits with the decision that creates a lease, not with `My providers`: a residential lease is
+       the paperwork an accepted application turns into, and a host hunting for it is thinking about the tenant they
+       just approved. Hidden on a build where CF_SIGNING_ENABLED=0, because Portal.js never registers /leases there
+       and a rail that offers a 404 is worse than a rail one tile shorter. */
+    ...(typeof signingEnabled === 'undefined' || signingEnabled
+      ? [{ href: '/leases', label: 'Lease signing', key: 'leases', hint: 'send & sign' }]
+      : []),
     { href: '/housing', label: 'Housing', key: 'housing', hint: 'buildings & rooms' },
     { href: '/housing/allocations', label: 'Allocations', key: 'allocations', hint: 'place & move residents' },
     { href: '/housing/tenants', label: 'Residents', key: 'tenants', hint: 'who lives where' },

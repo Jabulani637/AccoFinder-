@@ -150,3 +150,9 @@
 .cf-sticky { position: sticky; top: calc(var(--cf-nav-h) + 16px); }
 
 .cf-warning { background: var(--cf-amber-tint); color: var(--cf-amber); border-radius: var(--cf-radius); padding: 10px 12px; margin: 0 16px 12px; font-size: 13px; font-weight: 600; }
+
+/* The review clock on an open application. Late is red because the member was given a number, and this is the
+   only place anybody can see that the number was missed. */
+.cf-due { display: block; margin-top: 2px; font-size: 11px; color: var(--ops-text-3, inherit); white-space: nowrap; }
+li .cf-due, td .cf-due { display: inline; margin-left: 6px; }
+.cf-due-late { color: #b3261e; font-weight: 700; }

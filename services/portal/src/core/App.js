@@ -26,7 +26,23 @@ class App {
     const app = this.server;
     app.disable('x-powered-by');
     app.set('view engine', 'ejs');
-    app.set('views', this.config.paths.views);
+    /**
+     * Two view roots, own pages first.
+     *
+     * The lease desk is one markup (`shared/ui/views/leases/`) rendered by two services: ops at `/agreements` and
+     * this console at `/leases`. A second copy here would drift the first time a box moved, and a host who signed a
+     * lease off a page two teams maintain separately is a dispute waiting for a witness. So the templates live with
+     * the script and sheet that drive them (`shared/ui/signing/`), and this array is what lets a view that says
+     * `include('partials/header')` find *this* service's partial rather than ops'.
+     *
+     * EJS resolves an include against the including file's directory first and then down the `views` list, which is
+     * the whole mechanism: `shared/ui/views/leases/desk.ejs` has no `partials/` beside it, so its header resolves
+     * to `services/portal/src/views/partials/header.ejs` and the page wears portal's chrome. Measured on a running
+     * Express instance (docs/ops-lease-signing.md §6), not inferred from EJS's documentation.
+     *
+     * Portal's own root stays first so a shared name can never shadow a page this service already owns.
+     */
+    app.set('views', [this.config.paths.views, this.config.paths.sharedViews]);
     app.use(express.json({ limit: '128kb' }));
     app.use(express.urlencoded({ extended: true, limit: '256kb' }));
     app.use(cookieParser());
@@ -71,6 +87,62 @@ class App {
         if (days < 30) return `${days} d ago`;
         return d.toISOString().slice(0, 10);
       },
+      /**
+       * `fmt.dateTime` with a capital T — the name the shared lease views call.
+       *
+       * The portal's house word has always been `datetime`, and thirty pages use it. Rather than fork the views or
+       * rewrite their timestamps, the second spelling points at the first, and the difference in output is the one
+       * worth keeping: this service prints `2026-12-20 14:07 UTC` where ops prints server-local. On an audit trail
+       * that answers "who opened this lease, from where, when", a zone named in the string beats a zone assumed, and
+       * a signature dispute is exactly the case where a host's clock and the platform's must not be quietly merged.
+       * One formatter, two spellings, so the two desks cannot drift into two facts.
+       */
+      dateTime(value) {
+        return this.datetime(value);
+      },
+      /**
+       * A query string from the parameters that matter, dropping the empty ones.
+       *
+       * `shared/ui/views/leases/list.ejs` builds its status chips with this. It returns the `?…` tail and no path,
+       * which is what lets one template make a working link for a console mounted at `/agreements` and a desk
+       * mounted at `/leases`: the browser keeps the path it is already on. Same rule as ops'
+       * `core/ViewHelpers.qs`, including the part where an empty value is removed rather than sent as `?status=`,
+       * because a chip that reads `?status=` is a filter that no longer says what it filters.
+       */
+      qs(params = {}) {
+        const usp = new URLSearchParams();
+        for (const [key, value] of Object.entries(params)) {
+          if (value === undefined || value === null || value === '') continue;
+          usp.append(key, String(value));
+        }
+        const out = usp.toString();
+        return out ? `?${out}` : '';
+      },
+      /**
+       * JSON for a `<script type="application/json">` block the page's own script reads back — the desk's seed.
+       *
+       * This is the one place `<%=` must not be used: inside a script element the browser takes the text raw, so
+       * EJS's entity escaping would reach `JSON.parse` as `&quot;` and throw. What does have to happen is
+       * neutralising what can end the element early. A lease title is typed by a host, and a title containing
+       * `</script>` would otherwise close the block and run the rest of the page as code — on the page that places
+       * signature boxes on a lease. `<` and `>` become JSON unicode escapes, which parse back to the same
+       * characters, and U+2028/U+2029 go the same way because an engine that reads them as a line break reports the
+       * whole block as a syntax error instead of handing over data. Ops' `ViewHelpers.scriptJson` is word for word
+       * this rule; two implementations of an escape is one too many, and this is the reason the desk script lives in
+       * `shared/ui` rather than being rewritten per service.
+       */
+      scriptJson(value) {
+        let out = '';
+        try {
+          out = JSON.stringify(value === undefined ? null : value);
+        } catch {
+          return 'null';
+        }
+        return out
+          .replace(/[<>]/g, (c) => (c === '<' ? '\\u003c' : '\\u003e'))
+          .split(String.fromCharCode(0x2028)).join('\\u2028')
+          .split(String.fromCharCode(0x2029)).join('\\u2029');
+      },
       truncate(value, max = 160) {
         const text = String(value ?? '');
         return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -84,6 +156,14 @@ class App {
     Object.assign(this.server.locals, {
       fmt,
       serviceName: config.service,
+      /**
+       * Whether this deployment offers the lease desk at all, read by `partials/sidebar.ejs` so a host on a
+       * signing-off install is not offered a tile that lands on a 404. It lives here rather than on each render
+       * because the rail is drawn by every page in the service, and a switch the nav reads has to be a property of
+       * the service rather than of the thirty controllers that draw it. `Portal.js` refuses the routes themselves;
+       * this only stops the console advertising a door it has shut.
+       */
+      signingEnabled: config.signing.enabled,
       selfUrl: config.urls.self,
       accountUrl: config.urls.account,
       chatWebUrl: config.urls.chatWeb,

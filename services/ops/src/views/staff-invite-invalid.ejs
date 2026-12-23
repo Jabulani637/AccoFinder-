@@ -1,0 +1,25 @@
+<%- include('partials/header') %>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>This invitation is not open</h1>
+      <% /* One sentence for four states — never issued, already used, withdrawn, past its deadline — because the page
+             is reachable by anybody holding a 48-character link and the register is the platform's own staff list.
+             Distinguishing them would let a link be walked to learn who AccoFinder invited into its back office and
+             whether they turned up. `StaffRegisterService.accept()` answers the same way for the same reason, and
+             `preview()` is where the rule is kept so the read and the write cannot disagree. */ %>
+      <p class="muted">
+        A platform invitation is single-use and it expires. Ask whoever hired you to send a new one — the register
+        shows them the state of every offer they have made.
+      </p>
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn" href="<%= config.accountUrl %>/login">Sign in</a>
+        <a class="cf-btn" href="<%= config.martUrl %>">AccoFinder</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

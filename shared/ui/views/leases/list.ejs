@@ -1,0 +1,160 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The lease signing list (docs/ops-lease-signing.md §2).
+
+    Ordered so the live work is at the top and finished documents fall to the bottom — `AgreementRepo.list` does that
+    with `ORDER BY (a.status = 'completed')`, and this page says so out loud rather than leaving the host to infer it
+    from where things happened to land.
+
+    The filter chips count from the rows already in hand (`counts` comes from `#tally`), which means they describe
+    *this* page of up to 80 documents. That is deliberate and it is stated under the table: a chip that counted with
+    SQL would need six more queries to put a number on a screen that is a convenience, and a number that quietly
+    disagrees with the rows beneath it is worse than no number.
+  */
+  const isLive = (row) => row.status === 'sent' || row.status === 'in_review';
+  // The list rows carry their own counts, so the sentence is made here rather than asking `detail()` per row.
+  const progressOf = (row) => {
+    const done = Number(row.signed_count != null ? row.signed_count : row.done_count) || 0;
+    const total = Number(row.signer_count) || 0;
+    if (!total) return 'no parties yet';
+    return `${done} of ${total} signed`;
+  };
+  const strip = { draft: '', in_review: 'cf-live-strip', sent: 'cf-live-strip', completed: 'cf-done-strip', void: 'cf-dead-strip', expired: 'cf-warn-strip' };
+  const pending = agreements.filter(isLive).length;
+  const mine = agreements.filter((r) => r.origin === 'template').length;
+%>
+
+<div class="cf-page-head">
+  <div>
+    <h1 class="cf-page-title">Lease signing</h1>
+    <p class="muted">
+      Upload your own PDF or generate the AccoFinder residential lease, place the boxes, and send each party a
+      private link. Nobody needs an account to sign.
+    </p>
+  </div>
+  <a class="cf-btn cf-btn-primary" href="<%= deskBase %>/new">New document</a>
+</div>
+
+<% if (error) { %>
+  <div class="cf-card cf-flash cf-flash-error" role="alert"><%= error %></div>
+<% } %>
+<% if (notice) { %>
+  <div class="cf-card cf-flash cf-flash-success" role="status"><%= notice %></div>
+<% } %>
+<% if (!enabled) { %>
+  <div class="cf-card cf-flash cf-flash-warn">
+    Lease signing is switched off on this deployment (<code>CF_SIGNING_ENABLED=0</code>), so no new document can be
+    sent. Existing signed leases stay downloadable.
+  </div>
+<% } %>
+
+<div class="cf-search-bar cf-docs-bar">
+  <form method="get" action="<%= deskBase %>" class="cf-inline-form">
+    <% if (status && status !== 'all') { %><input type="hidden" name="status" value="<%= status %>"><% } %>
+    <input class="cf-input" type="search" name="q" value="<%= q %>" placeholder="Title, reference or property" aria-label="Search documents">
+    <button class="cf-btn" type="submit">Search</button>
+    <% if (q) { %><a class="cf-btn cf-btn-ghost" href="<%= fmt.qs({ status: status === 'all' ? '' : status }) %>">Clear</a><% } %>
+  </form>
+</div>
+
+<div class="row wrap cf-chip-row">
+  <% for (const word of statuses) { %>
+    <% const on = word === status; %>
+    <a class="cf-kind" aria-pressed="<%= on ? 'true' : 'false' %>"
+       href="<%= fmt.qs({ status: word === 'all' ? '' : word, q: q }) %>">
+      <%= statusLabels[word] || (word === 'all' ? 'All' : word) %>
+      <span class="small"><%= counts[word] == null ? '' : counts[word] %></span>
+    </a>
+  <% } %>
+</div>
+
+<div class="cf-card cf-ops-section">
+  <div class="cf-card-title"><%= agreements.length %> document<%= agreements.length === 1 ? '' : 's' %></div>
+  <div class="cf-card-sub">
+    <%= pending %> awaiting a signature · <%= mine %> generated from the AccoFinder lease
+    · newest activity first, completed documents last
+  </div>
+
+  <% if (!agreements.length) { %>
+    <div class="cf-empty">
+      <p><strong><%= q || status !== 'all' ? 'Nothing matches that filter.' : 'No documents yet.' %></strong></p>
+      <p class="muted small">
+        <% if (q || status !== 'all') { %>
+          <a href="<%= deskBase %>">Show everything</a> — a search over titles, references and property names only reads
+          this landlord's file.
+        <% } else { %>
+          Start with <a href="<%= deskBase %>/new?origin=template">the built-in lease</a>, or
+          <a href="<%= deskBase %>/new?origin=upload">attach a PDF you already have</a>.
+        <% } %>
+      </p>
+    </div>
+  <% } else { %>
+    <div class="cf-table-wrap">
+      <table class="cf-table">
+        <thead>
+          <tr>
+            <th>Document</th>
+            <th>Property</th>
+            <th>Parties</th>
+            <th class="cf-num">Rent</th>
+            <th>Term</th>
+            <th>Updated</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% for (const row of agreements) { %>
+            <tr class="<%= strip[row.status] ? strip[row.status] : '' %>">
+              <td>
+                <a class="cf-row-title" href="<%= deskBase %>/<%= row.id %>"><%= fmt.truncate(row.title, 70) %></a>
+                <div class="small muted">
+                  <code><%= row.ref %></code> · <%= kindLabels[row.kind] || row.kind %>
+                  · <%= row.origin === 'template' ? 'generated' : 'uploaded PDF' %>
+                  <% if (row.page_count) { %> · <%= row.page_count %> page<%= Number(row.page_count) === 1 ? '' : 's' %><% } %>
+                </div>
+              </td>
+              <td>
+                <%= row.property_name || '—' %>
+                <% if (row.property_address) { %><div class="small muted"><%= fmt.truncate(row.property_address, 46) %></div><% } %>
+              </td>
+              <td>
+                <span class="cf-chip <%= row.status === 'completed' ? 'cf-chip-best' : (row.status === 'draft' ? 'cf-chip-muted' : '') %>">
+                  <%= statusLabels[row.status] || row.status %>
+                </span>
+                <div class="small muted"><%= progressOf(row) %></div>
+              </td>
+              <td class="cf-num"><%= row.rent_zar ? fmt.money(row.rent_zar) : '—' %></td>
+              <td class="small">
+                <%= row.starts_on ? fmt.date(row.starts_on) : '—' %>
+                <span aria-hidden="true">→</span> <%= row.ends_on ? fmt.date(row.ends_on) : '—' %>
+                <% if (isLive(row) && row.expires_at) { %>
+                  <div class="small muted">link ends <%= fmt.date(row.expires_at) %></div>
+                <% } %>
+              </td>
+              <td class="small muted"><%= fmt.ago(row.updated_at) %></td>
+              <td class="cf-num">
+                <a class="cf-btn cf-btn-sm" href="<%= deskBase %>/<%= row.id %>">
+                  <%= row.status === 'completed' ? 'Open' : 'Continue' %>
+                </a>
+              </td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+    <div class="cf-note small muted">
+      Counts are for the <%= agreements.length %> document<%= agreements.length === 1 ? '' : 's' %> listed here
+      (the desk reads up to 80, newest activity first).
+    </div>
+  <% } %>
+</div>
+
+<p class="small muted">
+  A signature on AccoFinder is an electronic agreement under the ECTA (act 25 of 2002), sections 12–15 and 17. Each
+  executed document keeps an audit trail and a certificate page, and is retained for <%= retentionYears %> years.
+  Questions: <a href="mailto:<%= supportEmail %>"><%= supportEmail %></a>.
+</p>
+
+<%- include('partials/footer') %>

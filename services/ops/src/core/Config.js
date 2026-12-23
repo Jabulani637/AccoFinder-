@@ -124,8 +124,109 @@ class Config {
     this.inboxIntervalMs = Math.max(0, this.int('CF_INBOX_INTERVAL_MS', 60000));
     this.inboxStaleHours = Math.max(1, this.int('CF_INBOX_STALE_HOURS', 48));
     this.inboxRetentionDays = Math.max(1, this.int('CF_INBOX_RETENTION_DAYS', 90));
+    /**
+     * The staff register's per-desk gate (docs/ops-stage-3-staff-register.md §6), three-valued for one reason:
+     * twenty-seven routes on this host answer a tier question today, and a two-valued switch would make landing
+     * the code the same act as changing all twenty-seven answers.
+     *
+     * `off` is the shipped default, so applying the migration and deploying the build change nothing — the gate is
+     * not consulted. `shadow` computes the seat answer on every gated request and *lets the request through*,
+     * logging `staff_gate shadow refuse` with the method, path, user, desk and the token it lacked (the literal
+     * lives in `core/SessionAuth.js`); that log is the artefact
+     * to read before switching it on, because "who would I have locked out, and on which tab" is not a question
+     * anybody can answer from a route table. `enforce` refuses.
+     *
+     * An unrecognised value falls back to `off` rather than to `enforce`, deliberately: a typo in an App Setting
+     * must not be the reason the platform cannot reach its own back office.
+     */
+    this.staffGate = (() => {
+      const asked = this.str('CF_STAFF_GATE', 'off').trim().toLowerCase();
+      return ['off', 'shadow', 'enforce'].includes(asked) ? asked : 'off';
+    })();
+    /**
+     * How long a platform invitation stays followable. Every other invite in this estate is permanent until it is
+     * consumed — `ops.member.token` is nulled on accept and carries no deadline — and this one departs from that
+     * on purpose: a stale landlord-manager invite opens a building team, a stale staff invite opens the back
+     * office. Bounded at 365 because a desk decision measured in weeks should not be settable to "next year" from
+     * a form.
+     */
+    this.staffInviteDays = Math.min(Math.max(this.int('CF_STAFF_INVITE_DAYS', 30), 1), 365);
+    /**
+     * How long a seat read may be held, and 0 means never. The brief's promise for this axis is that "withdrawing
+     * a tab takes effect on the next click" (§3.1), which is exactly what the 60-second identity card above does
+     * not offer, so caching the seat would trade away the one property the register exists to add. The ceiling is
+     * a minute: past that the register is slower than the door it sits behind, which defeats the point.
+     */
+    this.staffSeatTtlMs = Math.min(Math.max(this.int('CF_STAFF_SEAT_TTL_MS', 0), 0), 60000);
     this.storageDir = this.str('CF_STORAGE_DIR', path.join(this.rootDir, 'storage'));
     this.documentMaxBytes = this.int('CF_DOCUMENT_MAX_BYTES', 10 * 1024 * 1024);
+
+    /**
+     * Lease signing (docs/ops-lease-signing.md).
+     *
+     * The bytes live beside the compliance vault but under their own folder, because a signed lease must
+     * outlive the property it was written about and a sweep of a property's documents must not be able to
+     * destroy evidence.
+     *
+     * `signingLinkDays` is how long an unsigned invitation stays followable, and it is deliberately the same
+     * number the page prints: a link that quietly outlives its stated expiry is a link nobody can defend.
+     * The code TTL and the attempt ceiling are the two halves of one question — how long may a person who
+     * already has the link keep trying to use it — so they sit next to each other rather than in the service.
+     */
+    /**
+     * The window a desk application is expected to be decided inside. The same `CF_ROLE_SLA_HOURS` web prints on
+     * the member's own card and account puts in the acknowledgement mail: the queue badge below is the reviewer's
+     * end of one promise, not a second target somebody invented here.
+     */
+    this.roleSlaHours = this.int('CF_ROLE_SLA_HOURS', 3);
+    this.signingEnabled = this.bool('CF_SIGNING_ENABLED', true);
+    this.signingDir = path.join(this.storageDir, 'agreements');
+    this.signingMaxBytes = this.int('CF_AGREEMENT_MAX_BYTES', 15 * 1024 * 1024);
+    this.signingMaxPages = Math.min(Math.max(this.int('CF_SIGNING_MAX_PAGES', 200), 1), 500);
+    this.signingFontPath = this.str('CF_SIGNING_FONT', path.join(this.rootDir, 'assets', 'fonts', 'GreatVibes-Regular.ttf'));
+    this.signingCodeTtlMs = Math.max(60000, this.int('CF_SIGNING_CODE_TTL_MS', 10 * 60 * 1000));
+    this.signingCodeResendMs = Math.max(10000, this.int('CF_SIGNING_CODE_RESEND_MS', 45 * 1000));
+    this.signingCodeMaxAttempts = Math.min(Math.max(this.int('CF_SIGNING_CODE_MAX_ATTEMPTS', 5), 3), 10);
+    this.signingLinkDays = Math.min(Math.max(this.int('CF_SIGNING_LINK_DAYS', 21), 1), 180);
+    this.signingRetentionYears = Math.min(Math.max(this.int('CF_SIGNING_RETENTION_YEARS', 5), 1), 40);
+    this.signingSupportEmail = this.str('CF_SIGNING_SUPPORT_EMAIL', 'support@accofinder.com');
+    /**
+     * How often the desk looks for invitations that ran out. The sweep is what makes `signingLinkDays` true: an
+     * expired link that nobody expired is still a URL that a signer can open, and the answer they get must be
+     * "this closed on the 14th" rather than whatever the row happens to say.
+     *
+     * An hour is the longest gap that costs nothing to explain. Every read on the desk and the ceremony re-checks
+     * `expires_at` against the clock anyway, so the timer is only ever making the stored row agree with what the
+     * page already refused to honour — it is tidy-up, not the security boundary. `CF_SIGNING_SWEEP_MS=0` switches
+     * it off and the invariant still holds; the rows just stay `sent` in the database while behaving as expired.
+     */
+    this.signingSweepMs = Math.max(this.int('CF_SIGNING_SWEEP_MS', 60 * 60 * 1000), 0);
+
+    /**
+     * The JSON body ceiling, and it is set by the signing desk rather than by anything else on this host.
+     *
+     * A drawn signature arrives as a PNG inside a data URL inside a JSON body. On the shapes that matter — a phone
+     * held sideways, `devicePixelRatio` 2–3, a canvas around 700×260 — the PNG is 10–60 KB and its base64 form
+     * 13–80 KB, so the platform's old 64 KB default threw away a real signature from a modern phone about as often
+     * as it accepted one. 320 KB is the smallest round number that is not that bug, and it is still a twentieth of
+     * what an upload route is asked to carry for a PDF.
+     *
+     * It is a ceiling, not an allowance: `AgreementService.#png` re-checks the decoded bytes and answers with a
+     * sentence a signer can act on, and `App.errorHandler` turns a breach of this limit into a 413 rather than the
+     * 500 body-parser's plain Error would otherwise produce.
+     */
+    this.jsonLimitBytes = Math.min(Math.max(this.int('CF_JSON_BODY_BYTES', 320 * 1024), 8 * 1024), 2 * 1024 * 1024);
+
+    /**
+     * Who a signer arrived from, resolved the same way `services/web` resolves it
+     * (docs/CONVENTIONS.md "Network and client address", release report 2026-12-19 finding F11). The three
+     * keys default to the correct production answer in `core/ClientAddress.js`, so none of them is an App
+     * Setting today; they exist so a deployment that gains a real proxy can name it instead of coding it.
+     * Ops only ever writes the class and the digest, never the address.
+     */
+    this.ipStrategy = this.str('CF_IP_STRATEGY', 'walk');
+    this.trustedProxies = this.str('CF_TRUSTED_PROXIES', '');
+    this.ipHeaders = this.str('CF_IP_HEADERS', 'x-forwarded-for, x-client-ip');
 
     this.identityTimeoutMs = this.int('CF_IDENTITY_TIMEOUT_MS', 2000);
     this.peerTimeoutMs = this.int('CF_PEER_TIMEOUT_MS', 2000);
@@ -155,6 +256,14 @@ class Config {
     this.backOfficeRoles = this.list('CF_OPS_BOARD_ROLES', ['staff', 'admin']);
     this.adminCapabilities = this.list('CF_OPS_ADMIN_CAPABILITIES', ['admin']);
     this.adminRoles = this.list('CF_OPS_ADMIN_ROLES', ['admin']);
+
+    /** Parsed where they are read so `core/ClientAddress.js` stays free of a Config dependency. */
+    this.ipTrusted = this.str('CF_TRUSTED_PROXIES', '').split(/[,\s]+/).filter(Boolean);
+    this.ipHeaderList = (() => {
+      const names = this.str('CF_IP_HEADERS', 'x-forwarded-for, x-client-ip')
+        .split(/[,\s]+/).map((v) => v.trim().toLowerCase()).filter(Boolean);
+      return names.length ? names : ['x-forwarded-for', 'x-client-ip'];
+    })();
   }
 
   /**

@@ -182,6 +182,67 @@ class HttpClient {
     return { status: response.status, ok: response.ok, data };
   }
 
+  /**
+   * A GET that answers with bytes instead of JSON — the lease desk's PDF, which is the only thing this service
+   * reads from a peer that is not a document about a document.
+   *
+   * Same shape as ops' own `core/HttpClient.raw()`, on purpose: the estate already has a word for this call and a
+   * set of rules attached to it. A wildcard `Accept` rather than `application/json`; a declared `content-length`
+   * checked before a single byte is read, so a peer that answers 200 with 400 MB is refused without being
+   * downloaded; and the real length checked again afterwards, because a chunked answer declares nothing.
+   *
+   * Oversize is returned, not thrown, and it still counts as a successful call: a file that is too big to show is
+   * the peer working exactly as configured, and reporting it to the breaker would turn one host's 60 MB scan into a
+   * desk that fails fast for everybody.
+   *
+   * One attempt, unlike `request()`. The caller is mid-render and a retry on a peer that just refused the socket
+   * doubles the wait the timeout exists to bound; the breaker is the recovery mechanism, not a second try.
+   *
+   * @param {string} route
+   * @param {object} [headers]
+   * @param {{maxBytes?: number, timeoutMs?: number}} [options]
+   * @returns {Promise<{status:number, ok:boolean, headers:Headers, buffer:Buffer|null, oversize:boolean}>}
+   */
+  async raw(route, headers = {}, { maxBytes = null, timeoutMs = 0 } = {}) {
+    if (this.breaker && !this.breaker.allow()) {
+      this.stats.refused += 1;
+      throw HttpError.upstream(`${this.name} service is not responding (circuit breaker open)`);
+    }
+    const budget = Math.max(1000, Number(timeoutMs) || this.timeoutMs);
+    const ceiling = Number.isFinite(maxBytes) && Number(maxBytes) > 0 ? Math.floor(Number(maxBytes)) : null;
+    let response = null;
+    let last = null;
+    try {
+      response = await fetch(`${this.baseUrl}${route}`, {
+        method: 'GET',
+        headers: { Accept: '*/*', ...headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(budget),
+      });
+    } catch (err) {
+      last = err;
+    }
+    if (last) {
+      Logger.warn(`${this.name} raw read failed GET ${route}: ${last.message}`);
+      if (this.breaker) this.breaker.onFailure(last.message);
+      const failure = HttpError.upstream(`${this.name} service is not responding`);
+      failure.deadline = last.name === 'TimeoutError' || last.name === 'AbortError';
+      throw failure;
+    }
+    this.stats.sent += 1;
+    const declared = Number(response.headers.get('content-length')) || 0;
+    if (ceiling && declared > ceiling) {
+      if (this.breaker) this.breaker.onSuccess();
+      return { status: response.status, ok: response.ok, headers: response.headers, buffer: null, oversize: true };
+    }
+    const buffer = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    if (this.breaker) this.breaker.onSuccess();
+    if (ceiling && buffer.length > ceiling) {
+      return { status: response.status, ok: response.ok, headers: response.headers, buffer: null, oversize: true };
+    }
+    return { status: response.status, ok: response.ok, headers: response.headers, buffer, oversize: false };
+  }
+
   post(route, body, headers) { return this.request(route, { method: 'POST', body, headers }); }
   get(route, headers) { return this.request(route, { headers }); }
 

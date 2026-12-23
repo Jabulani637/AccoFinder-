@@ -67,3 +67,7 @@
 .cf-job-post header { gap: 8px; margin-bottom: 6px; }
 .cf-job-text { margin: 0 0 6px; white-space: pre-wrap; }
 .cf-input-file { padding: 8px 10px; font-size: var(--af-type-supporting-size); }
+
+/* The waiting sentence on a refused door. Amber rather than green: it is a promise about a queue, not a state
+   that has been reached, and on this page the only green thing should be the desk itself once it opens. */
+.cf-portal-window { font-weight: 600; color: var(--cf-amber, #8a5a00); }

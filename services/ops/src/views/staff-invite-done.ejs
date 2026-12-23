@@ -1,0 +1,53 @@
+<%- include('partials/header') %>
+
+<%
+  /* The seat exists now, which is the fact this page is for. What it must not do is promise a desk: with
+     CF_STAFF_GATE=off — the shipped default — the register is consulted by nothing, so a page saying "you can reach
+     the listing queue now" would be a statement about a door that is not yet on. The mode is printed instead, and
+     the sentence about the owner tier is the one that keeps "I accepted and I cannot see anything" from becoming a
+     bug report about the register. */
+%>
+
+<div class="cf-auth-wrap">
+  <div class="cf-auth-card">
+    <div class="cf-card">
+      <h1>Seat #<%= seat.id %> is open</h1>
+      <p class="muted">
+        You are on the AccoFinder staff register as <strong><%= seat.full_name %></strong>
+        (<code><%= seat.work_email %></code>), hired as <strong><%= seat.role_bundle %></strong>
+        on <%= fmt.date(seat.start_date) %>.
+      </p>
+
+      <section>
+        <div class="cf-card-title">Tokens on your seat</div>
+        <div class="row wrap">
+          <% for (const word of tokens) { %><span class="cf-chip"><%= word %></span><% } %>
+          <% if (!tokens.length) { %>
+            <span class="muted small">
+              none yet — an owner has to add the desks you work before your seat opens anything.
+            </span>
+          <% } %>
+        </div>
+      </section>
+
+      <p class="small muted">
+        The per-desk gate is running in <code><%= mode %></code> mode on this console, so whether those tokens decide
+        what you can reach is a setting the platform controls, not something your seat can change. Your account's own
+        role was not altered by accepting: this register governs the platform desks only.
+      </p>
+
+      <hr class="cf-divider">
+      <div class="row wrap">
+        <a class="cf-btn cf-btn-primary" href="/admin/inbox">Approvals inbox</a>
+        <a class="cf-btn" href="/admin/staff">Staff register</a>
+      </div>
+      <p class="small muted">
+        Both may answer "not your desk" until an owner widens your seat, and that is the register working rather than
+        failing. Signed out? Sign in again with <code><%= seat.work_email %></code> — a seat is read per request, so a
+        token added to it takes effect on your next click.
+      </p>
+    </div>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

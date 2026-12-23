@@ -1,0 +1,380 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The signing ceremony (docs/ops-lease-signing.md §4).
+
+    Two things about this page are consequences of decisions taken elsewhere, and they are written here so the next
+    reader does not try to "fix" them.
+
+    1. **Signing needs JavaScript.** `/sign/:token`, `/code`, `/verify` and `/decline` mount behind
+       `ceremonyWrite()` — `xhrOnly()` plus `formCsrf()` — because the mark is a PNG and a one-time code, and neither
+       belongs in an ordinary form body. So the honest layout is: everything a person can *read* without a script is
+       server-rendered here (parties, figures, the paper, what is being asked of them), and the panel that *acts* is
+       built by signing.js. `<noscript>` says so plainly instead of showing a form that would be refused.
+    2. **The token never leaves the path.** Every URL on this page is one the controller already minted
+       (`documentUrl`, `signedUrl`). Nothing here builds a URL from the token, and nothing puts it in a query string;
+       signing.js reads it back from the address it is running on.
+
+    The payload comes from `AgreementService.open()`, which is also the call that records `viewed` — a page load is
+    an event on the record, which is why a refresh is cheap and a screenshot is not evidence.
+  */
+  const pagesArr = Array.isArray(pages) ? pages : [];
+  const pageNumbers = pagesArr.length
+    ? pagesArr.map((p) => Number(p.page))
+    : Array.from({ length: Number(document.pageCount) || 0 }, (_, i) => i + 1);
+  const pct = (v) => `${(Number(v) * 100).toFixed(3)}%`;
+  const fillables = fields.filter((f) => f.kind !== 'signature' && f.kind !== 'initials');
+  const marks = fields.filter((f) => f.kind === 'signature' || f.kind === 'initials');
+  const statusLabel = { signed: 'Signed', declined: 'Declined', viewed: 'Opened', pending: 'Not yet', revoked: 'Withdrawn' };
+  const statusTone = { signed: 'cf-chip-best', declined: 'cf-chip-danger', pending: 'cf-chip-muted', viewed: '' };
+  const waiting = (queue || []).filter((q) => !q.mine && q.status !== 'signed');
+  /* The parties who must sign before this one, when the host asked for an order. `sign()` refuses them with
+     `not_your_turn`, but a refusal that arrives after somebody has read six pages, fetched a code and typed their
+     identity number is a wasted quarter of an hour — the queue is known when the page is built, so say it then. */
+  const mine = (queue || []).find((q) => q.mine) || {};
+  const ahead = document.inOrder
+    ? (queue || []).filter((q) => !q.mine && q.status !== 'signed' && Number(q.position) < Number(mine.position || 99))
+    : [];
+  const step = (n) => (stage === 'sign' ? (unlocked ? n < 2 : false) : n <= 3);
+%>
+
+<div class="cf-ceremony">
+
+  <% /* ---------- who this is for, and what they are about to do ---------- */ %>
+  <div class="cf-card">
+    <div class="cf-steps" aria-label="Progress">
+      <span class="cf-step" data-done="<%= step(1) ? '1' : '0' %>"><% if (step(1)) { %>✓<% } else { %>1<% } %> Read it</span>
+      <span class="cf-step-sep" aria-hidden="true">›</span>
+      <span class="cf-step" data-done="<%= step(2) ? '1' : '0' %>" data-now="<%= stage === 'sign' ? '1' : '0' %>"><% if (step(2)) { %>✓<% } else { %>2<% } %> Confirm it is you</span>
+      <span class="cf-step-sep" aria-hidden="true">›</span>
+      <span class="cf-step" data-done="<%= ['signed', 'done'].includes(stage) ? '1' : '0' %>" data-now="<%= stage === 'sign' && unlocked ? '1' : '0' %>"><% if (['signed', 'done'].includes(stage)) { %>✓<% } else { %>3<% } %> Fill and sign</span>
+      <span class="cf-step-sep" aria-hidden="true">›</span>
+      <span class="cf-step" data-done="<%= stage === 'done' ? '1' : '0' %>"><% if (stage === 'done') { %>✓<% } else { %>4<% } %> Done</span>
+    </div>
+
+    <h1 class="cf-card-title cf-title-gap"><%= document.title %></h1>
+    <p class="cf-card-sub">
+      <%= document.kindLabel %> · <code><%= document.ref %></code>
+      <% if (document.propertyName || document.propertyAddress) { %> · <%= [document.propertyName, document.propertyAddress].filter(Boolean).join(', ') %><% } %>
+    </p>
+    <p class="cf-consent">
+      <% if (document.hostName) { %><strong><%= document.hostName %></strong> is asking<% } else { %>You are being asked<% } %>
+      to sign as <strong><%= signer.roleLabel %></strong> — that is <strong><%= signer.name %></strong>
+      <% if (signer.hint) { %>(identity number ending <%= signer.hint %>)<% } %>.
+      This puts your name on a document that has legal effect in South Africa.
+    </p>
+
+    <% if (document.offerNote) { %>
+      <div class="cf-note cf-live-strip cf-note-in"><%= document.offerNote %></div>
+    <% } %>
+
+    <dl class="cf-facts">
+      <% if (document.rent) { %><div><dt>Monthly rent</dt><dd><%= document.rent %></dd></div><% } %>
+      <% if (document.deposit) { %><div><dt>Deposit</dt><dd><%= document.deposit %></dd></div><% } %>
+      <% if (document.startsOn) { %><div><dt>Starts</dt><dd><%= document.startsOn %></dd></div><% } %>
+      <% if (document.endsOn) { %><div><dt>Ends</dt><dd><%= document.endsOn %></dd></div><% } %>
+      <div><dt>Pages</dt><dd><%= document.pageCount %></dd></div>
+      <% if (document.expiresAt) { %><div><dt>Sign before</dt><dd><%= document.expiresAt %></dd></div><% } %>
+    </dl>
+  </div>
+
+  <% /* ---------- the paper ---------- */ %>
+  <div class="cf-card">
+    <div class="cf-card-title">The document</div>
+    <div class="cf-card-sub">
+      Read every page. What you sign is this file with your mark on it; the boxes below are where it will appear.
+    </div>
+
+    <div class="cf-doc" id="cf-pages"
+         data-source="<%= documentUrl %>"
+         data-pdfjs="<%= pdfjsBase %>"
+         data-editable="0">
+      <% for (const n of pageNumbers) { %>
+        <% const onPage = fields.filter((f) => Number(f.page) === Number(n)); %>
+        <div class="cf-doc-page" data-page="<%= n %>">
+          <span class="cf-doc-num">Page <%= n %></span>
+          <% for (const f of onPage) { %>
+            <div class="cf-box" data-field="<%= f.id %>" data-kind="<%= f.kind %>"
+                 data-required="<%= f.required ? '1' : '0' %>" data-filled="<%= f.value ? '1' : '0' %>"
+                 style="left:<%= pct(f.x) %>;top:<%= pct(f.y) %>;width:<%= pct(f.w) %>;height:<%= pct(f.h) %>">
+              <%= f.kind %><small><%= f.value || f.label || '' %></small>
+            </div>
+          <% } %>
+        </div>
+      <% } %>
+    </div>
+
+    <div class="cf-toolbar">
+      <a class="cf-btn cf-btn-sm" href="<%= documentUrl %>" rel="nofollow">Open the PDF</a>
+      <span class="small muted">
+        <%= marks.length ? marks.length + ' signature box' + (marks.length === 1 ? '' : 'es') : 'no signature box' %>
+        · <%= fillables.length ? fillables.length + ' thing' + (fillables.length === 1 ? '' : 's') + ' to fill in' : 'nothing to fill in' %>
+      </span>
+    </div>
+
+    <noscript>
+      <div class="cf-note cf-warn-strip">
+        <p><strong>Signing needs JavaScript, and this browser has it off.</strong></p>
+        <p class="small muted">
+          Everything above is readable anyway and the PDF link works. To sign, turn JavaScript on or open the same
+          link in Chrome, Safari or Edge on the phone or laptop you normally use. Nothing has been recorded against
+          you except that this page was opened.
+        </p>
+        <% if (supportEmail) { %><p class="small">Still stuck? Write to <%= supportEmail %>.</p><% } %>
+      </div>
+    </noscript>
+  </div>
+
+  <% /* ---------- the act ---------- */ %>
+  <% if (stage === 'sign') { %>
+    <div class="cf-card" id="cf-act" data-stage="sign" data-unlocked="<%= unlocked ? '1' : '0' %>">
+
+      <% if (ahead.length) { %>
+        <% /* Said before the code, not after the refusal: the order is a fact about the document, and a party who
+               learns it at the last button has already spent their fifteen minutes. */ %>
+        <div class="cf-note cf-note-in cf-warn-strip" id="cf-wait-strip">
+          <p><strong>You are number <%= mine.position %> of <%= (queue || []).length %>.</strong></p>
+          <p class="small muted">
+            <%= ahead.map((a) => a.name).join(' and ') %> sign<%= ahead.length === 1 ? 's' : '' %> before you — that
+            is the order <% if (document.hostName) { %><strong><%= document.hostName %></strong> asked for<% } else { %>the
+            host asked for<% } %>. Read the document and confirm it is you now if you like; the last button opens the
+            moment they have signed, and this page checks by itself, so there is nothing to refresh.
+          </p>
+        </div>
+      <% } %>
+
+      <% if (!unlocked) { %>
+        <div class="cf-card-title cf-title-gap">Step 2 · Confirm it is you</div>
+        <div class="cf-card-sub">
+          <% if (factor === 'code') { %>
+            We send a 6-digit code. It goes to the contact details on your AccoFinder account, not to the ones typed
+            into this lease, so a landlord who mistyped your address cannot intercept it.
+          <% } else if (factor === 'identity') { %>
+            Enter the ID or passport number the host recorded for you. It is stored as a one-way digest; nobody sees
+            the whole number, not even the host.
+          <% } else { %>
+            Nobody else has this link, so holding it is the confirmation. Press the button and the document unlocks
+            for fifteen minutes.
+          <% } %>
+        </div>
+
+        <div class="cf-code" id="cf-factor" data-factor="<%= factor %>">
+          <% if (factor === 'code') { %>
+            <div class="row wrap">
+              <button class="cf-btn cf-btn-primary" type="button" data-act="send-code" data-channel="email">Send me the code</button>
+              <% if (code.phone) { %>
+                <button class="cf-btn" type="button" data-act="send-code" data-channel="sms">Send by SMS instead</button>
+              <% } %>
+            </div>
+            <p class="cf-code-where" id="cf-code-where">
+              <% if (code.email && code.phone) { %>to <strong><%= code.email %></strong> or <strong><%= code.phone %></strong><% } else if (code.email) { %>to <strong><%= code.email %></strong><% } else if (code.phone) { %>to <strong><%= code.phone %></strong><% } %>
+              <% if (code.issued) { %>A code is already live; sending again replaces it.<% } else { %>A code has not been sent yet.<% } %>
+              It is good for <%= codeMinutes %> minutes and <%= codeAttempts %> tries.
+            </p>
+            <label class="cf-otp">Code
+              <input class="cf-input" id="cf-code-input" name="code" inputmode="numeric"
+                     autocomplete="one-time-code" maxlength="6" placeholder="000000">
+            </label>
+          <% } else if (factor === 'identity') { %>
+            <label class="cf-otp">ID or passport number
+              <input class="cf-input" id="cf-id-input" name="id_number" autocomplete="off" inputmode="text"
+                     maxlength="20" placeholder="<%= code.hint ? 'ends ' + code.hint : 'as the host recorded it' %>">
+            </label>
+            <p class="cf-code-where">
+              <% if (code.hint) { %>The number on file ends <strong><%= code.hint %></strong>. <% } %>
+              <%= codeAttempts %> wrong answers close this link for good, and the host has to issue a new one.
+            </p>
+          <% } %>
+          <div class="row wrap">
+            <button class="cf-btn cf-btn-primary" type="button" data-act="unlock">
+              <%= factor === 'code' ? 'Confirm the code' : (factor === 'identity' ? 'Confirm my number' : 'Yes, this is me — unlock it') %>
+            </button>
+          </div>
+          <p class="cf-error" id="cf-factor-error" role="alert" hidden></p>
+        </div>
+      <% } else { %>
+        <% /* ---------- unlocked: fill in, then sign ---------- */ %>
+        <div class="cf-card-title cf-title-gap">Step 3 · Fill in and sign</div>
+        <div class="cf-card-sub">
+          You have fifteen minutes from the confirmation. Nothing is sent until you press the last button.
+        </div>
+
+        <% if (fillables.length) { %>
+          <% /* The date box is the one field this page promises to fill for them, so the input is shown holding the
+                 day it will actually print — the server's local date, which is what `AgreementService.#answer()`
+                 stamps for an empty date. Left blank, a signer could not tell whether the paper would read today
+                 or the day the host sent it, and an untouched box used to be refused as unanswered. */ %>
+          <% const __d = new Date(); const __pad = (n) => String(n).padStart(2, '0'); const todayIso = `${__d.getFullYear()}-${__pad(__d.getMonth() + 1)}-${__pad(__d.getDate())}`; %>
+          <div class="cf-field-list" id="cf-fields">
+            <% for (const f of fillables) { %>
+              <div class="cf-field-item" data-field="<%= f.id %>" data-kind="<%= f.kind %>"
+                   data-required="<%= f.required ? '1' : '0' %>" data-locked="<%= f.locked ? '1' : '0' %>"
+                   data-page="<%= f.page %>">
+                <label>
+                  <span class="cf-field-label"><%= f.label || f.kind %> <span class="small muted">page <%= f.page %></span></span>
+                  <% if (f.kind === 'checkbox') { %>
+                    <input type="checkbox" class="cf-check" data-answer="<%= f.id %>" <%= ['yes', 'true', 'on', 'x'].includes(String(f.preset || f.value).toLowerCase()) ? 'checked' : '' %>>
+                  <% } else if (f.kind === 'date') { %>
+                    <input class="cf-input" type="date" data-answer="<%= f.id %>" value="<%= f.preset || f.value || todayIso %>" <%= f.locked ? 'readonly' : '' %>>
+                  <% } else { %>
+                    <input class="cf-input" type="text" data-answer="<%= f.id %>" maxlength="200"
+                           value="<%= f.preset || f.value %>" <%= f.locked ? 'readonly' : '' %>>
+                  <% } %>
+                </label>
+                <% if (f.locked) { %>
+                  <p class="small muted">Filled from the document. Check it is right — if it is wrong, the host has to
+                     correct it and send again; do not sign over a mistake.</p>
+                <% } else if (fieldKindHelp[f.kind]) { %>
+                  <p class="small muted"><%= fieldKindHelp[f.kind] %></p>
+                <% } %>
+              </div>
+            <% } %>
+          </div>
+        <% } %>
+
+        <div class="cf-card-title cf-title-gap">Your signature</div>
+        <div class="cf-card-sub">
+          Draw it, or type your full name. Either way the mark is placed at every signature box in the document —
+          <%= marks.length ? marks.length + ' of them here' : 'none has been placed, so the mark is added on the last page' %>.
+        </div>
+        <div class="cf-tabs" role="tablist" aria-label="How to sign">
+          <button class="cf-tab" role="tab" type="button" data-tab="drawn" aria-selected="true">Draw it</button>
+          <button class="cf-tab" role="tab" type="button" data-tab="typed" aria-selected="false">Type your name</button>
+        </div>
+        <div class="cf-sign-pad">
+          <div class="cf-pad-wrap" id="cf-pad-wrap" data-empty="1"
+               data-empty-text="Draw here with a finger, a stylus or the mouse">
+            <canvas id="cf-pad" width="720" height="320" aria-label="Signature drawing area"></canvas>
+            <span class="cf-pad-rule" aria-hidden="true"></span>
+            <span class="cf-pad-word" aria-hidden="true"><%= signer.name %></span>
+          </div>
+          <div class="cf-typed" id="cf-typed" hidden>
+            <label>Type your full name exactly as the host recorded it
+              <input class="cf-input" id="cf-typed-name" name="typed_name" autocomplete="off" placeholder="<%= signer.name %>">
+            </label>
+            <p class="small muted">
+              It has to match character for character, which is the point: a mark attributed to a name is only worth
+              what the name is worth.
+            </p>
+          </div>
+          <div class="cf-pad-actions">
+            <button class="cf-btn cf-btn-sm cf-btn-ghost" type="button" data-act="clear-pad">Clear</button>
+            <span class="small muted">A drawn mark stays on this device until you press sign.</span>
+          </div>
+        </div>
+
+        <label class="cf-consent-box">
+          <input type="checkbox" id="cf-consent">
+          <span><%= consent %></span>
+        </label>
+
+        <div class="cf-pad-actions cf-actions-end">
+          <button class="cf-btn cf-btn-primary" type="button" id="cf-sign" data-act="sign">Sign the document</button>
+          <button class="cf-btn cf-btn-ghost" type="button" id="cf-decline" data-act="decline">I will not sign</button>
+        </div>
+        <p class="cf-error" id="cf-sign-error" role="alert" hidden></p>
+        <% /* Empty until the button is pressed. This line carries the one sentence the script has to say about its own
+               progress — and it is a paragraph rather than a label on the button so that a screen reader hears it as
+               news about the document, not as a control that renamed itself. */ %>
+        <p class="small muted" id="cf-sign-note" role="status" hidden></p>
+        <p class="cf-note-line small muted">
+          Pressing it records the time, the browser's own description of itself, the class of the network you are on,
+          and the digest of the mark. It cannot be undone from here — the host has to void the document.
+        </p>
+      <% } %>
+    </div>
+  <% } else { %>
+    <% /* ---------- signed already, or the document closed around them ---------- */ %>
+    <div class="cf-card">
+      <div class="cf-card-title cf-title-gap">
+        <% if (stage === 'done') { %>You have signed this, and so has everyone<% } else if (stage === 'signed') { %>Signed by you<% } else { %>This document is fully signed<% } %>
+      </div>
+      <div class="cf-note cf-done-strip">
+        <p>
+          <% if (stage === 'done') { %>
+            Your mark is on it and the lease is executed. Download the PDF: it is the copy of record, and its last
+            page is the certificate.
+          <% } else if (stage === 'signed') { %>
+            Your part is done. <%= waiting.length %> other part<%= waiting.length === 1 ? 'y is' : 'ies are' %> still
+            to sign. This page updates itself; you do not have to keep it open.
+          <% } else { %>
+            You did not sign it, yet it was completed. A lease cannot be executed without the tenant's mark, so if
+            this is the document you were sent, tell the host today.
+          <% } %>
+        </p>
+        <% if (signedUrl) { %>
+          <p class="cf-note-actions"><a class="cf-btn cf-btn-success" href="<%= signedUrl %>">Download the signed PDF</a></p>
+        <% } %>
+        <p class="small muted">
+          Anyone holding the finished file can check it is genuine on the
+          <a href="<%= verifyBase %>">verification page</a>, using the 8-character code printed on the certificate.
+        </p>
+      </div>
+    </div>
+  <% } %>
+
+  <% /* ---------- the queue, which every stage shows ---------- */ %>
+  <div class="cf-card">
+    <div class="cf-card-title">Who has to sign</div>
+    <ol class="cf-queue" id="cf-queue">
+      <% for (const q of (queue || [])) { %>
+        <li data-status="<%= q.status %>" data-position="<%= q.position %>" data-mine="<%= q.mine ? '1' : '0' %>">
+          <span class="cf-queue-n"><%= q.position %></span>
+          <span><%= q.mine ? q.name + ' (you)' : q.name %> <span class="small muted"><%= q.roleLabel %></span></span>
+          <span class="cf-chip <%= statusTone[q.status] || 'cf-chip-muted' %>"><%= statusLabel[q.status] || q.status %></span>
+        </li>
+      <% } %>
+    </ol>
+    <% if (document.inOrder) { %>
+      <p class="cf-note small muted">
+        This document is signed in the order above. If your number is later than somebody who has not signed yet, the
+        sign button stays closed until they have.
+      </p>
+    <% } %>
+  </div>
+
+  <% /* ---------- what the record will say, said before it is said ---------- */ %>
+  <details class="cf-card">
+    <summary class="cf-card-title">What AccoFinder records when you sign</summary>
+    <dl class="cf-cert">
+      <div class="cf-cert-row"><dt>Name and role</dt><dd><%= signer.name %> · <%= signer.roleLabel %></dd></div>
+      <div class="cf-cert-row"><dt>Time</dt><dd>the moment the mark was accepted</dd></div>
+      <div class="cf-cert-row"><dt>Network</dt><dd>the class of the address and a one-way digest of it — never the address<%= arrivedFrom ? ' (this visit looks like it came ' + arrivedFrom + ')' : '' %></dd></div>
+      <div class="cf-cert-row"><dt>Device</dt><dd>the browser's own description of itself</dd></div>
+      <div class="cf-cert-row"><dt>Your mark</dt><dd>its digest, so a copy years from now can be compared to what was drawn</dd></div>
+      <div class="cf-cert-row"><dt>Retention</dt><dd><%= retentionYears %> years after the last signature, then deleted</dd></div>
+      <% if (supportEmail) { %><div class="cf-cert-row"><dt>Questions</dt><dd><%= supportEmail %></dd></div><% } %>
+    </dl>
+    <p class="cf-note small muted">
+      POPIA s19 and s21 are why the network is a class and a digest rather than an address, and why a signed document
+      keeps a trail you can read but not edit. A completed lease is never rewritten: figures the host changes
+      afterwards are recorded as changes, and the file you signed keeps what it said when you signed it.
+    </p>
+  </details>
+</div>
+
+<script id="cf-sign-data" type="application/json"><%- fmt.scriptJson({
+  stage: stage,
+  factor: factor,
+  unlocked: unlocked,
+  signer: { id: signer.id, name: signer.name, roleLabel: signer.roleLabel, hint: signer.hint },
+  document: { title: document.title, ref: document.ref, pageCount: document.pageCount },
+  fields: fields.map((f) => ({ id: f.id, page: f.page, kind: f.kind, label: f.label, required: !!f.required,
+    x: f.x, y: f.y, w: f.w, h: f.h, value: f.value, preset: f.preset, locked: !!f.locked })),
+  pages: pagesArr,
+  /* The waiting party's queue is re-read from /status every quarter-minute. The words and the chip classes come
+     along so the script can only ever say what this page already knows how to say — a signing page that invents a
+     fifth status is a signing page whose legend no longer matches its marks. */
+  labels: statusLabel,
+  tones: statusTone,
+  /* The numbers ahead of me, so the poll can tell that the last one signed and reload the page. A waiting party
+     who is never told the wait is over sits on a stale screen reading "confirm it is you" while the lease has moved
+     on without them. */
+  wait: ahead.map((a) => Number(a.position)),
+  code: { minutes: codeMinutes, attempts: codeAttempts, where: code.email || code.phone || '',
+    issued: !!code.issued, resendAfterMs: Number(code.resendAfterMs) || 0 }
+}) %></script>
+<script src="<%= deskScript %>" defer></script>
+
+<%- include('partials/footer') %>

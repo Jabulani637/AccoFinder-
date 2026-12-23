@@ -150,6 +150,7 @@
               <td><span class="cf-status cf-status-<%= row.pill %>"><%= row.statusWord %></span></td>
               <td class="small">
                 <%= row.submittedAt ? fmt.ago(row.submittedAt) : fmt.ago(row.createdAt) %>
+                <% if (row.due) { %><span class="cf-due<%= row.due.late ? ' cf-due-late' : '' %>"><%= row.due.label %></span><% } %>
                 <% if (row.decidedAt) { %><div class="small muted">decided <%= fmt.ago(row.decidedAt) %></div><% } %>
               </td>
               <td class="cf-num"><a class="cf-btn cf-btn-sm" href="/admin/applications/<%= row.id %>">Review</a></td>

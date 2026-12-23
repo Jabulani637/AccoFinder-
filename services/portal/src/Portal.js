@@ -52,6 +52,7 @@ const { PropertyPhotoService } = require('./services/PropertyPhotoService');
 const { DashboardService } = require('./services/DashboardService');
 const { RentLedger } = require('./services/RentLedger');
 const { MaintenanceService } = require('./services/MaintenanceService');
+const { LeaseDeskService } = require('./services/LeaseDeskService');
 const { AttentionCentre } = require('./services/AttentionCentre');
 const { SupportService } = require('./services/SupportService');
 const { HousingService } = require('./services/HousingService');
@@ -67,6 +68,7 @@ const { PropertyController } = require('./controllers/PropertyController');
 const { PropertyPhotoController } = require('./controllers/PropertyPhotoController');
 const { AvailabilityController } = require('./controllers/AvailabilityController');
 const { MaintenanceController } = require('./controllers/MaintenanceController');
+const { LeasesController } = require('./controllers/LeasesController');
 const { RentController } = require('./controllers/RentController');
 const { SessionController } = require('./controllers/SessionController');
 const { NotificationController } = require('./controllers/NotificationController');
@@ -134,6 +136,19 @@ class Portal {
     /** §6: every user-facing moment in this service is delivered by the notify engine. */
     this.notify = new NotifyClient({ config: this.config });
     /**
+     * docs/ops-lease-signing.md: the signing engine lives in ops, so lease work is an HTTP read/write
+     * here and never SQL — the same rule §8.2 imposes on maintenance. The budget is its own setting rather
+     * than `httpTimeoutMs` because a desk page has to fail inside a page render, while an uploaded scan is
+     * streamed and gets `HttpClient`'s upload budget instead (see `LeaseDeskService.#send`).
+     *
+     * The breaker is registered under `ops`, so `/api/ready` reports a fast-failing signing peer in the same
+     * words it uses for chat, provider and payments without this file naming it twice.
+     */
+    const opsHttp = new HttpClient({
+      baseUrl: this.config.urls.opsApi, name: 'ops',
+      timeoutMs: this.config.signing.timeoutMs, breaker: this.#breaker('ops'),
+    });
+    /**
      * CONTRACTS §8.4 and brief §5: the only way this service makes money exist is by asking
      * `services/payments` for a charge. `retries: 0` lives inside PayClient for a reason — a POST
      * that is answered twice is a seeker charged twice — and the breaker here is what /api/ready
@@ -156,6 +171,12 @@ class Portal {
        *  through payments. `pay` is the same client the negotiation rail uses, so one service can
        *  raise a charge in exactly one way. */
       maintenance: new MaintenanceService({ config: this.config, http: providerHttp, notify: this.notify, pay: this.pay }),
+      /**
+       * The host's lease desk: this service's session, ops' state machine. A proxy rather than a service
+       * of its own because the rules that decide what a host may do to a document live with the document
+       * (§5 of the signing doc), and a second copy here would be a second authority for the same signature.
+       */
+      leases: new LeaseDeskService({ config: this.config, http: opsHttp }),
       events: repos.events,
     };
     this.services.availability = new AvailabilityService({
@@ -426,6 +447,19 @@ class Portal {
         propertyService: this.services.property,
       }),
       support: new SupportController({ support: this.services.support }),
+      /**
+       * `/leases` — the host's own signing desk, rendered from `shared/ui/views/leases/` in this service's
+       * chrome. It is built unconditionally and mounted conditionally (`config.signing.enabled`), because a
+       * controller that exists but is unreachable is a different fact from one that was never composed, and
+       * the route table below is the place that decision is visible.
+       */
+      leases: new LeasesController({
+        config: this.config,
+        leases: this.services.leases,
+        // The desk's property select is portal's own portfolio: `listings.property` is this service's table,
+        // and ops resolves the same rows for the same landlord, so one id means one building on both desks.
+        propertyService: this.services.property,
+      }),
       qa: new QaController({
         config: this.config,
         listingService: this.services.listing,
@@ -632,6 +666,13 @@ class Portal {
         // Not a probe: which backend holds the photos, and the origin a browser must be
         // able to reach for them. Wrong here means an unreachable <img src> everywhere.
         body.media = this.media.describe();
+        /*
+         * The signing peer's own counters, for the same reason media is here: when a host says "the desk is
+         * empty", `ops: circuit_open` next to `meta_cached: true` and four failed reads is a different diagnosis
+         * from a breaker that never opened. Nothing in it is a secret — no token, no document id, no signer — and
+         * it is absent for every caller that is not carrying CONTRACTS §8's.
+         */
+        if (this.config.signing.enabled) body.signing = this.services.leases.health();
         if (Object.keys(problems).length) body.problems = problems;
       }
       res.status(detail === 'not_ready' ? 503 : 200).json(body);
@@ -746,6 +787,67 @@ class Portal {
     form('/housing/allocations/:id(\\d+)/check-out', c.housing, 'checkOut');
     form('/housing/allocations/:id(\\d+)/review', c.housing, 'review');
     form('/housing/allocations/:id(\\d+)/documents', c.housing, 'issueDocument');
+
+    /*
+     * ---- lease signing: the host's own desk (§ docs/ops-lease-signing.md) ----------------------
+     *
+     * One flag, one block. `CF_SIGNING_ENABLED=0` takes the whole feature out of the route table *and* out of the
+     * sidebar, because a tile that leads to a 404 is worse than a missing tile, and this is the console a host
+     * cannot work around: if the signing peer is not there, the desk should not pretend to be.
+     *
+     * Pages and form posts use `pageGuard`, matching ops' own console rather than inventing a third rule for the
+     * same document. The JSON surface uses `apiGuard`, which is what `shared/ui/signing/signing.js` sends
+     * `X-Requested-With: fetch` to satisfy on every write.
+     *
+     * `/leases/new` is ordered before `/leases/:id` for the reason every other fixed path here is: "new" parses as
+     * neither a number nor a route this desk knows, and a table that depends on match order is a bug waiting for
+     * the next word.
+     */
+    if (this.config.signing.enabled) {
+      pages('/leases', c.leases, 'index');
+      pages('/leases/new', c.leases, 'newForm');
+      pages('/leases/:id(\\d+)', c.leases, 'show');
+      /**
+       * Two byte reads that live under `/api` only because the shared view builds their URL from `deskApi`, and are
+       * mounted as pages on purpose: pdf.js asks for them with a plain `fetch`, and a host whose session lapsed
+       * needs the login redirect every other page on this console gives them, not a JSON envelope rendered as a
+       * blank page.
+       */
+      pages('/api/leases/:id(\\d+)/source.pdf', c.leases, 'sourcePdf');
+      pages('/api/leases/:id(\\d+)/executed.pdf', c.leases, 'executedPdf');
+
+      form('/leases', c.leases, 'create');
+      /**
+       * The scan, streamed to ops without being read here (`LeaseDeskService.upload`). No upload middleware on
+       * this route for the same reason `/maintenance/:id/reply` carries none: portal's JSON and form parsers do
+       * not match a multipart body, so the bytes are still on the socket when the handler runs, and the file rules
+       * — size, MIME, page count — belong to the service that stores the document. Buffering a host's 25 MB scan
+       * on the core that renders their desk would make this service hold a copy of a lease it has no grant on.
+       */
+      form('/leases/:id(\\d+)/document', c.leases, 'upload');
+      form('/leases/:id(\\d+)/generate', c.leases, 'generate');
+      form('/leases/:id(\\d+)/details', c.leases, 'details');
+      form('/leases/:id(\\d+)/party', c.leases, 'addParty');
+      form('/leases/:id(\\d+)/party/:signerId(\\d+)/remove', c.leases, 'removeParty');
+      /* Mints a link and re-renders the desk with it: the token exists in this response and nowhere else, so a
+         redirect cannot carry it and a query parameter would log it. */
+      form('/leases/:id(\\d+)/party/:signerId(\\d+)/link', c.leases, 'partyLink');
+      form('/leases/:id(\\d+)/send', c.leases, 'send');
+      form('/leases/:id(\\d+)/remind', c.leases, 'remind');
+      form('/leases/:id(\\d+)/void', c.leases, 'voidDocument');
+      form('/leases/:id(\\d+)/delete', c.leases, 'discard');
+
+      /**
+       * The JSON surface the browser desk drives, registered from the one list the controller keeps
+       * (`LeasesController.JSON_SURFACE`) rather than twelve lines here. Every path reaches the same `proxy`
+       * handler, which rebuilds ops' `/agreements…` sub-path from `req.path` and refuses anything that did not come
+       * through this table — so adding a route without adding it to the list gets nothing proxied, and the list
+       * cannot be walked into another service's internal API.
+       */
+      for (const [verb, tail] of LeasesController.JSON_SURFACE) {
+        router[verb](`${LeasesController.API_MOUNT}${tail}`, ...this.apiGuard, handler(c.leases, 'proxy'));
+      }
+    }
 
     // ---- HTML form actions (302 + flash, or the form re-rendered with .cf-form-error) --------
     form('/listings', c.listings, 'create');

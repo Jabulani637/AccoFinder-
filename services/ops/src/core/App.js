@@ -52,10 +52,23 @@ class App {
     this.http.disable('x-powered-by');
     this.http.set('etag', false);
     this.http.set('view engine', 'ejs');
-    this.http.set('views', path.join(__dirname, '..', 'views'));
+    /*
+     * Two view roots, and the order is the whole mechanism. `shared/ui/views` holds the screens more than one
+     * service renders — today the three lease-desk pages, which the portal's host desk shows with the markup this
+     * console shows. A template found there still resolves its own `include('partials/header')` against this list,
+     * so it falls through to *this* service's partial and wears this console's chrome: one copy of the desk, two
+     * different sites around it. Verified rather than assumed — the fall-through was measured on a running Express
+     * instance before the views were moved (docs/ops-lease-signing.md §6).
+     */
+    this.http.set('views', [path.join(__dirname, '..', 'views'), path.join(this.config.sharedUiDir, 'views')]);
 
     this.http.use(cookieParser());
-    this.http.use(express.json({ limit: '64kb' }));
+    /**
+     * The JSON ceiling is `Config.jsonLimitBytes`, not a literal, because the signing desk is what set it: a drawn
+     * signature is a PNG in a data URL, and 64 KB rejected a real one from a phone about as often as it accepted it.
+     * See the comment on that key for the measurements and for what still bounds a body after this line.
+     */
+    this.http.use(express.json({ limit: Number(this.config.jsonLimitBytes) || 327680 }));
     this.http.use(express.urlencoded({ extended: false, limit: '256kb' }));
 
     this.http.use('/static', express.static(config.sharedUiDir, { maxAge: '5m', index: false }));
@@ -158,9 +171,18 @@ class App {
   errorHandler() {
     // eslint-disable-next-line no-unused-vars
     return (err, req, res, next) => {
+      /**
+       * body-parser rejects an oversize body with a plain Error carrying `type: 'entity.too.large'` and
+       * `status: 413`, not an HttpError. Left alone it fell into the 500 branch below, so a signer whose drawn
+       * PNG crossed `Config.jsonLimitBytes` was told "Something went wrong on our side. Try again." — and would
+       * have retried the same stroke forever. 413 is the client's answer to give, and the desk can name it.
+       */
+      const tooLarge = !!err && (err.type === 'entity.too.large' || err.status === 413);
       const error = err instanceof HttpError
         ? err
-        : new HttpError(err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500, 'internal_error', (err && err.message) || 'Unexpected server error');
+        : (tooLarge
+          ? new HttpError(413, 'body_too_large', 'That signature or file is too large to send. Try drawing smaller, or attach a smaller document.')
+          : new HttpError(err && err.status === 400 && err.type === 'entity.parse.failed' ? 400 : 500, 'internal_error', (err && err.message) || 'Unexpected server error'));
       if (error.status >= 500) this.logger.error(`${req.method} ${App.safeUrl(req)} → ${error.stack || error.message}`);
       if (res.headersSent) return;
       const publicError = error.code === 'internal_error'

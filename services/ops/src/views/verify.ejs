@@ -1,0 +1,90 @@
+<%- include('partials/header') %>
+
+<%
+  /*
+    The public certificate check (docs/ops-lease-signing.md §4).
+
+    One box, one line back. It answers "is this signed document the one AccoFinder produced" for anybody holding the
+    8 characters printed on the certificate page — a new landlord, an insurer, a tenant who lost their copy — without
+    handing them the document, the address, the rent or the parties. That is deliberate: a check that revealed the
+    lease would turn a public endpoint into a way to read other people's leases.
+
+    `AgreementService.lookupVerify()` matches the code against the stored certificate, or against the leading
+    characters of the file's own SHA-256. The code is derived from that digest, so a document edited after signing
+    stops answering to it. `result` is `{ found: false }` for a stranger, and there is no second message explaining
+    why: the difference between "wrong code" and "we have never heard of this" is itself information.
+  */
+  const found = !!(result && result.found);
+  const said = result && !result.found && result.said ? result.said : '';
+%>
+
+<div class="cf-ceremony">
+  <div class="cf-card">
+    <div class="cf-kicker">Document verification</div>
+    <h1 class="cf-card-title">Is this signed document genuine?</h1>
+    <div class="cf-card-sub">
+      Type the code from the certificate page at the end of the PDF. It is eight characters in two halves, like
+      <code>7KQF-2MBR</code>.
+    </div>
+
+    <form class="cf-form" method="get" action="/verify">
+      <label>Verification code
+        <input class="cf-input cf-code-input" name="code" value="<%= code || '' %>" maxlength="24"
+               autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXXXX">
+      </label>
+      <div class="cf-form-actions">
+        <button class="cf-btn cf-btn-primary" type="submit">Check it</button>
+      </div>
+    </form>
+
+    <% if (result) { %>
+      <% if (found) { %>
+        <div class="cf-note cf-done-strip" role="status">
+          <p><strong>This document is genuine.</strong> It was completed and signed through AccoFinder.</p>
+          <dl class="cf-cert">
+            <div class="cf-cert-row"><dt>Reference</dt><dd><%= result.ref %></dd></div>
+            <div class="cf-cert-row"><dt>Title</dt><dd><%= result.title %></dd></div>
+            <div class="cf-cert-row"><dt>Completed</dt><dd><%= result.completedAt %></dd></div>
+            <div class="cf-cert-row"><dt>File digest</dt><dd class="cf-hash"><%= result.sha256 %></dd></div>
+          </dl>
+          <p class="small muted">
+            To finish the check, compute the SHA-256 of the PDF you are holding and compare it to the digest above.
+            If they match, the file has not been touched since the last signature. One changed byte moves a SHA-256
+            completely, and it would also stop matching the code you just typed.
+          </p>
+        </div>
+      <% } else { %>
+        <div class="cf-note cf-dead-strip" role="alert">
+          <p><strong>No signed document answers to that code.</strong></p>
+          <% if (said) { %><p class="small muted"><%= said %></p><% } %>
+          <p class="small muted">
+            Either the code was mistyped — O and 0, I and 1 are the usual ones, and AccoFinder's alphabet leaves out
+            both — or the document was not signed here, or it was edited afterwards. Ask for the original file rather
+            than a re-export or a screenshot.
+          </p>
+        </div>
+      <% } %>
+    <% } else { %>
+      <p class="cf-note small muted">
+        Nothing is stored about who checked a code, and a check does not change a document. AccoFinder keeps signed
+        leases and their audit trails; it does not keep a log of curiosity.
+      </p>
+    <% } %>
+  </div>
+
+  <div class="cf-card">
+    <div class="cf-card-title">How the code is made</div>
+    <p class="cf-note small muted">
+      When the last signature lands, the executed PDF is hashed. Eight characters are taken from that hash using an
+      alphabet without the shapes people confuse, and printed on the certificate page inside the file. The database
+      stores the same string, so a match means the certificate page and the stored record were produced from the same
+      bytes. There is no way to make a code for a document without having the document.
+    </p>
+    <% if (supportEmail) { %>
+      <p class="cf-note small muted">Questions about a specific lease go to the landlord or agent, and to
+        <strong><%= supportEmail %></strong> if they cannot answer it.</p>
+    <% } %>
+  </div>
+</div>
+
+<%- include('partials/footer') %>

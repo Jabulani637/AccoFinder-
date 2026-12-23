@@ -134,6 +134,15 @@ class Config {
       providerWeb: pick('CF_PROVIDER_WEB_URL', 'http://provider.accofinder.test').replace(/\/+$/, ''),
       /** Accommodation operations desk — the owner's entry into the ops portal. */
       opsWeb: pick('CF_OPS_WEB_URL', 'http://ops.accofinder.test').replace(/\/+$/, ''),
+      /**
+       * The same desk on the loopback it answers on — the only route to `ops.*` for this service (CONTRACTS §8).
+       *
+       * `opsWeb` above is a browser link; a page cannot call it and this service must not either, because the lease
+       * desk's writes go over the internal contract with `X-Internal-Token`, and a token sent to a public origin is
+       * a token sent through whatever sits between. Ops listens on its own `CF_PORT` (3700 by default), so that is
+       * the default here, and the two are set together in `.env` on every box that runs both.
+       */
+      opsApi: pick('CF_OPS_API', 'http://127.0.0.1:3700').replace(/\/+$/, ''),
       /** Notification engine (CONTRACTS §6) — the only route to a user's bell for this service. */
       notifyApi: pick('CF_NOTIFY', 'http://127.0.0.1:3400').replace(/\/+$/, ''),
       /** Same engine as a member sees it — where a bell row with no link of its own goes. */
@@ -175,6 +184,35 @@ class Config {
     /** §9: a navbar bell poll gets a longer budget than a trigger sent mid-request. */
     this.notifyBellTimeoutMs = Number(pick('CF_NOTIFY_BELL_TIMEOUT_MS', 4000));
 
+    /**
+     * How long a host application should take to decide, printed on the door this service refuses.
+     *
+     * The same `CF_ROLE_SLA_HOURS` is read by www (`web/src/core/Config.js`) and by the reviewers' queue
+     * (`ops/src/core/Config.js`). One setting rather than three is the point: a page that promises "2-3 hours"
+     * while the desk behind it computes "by tomorrow" is a member who stops believing the promise.
+     */
+    this.roleSlaHours = Math.max(1, Number(pick('CF_ROLE_SLA_HOURS', 3)) || 3);
+
+    /**
+     * The host's lease desk, which lives here as a proxy and in ops as the engine (docs/ops-lease-signing.md §6).
+     *
+     * Three settings, and each one is a different kind of no:
+     *  - `enabled` unmounts the portal's `/leases` and `/api/leases` routes entirely. Ops has the same switch for
+     *    its own half; a deployment that turns one off and not the other is a desk with links that 404, which is
+     *    why the two are documented as a pair rather than as two coincidences.
+     *  - `timeoutMs` is longer than `httpTimeoutMs`, because a desk read returns the document, its parties and its
+     *    boxes in one answer and the page is waiting on it before it can paint. An upload does not use it: a
+     *    forwarded PDF runs on the client's own 120-second streaming budget, same as a maintenance clip.
+     *  - `pdfMaxBytes` is the ceiling on bytes this service will hold in memory to hand the host their own paper.
+     *    Ops already refuses to store more than `CF_AGREEMENT_MAX_BYTES`; this is the same limit read from this
+     *    side, set above it so a legitimate document never trips a second, unnamed restriction.
+     */
+    this.signing = {
+      enabled: pick('CF_SIGNING_ENABLED', '1') !== '0',
+      timeoutMs: Number(pick('CF_OPS_TIMEOUT_MS', 4000)),
+      pdfMaxBytes: Number(pick('CF_OPS_PDF_MAX_BYTES', 25 * 1024 * 1024)),
+    };
+
     this.paths = {
       views: path.join(this.serviceRoot, 'src', 'views'),
       public: path.join(this.serviceRoot, 'public'),
@@ -190,6 +228,14 @@ class Config {
       sharedUi: [path.join(this.repoRoot, 'shared', 'ui'), path.join(this.serviceRoot, 'shared', 'ui')]
         .find((dir) => fs.existsSync(dir)) || path.join(this.repoRoot, 'shared', 'ui'),
     };
+
+    /**
+     * The second view root `core/App.js` installs, derived from `sharedUi` rather than searched for a second time,
+     * so the repo checkout and the copy CI bundles in the artefact cannot be chosen twice and disagree.
+     * `shared/ui/views` holds markup two services render — today the lease desk — and a service whose artefact has
+     * no such directory is simply left with one root, which is the state this file described before signing.
+     */
+    this.paths.sharedViews = path.join(this.paths.sharedUi, 'views');
 
     this.uploads = {
       maxPerListing: Number(pick('CF_MAX_PHOTOS', 8)),

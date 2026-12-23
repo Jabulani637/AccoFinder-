@@ -176,6 +176,8 @@ class ApplicationQueueService {
     this.maxBytes = (config && config.documentMaxBytes) || 10 * 1024 * 1024;
     /** Kept for the tier question (#59): this desk's admin vocabulary is a setting, not a word in a file. */
     this.config = config;
+    /** The promise the member was given, in hours. See `Config.roleSlaHours`. */
+    this.slaHours = Math.max(1, Number((config && config.roleSlaHours) || 3));
     this.categoryNames = null;
     this.categoryNamesAt = 0;
   }
@@ -378,6 +380,26 @@ class ApplicationQueueService {
   // ------------------------------------------------------------------ shaping
 
   /**
+   * The clock on an open application: when it is due, and the sentence that says so.
+   *
+   * Only `pending` and `action_required` carry a deadline — a draft is waiting on the member and a decided row has
+   * met its clock or been closed early. Late is stated as late rather than left for a reviewer to subtract.
+   */
+  static dueOf(started, status, hours, now = Date.now()) {
+    if (!started || !['pending', 'action_required'].includes(String(status || ''))) return null;
+    const from = Date.parse(started);
+    if (Number.isNaN(from)) return null;
+    const at = from + Math.max(1, Number(hours) || 3) * 3600e3;
+    const mins = Math.round((at - now) / 60000);
+    const span = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+    return {
+      at: new Date(at).toISOString(),
+      late: mins <= 0,
+      label: mins <= 0 ? `overdue ${span(-mins)}` : `due in ${span(mins)}`,
+    };
+  }
+
+  /**
    * `toQueueRow()` + `applicant` → the row the page renders. Every value arrives as a display string so the
    * template holds no vocabulary of its own.
    *
@@ -405,6 +427,7 @@ class ApplicationQueueService {
       statusWord: ApplicationQueueService.STATUS_WORDS[status] || status.replace(/_/g, ' '),
       pill: ApplicationQueueService.STATUS_PILL[status] || 'draft',
       submittedAt: row.submitted_at || null,
+      due: ApplicationQueueService.dueOf(row.submitted_at || row.created_at, status, this.slaHours),
       decidedAt: row.decided_at || null,
       decidedBy: row.decided_by === null || row.decided_by === undefined ? null : Number(row.decided_by),
       createdAt: row.created_at || null,

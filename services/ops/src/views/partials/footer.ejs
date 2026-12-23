@@ -1,5 +1,9 @@
   </main>
-  <script src="/static/navbar.js"></script>
+  <% /* No nav on a bare page: navbar.js resolves the visitor's session to build the bar, and a stranger holding a
+         one-time signing link has no business making that call. */ %>
+  <% if (!(typeof bareChrome !== 'undefined' && bareChrome)) { %>
+    <script src="/static/navbar.js"></script>
+  <% } %>
   <script src="/assets/ops.js"></script>
 </body>
 </html>

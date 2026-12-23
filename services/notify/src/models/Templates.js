@@ -143,6 +143,56 @@ class Templates {
       body: (v) => `We received your${v.amount ? ` ${Templates.money(v.amount)}` : ''} holding fee${v.listing_title ? ` for ${v.listing_title}` : ''}.`
         + `${v.agreed_rent ? ` The rent was agreed at ${Templates.money(v.agreed_rent)}.` : ''}${v.reference ? ` Receipt ${v.reference}.` : ''}`,
     },
+    // ------------------------------------------------------- the signing family
+    //
+    // A lease signature is the recipient's own legal record, in the same sense as a receipt: the
+    // person who has to sign it is not being marketed to, and the copy they get is the document that
+    // binds them. So `transactional: true` here for the same reason §52 gives it to `payment.received`
+    // — a tenant whose landlord is on the free plan must still be able to sign their lease, and the
+    // alternative is a tool that works only for paying customers.
+    //
+    // `agreement.code` carries the one-time code in the body, which means a code also sits in
+    // `notify.notification` for as long as notifications do. That is the trade, and it is a narrow one:
+    // the code is only the second factor *inside* a ceremony that already requires the unguessable
+    // link (`signing.signer.token_hash`), it expires in ten minutes, and the copy says so — which is
+    // what makes an old row worthless rather than merely leaked.
+    'agreement.signed_request': {
+      premium: ['email', 'sms'],
+      transactional: true,
+      title: (v) => `Your signature is needed on ${v.title || 'an agreement'}`,
+      body: (v) => `${v.owner_name || 'Your landlord'} has sent you a document to sign on AccoFinder`
+        + `${v.property ? ` for ${v.property}` : ''}. Open the signing link and enter the code we send you`
+        + `${v.deadline ? `. The request expires on ${v.deadline}` : ''}.`,
+    },
+    'agreement.code': {
+      premium: ['email', 'sms'],
+      transactional: true,
+      title: () => 'Your AccoFinder signing code',
+      body: (v) => `${v.code || ''} is your AccoFinder signing code`
+        + `${v.minutes ? `, valid for ${v.minutes} minutes` : ''}.`
+        + ' It signs nothing on its own: enter it on the signing page you already opened.'
+        + ' Ignore this message if you did not ask to sign a document.',
+    },
+    'agreement.executed': {
+      premium: ['email'],
+      transactional: true,
+      title: (v) => `${v.title || 'Your agreement'} is fully signed`,
+      body: (v) => `Everyone has signed${v.reference ? ` (${v.reference})` : ''}. `
+        + 'Your copy, with the signing certificate attached, is on the link — keep it, it is the version that binds you.',
+    },
+    'agreement.progress': {
+      premium: ['email'],
+      // The prose above ("So `transactional: true` here") was always meant to cover this one too, and leaving it
+      // out was a real consequence, not a cosmetic slip: `DeliveryPolicy` reads the flag to let a message past the
+      // landlord-plan gate, so a host on the free plan was told nothing when a tenant signed, and `NotifyService`
+      // metered every one of those notices against a quota the host does not pay for. The recipient is the owner of
+      // the document being signed — the same class of fact as `payment.received` below.
+      transactional: true,
+      title: (v) => `${v.signer_name || 'A party'} signed ${v.title || 'your agreement'}`,
+      body: (v) => `${v.signer_name || 'A party'} signed${v.position ? ` as number ${v.position} of ` : ' '}`
+        + `${v.title || 'your agreement'}.`
+        + ` ${v.remaining ? `${v.remaining} signature${v.remaining === 1 ? '' : 's'} still outstanding.` : 'It is now fully signed.'}`,
+    },
     // ---------------------------------------------------------- the money family (§52)
     //
     // These are records of the RECIPIENT'S OWN money moving, so each one carries

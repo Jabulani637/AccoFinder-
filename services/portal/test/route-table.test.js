@@ -25,6 +25,7 @@ const pathToRegexp = require('path-to-regexp');
 const SRC_FILE = path.join(__dirname, '..', 'src', 'Portal.js');
 const CONTROLLERS = path.join(__dirname, '..', 'src', 'controllers');
 const VIEWS = path.join(__dirname, '..', 'src', 'views');
+const ROOT = path.join(__dirname, '..', '..', '..');
 const source = fs.readFileSync(SRC_FILE, 'utf8');
 
 const DEFAULT_METHOD = { pages: 'get', api: 'get', form: 'post', sensitiveForm: 'post', sensitiveApi: 'delete' };
@@ -187,10 +188,28 @@ test('every view a controller renders exists on disk', () => {
     while ((m = call.exec(text)) !== null) views.add(`${m[1]} (${file})`);
   }
   assert.ok(views.size > 10, `only ${views.size} render calls found`);
+  /*
+   * Two roots, because `core/App.js:45` installs two: `app.set('views', [paths.views, paths.sharedViews])`.
+   * The lease desk is one markup rendered by two services — ops at `/agreements`, portal at `/leases` — so its
+   * three views live in `shared/ui/views/leases/` and are found only by the second entry. Checking the service's
+   * own tree alone reported `leases/desk` missing while the page rendered, which is the same kind of lie the
+   * backslash test above exists to catch: a reading of the source that disagrees with what the app does.
+   *
+   * SHARED_VIEWS is spelled from the repository root rather than read from Config, because a deployed docroot has
+   * no repository above it and this file must answer for the checkout. CI bundles `shared/ui` into each service
+   * (`.github/workflows/_service-node.yml:85-88`) and `core/Config.js:219` looks for that copy second, so the
+   * deployed path is the one this test cannot see — which is what the render probe in the runbook is for.
+   */
+  const SHARED_VIEWS = path.join(__dirname, '..', '..', '..', 'shared', 'ui', 'views');
+  const roots = [VIEWS, SHARED_VIEWS];
+  let sharedHits = 0;
   for (const entry of views) {
     const name = entry.split(' ')[0];
-    assert.ok(fs.existsSync(path.join(VIEWS, `${name}.ejs`)), `${entry} has no views/${name}.ejs`);
+    const where = roots.filter((root) => fs.existsSync(path.join(root, `${name}.ejs`)));
+    assert.ok(where.length, `${entry} has no ${name}.ejs under ${roots.map((r) => path.relative(ROOT, r)).join(' or ')}`);
+    if (where[0] === SHARED_VIEWS) sharedHits += 1;
   }
+  assert.ok(sharedHits > 0, 'the second root found nothing, so this test is not actually reading App.js');
 });
 
 test('the sidebar offers the pages the table serves', () => {
